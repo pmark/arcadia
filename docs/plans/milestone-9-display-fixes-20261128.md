@@ -51,11 +51,11 @@ actions:
     references: ["src/orientation/operatorTodoLines.ts", "tests/orientation-operator-todo.test.ts", "https://github.com/pmark/arcadia/issues/3217"]
   - id: digest-window-label-local-dates
     title: Make the digest window label use the same local calendar dates that the window edges represent, so it is no longer a day off outside UTC.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Make the digest window label use the same local calendar dates that the window edges represent, so it is no longer a day off outside UTC.
+    next_action: Completed via Agent Ask auto-settle-arcadia-digest-window-label-local-dates-c1ff627c96d4; no further action.
     expected_artifact: Evidence satisfying Agent Ask digest-window-label-local-dates
     clarification: clarified
     confidence: high
@@ -91,7 +91,7 @@ actions:
     references: ["src/activity/report.ts", "tests/activity-urgency-wording.test.ts", "https://github.com/pmark/arcadia/issues/3218"]
 questions: []
 decisions: []
-current_action: digest-window-label-local-dates
+current_action: activity-urgency-reason-wording
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
