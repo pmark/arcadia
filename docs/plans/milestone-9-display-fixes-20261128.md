@@ -11,11 +11,11 @@ updated: 2026-11-29
 actions:
   - id: orientation-packet-due-today-wording
     title: Make the orientation packet say "due today" instead of "due 0d ago" or "due in 0d" for entries due within half a day, and keep every wording of one day or more unchanged.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Make the orientation packet say "due today" instead of "due 0d ago" or "due in 0d" for entries due within half a day, and keep every wording of one day or more unchanged.
+    next_action: Completed via Agent Ask auto-settle-arcadia-orientation-packet-due-today-wording-364bbc061550; no further action.
     expected_artifact: Evidence satisfying Agent Ask orientation-packet-due-today-wording
     clarification: clarified
     confidence: high
@@ -91,7 +91,7 @@ actions:
     references: ["src/activity/report.ts", "tests/activity-urgency-wording.test.ts", "https://github.com/pmark/arcadia/issues/3218"]
 questions: []
 decisions: []
-current_action: orientation-packet-due-today-wording
+current_action: todo-clip-keeps-surrogate-pairs
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
