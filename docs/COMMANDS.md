@@ -1786,33 +1786,6 @@ under `<workspace>/.arcadia/armed-wakes/`, deferral D2 of
 writes one today; an `armedUntil` more than 6 hours ahead is ignored). It pings
 nobody and writes nothing; the events are printed, not stored.
 
-## Overnight Report And Night-Silence Page
-
-```bash
-pnpm arcadia production overnight-report [--night <YYYY-MM-DD>] [--release <sha>] [--workspace <path>] [--json]
-```
-
-Read-only. Prints the report for one night, 9 PM to 8 AM Pacific, named by
-its first date (default: the last night that has ended). Line 1 is the worker
-heartbeat age. It then states the night's worker-merge count and how many of
-the last seven nights had none, and lists each merge re-read from GitHub (head,
-check runs, the `Independent review, head` marker and the diff classified by
-the `--release` go-broker release, by default the running worker's), then the
-night's parks. A worker merge is counted by the worker's own merge receipt (a
-`production_worker_merges` row with outcome `merged`), never by branch name:
-GitHub's merger login is the same for worker and hand merges today. Its time is
-GitHub's merge time. Anything unreadable reads `unverifiable`, never verified.
-It pings nobody and writes nothing.
-
-`production liveness-check` delivers it: once the night has ended it queues
-one summary through `arcadia ping` (agent `Overnight report`, kind `fyi`) at
-most once per morning, recorded in `<workspace>/.arcadia/overnight-report.json`
-and keyed `Overnight report, night of <date>` in the outbox. While production
-is Active, the same timer pages once (agent `Night silence`, kind `attention`)
-when 3 hours pass with no worker merge and no park since it went Active or
-since the last of either, at most once per period from 9 PM Pacific to the
-next 9 PM. Neither step restarts or changes anything.
-
 ## Momentum Alarm And Keeper Heartbeat (Decision 0188)
 
 ```bash

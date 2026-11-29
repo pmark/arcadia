@@ -229,7 +229,7 @@ export interface OvernightReportData {
   workerMerges: number;
   emptyNights: string[];
   nights: Array<{ night: string; workerMerges: number }>;
-  merges: Array<{ number: number; url: string; verdict: VerifiedMerge["verdict"]; problems: string[] }>;
+  merges: Array<{ number: number; url: string; verdict: VerifiedMerge["verdict"]; problems: string[]; gaps: KnownGap[] }>;
   parks: number;
   notes: string[];
   text: string;
@@ -273,7 +273,7 @@ export async function collectOvernightReport(workspacePath: string, options: { n
     url: t.receipt.url,
     number: t.receipt.number,
     claimedHead: t.receipt.head,
-    // An ordinary worker merge is one the worker judged not authority-adjacent; a standing merge's classes live on its GitHub receipt comment, so it reads as a class mismatch to look at.
+    // The receipt records no classes. `[]` is that absence, never a claim: a class difference it yields is labelled a known gap below, not a mismatch.
     claimedClasses: [],
     mergedAt: t.mergedAt
   }));
@@ -292,10 +292,10 @@ export async function collectOvernightReport(workspacePath: string, options: { n
   const classify = release ? await (deps.loadClassifier ?? releaseClassifierLoader(path.join(homedir(), ".local", "share", "arcadia", "go-broker", "releases")))(release) : null;
   const reader = deps.reader ?? ghPrReader(run, workspacePath);
   const verified = tonight.map((t, index) => {
-    const merge = verifyMerge(merges[index], reader(merges[index]), classify);
+    const merge = labelKnownGaps(verifyMerge(merges[index], reader(merges[index]), classify));
     // GitHub not listing a receipt's PR as merged is a mismatch, never a pass.
     if (t.githubListed) return merge;
-    return { ...merge, problems: [...merge.problems, "GitHub does not list this pull request as merged; the time shown is the receipt's"], verdict: merge.verdict === "verified" ? "mismatch" as const : merge.verdict };
+    return { ...merge, problems: [...merge.problems, "GitHub does not list this pull request as merged; the time shown is the receipt's"], verdict: "mismatch" as const };
   });
   const report = renderOvernightReport(input, verified);
   return {
@@ -304,10 +304,55 @@ export async function collectOvernightReport(workspacePath: string, options: { n
     workerMerges: merges.length,
     emptyNights: nights.filter((n) => n.workerMerges === 0).map((n) => n.night),
     nights,
-    merges: verified.map((m) => ({ number: m.pr.number, url: m.pr.url, verdict: m.verdict, problems: m.problems })),
+    merges: verified.map((m) => ({ number: m.pr.number, url: m.pr.url, verdict: m.verdict, problems: m.problems, gaps: m.gaps })),
     parks: parks.length,
     notes,
     text: notes.length ? `${report}\n\nNotes:\n${notes.map((n) => `- ${n}`).join("\n")}` : report
+  };
+}
+
+/**
+ * Two things an ordinary worker merge cannot show on GitHub, by design, are
+ * named as known gaps, never as a contradiction: the worker records its
+ * independent review locally and posts no `Independent review, head` marker,
+ * and its merge receipt records no classes (the settlement records it merges
+ * under the settlement exemption, such as PROJECT.md and the Plan, re-classify
+ * as governance). A comment read failure is a read failure. A merge whose only
+ * problems are these is `unverifiable` with each reason named; any other problem
+ * (head moved, a check not green, a marker that does not say "Loosens a gate:
+ * no") keeps it `mismatch`. Labelling never makes a merge `verified`.
+ */
+export const KNOWN_GAPS = {
+  review: "review recorded only locally",
+  classes: "classes not in the receipt",
+  unread: "PR comments unread"
+} as const;
+export type KnownGap = (typeof KNOWN_GAPS)[keyof typeof KNOWN_GAPS];
+
+function knownGap(problem: string): { gap: KnownGap; text: string } | null {
+  if (/^no "Independent review, head" comment names exactly /.test(problem)) {
+    return { gap: KNOWN_GAPS.review, text: `Known gap (${KNOWN_GAPS.review}): the worker records its independent review locally and posts no marker on GitHub; ${problem}` };
+  }
+  const classes = /^classes differ: receipt none, re-classified (.+)$/.exec(problem);
+  if (classes) {
+    return { gap: KNOWN_GAPS.classes, text: `Known gap (${KNOWN_GAPS.classes}): the merge receipt records no classes; the diff re-classifies as ${classes[1]} (settlement records merged under the settlement exemption re-classify as governance)` };
+  }
+  if (/^the PR comments (could not be read|were unreadable|were unusable JSON)/.test(problem)) return { gap: KNOWN_GAPS.unread, text: `Known gap (${KNOWN_GAPS.unread}): ${problem}` };
+  return null;
+}
+
+export type LabelledMerge = VerifiedMerge & { gaps: KnownGap[] };
+
+export function labelKnownGaps(merge: VerifiedMerge): LabelledMerge {
+  const labelled = merge.problems.map((problem) => ({ problem, gap: knownGap(problem) }));
+  const gaps = [...new Set(labelled.flatMap((entry) => (entry.gap ? [entry.gap.gap] : [])))];
+  if (gaps.length === 0) return { ...merge, gaps };
+  const onlyGaps = labelled.every((entry) => entry.gap !== null);
+  return {
+    ...merge,
+    problems: labelled.map((entry) => entry.gap?.text ?? entry.problem),
+    gaps,
+    verdict: merge.verdict === "mismatch" && onlyGaps ? "unverifiable" : merge.verdict
   };
 }
 
@@ -333,9 +378,10 @@ export function overnightEpisodeKey(night: string): string {
 export function overnightPingMessage(data: Pick<OvernightReportData, "night" | "workerMerges" | "emptyNights" | "nights" | "merges" | "parks" | "text">): string {
   const count = (verdict: VerifiedMerge["verdict"]) => data.merges.filter((m) => m.verdict === verdict).length;
   const heartbeat = (data.text.split("\n")[0] ?? "").replace(/ Host death is detected only at 8 AM, by this report\.$/, "");
+  const gaps = [...new Set(data.merges.filter((m) => m.verdict === "unverifiable").flatMap((m) => m.gaps))];
   const message = [
     `${overnightEpisodeKey(data.night)} (9 PM to 8 AM Pacific): ${data.workerMerges} worker merge${data.workerMerges === 1 ? "" : "s"}`
-      + ` (${count("verified")} verified, ${count("mismatch")} mismatch, ${count("unverifiable")} unverifiable), ${data.parks} park${data.parks === 1 ? "" : "s"}.`,
+      + ` (${count("verified")} verified, ${count("mismatch")} mismatch, ${count("unverifiable")} unverifiable${gaps.length ? `: ${gaps.join(", ")}` : ""}), ${data.parks} park${data.parks === 1 ? "" : "s"}.`,
     `Nights with no worker merge in the last ${data.nights.length}: ${data.emptyNights.length}.`,
     heartbeat,
     `Full report: arcadia production overnight-report --night ${data.night}`

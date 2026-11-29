@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectOvernightReport,
+  labelKnownGaps,
   lastCompletedNight,
   nightWindow,
   overnightEpisodeKey,
@@ -45,7 +46,30 @@ const HOUR = 3_600_000;
 const RELEASE = "d5c60155b511b0360804190c1cdb67892408dfc2";
 const REPO = "pmark/arcadia";
 const url = (n: number) => `https://github.com/${REPO}/pull/${n}`;
-const head = (n: number) => String(n).repeat(10).slice(0, 40).padEnd(40, "a");
+/** The real heads GitHub reports for the night's merges (gh pr view, 2026-11-29). */
+const REAL_HEADS: Record<number, string> = {
+  3060: "3d042a51253229358fcf41d48ce54c20f9ad5d81",
+  3061: "f3fb310266e5861c65b7eb64a4736b4942cbe6df",
+  3062: "d122e2adcaa36cc1c75c88d1488c6164ce9ca123",
+  3063: "4c6ff163ff90afbefe2138219d4e014da83984f3"
+};
+const head = (n: number) => REAL_HEADS[n] ?? String(n).repeat(10).slice(0, 40).padEnd(40, "a");
+/** The real file lists: one new pin test plus the settlement records the worker merges under the settlement exemption. */
+const REAL_PINS: Record<number, string> = {
+  3060: "pin-successor-press-render-lines",
+  3061: "pin-failed-batch-clearance-parse",
+  3062: "pin-failed-batch-window-boundary",
+  3063: "pin-derive-operator-reasons"
+};
+const realFiles = (n: number) => [
+  `.arcadia/asks/archive/agent-ask-complete-${REAL_PINS[n] ?? n}-0000.yaml`,
+  "MISSION_LOG.md",
+  "PROJECT.md",
+  "docs/plans/track-2-standby-test-pins-20261123.md",
+  `tests/${REAL_PINS[n] ?? n}.test.ts`
+].map((p) => ({ path: p }));
+/** Twenty green checks, as GitHub reported on each head. */
+const REAL_CHECKS = Array.from({ length: 20 }, (_, i) => ({ name: `check-${i + 1}`, conclusion: "SUCCESS" }));
 
 /** The night of 2026-11-24 as GitHub recorded it: the four pin merges (06:34 to 07:38 UTC on 11-25, 10:34 to 11:38 PM Pacific). */
 const NIGHT_MERGES: Record<number, string> = {
@@ -118,9 +142,10 @@ describe("overnight report for the night of 2026-11-24", () => {
       }
       const n = Number(/\/pull\/(\d+)$/.exec(c.args[2] ?? "")?.[1]);
       if (c.args.includes("headRefOid,statusCheckRollup,files")) {
-        return { status: 0, stderr: "", stdout: JSON.stringify({ headRefOid: head(n), statusCheckRollup: [{ name: "ci", conclusion: "SUCCESS" }], files: [{ path: `tests/pin-${n}.test.ts` }] }) };
+        return { status: 0, stderr: "", stdout: JSON.stringify({ headRefOid: head(n), statusCheckRollup: REAL_CHECKS, files: realFiles(n) }) };
       }
-      return { status: 0, stderr: "", stdout: JSON.stringify({ comments: [{ url: `${url(n)}#review`, body: `Independent review, head ${head(n).slice(0, 12)}\nLoosens a gate: no` }] }) };
+      // As on GitHub: CodeRabbit's walkthrough and no "Independent review, head" marker (the worker reviews locally).
+      return { status: 0, stderr: "", stdout: JSON.stringify({ comments: [{ url: `${url(n)}#issuecomment-1`, body: "<!-- coderabbit-ai-generated:v1 -->\nWalkthrough ..." }] }) };
     };
     return { root, calls, run };
   }
@@ -137,13 +162,18 @@ describe("overnight report for the night of 2026-11-24", () => {
     const lines = data.text.split("\n");
     expect(lines[0]).toBe("Heartbeat age: 3 min. Host death is detected only at 8 AM, by this report.");
     expect(data.merges.map((m) => m.number)).toEqual([3060, 3061, 3062, 3063]);
-    expect(data.merges.every((m) => m.verdict === "verified")).toBe(true);
+    // The live verdict: no contradiction, but neither the review nor the classes can be proven from GitHub, and each reason is named.
+    expect(data.merges.map((m) => m.verdict)).toEqual(["unverifiable", "unverifiable", "unverifiable", "unverifiable"]);
+    expect(data.merges.every((m) => m.gaps.join("|") === "review recorded only locally|classes not in the receipt")).toBe(true);
     for (const n of [3060, 3061, 3062, 3063]) {
-      expect(data.text).toContain(`- #${n} VERIFIED head ${head(n).slice(0, 12)}, checks 1/1 green, classes none, merged ${NIGHT_MERGES[n]}`);
+      expect(data.text).toContain(`- #${n} UNVERIFIABLE head ${head(n).slice(0, 12)}, checks 20/20 green, classes project_governance,arcadia_control_state, merged ${NIGHT_MERGES[n]}`);
+      expect(data.text).toContain(`  - Known gap (review recorded only locally): the worker records its independent review locally and posts no marker on GitHub; no "Independent review, head" comment names exactly ${head(n).slice(0, 12)}`);
+      expect(data.text).toContain("  - Known gap (classes not in the receipt): the merge receipt records no classes; the diff re-classifies as project_governance,arcadia_control_state");
       // Re-read from GitHub: the head, checks and files, then the review marker.
       expect(calls).toContainEqual(["pr", "view", url(n), "--json", "headRefOid,statusCheckRollup,files"]);
       expect(calls).toContainEqual(["pr", "view", url(n), "--json", "comments"]);
     }
+    expect(data.text).not.toContain("MISMATCH");
     expect(data.text).not.toContain("#3219");
     expect(calls.some((args) => args.includes(url(3219)))).toBe(false);
     expect(data.workerMerges).toBe(4);
@@ -165,7 +195,10 @@ describe("overnight report for the night of 2026-11-24", () => {
     };
     const data = await collectOvernightReport(root, { night: "2026-11-24", release: RELEASE }, { now: () => Date.parse("2026-11-25T16:05:00Z"), runCommand: moved, heartbeatAt: () => null, loadClassifier: async () => classifyAuthorityPaths });
     const byNumber = new Map(data.merges.map((m) => [m.number, m]));
+    // A genuine contradiction stays MISMATCH even beside the known gaps; the untouched merges stay labelled gaps.
+    expect(byNumber.get(3060)?.verdict).toBe("unverifiable");
     expect(byNumber.get(3061)?.verdict).toBe("mismatch");
+    expect(byNumber.get(3061)?.problems[0]).toBe(`head on GitHub is ${"f".repeat(12)}, the receipt says ${head(3061).slice(0, 12)}`);
     expect(byNumber.get(3062)?.verdict).toBe("mismatch");
     expect(byNumber.get(3062)?.problems).toContain("GitHub does not list this pull request as merged; the time shown is the receipt's");
     expect(data.text.split("\n")[0]).toContain("Heartbeat age: unreadable.");
@@ -177,13 +210,23 @@ describe("overnight report for the night of 2026-11-24", () => {
     expect(data.merges.map((m) => m.verdict)).toEqual(["unverifiable", "unverifiable", "unverifiable", "unverifiable"]);
     expect(data.text).toContain("Release pinned at first admission: none recorded");
   });
+
+  it("labels only the known gaps: a marker that does not say it loosens no gate stays a mismatch", () => {
+    const base = { pr: { url: url(1), number: 1, claimedHead: "a".repeat(40), claimedClasses: [], mergedAt: "" }, headSha: "a".repeat(40), checkSummary: "1/1 green", classes: [] };
+    const contradiction = labelKnownGaps({ ...base, verdict: "mismatch", problems: [`the review of ${"a".repeat(12)} does not say "Loosens a gate: no"`] });
+    expect(contradiction).toMatchObject({ verdict: "mismatch", gaps: [] });
+    const unread = labelKnownGaps({ ...base, verdict: "mismatch", problems: ["the PR comments could not be read: exit 1"] });
+    expect(unread).toMatchObject({ verdict: "unverifiable", gaps: ["PR comments unread"] });
+    expect(labelKnownGaps({ ...base, verdict: "verified", problems: [] })).toMatchObject({ verdict: "verified", gaps: [] });
+  });
 });
 
 function report(night: string): OvernightReportData {
   return {
     night, window: { start: "", end: "" }, workerMerges: 4, emptyNights: ["2026-11-21", "2026-11-22"],
     nights: Array.from({ length: 7 }, (_, i) => ({ night: `n${i}`, workerMerges: i < 2 ? 0 : 1 })),
-    merges: [3060, 3061, 3062, 3063].map((number) => ({ number, url: url(number), verdict: "verified" as const, problems: [] })),
+    // The live shape of a healthy night: every merge unverifiable for the two known gaps, none a mismatch.
+    merges: [3060, 3061, 3062, 3063].map((number) => ({ number, url: url(number), verdict: "unverifiable" as const, problems: [], gaps: ["review recorded only locally" as const, "classes not in the receipt" as const] })),
     parks: 0, notes: [], text: "Heartbeat age: 3 min. Host death is detected only at 8 AM, by this report.\n"
   };
 }
@@ -215,7 +258,7 @@ describe("morning delivery", () => {
     expect(later.morning.outcome).toBe("already_sent");
     expect(sent[1]).toMatchObject({ kind: "fyi", agent: "Overnight report", link: "http://127.0.0.1:3020/production" });
     expect(sent[1]?.message).toContain(overnightEpisodeKey("2026-11-24"));
-    expect(sent[1]?.message).toContain("4 worker merges (4 verified, 0 mismatch, 0 unverifiable), 0 parks.");
+    expect(sent[1]?.message).toContain("4 worker merges (0 verified, 0 mismatch, 4 unverifiable: review recorded only locally, classes not in the receipt), 0 parks.");
     expect(sent[1]?.message).toContain("Nights with no worker merge in the last 7: 2.");
     expect(sent[1]?.message).toContain("Full report: arcadia production overnight-report --night 2026-11-24");
     // The next morning is a new report.
