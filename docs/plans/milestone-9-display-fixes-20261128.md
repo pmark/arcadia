@@ -3,7 +3,7 @@ arcadia: v1
 type: plan
 slug: milestone-9-display-fixes-20261128
 project: arcadia
-status: active
+status: complete
 milestone: Milestone 9 display fixes 20261128
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
@@ -71,11 +71,11 @@ actions:
     references: ["src/digests/schedule.ts", "tests/narrative-digest-schedule.test.ts", "https://github.com/pmark/arcadia/issues/3216"]
   - id: activity-urgency-reason-wording
     title: Make the activity report urgency reasons say "due today" for items due within half a day and use the singular "1 day", with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Make the activity report urgency reasons say "due today" for items due within half a day and use the singular "1 day", with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-activity-urgency-reason-wording-28cae78b790e; no further action.
     expected_artifact: Evidence satisfying Agent Ask activity-urgency-reason-wording
     clarification: clarified
     confidence: high
@@ -91,7 +91,6 @@ actions:
     references: ["src/activity/report.ts", "tests/activity-urgency-wording.test.ts", "https://github.com/pmark/arcadia/issues/3218"]
 questions: []
 decisions: []
-current_action: activity-urgency-reason-wording
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---

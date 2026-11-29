@@ -316,10 +316,12 @@ function urgencyReason(entry: OrientationEntry, now: Date): string {
   const remaining = daysUntilDue(entry, now);
 
   if (remaining !== undefined && remaining <= 0) {
-    return remaining === 0 ? "due today" : `${Math.abs(Math.round(remaining))} days overdue`;
+    const daysOver = Math.abs(Math.round(remaining));
+    return daysOver === 0 ? "due today" : `${daysOver} ${daysOver === 1 ? "day" : "days"} overdue`;
   }
   if (entry.entryType === "time_bound" && isApproaching(entry, now)) {
-    return `due in ${Math.round(remaining ?? 0)} days`;
+    const daysLeft = Math.round(remaining ?? 0);
+    return daysLeft === 0 ? "due today" : `due in ${daysLeft} ${daysLeft === 1 ? "day" : "days"}`;
   }
   // Silent rot is the failure mode the ledger exists to prevent, so drifting
   // is worth saying out loud even when nothing is formally due.
