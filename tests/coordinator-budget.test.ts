@@ -347,9 +347,9 @@ describe("the liveness timer pages each threshold once per session", () => {
 const CUSTODIAN = "55555555-5555-4555-8555-555555555555";
 
 /** Registers `sessionId` as the arcadia rowan custodian, as `coordinator register` does for a desktop session. */
-function seedCustodian(root: string, sessionId: string, transcriptPath: string | null): void {
+function seedCustodian(root: string, sessionId: string | null, transcriptPath: string | null, provider = "claude"): void {
   withDatabase(root, (db) => seedCustodianGeneration(db, root, {
-    project: "arcadia", role: "rowan", provider: "claude", model: "claude-sonnet-5-5", tier: "standard", identity: "Claudia Atlas", nativeSessionId: sessionId, transcriptPath
+    project: "arcadia", role: "rowan", provider, model: "claude-sonnet-5-5", tier: "standard", identity: "Claudia Atlas", nativeSessionId: sessionId, transcriptPath
   }));
 }
 
@@ -427,13 +427,70 @@ describe("the registered custodian is measured whatever its title or silence (M4
     expect(readClaudeTranscript(`${base}${quoted}\n`).occupancy.kind).toBe("measured");
   });
 
-  it("pages unmeasured when the custodian's registered transcript cannot be read", () => {
+  it("pages unmeasured, on its own row, when the custodian's registered transcript cannot be read, and the run succeeds", () => {
     const root = workspace();
     const home = claudeHome();
     seedCustodian(root, CUSTODIAN, path.join(home, "gone", `${CUSTODIAN}.jsonl`));
-    expect(() => check(root, sources(home))).toThrow(/rowan g1 custodian \(arcadia\) transcript .* could not be read/);
+    const response = check(root, sources(home));
+    expect(response.data.problems).toEqual([]);
+    expect(response.data.coordinators[0]).toMatchObject({ sessionId: CUSTODIAN, level: "unmeasured", page: "unmeasured" });
+    expect(response.data.coordinators[0]?.unmeasuredReason).toMatch(/could not be read/);
     expect(pending(root)).toHaveLength(1);
     expect(pending(root)[0]?.message).toMatch(/^👆👆 HANDOFF DUE: rowan g1 custodian \(arcadia\) context unmeasured .*could not be read/);
+  });
+
+  it("reports a custodian with no transcript path and no session id unmeasured on its own row once, and the run succeeds (review N2)", () => {
+    const root = workspace();
+    const home = claudeHome();
+    seedCustodian(root, null, null);
+    const ticks = [check(root, sources(home)), check(root, sources(home))];
+    for (const response of ticks) {
+      expect(response.ok).toBe(true);
+      expect(response.data.problems).toEqual([]);
+      expect(response.data.coordinators).toHaveLength(1);
+      expect(response.data.coordinators[0]).toMatchObject({ sessionId: "arcadia-rowan-g1", level: "unmeasured", handoffDue: true, custodian: { project: "arcadia", role: "rowan", generation: 1 } });
+      expect(response.data.coordinators[0]?.unmeasuredReason).toMatch(/no transcript path and none was found/);
+    }
+    expect(ticks.map((response) => response.data.coordinators[0]?.page)).toEqual(["unmeasured", null]);
+    expect(pending(root)).toHaveLength(1);
+    expect(pending(root)[0]?.message).toMatch(/^👆👆 HANDOFF DUE: rowan g1 custodian \(arcadia\) context unmeasured — treat it as due/);
+  });
+
+  it("reports a custodian whose provider has no transcript reader unmeasured on its own row, without reading Claude's projects (review N2)", () => {
+    const root = workspace();
+    const home = claudeHome();
+    // A Claude transcript under the same id must not be taken for the opencode session's own.
+    writeClaude(home, CUSTODIAN, null, [{ tokens: 300_000 }]);
+    seedCustodian(root, CUSTODIAN, null, "opencode");
+    const response = check(root, sources(home));
+    expect(response.data.problems).toEqual([]);
+    expect(response.data.coordinators).toHaveLength(1);
+    expect(response.data.coordinators[0]).toMatchObject({ sessionId: CUSTODIAN, level: "unmeasured", page: "unmeasured", transcript: "" });
+    expect(response.data.coordinators[0]?.unmeasuredReason).toMatch(/provider opencode has no transcript reader/);
+    expect(pending(root)).toHaveLength(1);
+  });
+
+  it("pages a custodian a second time when it writes again after a silence page and later falls silent (review N1)", () => {
+    const root = workspace();
+    const home = claudeHome();
+    const start = Date.now();
+    const at = (minutes: number) => start + minutes * 60_000;
+    const file = writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 300_000 }]), new Date(at(-180)));
+    seedCustodian(root, CUSTODIAN, file);
+    const first = check(root, sources(home), at(0)).data.coordinators[0];
+    expect(first).toMatchObject({ level: "unmeasured", page: "unmeasured" });
+    expect(check(root, sources(home), at(5)).data.coordinators[0]?.page).toBeNull();
+    // It wakes and writes again: measured, quiet.
+    writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 300_000 }, { tokens: 310_000 }]), new Date(at(10)));
+    expect(check(root, sources(home), at(20)).data.coordinators[0]).toMatchObject({ level: "ok", page: null });
+    // Then it falls silent again past the bound: a new silence, so a second page.
+    const second = check(root, sources(home), at(200)).data.coordinators[0];
+    expect(second).toMatchObject({ level: "unmeasured", page: "unmeasured" });
+    expect(second?.pingId).not.toBe(first?.pingId);
+    expect(check(root, sources(home), at(205)).data.coordinators[0]?.page).toBeNull();
+    const pings = pending(root);
+    expect(pings).toHaveLength(2);
+    expect(pings.map((ping) => ping.message.match(/written nothing for (\d+) min/)?.[1])).toEqual(["180", "190"]);
   });
 
   it("still ignores an untitled session that is not the custodian", () => {
@@ -525,6 +582,19 @@ describe("liveness-check runs the budget on the same timer", () => {
     );
     expect(response.data.coordinatorBudget).toEqual({ coordinators: [], problems: [] });
     expect(renderProductionLivenessTimerSuccess(response)).toEqual([]);
+  });
+
+  it("adds an unresolvable custodian's row to --json and exits 0 (review N2)", async () => {
+    const root = workspace();
+    seedCustodian(root, null, null);
+    const response = await runProductionLivenessTimerCommand(
+      { workspace: root },
+      { liveness: { readProductionActive: () => false }, momentum: { readRow: async () => closedRow() }, budget: { sources: sources(claudeHome()) } }
+    );
+    expect(response.ok).toBe(true);
+    expect(response.data.coordinatorBudget?.problems).toEqual([]);
+    expect(response.data.coordinatorBudget?.coordinators).toHaveLength(1);
+    expect(response.data.coordinatorBudget?.coordinators[0]).toMatchObject({ sessionId: "arcadia-rowan-g1", level: "unmeasured", page: "unmeasured" });
   });
 
   it("never reads a developer's real sessions from a test process", () => {

@@ -29,6 +29,7 @@ import {
   type CoordinatorRole,
   type PageLevel,
   type PagedRecord,
+  type SessionBudgetState,
   type SessionRead
 } from "../coordinators/budget.js";
 import { runPingSendCommand } from "./ping.js";
@@ -102,6 +103,8 @@ export interface DiscoveredSession {
   fileAgeMinutes: number;
   /** Set when this session holds custody in the registry. */
   custody?: CustodyScope;
+  /** A custodian silent past its bound: its transcript's last write, which starts this silence (review N1). */
+  silentSince?: string;
 }
 
 export interface Discovery {
@@ -331,7 +334,7 @@ export function readRegisteredCustodians(workspacePath: string): { custodians: R
   }
 }
 
-function discoverCustodians(sources: BudgetSources, options: DiscoverOptions, found: DiscoveredSession[], problems: string[]): void {
+function discoverCustodians(sources: BudgetSources, options: DiscoverOptions, found: DiscoveredSession[]): void {
   for (const custodian of options.custodians ?? []) {
     const agent: CoordinatorAgent = custodian.provider === "codex" ? "codex" : "claude";
     // A null source skips its provider, custodians included, so a test never reads a real session.
@@ -345,30 +348,39 @@ function discoverCustodians(sources: BudgetSources, options: DiscoverOptions, fo
       listed.role ??= role;
       continue;
     }
-    const file = custodian.transcriptPath ?? (agent === "claude" && custodian.sessionId ? findSessionTranscript(home, custodian.sessionId) : null);
-    const sessionId = custodian.sessionId ?? (file ? path.basename(file, ".jsonl") : `${custodian.project}-${custodian.role}-g${custodian.generation}`);
     const name = `${custodian.role} g${custodian.generation} custodian (${custodian.project})`;
-    let read: SessionRead;
-    let silentMinutes = 0;
+    let file = custodian.transcriptPath;
+    let read: SessionRead | null = null;
+    let failure: unknown = null;
+    let lastWriteMs: number | null = null;
     try {
+      if (custodian.provider !== "claude" && custodian.provider !== "codex") throw new Error(`its provider ${custodian.provider} has no transcript reader here`);
+      file ??= agent === "claude" && custodian.sessionId ? findSessionTranscript(home, custodian.sessionId) : null;
       if (!file) throw new Error("the registry records no transcript path and none was found for its session id");
-      silentMinutes = (options.now.getTime() - statSync(file).mtimeMs) / 60_000;
+      lastWriteMs = statSync(file).mtimeMs;
       const content = readFileSync(file, "utf8");
       read = agent === "codex" ? readCodexRollout(content, null) : readClaudeTranscript(content, { statusLine: readStatusLineHint(sources.claudeStatusLinePath) });
     } catch (error) {
-      read = unreadableRead(agent, sessionId, null, error);
-      problems.push(`The ${name} transcript ${file ?? "(none recorded)"} could not be read: ${errorText(error)}`);
+      failure = error;
     }
-    // Silence while holding custody is treated as due, once, on the unmeasured page; a context limit stays forced.
+    const sessionId = custodian.sessionId ?? (file ? path.basename(file, ".jsonl") : `${custodian.project}-${custodian.role}-g${custodian.generation}`);
+    // An unresolvable custodian is reported unmeasured on its own row and paged once; it is never a run failure, so the
+    // timer keeps exiting 0 and --json keeps its data (review N2).
+    read ??= unreadableRead(agent, sessionId, null, failure);
+    // Silence while holding custody is treated as due, once per silence, on the unmeasured page; a context limit stays forced.
+    let silentSince: string | undefined;
+    const silentMinutes = lastWriteMs === null ? 0 : (options.now.getTime() - lastWriteMs) / 60_000;
     if (read.occupancy.kind !== "limit" && read.occupancy.kind !== "unmeasured" && silentMinutes > CUSTODIAN_SILENT_MINUTES) {
       read = { ...read, occupancy: { kind: "unmeasured", reason: `it has written nothing for ${Math.floor(silentMinutes)} min (bound ${CUSTODIAN_SILENT_MINUTES} min) while it holds ${custodian.role} custody for ${custodian.project}` } };
+      silentSince = new Date(lastWriteMs as number).toISOString();
     }
     found.push({
       read: { ...read, title: read.title ?? name, sessionId: read.sessionId ?? sessionId },
       role,
       transcript: file ?? "",
       fileAgeMinutes: file ? fileAgeMinutes(file, options.now) : Number.POSITIVE_INFINITY,
-      custody
+      custody,
+      ...(silentSince ? { silentSince } : {})
     });
   }
 }
@@ -377,7 +389,7 @@ function discoverCustodians(sources: BudgetSources, options: DiscoverOptions, fo
 export function discoverCoordinators(sources: BudgetSources, options: DiscoverOptions): Discovery {
   const problems: string[] = [];
   const found = [...discoverClaude(sources, options, problems), ...discoverCodex(sources, options, problems)];
-  discoverCustodians(sources, options, found, problems);
+  discoverCustodians(sources, options, found);
   const sessions = found
     .sort((a, b) => sessionKey(a.read.agent, a.read.sessionId).localeCompare(sessionKey(b.read.agent, b.read.sessionId)));
   return { sessions, problems };
@@ -497,6 +509,18 @@ function registryOf(workspacePath: string, sources: BudgetSources): { custodians
   return sources.claudeProjectsDir || sources.codexHome ? readRegisteredCustodians(workspacePath) : { custodians: [], problems: [] };
 }
 
+/**
+ * An unmeasured page sent before a silent custodian's last write belongs to an
+ * earlier silence: the custodian wrote again since, so this silence pages again (review N1).
+ */
+function rearmSilence(previous: SessionBudgetState | undefined, silentSince: string | undefined): SessionBudgetState | undefined {
+  const sent = previous?.paged.unmeasured;
+  if (!previous || !silentSince || !sent || Date.parse(sent.at) >= Date.parse(silentSince)) return previous;
+  const paged = { ...previous.paged };
+  delete paged.unmeasured;
+  return { ...previous, paged };
+}
+
 function queueThroughPing(input: LivenessPingInput): { id: string; deduplicated?: boolean } {
   const { ping, deduplicated } = runPingSendCommand(input).data;
   return { id: ping.id, deduplicated };
@@ -529,7 +553,7 @@ export function runCoordinatorBudgetCheck(
     if (!found.role) continue;
     const { read } = found;
     const key = sessionKey(read.agent, read.sessionId);
-    const previous = state.sessions[key];
+    const previous = rearmSilence(state.sessions[key], found.silentSince);
     const decision = decidePage(previous, read, { fileAgeMinutes: found.fileAgeMinutes, now });
     let paged = decision.paged;
     let page: PageLevel | null = null;
@@ -545,7 +569,8 @@ export function runCoordinatorBudgetCheck(
           link: dashboardLink(options.dashboardUrl, "/production"),
           agent: PING_AGENT,
           episodeKey: budgetEpisodeKey(read.agent, read.sessionId, decision.page),
-          episodeAfter: read.episodeStart,
+          // A silence is its own episode in the outbox too, so a later silence is not taken for this one.
+          episodeAfter: found.silentSince ?? read.episodeStart,
           now
         });
         pingId = queued.id;
