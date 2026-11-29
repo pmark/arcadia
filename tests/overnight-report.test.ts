@@ -164,11 +164,11 @@ describe("overnight report for the night of 2026-11-24", () => {
     expect(data.merges.map((m) => m.number)).toEqual([3060, 3061, 3062, 3063]);
     // The live verdict: no contradiction, but neither the review nor the classes can be proven from GitHub, and each reason is named.
     expect(data.merges.map((m) => m.verdict)).toEqual(["unverifiable", "unverifiable", "unverifiable", "unverifiable"]);
-    expect(data.merges.every((m) => m.gaps.join("|") === "review recorded only locally|classes not in the receipt")).toBe(true);
+    expect(data.merges.every((m) => m.gaps.join("|") === "a review cannot be confirmed from GitHub|classes not in the receipt")).toBe(true);
     for (const n of [3060, 3061, 3062, 3063]) {
       expect(data.text).toContain(`- #${n} UNVERIFIABLE head ${head(n).slice(0, 12)}, checks 20/20 green, classes project_governance,arcadia_control_state, merged ${NIGHT_MERGES[n]}`);
-      expect(data.text).toContain(`  - Known gap (review recorded only locally): the worker records its independent review locally and posts no marker on GitHub; no "Independent review, head" comment names exactly ${head(n).slice(0, 12)}`);
-      expect(data.text).toContain("  - Known gap (classes not in the receipt): the merge receipt records no classes; the diff re-classifies as project_governance,arcadia_control_state");
+      expect(data.text).toContain(`  - Known gap (a review cannot be confirmed from GitHub): GitHub has no review marker, and this report reads no local review receipt, so a local review and a skipped one look the same here; no "Independent review, head" comment names exactly ${head(n).slice(0, 12)}`);
+      expect(data.text).toContain("  - Known gap (classes not in the receipt): the merge receipt records no classes; project_governance,arcadia_control_state come only from settlement records");
       // Re-read from GitHub: the head, checks and files, then the review marker.
       expect(calls).toContainEqual(["pr", "view", url(n), "--json", "headRefOid,statusCheckRollup,files"]);
       expect(calls).toContainEqual(["pr", "view", url(n), "--json", "comments"]);
@@ -213,11 +213,49 @@ describe("overnight report for the night of 2026-11-24", () => {
 
   it("labels only the known gaps: a marker that does not say it loosens no gate stays a mismatch", () => {
     const base = { pr: { url: url(1), number: 1, claimedHead: "a".repeat(40), claimedClasses: [], mergedAt: "" }, headSha: "a".repeat(40), checkSummary: "1/1 green", classes: [] };
-    const contradiction = labelKnownGaps({ ...base, verdict: "mismatch", problems: [`the review of ${"a".repeat(12)} does not say "Loosens a gate: no"`] });
+    const none = { nonSettlementClasses: [] };
+    const contradiction = labelKnownGaps({ ...base, verdict: "mismatch", problems: [`the review of ${"a".repeat(12)} does not say "Loosens a gate: no"`] }, none);
     expect(contradiction).toMatchObject({ verdict: "mismatch", gaps: [] });
-    const unread = labelKnownGaps({ ...base, verdict: "mismatch", problems: ["the PR comments could not be read: exit 1"] });
+    const unread = labelKnownGaps({ ...base, verdict: "mismatch", problems: ["the PR comments could not be read: exit 1"] }, none);
     expect(unread).toMatchObject({ verdict: "unverifiable", gaps: ["PR comments unread"] });
-    expect(labelKnownGaps({ ...base, verdict: "verified", problems: [] })).toMatchObject({ verdict: "verified", gaps: [] });
+    expect(labelKnownGaps({ ...base, verdict: "verified", problems: [] }, none)).toMatchObject({ verdict: "verified", gaps: [] });
+    // Classes the files could not be read for are never a known gap.
+    expect(labelKnownGaps({ ...base, verdict: "mismatch", problems: ["classes differ: receipt none, re-classified project_governance"] }, { nonSettlementClasses: null }).verdict).toBe("mismatch");
+  });
+
+  /** One night-of-11-24 worker merge with no review marker, whose diff is the real settlement records plus `extra`. */
+  async function oneMerge(extra: string[]) {
+    const { root, run } = fixture();
+    const shaped = (c: { command: string; args: string[]; cwd: string }) => {
+      const result = run(c);
+      if (c.args.includes(url(3060)) && c.args.includes("headRefOid,statusCheckRollup,files")) {
+        return { ...result, stdout: JSON.stringify({ headRefOid: head(3060), statusCheckRollup: REAL_CHECKS, files: [...realFiles(3060), ...extra.map((p) => ({ path: p }))] }) };
+      }
+      return result;
+    };
+    const data = await collectOvernightReport(root, { night: "2026-11-24", release: RELEASE }, { now: () => Date.parse("2026-11-25T16:05:00Z"), runCommand: shaped, heartbeatAt: () => null, loadClassifier: async () => classifyAuthorityPaths });
+    return data.merges.find((m) => m.number === 3060);
+  }
+
+  it("a worker merge touching src/cli.ts (operator_authority) with no review marker is a MISMATCH, never a known gap", async () => {
+    expect(classifyAuthorityPaths(["src/cli.ts"])).toEqual(["operator_authority"]);
+    const merge = await oneMerge(["src/cli.ts"]);
+    expect(merge?.verdict).toBe("mismatch");
+    expect(merge?.gaps).toEqual(["a review cannot be confirmed from GitHub"]);
+    expect(merge?.problems).toContain("classes differ: receipt none, re-classified project_governance,arcadia_control_state,operator_authority");
+  });
+
+  it("a mixed class set (a settlement class plus a class from a non-settlement path) is a MISMATCH", async () => {
+    // AGENTS.md classifies project_governance, the same class as PROJECT.md, but it is no settlement record.
+    expect(classifyAuthorityPaths(["AGENTS.md"])).toEqual(["project_governance"]);
+    const merge = await oneMerge(["AGENTS.md"]);
+    expect(merge?.verdict).toBe("mismatch");
+    expect(merge?.problems.some((p) => p.startsWith("classes differ: receipt none, re-classified"))).toBe(true);
+  });
+
+  it("the real 11-24 shape (settlement records and a test only) stays UNVERIFIABLE with both gaps named", async () => {
+    const merge = await oneMerge([]);
+    expect(merge).toMatchObject({ verdict: "unverifiable", gaps: ["a review cannot be confirmed from GitHub", "classes not in the receipt"] });
   });
 });
 
@@ -226,7 +264,7 @@ function report(night: string): OvernightReportData {
     night, window: { start: "", end: "" }, workerMerges: 4, emptyNights: ["2026-11-21", "2026-11-22"],
     nights: Array.from({ length: 7 }, (_, i) => ({ night: `n${i}`, workerMerges: i < 2 ? 0 : 1 })),
     // The live shape of a healthy night: every merge unverifiable for the two known gaps, none a mismatch.
-    merges: [3060, 3061, 3062, 3063].map((number) => ({ number, url: url(number), verdict: "unverifiable" as const, problems: [], gaps: ["review recorded only locally" as const, "classes not in the receipt" as const] })),
+    merges: [3060, 3061, 3062, 3063].map((number) => ({ number, url: url(number), verdict: "unverifiable" as const, problems: [], gaps: ["a review cannot be confirmed from GitHub" as const, "classes not in the receipt" as const] })),
     parks: 0, notes: [], text: "Heartbeat age: 3 min. Host death is detected only at 8 AM, by this report.\n"
   };
 }
@@ -258,7 +296,7 @@ describe("morning delivery", () => {
     expect(later.morning.outcome).toBe("already_sent");
     expect(sent[1]).toMatchObject({ kind: "fyi", agent: "Overnight report", link: "http://127.0.0.1:3020/production" });
     expect(sent[1]?.message).toContain(overnightEpisodeKey("2026-11-24"));
-    expect(sent[1]?.message).toContain("4 worker merges (0 verified, 0 mismatch, 4 unverifiable: review recorded only locally, classes not in the receipt), 0 parks.");
+    expect(sent[1]?.message).toContain("4 worker merges (0 verified, 0 mismatch, 4 unverifiable: a review cannot be confirmed from GitHub, classes not in the receipt), 0 parks.");
     expect(sent[1]?.message).toContain("Nights with no worker merge in the last 7: 2.");
     expect(sent[1]?.message).toContain("Full report: arcadia production overnight-report --night 2026-11-24");
     // The next morning is a new report.

@@ -15,12 +15,16 @@ import {
   renderOvernightReport,
   verifyMerge,
   type ClassifierLoader,
+  type GithubPrFacts,
   type GithubPrReader,
   type MergedPr,
   type OvernightInput,
   type ParkRecord,
+  type ReleaseClassifier,
   type VerifiedMerge
 } from "../production/overnightVerify.js";
+import type { BatchFileEntry } from "../decisions/batchMerge.js";
+import { SETTLEMENT_RECORD_PATH } from "../production/candidateChangeGate.js";
 import { readProductionPolicySafely } from "../production/policy.js";
 import type { StandingRunCommand } from "../production/standingMerge.js";
 import { OPERATOR_PING_MESSAGE_MAX } from "../ping/operatorPing.js";
@@ -292,7 +296,8 @@ export async function collectOvernightReport(workspacePath: string, options: { n
   const classify = release ? await (deps.loadClassifier ?? releaseClassifierLoader(path.join(homedir(), ".local", "share", "arcadia", "go-broker", "releases")))(release) : null;
   const reader = deps.reader ?? ghPrReader(run, workspacePath);
   const verified = tonight.map((t, index) => {
-    const merge = labelKnownGaps(verifyMerge(merges[index], reader(merges[index]), classify));
+    const facts = reader(merges[index]);
+    const merge = labelKnownGaps(verifyMerge(merges[index], facts, classify), { nonSettlementClasses: classesOutsideSettlementRecords(facts, classify) });
     // GitHub not listing a receipt's PR as merged is a mismatch, never a pass.
     if (t.githubListed) return merge;
     return { ...merge, problems: [...merge.problems, "GitHub does not list this pull request as merged; the time shown is the receipt's"], verdict: "mismatch" as const };
@@ -312,30 +317,46 @@ export async function collectOvernightReport(workspacePath: string, options: { n
 }
 
 /**
- * Two things an ordinary worker merge cannot show on GitHub, by design, are
- * named as known gaps, never as a contradiction: the worker records its
- * independent review locally and posts no `Independent review, head` marker,
- * and its merge receipt records no classes (the settlement records it merges
- * under the settlement exemption, such as PROJECT.md and the Plan, re-classify
- * as governance). A comment read failure is a read failure. A merge whose only
- * problems are these is `unverifiable` with each reason named; any other problem
- * (head moved, a check not green, a marker that does not say "Loosens a gate:
- * no") keeps it `mismatch`. Labelling never makes a merge `verified`.
+ * Two things an ordinary worker merge cannot show on GitHub are named as known
+ * gaps, never as a pass:
+ *
+ * - No `Independent review, head` marker: a review cannot be confirmed from
+ *   GitHub. This report reads no local review receipt, so a review the worker
+ *   recorded locally and a skipped review look the same here.
+ * - The merge receipt records no classes, so a class difference is a known gap
+ *   only when every class comes from settlement records (`SETTLEMENT_RECORD_PATH`,
+ *   the same paths the settlement exemption judges): the files outside them,
+ *   re-classified by the same release classifier, must name no class. Any other
+ *   class, such as a src/cli.ts change (operator_authority), stays `mismatch`.
+ *
+ * A comment read failure is a read failure. A merge whose only problems are
+ * these is `unverifiable` with each reason named; any other problem (head
+ * moved, a check not green, a marker that does not say "Loosens a gate: no")
+ * keeps it `mismatch`. Labelling never makes a merge `verified`.
  */
 export const KNOWN_GAPS = {
-  review: "review recorded only locally",
+  review: "a review cannot be confirmed from GitHub",
   classes: "classes not in the receipt",
   unread: "PR comments unread"
 } as const;
 export type KnownGap = (typeof KNOWN_GAPS)[keyof typeof KNOWN_GAPS];
 
-function knownGap(problem: string): { gap: KnownGap; text: string } | null {
+const fileName = (entry: BatchFileEntry): string => (typeof entry === "string" ? entry : entry.filename);
+
+/** The classes of every changed file except settlement records; null when the files or the classifier are unreadable. */
+export function classesOutsideSettlementRecords(facts: GithubPrFacts | { error: string }, classify: ReleaseClassifier | null): string[] | null {
+  if (!classify || "error" in facts) return null;
+  return classify(facts.files.filter((entry) => !SETTLEMENT_RECORD_PATH.test(fileName(entry))));
+}
+
+function knownGap(problem: string, nonSettlementClasses: string[] | null): { gap: KnownGap; text: string } | null {
   if (/^no "Independent review, head" comment names exactly /.test(problem)) {
-    return { gap: KNOWN_GAPS.review, text: `Known gap (${KNOWN_GAPS.review}): the worker records its independent review locally and posts no marker on GitHub; ${problem}` };
+    return { gap: KNOWN_GAPS.review, text: `Known gap (${KNOWN_GAPS.review}): GitHub has no review marker, and this report reads no local review receipt, so a local review and a skipped one look the same here; ${problem}` };
   }
   const classes = /^classes differ: receipt none, re-classified (.+)$/.exec(problem);
   if (classes) {
-    return { gap: KNOWN_GAPS.classes, text: `Known gap (${KNOWN_GAPS.classes}): the merge receipt records no classes; the diff re-classifies as ${classes[1]} (settlement records merged under the settlement exemption re-classify as governance)` };
+    if (nonSettlementClasses === null || nonSettlementClasses.length > 0) return null;
+    return { gap: KNOWN_GAPS.classes, text: `Known gap (${KNOWN_GAPS.classes}): the merge receipt records no classes; ${classes[1]} come only from settlement records (PROJECT.md, MISSION_LOG.md, the Plan, archived Asks)` };
   }
   if (/^the PR comments (could not be read|were unreadable|were unusable JSON)/.test(problem)) return { gap: KNOWN_GAPS.unread, text: `Known gap (${KNOWN_GAPS.unread}): ${problem}` };
   return null;
@@ -343,8 +364,9 @@ function knownGap(problem: string): { gap: KnownGap; text: string } | null {
 
 export type LabelledMerge = VerifiedMerge & { gaps: KnownGap[] };
 
-export function labelKnownGaps(merge: VerifiedMerge): LabelledMerge {
-  const labelled = merge.problems.map((problem) => ({ problem, gap: knownGap(problem) }));
+/** `nonSettlementClasses`: `classesOutsideSettlementRecords` for the same PR; null (unknown) never labels a class difference a gap. */
+export function labelKnownGaps(merge: VerifiedMerge, context: { nonSettlementClasses: string[] | null }): LabelledMerge {
+  const labelled = merge.problems.map((problem) => ({ problem, gap: knownGap(problem, context.nonSettlementClasses) }));
   const gaps = [...new Set(labelled.flatMap((entry) => (entry.gap ? [entry.gap.gap] : [])))];
   if (gaps.length === 0) return { ...merge, gaps };
   const onlyGaps = labelled.every((entry) => entry.gap !== null);
