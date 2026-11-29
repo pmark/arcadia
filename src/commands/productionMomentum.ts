@@ -78,6 +78,7 @@ import {
   type CoordinatorBudgetDependencies
 } from "./coordinatorBudget.js";
 import { runPingSendCommand } from "./ping.js";
+import { renderOvernightTimerLines, runOvernightTimerStep, type OvernightTimerData, type OvernightTimerDependencies } from "./productionOvernight.js";
 import { renderSuccessorLines, runProductionSuccessorCommand, type ProductionSuccessorData, type ProductionSuccessorDependencies } from "./productionSuccessor.js";
 import { readWakeFiles, runProductionIdleFrontCommand } from "./productionIdleFront.js";
 import {
@@ -635,19 +636,21 @@ export interface LivenessTimerData extends ProductionLivenessData {
   coordinatorBudget: CoordinatorBudgetCheckData | null;
   /** The handed-off predecessor coordinator stop (#3029 fix A); null when it failed this run. */
   predecessorStop?: PredecessorStopTimerData | null;
+  /** The morning overnight report and the night-silence page (Plan C Action 1); null when it failed or did not run. */
+  overnight?: OvernightTimerData | null;
 }
 
 /**
  * `arcadia production liveness-check`: the worker check first, unchanged, then
  * the momentum alarm, then the coordinator context budget (#2242), then the
- * handed-off predecessor coordinator stop (#3029 fix A), then the successor
- * press when enabled. None can stop another: a failure in any is collected, and
+ * handed-off predecessor coordinator stop (#3029 fix A), then the morning
+ * overnight report and night-silence page, then the successor press when enabled. None can stop another: a failure in any is collected, and
  * the run throws once, after all of them, carrying any lines the others queued,
  * so the log keeps every page and the exit code is non-zero.
  */
 export async function runProductionLivenessTimerCommand(
   options: LivenessTimerOptions,
-  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; successor?: ProductionSuccessorDependencies } = {}
+  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies } = {}
 ): Promise<CommandSuccess<LivenessTimerData>> {
   // Refuse bad thresholds before either check runs, so a bad flag never half-runs the timer.
   parseIdleMinutes(options.idleMinutes);
@@ -689,6 +692,19 @@ export async function runProductionLivenessTimerCommand(
   } catch (error) {
     failures.push(`Predecessor stop: ${errorText(error)}`);
   }
+  // A test that injects no overnight seam never reaches GitHub or the outbox through it, as with the spend probe.
+  let overnight: OvernightTimerData | null = null;
+  if (dependencies.overnight !== undefined || !process.env["VITEST"]) {
+    try {
+      overnight = await runOvernightTimerStep(
+        { workspace: liveness?.workspace ?? resolveReadyWorkspace(options.workspace).workspacePath, dashboardUrl: options.dashboardUrl },
+        { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...dependencies.overnight }
+      );
+      if (overnight.errors.length > 0) failures.push(`Overnight report: ${overnight.errors.join("; ")}`);
+    } catch (error) {
+      failures.push(`Overnight report: ${errorText(error)}`);
+    }
+  }
   // The successor press runs last on the same timer run, never inside an agent session. Its own refusal is a page, not a failure.
   let successor: CommandSuccess<ProductionSuccessorData> | null = null;
   if (options.successorPress === true) {
@@ -706,7 +722,8 @@ export async function runProductionLivenessTimerCommand(
     if (livenessError !== null && failures.length === 1
       && (momentum === null || renderProductionMomentumLines(momentum.data).length === 0)
       && (budget === null || renderCoordinatorBudgetCheckLines(budget.data).length === 0)
-      && (predecessorStop === null || predecessorStop.results.length === 0)) {
+      && (predecessorStop === null || predecessorStop.results.length === 0)
+      && (overnight === null || renderOvernightTimerLines(overnight).length === 0)) {
       throw livenessError instanceof Error ? livenessError : new Error(String(livenessError));
     }
     const queued = [
@@ -714,6 +731,7 @@ export async function runProductionLivenessTimerCommand(
       ...(momentum ? renderProductionMomentumLines(momentum.data) : []),
       ...(budget ? renderCoordinatorBudgetCheckLines(budget.data) : []),
       ...(predecessorStop ? renderPredecessorStopTimerLines(predecessorStop) : []),
+      ...(overnight ? renderOvernightTimerLines(overnight) : []),
       ...(successor ? renderSuccessorLines(successor.data) : [])
     ];
     throw validationError([...failures, ...queued].join(" | "));
@@ -722,7 +740,7 @@ export async function runProductionLivenessTimerCommand(
   return createSuccess({
     command: "production.liveness-check",
     workspace: base.workspace,
-    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, predecessorStop, successor: successor?.data ?? null }
+    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, predecessorStop, overnight, successor: successor?.data ?? null }
   });
 }
 
@@ -734,6 +752,7 @@ export function renderProductionLivenessTimerSuccess(response: CommandSuccess<Li
     ...(response.data.momentum ? renderProductionMomentumLines(response.data.momentum, stamp) : []),
     ...(response.data.coordinatorBudget ? renderCoordinatorBudgetCheckLines(response.data.coordinatorBudget, stamp) : []),
     ...(response.data.predecessorStop ? renderPredecessorStopTimerLines(response.data.predecessorStop, stamp) : []),
+    ...(response.data.overnight ? renderOvernightTimerLines(response.data.overnight, stamp) : []),
     ...(response.data.successor ? renderSuccessorLines(response.data.successor, stamp) : [])
   ];
 }

@@ -125,6 +125,7 @@ function invocations(): Record<string, string[][]> {
     "start-run readiness": [["start-run", "readiness", "--project", "arcadia", "--repository", readinessRepository(), "--json"]],
     "production liveness-check": [["production", "liveness-check"]],
     "production idle-front": [["production", "idle-front"]],
+    "production overnight-report": [["production", "overnight-report"], ["production", "overnight-report", "--night", "2026-11-24"]],
     "coordinator budget": [["coordinator", "budget"], ["coordinator", "budget", "--session", "not a session id"]],
     init: [
       ["init", path.join(root, "fresh")],
@@ -279,7 +280,7 @@ describe("commands that read no workspace state record no activity", () => {
       for (const args of runs) {
         const { liveOpens, recorded } = await observe(args);
         expect(recorded, args.join(" ")).toEqual([]);
-        if ((["ask show", "ask-trail"].includes(key) && !args.includes("--workspace")) || key === "workspace leak-check" || (key === "timeline" && !args.includes("nobody")) || key === "todo" || key === "journey" || (key === "go-context" && !args.includes("--workspace")) || key === "work reservations" || key === "work merge-check" || (key === "ask report" && !args.includes("not-a-time")) || key === "production liveness-check" || key === "production idle-front") {
+        if ((["ask show", "ask-trail"].includes(key) && !args.includes("--workspace")) || key === "workspace leak-check" || (key === "timeline" && !args.includes("nobody")) || key === "todo" || key === "journey" || (key === "go-context" && !args.includes("--workspace")) || key === "work reservations" || key === "work merge-check" || (key === "ask report" && !args.includes("not-a-time")) || key === "production liveness-check" || key === "production idle-front" || key === "production overnight-report") {
           // The leak check's, the timeline's, the journey's, the Ask report's and the to-do view's purpose is to
           // observe the live database, which they do only read-only; none opens
           // it to record itself.

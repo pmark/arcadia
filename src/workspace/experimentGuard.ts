@@ -234,7 +234,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   ),
   "production status": ALLOWED,
   "production freeze-check": ALLOWED,
-  "production liveness-check": exempt("A launchd timer runs this each minute against the named workspace; a row a minute would be noise. It reads read-only, except that --successor-press may press a ready successor card and page through the ping outbox, besides its own .arcadia state files."),
+  "production liveness-check": exempt("A launchd timer runs this each minute against the named workspace; a row a minute would be noise. It reads read-only, except that it queues the morning overnight report and the night-silence page through the ping outbox, and --successor-press may press a ready successor card and page through it, besides its own .arcadia state files."),
   // Writes one armed-until file in the resolved workspace's .arcadia/armed-wakes; no database, ping or Project state.
   "production keeper-heartbeat": ALLOWED,
   // Launches or stops a host Claude Code session and writes one record under .arcadia; no database, Project state or production policy.
@@ -242,6 +242,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "keeper status": ALLOWED,
   "keeper stop": ALLOWED,
   "coordinator budget": exempt("A coordinator runs it at every wake: it reads the host's own session transcripts and the timer's budget markers, prints, and records nothing; a row a wake would be noise."),
+  "production overnight-report": exempt("A read-only morning report: reads the named workspace read-only, the process list, the heartbeat file and GitHub, prints the report and records nothing."),
   "production idle-front": exempt("A repeated read-only check: reads the named workspace read-only, the process list and armed-until files, prints a row and records nothing."),
   "production runtime-check": exempt("Compares the installed broker release with a named repository's HEAD; reads no workspace and records nothing."),
   "production preview": ALLOWED,
