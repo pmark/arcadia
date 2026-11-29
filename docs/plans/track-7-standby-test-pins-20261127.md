@@ -7,7 +7,7 @@ status: complete
 milestone: Track 7 standby test pins 20261127
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-11-28
+updated: 2026-11-29
 actions:
   - id: pin-local-date-parts
     title: Pin how a Date is split into zero-padded local year, month and day strings, with a new test file.

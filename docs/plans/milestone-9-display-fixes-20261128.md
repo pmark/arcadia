@@ -3,11 +3,11 @@ arcadia: v1
 type: plan
 slug: milestone-9-display-fixes-20261128
 project: arcadia
-status: draft
+status: active
 milestone: Milestone 9 display fixes 20261128
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-11-28
+updated: 2026-11-29
 actions:
   - id: orientation-packet-due-today-wording
     title: Make the orientation packet say "due today" instead of "due 0d ago" or "due in 0d" for entries due within half a day, and keep every wording of one day or more unchanged.
@@ -91,6 +91,9 @@ actions:
     references: ["src/activity/report.ts", "tests/activity-urgency-wording.test.ts", "https://github.com/pmark/arcadia/issues/3218"]
 questions: []
 decisions: []
+current_action: orientation-packet-due-today-wording
+recommended_model: heavy
+recommended_reasoning_effort: high
 ---
 
 # Milestone 9 display fixes 20261128

@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Mission Log: Arcadia
@@ -4348,3 +4348,10 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-experiment-brief-path.test.ts is a new test file that imports buildExperimentBriefRelativePath from ../src/markdown/experimentBrief.js (lines 19-31) and asserts it returns "artifacts/experiments/2026-11-27-arcadia-pinned-tests-go-experiment-brief.md" for project slug arcadia, opportunity "Pinned Tests: Go!" and the local Date new Date(2026, 10, 27, 12)."; "The same test file asserts it returns "artifacts/experiments/2026-01-02-arcadia-x-experiment-brief.md" for opportunity x and the local Date new Date(2026, 0, 2, 0, 30) (local-time constructor, never an ISO string), zero-padding the month and day."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-experiment-brief-path.test.ts, a new test file of at most 50 lines that imports only vitest and src/markdown/experimentBrief.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Plan complete; every Action is done.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-experiment-brief-path-47943a4ba848).
+
+## 2026-11-29 — Agent Ask activate-milestone-9-display-fixes-20261128
+
+- **Did:** Activated milestone-9-display-fixes-20261128 at orientation-packet-due-today-wording.
+- **Result:** Operator-settled Plan transition. Previous Plan track-7-standby-test-pins-20261127 keeps status complete with completion state preserved. Authority: the operator's own words. In a human-origin turn on 2026-11-28T20:41:21.894Z (Signal 21 transcript f9f4b2e7-c7c1-43fe-9335-bebc4d66be2d.jsonl, line 2709, uuid 9c7d8a0e-1a18-4d11-8806-30d2263a3b9e) he answered "Yes, tonight" to "Yes, make these four a new plan for tonight's card." The Plan was registered as an inactive draft by Ask rowan-g13-plan-m9-display-fixes-20261128 (PR #3219). This Ask carries the activation so it can be offered as one card for the operator's press at about 9 PM. Under Decision 0157 that card is a per-run START card whose embedded planActivation settles this Ask when the operator presses it; the press is his own consent, and nothing here starts production by itself. Model and effort follow Decision 0290 A: each Action names a src/ path, so the source-work tier is heavy and high. This is Milestone 9 in docs/milestones.md: the four display-text fixes (#3215, #3217, #3216, #3218) merge through the worker gate with no operator touch if every touched path passes isWorkerMergeSafePath, which was checked for all eight paths. Decision 0301 does not apply: this Plan is not test-only.
+- **Next:** Continue from the governed Project pointer and execution queue.
+- **Blockers:** None recorded by this settlement.
