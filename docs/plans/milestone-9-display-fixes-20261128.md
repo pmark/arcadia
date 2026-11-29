@@ -31,11 +31,11 @@ actions:
     references: ["src/orientation/composer.ts", "tests/orientation-composer.test.ts", "https://github.com/pmark/arcadia/issues/3215"]
   - id: todo-clip-keeps-surrogate-pairs
     title: Make the operator to-do packet lines clip text by code points so an emoji is never split into a lone surrogate before the ellipsis.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Make the operator to-do packet lines clip text by code points so an emoji is never split into a lone surrogate before the ellipsis.
+    next_action: Completed via Agent Ask auto-settle-arcadia-todo-clip-keeps-surrogate-pairs-54d9aae990e5; no further action.
     expected_artifact: Evidence satisfying Agent Ask todo-clip-keeps-surrogate-pairs
     clarification: clarified
     confidence: high
@@ -91,7 +91,7 @@ actions:
     references: ["src/activity/report.ts", "tests/activity-urgency-wording.test.ts", "https://github.com/pmark/arcadia/issues/3218"]
 questions: []
 decisions: []
-current_action: todo-clip-keeps-surrogate-pairs
+current_action: digest-window-label-local-dates
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
