@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -116,6 +117,35 @@ describe("digest cadence windows", () => {
   it.skip("labels a window by its inclusive dates", () => {
     expect(describeWindow(completedWindow("day", NOW))).toBe("2026-08-04");
     expect(describeWindow(completedWindow("week", NOW))).toBe("2026-07-27 to 2026-08-02");
+  });
+
+  it("labels a window by the local calendar dates its edges represent", () => {
+    expect(describeWindow({ period: "day", start: localMidnight(2026, 10, 27), end: localMidnight(2026, 10, 28) })).toBe(
+      "2026-11-27"
+    );
+    expect(describeWindow({ period: "week", start: localMidnight(2026, 10, 16), end: localMidnight(2026, 10, 23) })).toBe(
+      "2026-11-16 to 2026-11-22"
+    );
+    expect(describeWindow({ period: "month", start: localMidnight(2026, 9, 1), end: localMidnight(2026, 10, 1) })).toBe(
+      "2026-10-01 to 2026-10-31"
+    );
+  });
+
+  it("labels the same local dates west and east of UTC", () => {
+    // A child process per zone, because TZ is fixed once the Node process starts.
+    const script =
+      'const m = await import("./src/digests/schedule.ts"); ' +
+      "const now = new Date(2026, 10, 28, 12, 0, 0, 0); " +
+      'console.log(JSON.stringify(["day", "week", "month"].map((p) => m.describeWindow(m.completedWindow(p, now)))));';
+    const cwd = path.resolve(import.meta.dirname, "..");
+    for (const zone of ["America/Los_Angeles", "Australia/Sydney"]) {
+      const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+        cwd,
+        env: { ...process.env, TZ: zone },
+        encoding: "utf8"
+      });
+      expect(JSON.parse(output), zone).toEqual(["2026-11-27", "2026-11-16 to 2026-11-22", "2026-10-01 to 2026-10-31"]);
+    }
   });
 });
 

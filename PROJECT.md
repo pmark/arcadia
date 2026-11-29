@@ -9,7 +9,7 @@ outcome: The operator states a desired outcome; Arcadia clarifies it, routes it 
 milestone: Milestone 9 display fixes 20261128
 active_plan: milestone-9-display-fixes-20261128
 updated: 2026-11-29
-current_action: digest-window-label-local-dates
+current_action: activity-urgency-reason-wording
 ---
 
 # Arcadia
