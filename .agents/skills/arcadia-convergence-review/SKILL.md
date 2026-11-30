@@ -3,8 +3,8 @@ name: arcadia-convergence-review
 description: "Gauntlet (formal name Convergence Review): a multi-seat review loop that runs until fresh independent readers find nothing significant on the same revision, with a merge-verdict card for PRs the operator is asked to merge. Use when a mistake would be costly or hard to see, others will follow the work, and it can be checked against sources; when doubt exists about a merge verdict; or for a multi-lane build plan or new standing procedure. Grants no authority."
 ---
 
-> **NOT IN FORCE until the operator answers the adoption Decision and merges this change. Until then nobody starts a Gauntlet on their own say-so.**
-> Decision: `<number assigned at settlement>`
+> **NOT IN FORCE until Decision 0311 is answered and this change is merged. Until then nobody starts a Gauntlet on their own say-so.**
+> Decision: `0311`
 
 # Gauntlet (Convergence Review)
 
@@ -163,7 +163,17 @@ The round ledger is an append-only `ledger.jsonl` under the run folder, one even
 per line. Its schema, finding, response, verdict and the significance definition are
 in `formats.md`. The markdown log is rendered from the ledger, never typed.
 
-## 9. Honest limits
+## 9. Escalation, token record and control test
+
+**Escalation.** Start each seat at the smallest sufficient tier. Move up ONE tier only on a named signal: reviewer disagreement, low adviser confidence, or a live-risk alert. Read the role brief with `arcadia role brief --role <id> --agent <codex|claude|opencode> --json`: its `escalationTier` is the ceiling, and its `launch.model` and `launch.effort` are the values to pass. Use the existing tiers only (light, standard, heavy); do not invent tier names. The apex seat runs only on a named signal or the E1 consequence test (the document drives authority, safety, production or committed dates), never by default. Record the named signal and the tier change in the ledger as an `escalation` event.
+
+**Token record.** Record reported tokens per seat and per significant finding in the ledger (`tokens` events) and in the final metrics row. Reported is not billed. Schemas are in `formats.md`.
+
+**Control test.** On the first few qualifying documents, run one heavy single review plus one apex whole read beside the full process, and record both. Falsification rule (numbers are estimates, to be tuned): if helpers and the process do not cut reported tokens per run by at least 30% against the normalized baseline, the efficiency claim fails; and if, in two of three documents, the full process catches no significant item the control misses, its extra cost is not justified for that class.
+
+Nothing in this section grants merge, spend, press, messaging or credential authority. Helpers never message the operator.
+
+## 10. Honest limits
 
 The helper commands sketched in the source proposal (`arcadia converge ...`) do
 **not** exist. Do not call them or treat them as available. Today the by-hand

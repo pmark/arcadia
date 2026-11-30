@@ -1,7 +1,7 @@
 # Gauntlet (Convergence Review)
 
-> **NOT IN FORCE until the operator answers the adoption Decision and merges this change. Until then nobody starts a Gauntlet on their own say-so.**
-> Decision: `<number assigned at settlement>`
+> **NOT IN FORCE until Decision 0311 is answered and this change is merged. Until then nobody starts a Gauntlet on their own say-so.**
+> Decision: `0311`
 
 The Gauntlet is the formal Convergence Review: a multi-seat review that runs until
 fresh independent readers find nothing significant on the same revision. The full
@@ -19,6 +19,10 @@ procedure, formats and seat briefs live in the portable skill:
 4. Print the start, round and finish banners from the skill (section 7).
 5. Keep the ledger append-only. Caps and pause windows are in the skill (section 6).
 6. The `arcadia converge` helpers do not exist. Use the by-hand method in the skill.
+
+## Escalation and control test
+
+Start each seat at the smallest sufficient tier; move up one tier only on a named signal (reviewer disagreement, low adviser confidence, live-risk alert). The apex runs only on a named signal or the E1 test. Record reported tokens per seat and per significant finding (reported is not billed). Run a control (one heavy single review plus one apex read) on the first qualifying documents. Falsification and estimate notes: skill section 9.
 
 ## Boundaries
 
