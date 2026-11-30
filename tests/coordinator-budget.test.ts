@@ -6,11 +6,15 @@ import { withDatabase } from "../src/db/connection.js";
 import { listPendingOperatorPings } from "../src/ping/operatorPing.js";
 import { IDLE_FRONT_ROW_SCHEMA, type IdleFrontRow } from "../src/production/idleFront.js";
 import {
+  budgetLine,
+  budgetPingMessage,
   coordinatorRoleOfTitle,
   levelOf,
+  nextStepFor,
   readClaudeTranscript,
   readCodexRollout,
-  type CoordinatorBudgetMarker
+  type CoordinatorBudgetMarker,
+  type Occupancy
 } from "../src/coordinators/budget.js";
 import {
   defaultBudgetSources,
@@ -114,10 +118,10 @@ describe("coordinator titles are the registration", () => {
 
 describe("reading occupancy from the host's own files", () => {
   it("takes the last main-chain usage as input + cache_creation + cache_read over the registered window", () => {
-    const read = readClaudeTranscript(claudeTranscript(SIGNAL, "⭐ Signal 3", [{ tokens: 300_000 }, { tokens: 900_000, sidechain: true }, { tokens: 513_972 }]));
+    const read = readClaudeTranscript(claudeTranscript(SIGNAL, "⭐ Signal 3", [{ tokens: 150_000 }, { tokens: 900_000, sidechain: true }, { tokens: 213_972 }]));
     expect(read.title).toBe("⭐ Signal 3");
     expect(read.sessionId).toBe(SIGNAL);
-    expect(read.occupancy).toMatchObject({ kind: "measured", tokens: 513_972, window: WINDOW });
+    expect(read.occupancy).toMatchObject({ kind: "measured", tokens: 213_972, window: WINDOW });
     expect(levelOf(read.occupancy)).toBe("prepare");
   });
 
@@ -157,8 +161,8 @@ describe("reading occupancy from the host's own files", () => {
     const turn = JSON.stringify({ type: "turn_context", payload: { model: "gpt-6.1-sol" } });
     const count = (input: number) => JSON.stringify({ type: "event_msg", timestamp: "2026-11-07T21:49:26.693Z", payload: { type: "token_count", info: { last_token_usage: { input_tokens: input, cached_input_tokens: input - 1000 }, model_context_window: 475_000 } } });
     const rateOnly = JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: null } });
-    const read = readCodexRollout([meta, turn, count(100_000), turn, count(351_348), rateOnly].join("\n"), "🚦 Rowan");
-    expect(read.occupancy).toMatchObject({ kind: "measured", tokens: 351_348, window: 475_000 });
+    const read = readCodexRollout([meta, turn, count(100_000), turn, count(271_348), rateOnly].join("\n"), "🚦 Rowan");
+    expect(read.occupancy).toMatchObject({ kind: "measured", tokens: 271_348, window: 475_000 });
     expect(levelOf(read.occupancy)).toBe("due");
     const compacted = readCodexRollout([meta, turn, count(351_348), JSON.stringify({ type: "compacted", timestamp: "2026-11-07T21:50:00.000Z", payload: {} })].join("\n"));
     expect(compacted.occupancy).toEqual({ kind: "unmeasured", reason: "compacted since its last token count" });
@@ -166,27 +170,90 @@ describe("reading occupancy from the host's own files", () => {
   });
 });
 
-describe("the liveness timer pages each threshold once per session", () => {
-  it("pages prepare at 50%, due at 60% with the loud first line, and never repeats", () => {
+describe("Decision 0284 A's absolute handoff lines", () => {
+  const level = (tokens: number, statusWindow?: number) => levelOf(readClaudeTranscript(
+    claudeTranscript(SIGNAL, "⭐ Signal", [{ tokens }]),
+    statusWindow ? { statusLine: { sessionId: SIGNAL, windowSize: statusWindow } } : {}
+  ).occupancy);
+
+  it("puts a 1M-window session at no level below 200,000 tokens, and at prepare 200,000, due 260,000, forced 320,000 and ceiling 400,000", () => {
+    expect(level(199_999)).toBe("ok");
+    expect(level(200_000)).toBe("prepare");
+    expect(level(259_999)).toBe("prepare");
+    expect(level(260_000)).toBe("due");
+    expect(level(319_999)).toBe("due");
+    expect(level(320_000)).toBe("forced");
+    expect(level(399_999)).toBe("forced");
+    expect(level(400_000)).toBe("ceiling");
+    expect(level(900_000)).toBe("ceiling");
+    expect(["prepare", "due", "forced", "ceiling"].map((line) => budgetLine(line as "prepare", WINDOW))).toEqual([200_000, 260_000, 320_000, 400_000]);
+  });
+
+  it("names the absolute line crossed and the session's token count in each page", () => {
+    const at = (tokens: number) => ({ ...readClaudeTranscript(claudeTranscript(SIGNAL, "⭐ Signal 3", [{ tokens }])), sessionId: SIGNAL });
+    expect(budgetPingMessage(at(200_000), "prepare")).toMatch(/^👆 HANDOFF PREPARE: ⭐ Signal 3 at 200,000 tokens, past the 200,000-token prepare line — .*the handoff is due at 260,000 tokens\./);
+    expect(budgetPingMessage(at(260_001), "due")).toMatch(/^👆👆 HANDOFF DUE: ⭐ Signal 3 at 260,001 tokens, past the 260,000-token due line — start its successor: /);
+    expect(budgetPingMessage(at(321_500), "forced")).toMatch(/^👆👆👆 HANDOFF OVERDUE: ⭐ Signal 3 at 321,500 tokens, past the 320,000-token forced line — start its successor now: /);
+    const ceiling = budgetPingMessage(at(412_345), "ceiling");
+    expect(ceiling).toMatch(/^👆👆👆 HANDOFF OVERDUE: ⭐ Signal 3 at 412,345 tokens, past the 400,000-token ceiling — start its successor now: /);
+    expect(ceiling).toContain("412,345 of 1,000,000 tokens, 41%");
+    expect(ceiling).toContain("(budget ceiling claude:");
+    expect(ceiling.length).toBeLessThanOrEqual(500);
+    expect(nextStepFor("prepare")).toBe("Bring your handoff notes up to date now; the handoff is due at 260,000 tokens.");
+  });
+
+  it("pages the ceiling once on a jump past every line, and marks the lower lines paged with it", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 510_000 }]);
+    writeClaude(home, ROWAN, "🚦 Rowan: pressing", [{ tokens: 410_000 }]);
+    expect(check(root, sources(home)).data.coordinators[0]).toMatchObject({ level: "ceiling", page: "ceiling", handoffDue: true });
+    expect(check(root, sources(home)).data.coordinators[0]?.page).toBeNull();
+    expect(pending(root).map((ping) => ping.message.split(" — ")[0])).toEqual(["👆👆👆 HANDOFF OVERDUE: 🚦 Rowan: pressing at 410,000 tokens, past the 400,000-token ceiling"]);
+    expect(marker(root, ROWAN)).toMatchObject({ level: "ceiling", handoff_due: true, tokens: 410_000 });
+    expect(Object.keys(marker(root, ROWAN).pings).sort()).toEqual(["ceiling", "due", "forced", "prepare"]);
+    expect(renderCoordinatorBudgetSuccess(runCoordinatorBudgetCommand({ workspace: root, session: ROWAN }, { sources: sources(home), env: {} }))[0])
+      .toMatch(/^👆👆👆 HANDOFF OVERDUE for this session: .*410,000 tokens of context .*· ceiling · paged: .*You are past the session ceiling/);
+  });
+
+  it("keeps a window too small for a token line reachable: the smaller of the percent line and the token line", () => {
+    // A 200k window: Decision 0191 A's 50/60/75% (100k, 120k, 150k) stay, and the ceiling sits at 90% (180k), under the window's own limit.
+    expect(level(99_999, 200_000)).toBe("ok");
+    expect(level(100_000, 200_000)).toBe("prepare");
+    expect(level(120_000, 200_000)).toBe("due");
+    expect(level(150_000, 200_000)).toBe("forced");
+    expect(level(179_999, 200_000)).toBe("forced");
+    expect(level(180_000, 200_000)).toBe("ceiling");
+    const small = { ...readClaudeTranscript(claudeTranscript(SIGNAL, "⭐ Signal 3", [{ tokens: 151_000 }]), { statusLine: { sessionId: SIGNAL, windowSize: 200_000 } }), sessionId: SIGNAL };
+    expect(budgetPingMessage(small, "forced")).toMatch(/at 151,000 tokens, past the 150,000-token forced line \(75% of its 200,000-token window\) — /);
+    expect(nextStepFor("prepare", 200_000)).toBe("Bring your handoff notes up to date now; the handoff is due at 120,000 tokens.");
+    // A Codex window of 300k lowers every line; one of 475k lowers none.
+    const codex = (tokens: number, window: number): Occupancy => ({ kind: "measured", tokens, window, percent: (tokens / window) * 100, tokensSource: "rollout token_count", windowSource: "rollout model_context_window", at: null });
+    expect([149_999, 150_000, 180_000, 225_000, 270_000].map((tokens) => levelOf(codex(tokens, 300_000)))).toEqual(["ok", "prepare", "due", "forced", "ceiling"]);
+    expect([199_999, 200_000, 260_000, 320_000, 400_000].map((tokens) => levelOf(codex(tokens, 475_000)))).toEqual(["ok", "prepare", "due", "forced", "ceiling"]);
+  });
+});
+
+describe("the liveness timer pages each threshold once per session", () => {
+  it("pages prepare at 200k tokens, due at 260k with the loud first line, and never repeats", () => {
+    const root = workspace();
+    const home = claudeHome();
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 210_000 }]);
     const first = check(root, sources(home));
     expect(first.data.coordinators).toHaveLength(1);
     expect(first.data.coordinators[0]).toMatchObject({ level: "prepare", page: "prepare", handoffDue: false });
     expect(pending(root)).toHaveLength(1);
-    expect(pending(root)[0]?.message).toMatch(/^👆 HANDOFF PREPARE: ⭐ Signal 3 at 51% context/);
-    expect(marker(root, SIGNAL)).toMatchObject({ level: "prepare", handoff_due: false, percent: 51 });
+    expect(pending(root)[0]?.message).toMatch(/^👆 HANDOFF PREPARE: ⭐ Signal 3 at 210,000 tokens, past the 200,000-token prepare line — .*the handoff is due at 260,000 tokens\./);
+    expect(marker(root, SIGNAL)).toMatchObject({ level: "prepare", handoff_due: false, percent: 21, tokens: 210_000 });
 
     expect(check(root, sources(home)).data.coordinators[0]?.page).toBeNull();
     expect(pending(root)).toHaveLength(1);
 
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 510_000 }, { tokens: 612_345 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 210_000 }, { tokens: 262_345 }]);
     const due = check(root, sources(home));
     expect(due.data.coordinators[0]).toMatchObject({ level: "due", page: "due", handoffDue: true });
     const message = pending(root)[1]?.message ?? "";
-    expect(message).toMatch(/^👆👆 HANDOFF DUE: ⭐ Signal 3 at 61% context — start its successor: /);
-    expect(message).toContain("612,345 of 1,000,000 tokens");
+    expect(message).toMatch(/^👆👆 HANDOFF DUE: ⭐ Signal 3 at 262,345 tokens, past the 260,000-token due line — start its successor: /);
+    expect(message).toContain("262,345 of 1,000,000 tokens");
     expect(message).toContain("arcadia coordinator budget");
     expect(message.length).toBeLessThanOrEqual(500);
     expect(pending(root)[1]?.agent).toBe("Coordinator budget");
@@ -200,11 +267,11 @@ describe("the liveness timer pages each threshold once per session", () => {
   it("pages only the highest line on a jump, and never the lower ones later", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, ROWAN, "🚦 Rowan: pressing", [{ tokens: 400_000 }]);
+    writeClaude(home, ROWAN, "🚦 Rowan: pressing", [{ tokens: 150_000 }]);
     check(root, sources(home));
     expect(pending(root)).toHaveLength(0);
     expect(existsSync(markerPath(root, "claude", ROWAN))).toBe(false);
-    writeClaude(home, ROWAN, "🚦 Rowan: pressing", [{ tokens: 400_000 }, { tokens: 800_000 }]);
+    writeClaude(home, ROWAN, "🚦 Rowan: pressing", [{ tokens: 150_000 }, { tokens: 350_000 }]);
     expect(check(root, sources(home)).data.coordinators[0]?.page).toBe("forced");
     expect(check(root, sources(home)).data.coordinators[0]?.page).toBeNull();
     expect(pending(root).map((ping) => ping.message.split(":")[0])).toEqual(["👆👆👆 HANDOFF OVERDUE"]);
@@ -249,7 +316,7 @@ describe("the liveness timer pages each threshold once per session", () => {
   it("does not page twice after the state file is lost: the outbox's episode key holds", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 650_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 280_000 }]);
     check(root, sources(home));
     rmSync(path.join(root, ".arcadia", "coordinator-budget", "state.json"));
     const again = check(root, sources(home));
@@ -275,9 +342,9 @@ describe("the liveness timer pages each threshold once per session", () => {
   it("opens a new episode after a compaction, so a later crossing pages again", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 650_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 280_000 }]);
     check(root, sources(home));
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 650_000 }, { compact: { pre: 700_000, post: 20_000, at: new Date().toISOString() } }, { tokens: 630_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 280_000 }, { compact: { pre: 700_000, post: 20_000, at: new Date().toISOString() } }, { tokens: 270_000 }]);
     check(root, sources(home));
     expect(pending(root).map((ping) => ping.message.split(":")[0])).toEqual(["👆👆 HANDOFF DUE", "👆👆 HANDOFF DUE"]);
   });
@@ -285,7 +352,7 @@ describe("the liveness timer pages each threshold once per session", () => {
   it("retries a page that could not be queued on the next run", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 650_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 280_000 }]);
     expect(() => runCoordinatorBudgetCheck({ workspace: root }, { sources: sources(home), queuePing: () => { throw new Error("outbox locked"); } }))
       .toThrow(/due page for claude:1111.*will be retried.*outbox locked/);
     check(root, sources(home));
@@ -305,7 +372,7 @@ describe("the liveness timer pages each threshold once per session", () => {
     ].join("\n"));
     const response = check(root, sources(null, codex));
     expect(response.data.coordinators[0]).toMatchObject({ agent: "codex", sessionId: ROWAN, level: "due", page: "due" });
-    expect(pending(root)[0]?.message).toMatch(/^👆👆 HANDOFF DUE: 🚦 Rowan \(codex\) at 63% context/);
+    expect(pending(root)[0]?.message).toMatch(/^👆👆 HANDOFF DUE: 🚦 Rowan \(codex\) at 300,000 tokens, past the 260,000-token due line/);
   });
 
   function codexRollout(lines: unknown[]): { root: string; codex: string; file: string } {
@@ -374,7 +441,7 @@ describe("the registered custodian is measured whatever its title or silence (M4
   it("lists a custodian with no 🚦 title, found by its session id when the registry records no path", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, CUSTODIAN, null, [{ tokens: 300_000 }]);
+    writeClaude(home, CUSTODIAN, null, [{ tokens: 150_000 }]);
     seedCustodian(root, CUSTODIAN, null);
     const rows = check(root, sources(home)).data.coordinators;
     expect(rows).toHaveLength(1);
@@ -475,13 +542,13 @@ describe("the registered custodian is measured whatever its title or silence (M4
     const home = claudeHome();
     const start = Date.now();
     const at = (minutes: number) => start + minutes * 60_000;
-    const file = writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 300_000 }]), new Date(at(-180)));
+    const file = writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 150_000 }]), new Date(at(-180)));
     seedCustodian(root, CUSTODIAN, file);
     const first = check(root, sources(home), at(0)).data.coordinators[0];
     expect(first).toMatchObject({ level: "unmeasured", page: "unmeasured" });
     expect(check(root, sources(home), at(5)).data.coordinators[0]?.page).toBeNull();
     // It wakes and writes again: measured, quiet.
-    writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 300_000 }, { tokens: 310_000 }]), new Date(at(10)));
+    writeRaw(home, CUSTODIAN, claudeTranscript(CUSTODIAN, null, [{ tokens: 150_000 }, { tokens: 160_000 }]), new Date(at(10)));
     expect(check(root, sources(home), at(20)).data.coordinators[0]).toMatchObject({ level: "ok", page: null });
     // Then it falls silent again past the bound: a new silence, so a second page.
     const second = check(root, sources(home), at(200)).data.coordinators[0];
@@ -498,7 +565,7 @@ describe("the registered custodian is measured whatever its title or silence (M4
     const home = claudeHome();
     writeClaude(home, "44444444-4444-4444-8444-444444444444", null, [{ tokens: 900_000 }]);
     writeClaude(home, ROWAN, "🚦 Rowan: stale", [{ tokens: 900_000 }], 180);
-    seedCustodian(root, CUSTODIAN, writeClaude(home, CUSTODIAN, null, [{ tokens: 200_000 }]));
+    seedCustodian(root, CUSTODIAN, writeClaude(home, CUSTODIAN, null, [{ tokens: 150_000 }]));
     expect(check(root, sources(home)).data.coordinators.map((row) => row.sessionId)).toEqual([CUSTODIAN]);
     expect(pending(root)).toHaveLength(0);
   });
@@ -506,7 +573,7 @@ describe("the registered custodian is measured whatever its title or silence (M4
   it("marks a 🚦-titled live custodian once, not twice", () => {
     const root = workspace();
     const home = claudeHome();
-    seedCustodian(root, ROWAN, writeClaude(home, ROWAN, "🚦 Rowan g8", [{ tokens: 620_000 }]));
+    seedCustodian(root, ROWAN, writeClaude(home, ROWAN, "🚦 Rowan g8", [{ tokens: 280_000 }]));
     const rows = check(root, sources(home)).data.coordinators;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ sessionId: ROWAN, title: "🚦 Rowan g8", page: "due", custodian: { generation: 1 } });
@@ -559,7 +626,7 @@ describe("liveness-check runs the budget on the same timer", () => {
   it("renders the handoff page with the worker and momentum checks", async () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 620_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 280_000 }]);
     const response = await runProductionLivenessTimerCommand(
       { workspace: root },
       {
@@ -570,7 +637,7 @@ describe("liveness-check runs the budget on the same timer", () => {
     ).catch((error: Error) => error);
     // The momentum read failure makes the run exit non-zero, but the budget page still went out and is in the log line.
     expect(response).toBeInstanceOf(Error);
-    expect((response as Error).message).toMatch(/👆👆 HANDOFF DUE: ⭐ Signal 3 at 62% context/);
+    expect((response as Error).message).toMatch(/👆👆 HANDOFF DUE: ⭐ Signal 3 at 280,000 tokens, past the 260,000-token due line/);
     expect(pending(root).filter((ping) => ping.agent === "Coordinator budget")).toHaveLength(1);
   });
 
@@ -606,13 +673,13 @@ describe("arcadia coordinator budget", () => {
   it("shows this session's level from the environment and writes nothing", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 612_000 }]);
-    writeClaude(home, ROWAN, "🚦 Rowan", [{ tokens: 200_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 262_000 }]);
+    writeClaude(home, ROWAN, "🚦 Rowan", [{ tokens: 150_000 }]);
     const response = runCoordinatorBudgetCommand({ workspace: root }, { sources: sources(home), env: { CLAUDE_CODE_SESSION_ID: SIGNAL } });
     expect(response.data.selfRow).toMatchObject({ sessionId: SIGNAL, level: "due", handoffDue: true });
     expect(response.data.coordinators.map((row) => row.level)).toEqual(["due", "ok"]);
     const lines = renderCoordinatorBudgetSuccess(response);
-    expect(lines[0]).toMatch(/^👆👆 HANDOFF DUE for this session: ⭐ Signal 3 .*61% context/);
+    expect(lines[0]).toMatch(/^👆👆 HANDOFF DUE for this session: ⭐ Signal 3 .*262,000 tokens of context \(26% of 1,000,000\)/);
     expect(existsSync(path.join(root, ".arcadia", "coordinator-budget"))).toBe(false);
     expect(pending(root)).toHaveLength(0);
   });
@@ -620,7 +687,7 @@ describe("arcadia coordinator budget", () => {
   it("reports the pages the timer sent, from its marker", () => {
     const root = workspace();
     const home = claudeHome();
-    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 612_000 }]);
+    writeClaude(home, SIGNAL, "⭐ Signal 3", [{ tokens: 262_000 }]);
     check(root, sources(home));
     const before = readdirSync(path.join(root, ".arcadia", "coordinator-budget")).sort();
     const response = runCoordinatorBudgetCommand({ workspace: root, session: SIGNAL }, { sources: sources(home), env: {} });

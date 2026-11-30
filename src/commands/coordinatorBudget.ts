@@ -21,6 +21,7 @@ import {
   readClaudeTranscript,
   readCodexRollout,
   sessionKey,
+  THRESHOLD_LEVELS,
   type BudgetLevel,
   type ClaudeWindowHint,
   type CoordinatorAgent,
@@ -413,7 +414,7 @@ function writeAtomic(file: string, value: unknown): void {
 function validPaged(value: unknown): value is Partial<Record<PageLevel, PagedRecord>> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value as Record<string, unknown>).every(([level, entry]) =>
-    ["prepare", "due", "forced", "unmeasured"].includes(level)
+    ([...THRESHOLD_LEVELS, "unmeasured"] as readonly string[]).includes(level)
     && Boolean(entry) && typeof (entry as PagedRecord).pingId === "string" && (entry as PagedRecord).pingId !== ""
     && typeof (entry as PagedRecord).at === "string");
 }
@@ -606,7 +607,7 @@ export function runCoordinatorBudgetCheck(
           unmeasured_reason: row.unmeasuredReason,
           measured_at: now.toISOString(),
           transcript: found.transcript,
-          next_step: nextStepFor(level),
+          next_step: nextStepFor(level, row.window),
           pings: paged
         };
         writeAtomic(marker, body);
@@ -706,7 +707,7 @@ export function runCoordinatorBudgetCommand(
 function describe(row: CoordinatorBudgetRow): string {
   const name = row.title ?? `${row.agent} session`;
   const reading = row.percent !== null && row.tokens !== null && row.window !== null
-    ? `${Math.floor(row.percent)}% context (${row.tokens.toLocaleString("en-US")} of ${row.window.toLocaleString("en-US")} tokens)`
+    ? `${row.tokens.toLocaleString("en-US")} tokens of context (${Math.floor(row.percent)}% of ${row.window.toLocaleString("en-US")})`
     : `${row.level === "forced" ? "context limit" : "context unmeasured"} (${row.unmeasuredReason ?? "unknown"})`;
   const pinged = Object.keys(row.pings);
   return `${name} [${row.agent} ${row.sessionId}]: ${reading} · ${row.level}${pinged.length > 0 ? ` · paged: ${pinged.join(", ")}` : ""}`;
@@ -716,8 +717,8 @@ export function renderCoordinatorBudgetSuccess(response: CommandSuccess<Coordina
   const { self, selfRow, coordinators, problems } = response.data;
   const lines: string[] = [];
   if (selfRow) {
-    const banner = selfRow.level === "ok" ? "Budget OK" : selfRow.level === "prepare" ? "👆 HANDOFF PREPARE" : selfRow.level === "forced" ? "👆👆👆 HANDOFF OVERDUE" : "👆👆 HANDOFF DUE";
-    lines.push(`${banner} for this session: ${describe(selfRow)}. ${nextStepFor(selfRow.level)}`);
+    const banner = selfRow.level === "ok" ? "Budget OK" : selfRow.level === "prepare" ? "👆 HANDOFF PREPARE" : selfRow.level === "forced" || selfRow.level === "ceiling" ? "👆👆👆 HANDOFF OVERDUE" : "👆👆 HANDOFF DUE";
+    lines.push(`${banner} for this session: ${describe(selfRow)}. ${nextStepFor(selfRow.level, selfRow.window)}`);
   } else if (self) {
     lines.push(`This session (${self}) has no transcript this command can read, so its budget is unmeasured.`);
   }

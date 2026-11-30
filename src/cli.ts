@@ -1909,7 +1909,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
   addJsonOption(
     coordinator
       .command("budget")
-      .description("Read-only: each live coordinator's context occupancy from its own transcript, its level (prepare 50%, due 60%, forced 75%, or unmeasured) and the pages the liveness timer already sent. Run it at each wake; writes, pings and starts nothing")
+      .description("Read-only: each live coordinator's context occupancy from its own transcript, its level (Decision 0284 A in input tokens: prepare 200k, due 260k, forced 320k, ceiling 400k, each lowered to 50/60/75/90% of a window too small for it; or unmeasured) and the pages the liveness timer already sent. Run it at each wake; writes, pings and starts nothing")
       .option("--workspace <path>", "Workspace path", defaultWorkspace())
       .option("--session <id>", "This session's id (default CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID)")
   ).action((options: { workspace: string; session?: string; json?: boolean }) =>
