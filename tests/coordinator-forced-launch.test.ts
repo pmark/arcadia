@@ -6,13 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_SESSION_MARKERS,
   FORCED_LAUNCH_OUTCOME_LOST_MS,
+  claimForcedLaunch,
   forcedLaunchRecordPath,
   renderForcedLaunchLines,
   runCoordinatorForcedLaunchStep,
   timerSpendVerdict,
   type BudgetSources,
   type ForcedLaunchDependencies,
-  type ForcedLaunchRecord
+  type ForcedLaunchRecord,
+  type TimerSpendVerdict
 } from "../src/commands/coordinatorBudget.js";
 import { runCoordinatorRenewCommand } from "../src/commands/coordinator.js";
 import { renderProductionLivenessTimerSuccess, runProductionLivenessTimerCommand } from "../src/commands/productionMomentum.js";
@@ -31,7 +33,6 @@ import {
 import { withDatabase } from "../src/db/connection.js";
 import { listPendingOperatorPings } from "../src/ping/operatorPing.js";
 import { IDLE_FRONT_ROW_SCHEMA, type IdleFrontRow } from "../src/production/idleFront.js";
-import type { LaunchSpendResult } from "../src/spend/spendGuard.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
 /**
@@ -54,7 +55,7 @@ function temp(prefix: string): string {
 const PROJECT = "arcadia";
 const SESSION = "55555555-5555-4555-8555-555555555555";
 const MODEL = "claude-opus-5-5";
-const CLEAR: LaunchSpendResult = { provider: null, verdict: "clear", codes: [], unknown: [] };
+const CLEAR: TimerSpendVerdict = { provider: null, verdict: "clear", codes: [], unknown: [], since: "2026-11-29T20:59:00Z" };
 
 /** A Claude Code transcript whose last main-chain turn counts `tokens` input tokens, as the relay counts occupancy. */
 function transcript(sessionId: string, tokens: number): string {
@@ -405,22 +406,34 @@ describe("a stale status-line capture is paged with its age and file; nothing is
     };
     expect(timerSpendVerdict(ws, now)).toMatchObject({ verdict: "unknown" });
     state({ spend: { alertedAt: "2026-11-10T06:09:43.178Z", pingId: "ping_x", codes: ["paid_model_route"] }, spendUnknownSince: null, spendCheckedAt: "2026-11-29T20:59:00Z" });
-    expect(timerSpendVerdict(ws, now)).toEqual({ provider: null, verdict: "risk", codes: ["paid_model_route"], unknown: [] });
+    expect(timerSpendVerdict(ws, now)).toEqual({ provider: null, verdict: "risk", codes: ["paid_model_route"], unknown: [], since: "2026-11-10T06:09:43.178Z" });
     state({ spend: null, spendUnknownSince: "2026-11-29T20:00:00Z", spendCheckedAt: "2026-11-29T20:59:00Z" });
-    expect(timerSpendVerdict(ws, now)).toMatchObject({ verdict: "unknown" });
+    expect(timerSpendVerdict(ws, now)).toMatchObject({ verdict: "unknown", since: "2026-11-29T20:00:00Z" });
     state({ spend: null, spendUnknownSince: null, spendCheckedAt: "2026-11-29T20:20:00Z" });
-    expect(timerSpendVerdict(ws, now)).toMatchObject({ verdict: "unknown", unknown: ["liveness_timer_spend:not_checked_recently"] });
+    expect(timerSpendVerdict(ws, now)).toMatchObject({ verdict: "unknown", unknown: ["liveness_timer_spend:not_checked_recently"], since: "2026-11-29T20:20:00Z" });
     state({ spend: null, spendUnknownSince: null, spendCheckedAt: "2026-11-29T20:50:00Z" });
-    expect(timerSpendVerdict(ws, now)).toEqual({ provider: null, verdict: "clear", codes: [], unknown: [] });
+    expect(timerSpendVerdict(ws, now)).toEqual({ provider: null, verdict: "clear", codes: [], unknown: [], since: "2026-11-29T20:50:00Z" });
   });
 
-  it("a spend risk recorded by the timer refuses the launch through the relay's own spend gate, and pages once", () => {
+  it("a spend risk recorded by the timer refuses the launch through the relay's own spend gate, and pages once, saying it covers all providers and since when", () => {
     const h = harness({ tokens: 320_000 });
-    const result = h.run({ spend: () => ({ provider: null, verdict: "risk", codes: ["paid_model_route"], unknown: [] }) });
+    const result = h.run({ spend: () => ({ provider: null, verdict: "risk", codes: ["paid_model_route"], unknown: [], since: "2026-11-10T06:09:43.178Z" }) });
     expect(h.launches).toEqual([]);
     expect(result.entries).toMatchObject([{ action: "paged", outcome: "refused", reason: "spend" }]);
-    expect(h.pings()[0]?.message).toContain("(Spend is the liveness timer's last check, all providers.) The relay launch of rowan is refused");
+    const message = h.pings()[0]?.message ?? "";
+    expect(message).toContain("relay refused, reason spend.");
+    expect(message).toContain("Spend: the liveness timer's check covers all providers; it reads risk (paid_model_route) in an episode open since 2026-11-10T06:09:43.178Z.");
+    // The relay's own wording ("the spend check for this provider") does not reach the page.
+    expect(message).not.toContain("for this provider");
+    expect(message.length).toBeLessThanOrEqual(500);
+    expect(record(h).spend).toEqual({ verdict: "risk", codes: ["paid_model_route"], since: "2026-11-10T06:09:43.178Z" });
     expect(h.pings()).toHaveLength(1);
+  });
+
+  it("an unknown spend verdict pages with the time it became unknown", () => {
+    const h = harness({ tokens: 320_000 });
+    h.run({ spend: () => ({ provider: null, verdict: "unknown", codes: [], unknown: ["liveness_timer_spend:unknown"], since: "2026-11-29T20:00:00Z" }) });
+    expect(h.pings()[0]?.message).toContain("Spend: the liveness timer's check covers all providers; it reads unknown since 2026-11-29T20:00:00Z.");
   });
 });
 
@@ -452,7 +465,59 @@ describe("the timer path, the custody guard and the host-timer limit", () => {
       h.run();
       expect(h.renewCalls).toHaveLength(1);
     }
-    expect(AGENT_SESSION_MARKERS).toEqual(expect.arrayContaining(["CLAUDECODE", "CODEX_SANDBOX", COORDINATOR_ENV.role, COORDINATOR_ENV.token]));
+    expect(AGENT_SESSION_MARKERS).toEqual(expect.arrayContaining(["CLAUDECODE", "CODEX_SANDBOX", "OPENCODE_SESSION_ID", COORDINATOR_ENV.role, COORDINATOR_ENV.token]));
+  });
+
+  it("an OpenCode session's marker holds the launch", () => {
+    const h = harness({ tokens: 320_000 });
+    expect(h.run({ env: { OPENCODE_SESSION_ID: "ses_123" } }).entries).toMatchObject([{ action: "not_host_timer", detail: expect.stringContaining("OPENCODE_SESSION_ID is set") }]);
+    expect(h.renewCalls).toEqual([]);
+  });
+
+  it("the exclusive-create claim refuses a record that already exists and leaves it untouched", () => {
+    const h = harness({ tokens: 320_000 });
+    const file = forcedLaunchRecordPath(h.ws, PROJECT, "rowan", 1);
+    const claim = { schema: "arcadia-coordinator-forced-launch-v1", project: PROJECT, role: "rowan", generation: 1, claimedAt: "2026-11-29T21:00:00.000Z", tokens: 320_000, window: 1_000_000, level: "forced", capturePath: null, captureAgeMs: null, repoRoot: null, outcome: null, reason: null, detail: null, successor: null, relayPings: [], page: null, pageError: null, ceiling: null } as ForcedLaunchRecord;
+    expect(claimForcedLaunch(file, claim)).toBe(true);
+    const first = readFileSync(file, "utf8");
+    expect(claimForcedLaunch(file, { ...claim, claimedAt: "2026-11-29T21:05:00.000Z" })).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(first);
+  });
+
+  it("a claim made by a concurrent run between this run's read and its claim wins: this run calls nothing", () => {
+    const h = harness({ tokens: 320_000 });
+    const file = forcedLaunchRecordPath(h.ws, PROJECT, "rowan", 1);
+    const concurrent = JSON.stringify({ schema: "arcadia-coordinator-forced-launch-v1", project: PROJECT, role: "rowan", generation: 1, claimedAt: new Date().toISOString(), tokens: 320_000, window: 1_000_000, level: "forced", capturePath: null, captureAgeMs: null, repoRoot: h.repo, outcome: null, reason: null, detail: null, successor: null, relayPings: [], page: null, pageError: null, ceiling: null });
+    // The environment is read after this run found no record and before it claims: another run claims there.
+    let written = false;
+    const env: NodeJS.ProcessEnv = new Proxy({}, {
+      get() {
+        if (!written) { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, concurrent); written = true; }
+        return undefined;
+      }
+    });
+    expect(h.run({ env }).entries).toEqual([]);
+    expect(written).toBe(true);
+    expect(h.renewCalls).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(concurrent);
+  });
+
+  it("re-reads the custodian from the generations table just before the call: one that changed since it was measured is not launched", () => {
+    for (const change of ["UPDATE coordinator_generations SET status = 'handed_off' WHERE generation = 1", "UPDATE coordinator_generations SET provider = 'codex' WHERE generation = 1"]) {
+      const h = harness({ tokens: 320_000 });
+      // Between the registry read that measured it and the call, custody moves (or the row changes provider).
+      let changed = false;
+      const env: NodeJS.ProcessEnv = new Proxy({}, {
+        get() {
+          if (!changed) { withDatabase(h.ws, (db) => db.prepare(change).run()); changed = true; }
+          return undefined;
+        }
+      });
+      expect(h.run({ env }).entries).toEqual([]);
+      expect(changed).toBe(true);
+      expect(h.renewCalls).toEqual([]);
+      expect(existsSync(forcedLaunchRecordPath(h.ws, PROJECT, "rowan", 1))).toBe(false);
+    }
   });
 
   it("leaves the custody guard as it was: its source is pinned, and the CLI's renew refuses a Signal session, a non-custodian Rowan and an undeclared caller with today's text", () => {

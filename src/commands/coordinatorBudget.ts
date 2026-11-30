@@ -715,13 +715,16 @@ export const FORCED_LAUNCH_SPEND_MAX_AGE_MS = 2 * SPEND_CHECK_INTERVAL_MINUTES *
 /** The liveness timer's own state file (`src/commands/productionLiveness.ts`), read here and never written. */
 const LIVENESS_STATE_FILE = "production-liveness.json";
 /**
- * Environment names an agent session sets on the commands it runs (Claude Code, Codex, a relay-launched
+ * Environment names an agent session sets on the commands it runs (Claude Code, Codex, OpenCode, a relay-launched
  * coordinator). Any of them, non-empty, means this run is not the host timer, so nothing is launched.
  */
 export const AGENT_SESSION_MARKERS: readonly string[] = [
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
-  COORDINATOR_ENV.role, COORDINATOR_ENV.token
+  "OPENCODE_SESSION_ID", COORDINATOR_ENV.role, COORDINATOR_ENV.token
 ];
+
+/** The liveness timer's spend verdict with the time its current reading began (the risk episode's start, the first unknown reading, or the last check). */
+export type TimerSpendVerdict = LaunchSpendResult & { since: string | null };
 
 export type ForcedLaunchOutcome = "launched" | "refused" | "failed" | "error";
 
@@ -745,6 +748,8 @@ export interface ForcedLaunchRecord {
   successor: number | null;
   /** The relay's own ping texts, kept as evidence: this step pages once in their place. */
   relayPings: string[];
+  /** The spend verdict the relay's spend gate read; null until the call. */
+  spend?: { verdict: string; codes: string[]; since: string | null } | null;
   page: PagedRecord | null;
   pageError: string | null;
   ceiling: PagedRecord | null;
@@ -786,7 +791,7 @@ export interface ForcedLaunchDependencies {
   /** Test seam: the capacity gate. Default: `forcedLaunchCapacityGate`. */
   capacity?: (workspacePath: string, now: Date) => RelayDeps["capacity"];
   /** Test seam: the spend verdict the relay's spend gate reads. Default: the liveness timer's own (`timerSpendVerdict`). */
-  spend?: (workspacePath: string, now: Date) => LaunchSpendResult;
+  spend?: (workspacePath: string, now: Date) => TimerSpendVerdict;
 }
 
 /**
@@ -812,24 +817,35 @@ export function forcedLaunchCapacityGate(workspacePath: string, now: Date): Rela
  * risk; an unknown reading, an unreadable file or a verdict older than FORCED_LAUNCH_SPEND_MAX_AGE_MS is unknown.
  * The timer checks every provider, so another provider's risk also refuses (fail closed).
  */
-export function timerSpendVerdict(workspacePath: string, now: Date): LaunchSpendResult {
-  const unknown = (why: string): LaunchSpendResult => ({ provider: null, verdict: "unknown", codes: [], unknown: [why] });
+export function timerSpendVerdict(workspacePath: string, now: Date): TimerSpendVerdict {
+  const unknown = (why: string, since: string | null): TimerSpendVerdict => ({ provider: null, verdict: "unknown", codes: [], unknown: [why], since });
   let state: { spend?: unknown; spendUnknownSince?: unknown; spendCheckedAt?: unknown };
   try {
     state = JSON.parse(readFileSync(path.join(workspacePath, ".arcadia", LIVENESS_STATE_FILE), "utf8")) as typeof state;
   } catch {
-    return unknown("liveness_timer_spend:state_unreadable");
+    return unknown("liveness_timer_spend:state_unreadable", null);
   }
+  const checkedAt = typeof state.spendCheckedAt === "string" ? state.spendCheckedAt : null;
   if (state.spend && typeof state.spend === "object") {
-    const codes = (state.spend as { codes?: unknown }).codes;
-    return { provider: null, verdict: "risk", codes: Array.isArray(codes) ? codes.filter((code): code is string => typeof code === "string") : [], unknown: [] };
+    const { codes, alertedAt } = state.spend as { codes?: unknown; alertedAt?: unknown };
+    return {
+      provider: null, verdict: "risk", codes: Array.isArray(codes) ? codes.filter((code): code is string => typeof code === "string") : [], unknown: [],
+      since: typeof alertedAt === "string" ? alertedAt : null
+    };
   }
-  if (typeof state.spendUnknownSince === "string") return unknown("liveness_timer_spend:unknown");
-  const checked = typeof state.spendCheckedAt === "string" ? Date.parse(state.spendCheckedAt) : Number.NaN;
+  if (typeof state.spendUnknownSince === "string") return unknown("liveness_timer_spend:unknown", state.spendUnknownSince);
+  const checked = checkedAt === null ? Number.NaN : Date.parse(checkedAt);
   if (!Number.isFinite(checked) || now.getTime() - checked > FORCED_LAUNCH_SPEND_MAX_AGE_MS || checked - now.getTime() > 60_000) {
-    return unknown("liveness_timer_spend:not_checked_recently");
+    return unknown("liveness_timer_spend:not_checked_recently", checkedAt);
   }
-  return { provider: null, verdict: "clear", codes: [], unknown: [] };
+  return { provider: null, verdict: "clear", codes: [], unknown: [], since: checkedAt };
+}
+
+/** The spend refusal in the page's own words: the verdict covers every provider, and when its reading began. */
+function spendDetail(spend: NonNullable<ForcedLaunchRecord["spend"]>): string {
+  const reading = `${spend.verdict}${spend.codes.length > 0 ? ` (${spend.codes.join(", ")})` : ""}`;
+  const since = spend.since === null ? "with no recorded start" : spend.verdict === "risk" ? `in an episode open since ${spend.since}` : `since ${spend.since}`;
+  return `Spend: the liveness timer's check covers all providers; it reads ${reading} ${since}. `;
 }
 
 export function forcedLaunchEpisodeKey(project: string, role: string, generation: number, kind: "outcome" | "ceiling"): string {
@@ -857,7 +873,7 @@ function readForcedLaunchRecord(file: string): { record: ForcedLaunchRecord | nu
 }
 
 /** The one launch of a generation: an exclusive create, so a second run, or a concurrent manual run, loses. */
-function claimForcedLaunch(file: string, record: ForcedLaunchRecord): boolean {
+export function claimForcedLaunch(file: string, record: ForcedLaunchRecord): boolean {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
     writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
@@ -906,16 +922,19 @@ function forcedLaunchPingMessage(record: ForcedLaunchRecord, kind: "outcome" | "
   const name = `${record.role} g${record.generation} (${record.project})`;
   const renew = `arcadia coordinator renew --project ${record.project} --role ${record.role} --repo ${record.repoRoot ?? "<primary checkout>"}`;
   const key = forcedLaunchEpisodeKey(record.project, record.role, record.generation, kind);
-  const detail = `${record.reason === "spend" ? "(Spend is the liveness timer's last check, all providers.) " : ""}${record.detail ?? ""}`;
+  // The relay's spend text says "this provider"; the verdict is the timer's all-provider one, so it is said here instead.
+  // The spend verdict, like a stale capture below, is said in the head so the cut never removes it.
+  const spendText = record.reason === "spend" && record.spend && record.spend.verdict !== "clear" ? spendDetail(record.spend) : "";
+  const detail = spendText !== "" ? "" : record.detail ?? "";
   // A capacity refusal on a stale capture names its age and file in the head, so the cut never removes them.
   const stale = record.reason === "capacity" && record.capturePath !== null
     && (record.captureAgeMs === null || record.captureAgeMs > CAPACITY_ADMISSION_LIMITS.observationFreshnessMs);
-  const capture = stale
+  const evidence = stale
     ? `Status-line capture ${record.capturePath} is ${record.captureAgeMs === null ? "unreadable or missing" : `${Math.floor(record.captureAgeMs / 60_000)} min old`} (limit ${CAPACITY_ADMISSION_LIMITS.observationFreshnessMs / 60_000} min); nothing refreshed it. `
-    : "";
+    : spendText;
   const head = kind === "ceiling"
-    ? `🚨🚨🚨 CEILING: ${name} ${reachedText(record, "ceiling")}; ${outcomeText(record)}: the predecessor still holds custody, no successor is running. ${capture}`
-    : `👆👆👆 FORCED LAUNCH ${record.outcome === "refused" ? "REFUSED" : record.outcome === "failed" ? "FAILED" : "ERROR"}: ${name} ${reachedText(record, "forced")}; ${outcomeText(record)}. Predecessor keeps custody, not stopped. ${capture}`;
+    ? `🚨🚨🚨 CEILING: ${name} ${reachedText(record, "ceiling")}; ${outcomeText(record)}: the predecessor still holds custody, no successor is running. ${evidence}`
+    : `👆👆👆 FORCED LAUNCH ${record.outcome === "refused" ? "REFUSED" : record.outcome === "failed" ? "FAILED" : "ERROR"}: ${name} ${reachedText(record, "forced")}; ${outcomeText(record)}. Predecessor keeps custody, not stopped. ${evidence}`;
   return fitForcedLaunchPing(head, detail.replace(/\s+/g, " ").trim(), ` By hand: ${renew} ${key}`);
 }
 
@@ -923,8 +942,8 @@ function hostTimerMarker(env: NodeJS.ProcessEnv): string | null {
   return AGENT_SESSION_MARKERS.find((name) => (env[name] ?? "").trim() !== "") ?? null;
 }
 
-function timerRelayDeps(db: Database.Database, workspacePath: string, scope: CustodyScope, repoRoot: string | null, relayPings: string[], deps: ForcedLaunchDependencies, now: Date): RelayDeps {
-  const spend = (deps.spend ?? timerSpendVerdict)(workspacePath, now);
+function timerRelayDeps(db: Database.Database, workspacePath: string, scope: CustodyScope, repoRoot: string | null, relayPings: string[], deps: ForcedLaunchDependencies, now: Date, timerSpend: TimerSpendVerdict): RelayDeps {
+  const { since: _since, ...spend } = timerSpend;
   // No sign-in probe on the timer: the spend verdict above is the gate's input, refused unless clear.
   const signIn = (): ProviderSignInStatus => ({
     signedIn: true,
@@ -1066,9 +1085,10 @@ function forcedLaunchFor(
   try {
     record = withDatabase(workspacePath, (db): ForcedLaunchRecord => {
       const repoRoot = (deps.repoRoot ?? registeredPrimaryCheckout)(db, scope.project);
-      const relay = timerRelayDeps(db, workspacePath, scope, repoRoot, relayPings, deps, now);
+      const timerSpend = (deps.spend ?? timerSpendVerdict)(workspacePath, now);
+      const relay = timerRelayDeps(db, workspacePath, scope, repoRoot, relayPings, deps, now, timerSpend);
       const result = (deps.renew ?? renewCoordinator)(db, workspacePath, { project: scope.project, role: scope.role, repoRoot, effort: "e3_deep" }, relay);
-      const base = { ...claim, repoRoot, relayPings };
+      const base = { ...claim, repoRoot, relayPings, spend: { verdict: timerSpend.verdict, codes: timerSpend.codes, since: timerSpend.since } };
       if (result.outcome === "launched") return { ...base, outcome: "launched", reason: null, detail: `generation ${result.generation} launched in tmux ${result.tmuxName} after ${result.attempts} attempt(s); the predecessor keeps custody until it accepts`, successor: result.generation };
       if (result.outcome === "refused") return { ...base, outcome: "refused", reason: result.reason, detail: result.detail };
       return { ...base, outcome: "failed", reason: "failed", detail: result.failures.join("; ") };
