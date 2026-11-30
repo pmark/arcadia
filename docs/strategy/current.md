@@ -197,6 +197,25 @@ Not answered, so unchanged: the per-provider spend questions for #3241 (the open
 
 - **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change. This section grants no merge by itself: it records his answers so the admission text and his words agree.
 
+## Admission (Mon 2026-11-30): the relay expiry from 30 to 90 days (Decision 0246 A)
+
+The operator said "yes" (verbatim, a human-origin turn at 2026-11-30T17:36:20Z, 9:36 AM Pacific, in Signal g3's session `aee20816-8c56-425d-931a-4076ad05de63`, line 2380, uuid `b34f21be-0594-447f-8b45-c215c1d6fd71`) to this recommendation by Signal g3 (same session, line 2353): "**Now:** I tell Rowan to build the 90-day code change (b). It goes through the freeze admission, and it's your merge. ... **Around 12-05:** you record the Decision answer (a), but only if (b) hasn't merged by then." Option (a), re-recording Decision 0191, is a held backstop: no Decision answer is written now.
+
+- **What it follows.** Decision 0246 (answer A, decided 2026-11-16): "Renew 0191 for 90 days once two automatic handoffs are recorded." On 2026-11-30 (8:58 AM, recorded in the section above) he confirmed the Rowan handoffs g14 to g15 and g15 to g16 count. Cause Issue #3246.
+- **Why it needs an admission.** `src/coordinator/relay.ts:55` sets `RELAY_LIMITS.expiryDays` to 30, and `readRelayDecision` (`:151-178`) refuses every relay launch once `now` minus Decision 0191's `decided:` date exceeds it. 0191 was decided 2026-11-07, so launches stop after 2026-12-07 and handoffs go manual. This is an engine change under the freeze.
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze,** as one new Plan D Action (registered by its own governed Agent Ask before building), one PR citing `Phase-cause: #3246`. Rowan or Signal labels #3246 `phase-cause` only after this section merges:
+
+  | New Plan D Action | Admitted change |
+  |---|---|
+  | `lengthen-the-relay-launch-expiry-to-90-days` | `src/coordinator/relay.ts` only: `RELAY_LIMITS.expiryDays` from 30 to 90 and nothing else (the expiry message already reads the constant), plus the tests and fixtures that pin 30 or the 31-day refusal, and the one stale line `it expires after 30 days.` in `docs/agent-guidance/coordinator-handoff-design.md` (guidance only, with any pin it needs). Not admitted: the other relay limits, the gate logic, which Decision the relay reads, `generations.ts`, any START or press code. |
+
+- **How 0191's own "30 days" is reconciled.** Decision 0191 says the standing order "expires 30 days after it is answered **unless a later Decision renews it**". Decision 0246 is that later Decision (answer A, 90 days after two automatic handoffs). The relay reads only 0191's file, so the code constant is where 0246's 90 days takes effect. The "later governed step" that Decision 0246 leaves open is two things, both his: his confirmation that the two handoffs count (the Answers section above, Q3) and his merge of the engine change below. 0191 is not edited and no Decision answer is hand-written; the Decision and the code agree because 0191 itself allows a later Decision to renew it.
+- **The date this gives, so the review can check it.** The code counts `now` minus 0191's `decided:` date (2026-11-07), not minus the renewal date. With `expiryDays` at 90 launches stay in force until 2027-02-05, which is 60 days after 2026-12-07, not 90. Ninety days from 2026-12-07 is 2027-03-07, which would need 120. **This admission admits 90, as he answered.** Choosing 120 instead needs his word, and he can say so when he merges this record.
+- **It is his merge, both PRs.** This record, then the engine PR: on its own exact-head independent review and green checks, in an Off window, after a passing rehearsal in a disposable HOME, a release install after the merge, and no merge to main before the Track 8 chain ends (2026-12-01 at the earliest). Target: merged before 2026-12-07. If it has not merged by 2026-12-05, Signal brings him the re-record of Decision 0191 (30 more days).
+- **Not admitted:** every other held engine PR. **When the admission closes:** the PR has merged or been dropped, and Rowan or Signal notes that on #3246 and here.
+- **Stacked.** This PR is stacked on #3244 and retargets to `main` after #3244 merges. It may need one further merge of `main` then, and any push resets its review proof.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
