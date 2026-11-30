@@ -1931,6 +1931,24 @@ it measures every live coordinator now, shows the pages the timer already
 sent, and leads with this session's banner (`--session`, default
 `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). It writes and records nothing.
 
+**Forced-line launch (#3233, Decision 0284 A).** On the same timer run, a
+registered Claude custodian of role `rowan` or `signal` at or past the forced
+line (320,000 input tokens) gets one `renewCoordinator` call per custodian
+generation, with the Project's registered primary checkout. The relay's own
+gates decide (Decision 0191 and its 30-day expiry, 6 renewals a day, 2
+attempts, the START-press hold, folder trust, spend, capacity); the spend gate
+reads the liveness timer's last recorded spend verdict and the step makes no
+sign-in probe, credential read or usage refresh. The predecessor is never
+stopped and keeps custody until its successor accepts. A refused, failed or
+raising launch pages once (agent `Coordinator forced launch`,
+`👆👆👆 FORCED LAUNCH REFUSED|FAILED|ERROR: … reason <reason> …`, key
+`[forced-launch <project>/<role>/g<N>]`), and a custodian at or past 400,000
+without a successor pages once more (`🚨🚨🚨 CEILING: …`, key
+`[forced-launch-ceiling …]`). The one launch is claimed by
+`<workspace>/coordinators/<project>/<role>/forced-launch-g<N>.json`, written
+before the call. A run whose environment carries an agent session's markers
+(`CLAUDECODE`, `CODEX_SANDBOX`, a coordinator token, …) launches nothing.
+
 ## Coordinator Relay Sessions (#2286)
 
 ```bash

@@ -73,9 +73,12 @@ import {
 } from "../production/momentumWatch.js";
 import {
   renderCoordinatorBudgetCheckLines,
+  renderForcedLaunchLines,
   runCoordinatorBudgetCheck,
+  runCoordinatorForcedLaunchStep,
   type CoordinatorBudgetCheckData,
-  type CoordinatorBudgetDependencies
+  type CoordinatorBudgetDependencies,
+  type ForcedLaunchData
 } from "./coordinatorBudget.js";
 import { runPingSendCommand } from "./ping.js";
 import { renderOvernightTimerLines, runOvernightTimerStep, type OvernightTimerData, type OvernightTimerDependencies } from "./productionOvernight.js";
@@ -634,6 +637,8 @@ export interface LivenessTimerData extends ProductionLivenessData {
   momentum: ProductionMomentumData | null;
   /** The coordinator context budget (#2242); null when it failed this run. */
   coordinatorBudget: CoordinatorBudgetCheckData | null;
+  /** The forced-line successor launch (Decision 0284 A, #3233); null when it did not run or failed this run. */
+  forcedLaunch?: ForcedLaunchData | null;
   /** The handed-off predecessor coordinator stop (#3029 fix A); null when it failed this run. */
   predecessorStop?: PredecessorStopTimerData | null;
   /** The morning overnight report and the night-silence page (Plan C Action 1); null when it failed or did not run. */
@@ -683,6 +688,19 @@ export async function runProductionLivenessTimerCommand(
   } catch (error) {
     failures.push(`Coordinator budget: ${errorText(error)}`);
   }
+  // Decision 0284 A's forced line: one relay launch per custodian generation, on this host timer run only (#3233).
+  let forcedLaunch: ForcedLaunchData | null = null;
+  if (dependencies.budget?.forcedLaunch !== undefined || !process.env["VITEST"]) {
+    try {
+      forcedLaunch = runCoordinatorForcedLaunchStep(
+        { workspace: liveness?.workspace ?? options.workspace, dashboardUrl: options.dashboardUrl },
+        { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...dependencies.budget?.forcedLaunch }
+      );
+      if (forcedLaunch.failures.length > 0) failures.push(`Forced launch: ${forcedLaunch.failures.join("; ")}`);
+    } catch (error) {
+      failures.push(`Forced launch: ${errorText(error)}`);
+    }
+  }
   // On the host timer, outside any agent sandbox: accept's own stop can see tmux as unknown there and kill nothing (#3029).
   let predecessorStop: PredecessorStopTimerData | null = null;
   try {
@@ -722,6 +740,7 @@ export async function runProductionLivenessTimerCommand(
     if (livenessError !== null && failures.length === 1
       && (momentum === null || renderProductionMomentumLines(momentum.data).length === 0)
       && (budget === null || renderCoordinatorBudgetCheckLines(budget.data).length === 0)
+      && (forcedLaunch === null || renderForcedLaunchLines(forcedLaunch).length === 0)
       && (predecessorStop === null || predecessorStop.results.length === 0)
       && (overnight === null || renderOvernightTimerLines(overnight).length === 0)) {
       throw livenessError instanceof Error ? livenessError : new Error(String(livenessError));
@@ -730,6 +749,7 @@ export async function runProductionLivenessTimerCommand(
       ...(liveness ? renderProductionLivenessCheckSuccess(liveness) : []),
       ...(momentum ? renderProductionMomentumLines(momentum.data) : []),
       ...(budget ? renderCoordinatorBudgetCheckLines(budget.data) : []),
+      ...(forcedLaunch ? renderForcedLaunchLines(forcedLaunch) : []),
       ...(predecessorStop ? renderPredecessorStopTimerLines(predecessorStop) : []),
       ...(overnight ? renderOvernightTimerLines(overnight) : []),
       ...(successor ? renderSuccessorLines(successor.data) : [])
@@ -740,7 +760,7 @@ export async function runProductionLivenessTimerCommand(
   return createSuccess({
     command: "production.liveness-check",
     workspace: base.workspace,
-    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, predecessorStop, overnight, successor: successor?.data ?? null }
+    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, forcedLaunch, predecessorStop, overnight, successor: successor?.data ?? null }
   });
 }
 
@@ -751,6 +771,7 @@ export function renderProductionLivenessTimerSuccess(response: CommandSuccess<Li
     ...renderProductionLivenessCheckSuccess(response),
     ...(response.data.momentum ? renderProductionMomentumLines(response.data.momentum, stamp) : []),
     ...(response.data.coordinatorBudget ? renderCoordinatorBudgetCheckLines(response.data.coordinatorBudget, stamp) : []),
+    ...(response.data.forcedLaunch ? renderForcedLaunchLines(response.data.forcedLaunch, stamp) : []),
     ...(response.data.predecessorStop ? renderPredecessorStopTimerLines(response.data.predecessorStop, stamp) : []),
     ...(response.data.overnight ? renderOvernightTimerLines(response.data.overnight, stamp) : []),
     ...(response.data.successor ? renderSuccessorLines(response.data.successor, stamp) : [])
