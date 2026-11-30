@@ -135,6 +135,27 @@ actions:
     depends_on: []
     decisions: []
     references: ["src/coordinator/relay.ts", "src/coordinator/paths.ts"]
+  - id: lengthen-the-relay-launch-expiry-to-90-days
+    title: The relay launch standing order of Decision 0191 stays in force 90 days after its decided date instead of 30, as Decision 0246 answer A renews it.
+    status: open
+    responsibility: agent
+    execution: build
+    effort: session
+    next_action: The relay launch standing order of Decision 0191 stays in force 90 days after its decided date instead of 30, as Decision 0246 answer A renews it.
+    expected_artifact: Evidence satisfying Agent Ask lengthen-the-relay-launch-expiry-to-90-days
+    clarification: clarified
+    confidence: high
+    source: Agent Ask rowan-g16-plan-d-relay-expiry-90-action-20261130
+    why: "Decision 0246 A renews Decision 0191 for 90 days, the relay reads only 0191's decided date against RELAY_LIMITS.expiryDays, and at 30 days every relay launch refuses after 2026-12-07."
+    acceptance_criteria:
+      - A test of readRelayDecision shows Decision 0191 decided on D is in force at exactly D plus 90 days, refused one millisecond later with the reason text 'expired after 90 days.', and still refused for an unapproved status, an answer other than A, an unreadable decided date and an id or slug mismatch, with the same reason texts as today.
+      - A test shows a Decision 0191 decided 2026-11-07 is in force on 2026-12-08 (it was refused after 2026-12-07 with the 30-day limit) and on 2027-02-05, and refused on 2027-02-06; the test comment states that the count runs from the decided date, not from a renewal date.
+      - A test pins the other RELAY_LIMITS values unchanged (attemptsPerRenewal 2, renewalsPerDay 6, deliveryWindowMs 120000, observationWindowMs 60000, retryPauseMs 60000) and the diff changes only expiryDays in src/coordinator/relay.ts.
+      - The stale line 'it expires after 30 days.' in docs/agent-guidance/coordinator-handoff-design.md says 90 days counted from Decision 0191's decided date (2026-11-07, so 2027-02-05), with any guidance pin refreshed in the same PR, and no other doc changes.
+      - The existing relay and coordinator tests pass in the required CI jobs on the pull request head, and the PR body states the date arithmetic (2027-02-05, 60 days after 2026-12-07) for the reviewer to check.
+    depends_on: []
+    decisions: []
+    references: ["src/coordinator/relay.ts", "docs/decisions/0246-decision-0191-relay-launches-of-successor-coordinator-sessions-expires-2026-12.md", "docs/agent-guidance/coordinator-handoff-design.md"]
 questions: []
 decisions: []
 ---
