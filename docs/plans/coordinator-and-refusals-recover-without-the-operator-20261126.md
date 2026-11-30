@@ -116,6 +116,25 @@ actions:
     depends_on: []
     decisions: []
     references: ["src/production/sessionSignals.ts", "src/coordinator/relay.ts", "src/commands/productionMomentum.ts", "src/sessions/index.ts", "src/production/sessionLifetime.ts", "src/coordinator/generations.ts"]
+  - id: keep-a-successors-first-reads-inside-the-allowed-directories
+    title: The relay launch prompt names the coordinator's handoffs directory under the workspace, and the launch creates it, so a successor's first reads need no read-outside-the-working-directories dialog.
+    status: open
+    responsibility: agent
+    execution: build
+    effort: session
+    next_action: The relay launch prompt names the coordinator's handoffs directory under the workspace, and the launch creates it, so a successor's first reads need no read-outside-the-working-directories dialog.
+    expected_artifact: Evidence satisfying Agent Ask keep-a-successors-first-reads-inside-the-allowed-directories
+    clarification: clarified
+    confidence: high
+    source: Agent Ask rowan-g16-plan-d-handoffs-path-action-20261129
+    why: "Handoff notes kept in Claude Desktop's side-session-notes folder lie outside permissions.additionalDirectories, so a successor's first read can stop at an unanswerable dialog."
+    acceptance_criteria:
+      - A test of renderResumePrompt shows the prompt names a handoffs directory path of the form <workspace>/coordinators/<project>/<role>/handoffs, that the path lies under the workspace root and not under a Claude Desktop or home-library folder, and that the rest of the prompt text is unchanged.
+      - A relay test shows a launched generation leaves that directory existing and empty-safe (created if absent, never emptied if present), that the path sits beside the generation's snapshots directory, and that the launch proof's briefSha still equals deliveredSha.
+      - "#3236 already carries the guidance subsection, so docs/agent-guidance/coordinator-handoff-design.md is unchanged by this Action, src/coordinator/paths.ts is unchanged (the handoffs path is built in src/coordinator/relay.ts from the existing coordinatorPaths root), and the existing relay and handoff tests pass in the required CI jobs on the pull request head."
+    depends_on: []
+    decisions: []
+    references: ["src/coordinator/relay.ts", "src/coordinator/paths.ts"]
 questions: []
 decisions: []
 ---
