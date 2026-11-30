@@ -159,6 +159,32 @@ He then answered "A yes" (verbatim, a human-origin turn at 2026-11-30T00:43:26Z,
 - **When the admission closes:** the PR has merged or been dropped, and Rowan or Signal notes that on #3233 and here.
 - **It still lands like every admitted PR:** on its own exact-head independent review and green checks, in an Off window, by its stated merge route, with a release install before it takes effect on the timer.
 
+## Admission (Sun 2026-11-29, night): the acceptance watchdog and the handoffs path
+
+The operator directed "Let's make that stop happening" (verbatim, a human-origin turn at 2026-11-30T02:59:17Z, 6:59 PM Pacific, in Signal 22's session `668384f1-9a40-425e-b0a4-2602aaf32b28`, line 2307, uuid `68830027-88bc-4b53-bed2-443a4dbc2151`), and then (same session, line 2383, uuid `1e9e2504-4e2c-46a7-87d3-a80157f141df`, 2026-11-30T03:06:02Z, 7:06 PM Pacific):
+
+> I already answered Rowan. I just want to work around this problem, and it sounds like you've got a good solution. Let's not weaken security. Let's just avoid predictable issues. How should we proceed? Do you want to pass it off to Signal G3? Or are you going to commission the work, or what?
+
+He did not answer Signal 22's placement menu (A: add to #3234, B: a separate admission PR, C: hold). His turns are direction, not approval of any governed step; this section takes effect only when he merges it.
+
+- **What happened.** Signal g3 sat frozen for about 2 hours at Claude Code's "Allow this read outside the working directories?" dialog, and nothing paged. The pane classifier (`PANE_SIGNAL_CATALOG`, `src/production/sessionSignals.ts`) returns no class for that dialog, and no timer step pages on a launch that is not accepted; `renewCoordinator` (`src/coordinator/relay.ts:258-262`) fails a launch still unaccepted after `CLAIM_LAUNCHING_FRESH_MS` = 15 minutes (`src/coordinator/generations.ts:32`) and kills its tmux session, but only when a later renew call runs, and it pages no one.
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze,** each PR citing `Phase-cause: #3237`, the admission Issue. Rowan or Signal labels #3237 `phase-cause` only after this section merges:
+
+  | New Plan D Action (each registered by its own governed Agent Ask before building) | Admitted change |
+  |---|---|
+  | `page-when-a-successor-is-unaccepted-or-waits-on-a-dialog` | `src/commands/productionMomentum.ts`, a new timer-step module, and `src/production/sessionSignals.ts` only to add one catalog pattern: the liveness timer pages the operator once per cause per generation when a launched coordinator generation has not verified or accepted within 10 minutes (before the 15-minute failure above), or when a registered coordinator's tmux pane holds an unanswered permission dialog, naming the pane and the exact prompt, and never answers it. |
+  | `keep-a-successors-first-reads-inside-the-allowed-directories` | `src/coordinator/relay.ts` only for `renderResumePrompt` and creating the handoffs directory at launch: the resume prompt names the coordinator's `handoffs/` directory under the workspace and the launch creates it. The path is built in `relay.ts` from the existing `coordinatorPaths` root; `src/coordinator/paths.ts` is not admitted and does not change. #3236 (merged as `f5ecad4d0`) already carries the guidance subsection, so `docs/agent-guidance/coordinator-handoff-design.md` is not admitted again. |
+
+- **Only this is admitted.** A PR citing #3237 that changes any engine path other than those named above and their tests and fixtures is not admitted.
+- **Not admitted:** every other held engine PR.
+- **Limits.** The watchdog is read-only plus a ping: on tmux it calls only `hasSession` and `capturePane`, never send-keys, kill, launch or renew, and it makes no usage or credential probe. Neither change touches a permission or settings file or answers a dialog. This admission adds no new authority.
+- **The catalog is shared.** `PANE_SIGNAL_CATALOG` also serves the production timer: `permission_prompt` is a blocking class for non-headless production Sessions (`src/production/sessionLifetime.ts:84-88`, run by `enforceSessionLifetime` from `src/production/tick.ts:2364`), so the one admitted pattern also changes when an interactive production Session whose pane shows that dialog is stopped. Headless Sessions are exempt there. The first Action's acceptance must include a test that such an interactive Session classifies as `permission_prompt` exactly as existing prompts do, and that a headless Session is unaffected.
+- **The 10 minutes is a proposal.** The operator has not confirmed it. It would page once on a healthy handoff that takes about 10 minutes (the g14 to g15 handoff took 10 min 22 s), and the first Action's acceptance must say how the page relates to the 15-minute failure: the page fires first, the failure follows later and pages no one.
+- **Each lands as the operator's merge under the freeze:** on its own exact-head independent review and green checks, in an Off window, with a rehearsal in a disposable HOME against a fake tmux before it is installed.
+- **When the admission closes:** each PR has merged or been dropped, and Rowan or Signal notes that on #3237 and here.
+- **Stacked.** This PR is stacked on #3234 and retargets to `main` after #3234 merges. It may need one further merge of `main` at that point, and any push resets its review proof.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
