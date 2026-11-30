@@ -4,7 +4,7 @@ type: decision
 id: "0311"
 slug: open-the-decision-that-records-the-operator-s-answer-on-making-the-gauntlet
 project: arcadia
-status: open
+status: approved
 question: "Open the Decision that records the operator's answer on making the Gauntlet (Convergence Review) routine process and requiring a vetted merge verdict card on every PR put to him for merge, with doubts routed to a fresh independent re-review or a Gauntlet. His words map to option A (both). The Decision opens unanswered: an agent cannot answer it. Not in force until the Decision is answered and he merges the skill and guidance PR; this Ask grants no authority."
 gap_type: missing-decision
 gate_question: approval_boundary
@@ -25,6 +25,8 @@ options:
 confidence: high
 plan: milestone-9-display-fixes-20261128
 updated: 2026-11-30
+answer: "A. Both: routine Gauntlet uses and the PR merge-verdict rule"
+decided: 2026-11-30
 ---
 
 # Decision 0311: Open the Decision that records the operator's answer on making the Gauntlet (Convergence Review) routine process and requiring a vetted merge verdict card on every PR put to him for merge, with doubts routed to a fresh independent re-review or a Gauntlet. His words map to option A (both). The Decision opens unanswered: an agent cannot answer it. Not in force until the Decision is answered and he merges the skill and guidance PR; this Ask grants no authority.
