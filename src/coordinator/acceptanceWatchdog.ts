@@ -295,7 +295,8 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
     const seen = sightings.read(project, role, generation.generation);
     const dialog = found.excerpt;
     const print = fingerprint(found.identity);
-    if (seen === null || seen.fingerprint !== print) {
+    // A first-seen time later than now (hand-edited, or the clock stepped back) counts as a first sighting, like a corrupt file.
+    if (seen === null || seen.fingerprint !== print || Date.parse(seen.firstSeenAt) > now.getTime()) {
       sightings.write(project, role, generation.generation, { fingerprint: print, firstSeenAt: now.toISOString() });
       return;
     }

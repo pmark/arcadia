@@ -538,10 +538,12 @@ describe("#3237 amended criterion 6: the one sighting file", () => {
     }
   });
 
-  it("treats a corrupt file as a first sighting: no page on the first run, a page only after 60 s of the same dialog, never early", () => {
+  it("treats a corrupt file, or a first-seen time in the future, as a first sighting: no page on that run, a page only after 60 s of the same dialog", () => {
     const corruptions: Array<[string, (valid: { fingerprint: string; firstSeenAt: string }) => string]> = [
       ["not JSON", () => "{not json"],
-      ["a first-seen time that is not a date", (valid) => JSON.stringify({ fingerprint: valid.fingerprint, firstSeenAt: "garbage" })]
+      ["a first-seen time that is not a date", (valid) => JSON.stringify({ fingerprint: valid.fingerprint, firstSeenAt: "garbage" })],
+      // Parseable but later than the run's now (hand-edited, or the clock stepped back): without the guard the page never comes.
+      ["a first-seen time in the future", (valid) => JSON.stringify({ fingerprint: valid.fingerprint, firstSeenAt: new Date(min(30)).toISOString() })]
     ];
     for (const [, corrupt] of corruptions) {
       const ws = fresh();
