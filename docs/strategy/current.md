@@ -185,6 +185,18 @@ He did not answer Signal 22's placement menu (A: add to #3234, B: a separate adm
 - **When the admission closes:** each PR has merged or been dropped, and Rowan or Signal notes that on #3237 and here.
 - **Stacked.** This PR is stacked on #3234 and retargets to `main` after #3234 merges. It may need one further merge of `main` at that point, and any push resets its review proof.
 
+## Answers (Mon 2026-11-30, morning): the watchdog note, the merge route for two small fixes, the relay renewal
+
+The operator answered three questions by picker (verbatim, a human-origin AskUserQuestion result, 2026-11-30T16:58:16Z, 8:58 AM Pacific, in Signal g3's session `aee20816-8c56-425d-931a-4076ad05de63`, line 2007, uuid `42f4c4fd-afc1-44fa-b1ee-c027d4755cba`; the menu was written by Mira, read-only). Each answer was "A" and nothing wider:
+
+- **Q1 "A: Allow the one note (Recommended)".** The acceptance watchdog (#3240) may write one per-generation sighting file `dialog-sighting-g<N>.json` beside `launch-proof-g<N>.json` under `coordinators/<project>/<role>/`. It holds a short fingerprint hash and a first-seen time, never pane text. No database table is added, and no single-sighting paging. This amends criterion 6 of Plan D Action `page-when-a-successor-is-unaccepted-or-waits-on-a-dialog` ("no file write other than the ping outbox") by a governed plan-amend Ask (`rowan-g16-plan-d-watchdog-criterion-6-amend-20261130`). #3240's independent review (PASS at `c26fd1073`, comment 7270642867) must be restated against the amended criterion before any merge.
+- **Q2 "A: Rowan merges; record it first (Recommended)".** This replaces "the operator's merge" for **#3239 and #3240 only** (the admission above, "Each lands as the operator's merge under the freeze"). Rowan may merge each under Decision 0230 A only after all of these hold: this record is merged by the operator (Rowan does not merge it); an exact-head independent review PASS with no unresolved blocking finding; required checks green; the merge clean and `arcadia work merge-check` clean; production Off; the disposable-HOME fake-tmux practice run passes; and the Track 8 chain has ended (2026-12-01 at the earliest). The release install comes after the merge. **#3241 (forced launch) is not covered:** it stays held and stays the operator's merge, as the admission above says.
+- **Q3 "A: The two Rowan handoffs count (Recommended)".** The handoffs Rowan g14 to g15 and Rowan g15 to g16 count as the two automatic handoffs of Decision 0246 (his 2026-11-16 answer A: renew Decision 0191 for 90 days once two automatic handoffs are recorded). This renews nothing by itself. The relay reads Decision 0191's `decided:` date against a 30-day limit (`src/coordinator/relay.ts:55`, `:175`), so the renewal needs a re-ratification of 0191 and, for 90 days, a change of that limit (an engine change that needs its own admission). Proposal Ask `rowan-g16-renew-decision-0191-relay-20261130` carries the finding. The deadline is 2026-12-07.
+
+Not answered, so unchanged: the per-provider spend questions for #3241 (the open `paid_model_route` episode since 2026-11-10), whether to park #3241, and #3083, which stays held.
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change. This section grants no merge by itself: it records his answers so the admission text and his words agree.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
