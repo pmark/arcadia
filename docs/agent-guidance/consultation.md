@@ -114,6 +114,54 @@ limits and next step in the assignment's existing handoff, report or Agent Ask.
 Record measured usage when available; otherwise use unknown. Do not create a
 second consultation ledger or perform a novelty search merely to retain evidence.
 
+## Decision-ready advice
+
+Operator direction, 2026-11-30 (Signal g3 transcript, uuid
+31123efd-0815-4f09-83de-b6b93300d212; his Q2 answer A, uuid
+931fa88b-ea9f-44e7-9342-88be960fb0b3), verbatim: "As a rule, Mason-level agents
+(which I believe Signal and Rowan use by default) should rely upon higher tier
+models to provide confidence levels which are easily interpreted by the
+Mason-level agent. For instance, you should be able to make a strong
+recommendation because you're given a very clear signal. I'd prefer that stronger
+models do the heavy intelligence work and give you an accessible report that's
+easy to interpret."
+
+A standard-tier coordinator (Mason-level: Signal, Rowan) that must make a
+judgment call with consequence consults **one** higher-tier adviser instead of
+carrying the heavy reasoning itself. Calls with consequence: a PR merge verdict,
+a spend or authority question, a record-versus-answer conflict, a cause analysis,
+an operator menu. Skip it when the call is plainly cheap to check or to undo.
+The adviser is chosen, briefed and bounded as above, uses the existing tiers (no
+new tier) and the role brief's own `escalationTier` ceiling, and still follows
+the minimum-viable-spend rule.
+
+**The adviser returns, in this order:**
+
+1. **Recommendation first**: one clear, actionable sentence.
+2. **Confidence**, `high`, `medium` or `low`, with this meaning: *high* = the
+   decisive facts were verified at their source and nothing found would change
+   the answer; *medium* = the decisive facts were verified but one named
+   assumption or unverified item could change it; *low* = a decisive fact is
+   unverified or sources conflict, so the coordinator resolves the named gap or
+   escalates before acting.
+3. **Verified versus reported**: each fact marked VERIFIED, with where (file and
+   line, command, PR and head), or REPORTED, with who said it.
+4. **What would change the answer.**
+5. **The risk if wrong.**
+
+**The coordinator** relays the report unchanged: it does not soften or inflate the
+confidence, and it adds no claim of its own to the adviser's section. It still
+re-checks the cheap facts itself before relaying (heads, CI, `merge-check`,
+status) and never passes on a repo claim without a source.
+
+This is advice. It grants no authority and approves nothing: a strong
+recommendation is not a merge, spend, press, messaging or credential decision, and
+every gate stays as it is. It changes no cost rule: lowest-tier-first still
+governs *doing* work ([helper-launch](helper-launch.md)); this adds no mandatory
+consultation, no escalation ladder and no default to the strongest model. If a
+reviewer finds that it would change the cost directive, stop and raise a Decision
+question instead of widening it.
+
 ## Advice and execution use the same ownership rules
 
 Advice alone changes no Plan, queue, claim, acceptance result or production state.
