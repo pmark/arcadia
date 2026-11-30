@@ -239,6 +239,76 @@ describe("#3237: a permission dialog seen on two timer runs at least 60 s apart 
     expect(fake.calls.every((call) => call.endsWith(G2))).toBe(true);
   });
 
+  it("redacts secrets on the dialog's command line before the page reaches the outbox, within the same bounds", () => {
+    const ws = fresh();
+    launchingSuccessor(ws);
+    const token = `ghp_${"A1b2C3d4E5".repeat(3)}`;
+    const bearer = "abcdefghijklmnopqrstuvwxyz0123456789";
+    const pane = [
+      "╭──────────────────────────────────────────────╮",
+      "│ Bash command                                 │",
+      `│   GITHUB_TOKEN=${token} curl -H "Authorization: Bearer ${bearer}" https://api.github.com │`,
+      "│ Do you want to proceed?                      │",
+      "│ ❯ 1. Yes                                     │",
+      "│   2. Yes, and don't ask again for curl commands │",
+      "│   3. No, and tell Claude what to do differently (esc) │",
+      "╰──────────────────────────────────────────────╯"
+    ].join("\n");
+    const fake = fakeTmux({ [G2]: pane });
+    watch(ws, min(1), fake.tmux);
+    watch(ws, min(2), fake.tmux);
+    const [message] = pages(ws);
+    expect(message).toContain("Do you want to proceed?");
+    expect(message).toContain("[redacted");
+    expect(message).not.toContain(token);
+    expect(message).not.toContain(bearer);
+    expect(message.length).toBeLessThanOrEqual(500);
+    const marker = "nothing answers it: ";
+    const excerpt = message.slice(message.indexOf(marker) + marker.length);
+    expect(excerpt.length).toBeLessThanOrEqual(DIALOG_EXCERPT_MAX_CHARS);
+    expect(excerpt.split(" | ").length).toBeLessThanOrEqual(DIALOG_EXCERPT_MAX_LINES);
+    // The sighting stores only a fingerprint, never the pane text.
+    const sighting = readFileSync(path.join(coordinatorPaths(ws, PROJECT, ROLE).root, "dialog-sighting-g2.json"), "utf8");
+    expect(sighting).not.toContain(token);
+  });
+
+  it("fingerprints only the dialog itself, so a status line that changes below it still pages once", () => {
+    const ws = fresh();
+    launchingSuccessor(ws);
+    const fake = fakeTmux({ [G2]: `${DIALOG}  ⏵⏵ auto mode on · 22:01:07\n` });
+    watch(ws, min(1), fake.tmux);
+    fake.state.panes[G2] = `${DIALOG}  ⏵⏵ auto mode on · 22:02:31\n`;
+    watch(ws, min(2.5), fake.tmux);
+    const all = pages(ws);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toContain(acceptanceEpisodeKey("dialog", PROJECT, ROLE, 2));
+    fake.state.panes[G2] = `${DIALOG}  ⏵⏵ auto mode on · 22:03:40\n`;
+    watch(ws, min(3.5), fake.tmux);
+    expect(pages(ws)).toHaveLength(1);
+  });
+
+  it("removes a leftover sighting when its generation ends as failed or superseded while a dialog showed", () => {
+    const sightingOf = (ws: string) => path.join(coordinatorPaths(ws, PROJECT, ROLE).root, "dialog-sighting-g2.json");
+    const failed = fresh();
+    launchingSuccessor(failed);
+    const fake = fakeTmux({ [G2]: DIALOG });
+    watch(failed, min(1), fake.tmux);
+    expect(() => statSync(sightingOf(failed))).not.toThrow();
+    withDatabase(failed, (db) => failGeneration(db, failed, { project: PROJECT, role: ROLE, generation: 2, reason: "no_acceptance", now: new Date(min(1.5)) }));
+    watch(failed, min(2), fake.tmux);
+    expect(() => statSync(sightingOf(failed))).toThrow();
+    expect(pages(failed)).toEqual([]);
+
+    const superseded = fresh();
+    launchingSuccessor(superseded);
+    watch(superseded, min(1), fake.tmux);
+    withDatabase(superseded, (db) => db.prepare(`INSERT INTO coordinator_generations (project, role, generation, status, provider, model, tier, identity, created_at, updated_at)
+      VALUES (?, ?, 3, 'failed', 'claude', 'opus', 'heavy', 'Claudia Atlas', ?, ?)`).run(PROJECT, ROLE, new Date(min(1.5)).toISOString(), new Date(min(1.5)).toISOString()));
+    watch(superseded, min(2), fake.tmux);
+    expect(() => statSync(sightingOf(superseded))).toThrow();
+    expect(pages(superseded)).toEqual([]);
+  });
+
   it("extracts the dialog block from the pane's bottom, and finds none in ordinary output", () => {
     const block = extractPermissionDialog(DIALOG)!;
     expect(block[0]).toBe("Read file");

@@ -7,6 +7,7 @@ import { withDatabase, withReadOnlyDatabase } from "../db/connection.js";
 import { OPERATOR_PING_MESSAGE_MAX, queueOperatorPing } from "../ping/operatorPing.js";
 import { PANE_SIGNAL_CATALOG, scanPane } from "../production/sessionSignals.js";
 import { systemTmux } from "../sessions/index.js";
+import { redactSecrets, sanitizeOutput } from "../sessions/validationEvidence.js";
 import { CLAIM_LAUNCHING_FRESH_MS, listGenerations, type GenerationRecord } from "./generations.js";
 import { coordinatorPaths } from "./paths.js";
 import { systemTmuxState, type TmuxState } from "./predecessorStop.js";
@@ -101,20 +102,28 @@ export function acceptanceEpisodeKey(cause: AcceptanceWatchCause, project: strin
 }
 
 /**
- * The permission dialog at the bottom of a pane, as at most DIALOG_EXCERPT_MAX_LINES cleaned lines: up to two lines
- * above the dialog's first matching line (the tool header and file path) through the end of the scanned tail. Null
- * when the pane's last DIALOG_SCAN_LINES non-blank lines hold no `permission_prompt` text.
+ * The permission dialog at the bottom of a pane. `excerpt` is at most DIALOG_EXCERPT_MAX_LINES cleaned lines: up to two
+ * lines above the dialog's first matching line (the tool header and file path) through the end of the scanned tail.
+ * `identity` is only the dialog's own first through last matching lines, so a status line below the options that
+ * changes from run to run does not make the same dialog look new. Terminal escapes are stripped and well-known secret
+ * shapes redacted (over the whole pane, before any line is kept), so a token on a dialog's command line never reaches a
+ * page. Null when the pane's last DIALOG_SCAN_LINES non-blank lines hold no `permission_prompt` text.
  */
-export function extractPermissionDialog(paneText: string): string[] | null {
-  const raw = paneText.split(/\r?\n/).filter((line) => line.trim() !== "").slice(-DIALOG_SCAN_LINES);
+export function permissionDialog(paneText: string): { excerpt: string[]; identity: string[] } | null {
+  const raw = redactSecrets(sanitizeOutput(paneText)).split("\n").filter((line) => line.trim() !== "").slice(-DIALOG_SCAN_LINES);
   if (!scanPane(raw.join("\n")).classes.includes("permission_prompt")) return null;
   const lines = raw.map((line) => line.replace(BORDER, "").replace(/^[❯›]\s*/, "").replace(/\s+/g, " ")).filter((line) => line !== "");
   const matches = lines.map((line, index) => (PERMISSION_PATTERNS.some((pattern) => pattern.test(line)) ? index : -1)).filter((index) => index >= 0);
-  if (matches.length === 0) return lines.slice(-DIALOG_EXCERPT_MAX_LINES);
+  if (matches.length === 0) { const excerpt = lines.slice(-DIALOG_EXCERPT_MAX_LINES); return { excerpt, identity: excerpt }; }
   const last = matches[matches.length - 1];
   const first = matches.find((index) => last - index <= 6) ?? last;
   const start = Math.max(0, first - 2);
-  return lines.slice(start, start + DIALOG_EXCERPT_MAX_LINES);
+  return { excerpt: lines.slice(start, start + DIALOG_EXCERPT_MAX_LINES), identity: lines.slice(first, last + 1) };
+}
+
+/** The page excerpt of {@link permissionDialog}, or null when the pane shows no dialog. */
+export function extractPermissionDialog(paneText: string): string[] | null {
+  return permissionDialog(paneText)?.excerpt ?? null;
 }
 
 /** `line` cut to `keep` characters from its middle, so a path keeps its start and its file name. */
@@ -220,9 +229,17 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
 
   for (const rows of scopes) {
     for (const generation of rows) {
-      if (generation.status !== "launching" && generation.status !== "custodian") continue;
       // A launching generation with any later generation recorded was superseded: it pages nothing.
-      if (generation.status === "launching" && rows.some((row) => row.generation > generation.generation)) continue;
+      const superseded = generation.status === "launching" && rows.some((row) => row.generation > generation.generation);
+      if ((generation.status !== "launching" && generation.status !== "custodian") || superseded) {
+        // No longer watched (failed, handed off or superseded): a sighting left from a dialog it showed is removed.
+        try {
+          if (sightings.read(generation.project, generation.role, generation.generation) !== null) sightings.write(generation.project, generation.role, generation.generation, null);
+        } catch (error) {
+          data.errors.push(`${generation.role} generation ${generation.generation} (${generation.project}): ${errorText(error)}`);
+        }
+        continue;
+      }
       data.watched += 1;
       try {
         watchGeneration(generation, rows);
@@ -262,13 +279,14 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
       }
       return;
     }
-    const dialog = extractPermissionDialog(text);
+    const found = permissionDialog(text);
     const seen = sightings.read(project, role, generation.generation);
-    if (dialog === null) {
+    if (found === null) {
       if (seen !== null) sightings.write(project, role, generation.generation, null);
       return;
     }
-    const print = fingerprint(dialog);
+    const dialog = found.excerpt;
+    const print = fingerprint(found.identity);
     if (seen === null || seen.fingerprint !== print) {
       sightings.write(project, role, generation.generation, { fingerprint: print, firstSeenAt: now.toISOString() });
       return;
