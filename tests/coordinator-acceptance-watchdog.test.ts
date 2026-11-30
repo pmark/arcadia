@@ -10,6 +10,7 @@ import {
   DIALOG_EXCERPT_MAX_LINES,
   acceptanceEpisodeKey,
   extractPermissionDialog,
+  fileDialogSightings,
   permissionDialog,
   runAcceptanceWatch,
   type AcceptanceWatchTmux
@@ -506,6 +507,99 @@ describe("#3237: the step is read-only plus a page", () => {
     expect((response as Error).message).toContain("Momentum alarm:");
     // The overnight step runs after the watchdog on the same timer run.
     expect(readSilenceFacts).toHaveBeenCalled();
+  });
+});
+
+describe("#3237 amended criterion 6: the one sighting file", () => {
+  const sightingOf = (ws: string) => path.join(coordinatorPaths(ws, PROJECT, ROLE).root, "dialog-sighting-g2.json");
+  const exists = (file: string) => { try { statSync(file); return true; } catch { return false; } };
+  const dialogPages = (ws: string) => pages(ws).filter((message) => message.includes(acceptanceEpisodeKey("dialog", PROJECT, ROLE, 2)));
+
+  it("removes the file when the dialog is gone or the session is absent, a valid one and a corrupt one alike", () => {
+    // Valid file, session absent (no test covered this before).
+    const absent = fresh();
+    launchingSuccessor(absent);
+    const fake = fakeTmux({ [G2]: DIALOG });
+    watch(absent, min(1), fake.tmux);
+    expect(exists(sightingOf(absent))).toBe(true);
+    delete fake.state.panes[G2];
+    watch(absent, min(2), fake.tmux);
+    expect(exists(sightingOf(absent))).toBe(false);
+
+    // Corrupt file, dialog gone; corrupt file, session absent.
+    for (const panes of [{ [G2]: BENIGN }, {}] as Array<Record<string, string>>) {
+      const ws = fresh();
+      launchingSuccessor(ws);
+      mkdirSync(path.dirname(sightingOf(ws)), { recursive: true });
+      writeFileSync(sightingOf(ws), "{not json");
+      watch(ws, min(1), fakeTmux(panes).tmux);
+      expect(exists(sightingOf(ws))).toBe(false);
+      expect(pages(ws)).toEqual([]);
+    }
+  });
+
+  it("treats a corrupt file as a first sighting: no page on the first run, a page only after 60 s of the same dialog, never early", () => {
+    const corruptions: Array<[string, (valid: { fingerprint: string; firstSeenAt: string }) => string]> = [
+      ["not JSON", () => "{not json"],
+      ["a first-seen time that is not a date", (valid) => JSON.stringify({ fingerprint: valid.fingerprint, firstSeenAt: "garbage" })]
+    ];
+    for (const [, corrupt] of corruptions) {
+      const ws = fresh();
+      launchingSuccessor(ws);
+      const fake = fakeTmux({ [G2]: DIALOG });
+      watch(ws, min(1), fake.tmux);
+      const valid = JSON.parse(readFileSync(sightingOf(ws), "utf8")) as { fingerprint: string; firstSeenAt: string };
+      // The matching fingerprint survives in the bad-date case, so only the date can stop it counting as old.
+      writeFileSync(sightingOf(ws), corrupt(valid));
+      watch(ws, min(5), fake.tmux);
+      expect(dialogPages(ws)).toEqual([]);
+      expect(JSON.parse(readFileSync(sightingOf(ws), "utf8"))).toEqual({ fingerprint: valid.fingerprint, firstSeenAt: new Date(min(5)).toISOString() });
+      watch(ws, min(5.5), fake.tmux);
+      expect(dialogPages(ws)).toEqual([]);
+      watch(ws, min(6), fake.tmux);
+      expect(dialogPages(ws)).toHaveLength(1);
+    }
+  });
+
+  it("writes exactly a fingerprint and a first-seen time, never pane text, as a 0600 file, in a 0700 directory when it creates one", () => {
+    const ws = fresh();
+    launchingSuccessor(ws);
+    watch(ws, min(1), fakeTmux({ [G2]: DIALOG }).tmux);
+    const text = readFileSync(sightingOf(ws), "utf8");
+    const written = JSON.parse(text) as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(["fingerprint", "firstSeenAt"]);
+    expect(written.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    for (const fragment of ["Allow this read", "Read(", "side-session-notes", "keep allowing"]) expect(text).not.toContain(fragment);
+    expect(statSync(sightingOf(ws)).mode & 0o777).toBe(0o600);
+
+    // A coordinator directory that does not exist yet is created 0700 by the store.
+    const store = fileDialogSightings(ws);
+    const created = coordinatorPaths(ws, "otherproject", "signal").root;
+    expect(exists(created)).toBe(false);
+    store.write("otherproject", "signal", 4, { fingerprint: "0123456789abcdef", firstSeenAt: new Date(T).toISOString() });
+    expect(statSync(created).mode & 0o777).toBe(0o700);
+    expect(statSync(path.join(created, "dialog-sighting-g4.json")).mode & 0o777).toBe(0o600);
+  });
+
+  it("a sighting write that throws goes to the timer's failures list, and the not-accepted page is still queued", async () => {
+    const ws = fresh();
+    launchingSuccessor(ws);
+    const failing = { read: () => null, write: () => { throw new Error("disk full"); } };
+    const response = await runProductionLivenessTimerCommand(
+      { workspace: ws },
+      {
+        liveness: { readProductionActive: () => false, now: () => min(10) },
+        momentum: { readRow: async () => { throw new Error("not under test"); } },
+        budget: { sources: { claudeProjectsDir: null, codexHome: null, claudeStatusLinePath: null } },
+        acceptanceWatch: { tmux: fakeTmux({ [G2]: DIALOG }).tmux, sightings: failing },
+        overnight: { readSilenceFacts: () => ({ active: false, activeSince: null, lastMergeAt: null, lastParkAt: null }), buildReport: async () => { throw new Error("no report under test"); }, queuePing: () => ({ id: "ping-test" }) }
+      }
+    ).catch((error: Error) => error);
+    expect(response).toBeInstanceOf(Error);
+    expect((response as Error).message).toContain("Acceptance watchdog: rowan generation 2 (arcadia): disk full");
+    const all = pages(ws);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toContain(acceptanceEpisodeKey("unaccepted", PROJECT, ROLE, 2));
   });
 });
 

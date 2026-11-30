@@ -182,7 +182,9 @@ export function fileDialogSightings(workspacePath: string): DialogSightingStore 
     read(project, role, generation) {
       try {
         const value = JSON.parse(readFileSync(file(project, role, generation), "utf8")) as Partial<DialogSighting>;
-        return typeof value.fingerprint === "string" && typeof value.firstSeenAt === "string" ? { fingerprint: value.fingerprint, firstSeenAt: value.firstSeenAt } : null;
+        // A corrupt file, including a first-seen time that is not a date, counts as no sighting: a page only comes late.
+        return typeof value.fingerprint === "string" && typeof value.firstSeenAt === "string" && Number.isFinite(Date.parse(value.firstSeenAt))
+          ? { fingerprint: value.fingerprint, firstSeenAt: value.firstSeenAt } : null;
       } catch {
         return null;
       }
@@ -272,8 +274,9 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
     if (tmuxName === null) return;
 
     const state = tmux.hasSession(tmuxName);
+    // Removal never depends on reading the file back, so a corrupt sighting is removed too (removing none is a no-op).
     if (state === "absent") {
-      if (sightings.read(project, role, generation.generation) !== null) sightings.write(project, role, generation.generation, null);
+      sightings.write(project, role, generation.generation, null);
       return;
     }
     const text = state === "present" ? tmux.capturePane(tmuxName) : null;
@@ -285,11 +288,11 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
       return;
     }
     const found = permissionDialog(text);
-    const seen = sightings.read(project, role, generation.generation);
     if (found === null) {
-      if (seen !== null) sightings.write(project, role, generation.generation, null);
+      sightings.write(project, role, generation.generation, null);
       return;
     }
+    const seen = sightings.read(project, role, generation.generation);
     const dialog = found.excerpt;
     const print = fingerprint(found.identity);
     if (seen === null || seen.fingerprint !== print) {
