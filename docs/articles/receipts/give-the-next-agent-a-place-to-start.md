@@ -32,9 +32,11 @@ The assigned destination is an Arcadia Field Notes draft. The existing article i
 
 ## Publication readiness
 
-Decision 0120 permits essays at genuine Milestones, at most monthly. The Lead's live [feed](https://pmark.github.io/arcadia/feed.xml) verification identified the November 18 essay above, so November is occupied. December 1 Pacific opens the next calendar month, subject to a fresh slot check before release. A qualifying proven Milestone remains pending independently of PR #3232. No eligibility or publication approval follows from this repair.
+Decision 0120 permits essays at genuine Milestones. Its monthly limit no longer applies: Decision 0257 (answer A, decided 2026-11-17, on main) records the operator's words "It's definitely fine to have more than one essay a month." and drops enforcement of the monthly count; every other Decision 0120 condition is unchanged. The November 18 essay therefore no longer occupies a slot.
 
-The prior-publication verification is Lead-supplied. This repair's optional web-reader requests for the page and feed returned inaccessible/internal error and provide no additional verification.
+Milestone evidence: none is claimed. No Arcadia Milestone record covers this essay (PROJECT.md's current Milestone is "Milestone 9 display fixes 20261128"). The article concerns merged PR #3232 (coordinator context measurement and alerts) and Decision 0284's thresholds, which are shipped work but not a recorded Milestone.
+
+Release approval: the operator's own turn of 2026-11-30, about 4:05 PM Pacific, in Signal g3's chat (transcript aee20816-8c56-425d-931a-4076ad05de63, uuid f265423c-b2a0-4777-b995-c9c2b000bcc2, human origin), verbatim: "Have Clara write an article about the gauntlet and have it touch on the different agent tiers. I want the recent article that's waiting to be published to go out as well. Let's get the new article and yesterday's to go out also." This names this article (the one waiting, dated 2026-11-29) for release. It is recorded here as the release approval in place of Milestone evidence. Merging is the release; `status: withdrawn` in a reviewed change unpublishes.
 
 ## Mechanical checks
 
@@ -66,3 +68,7 @@ The prior-publication verification is Lead-supplied. This repair's optional web-
 ## Delivery handoff
 
 Draft returned to Rowan for comparison, integration and independent review. No commit, push, publication, deployment, verified hosted page, RSS delivery, notification or unpublish action occurred in this assignment. The intended canonical URL is not a preview or verified delivery receipt.
+
+## Release rebinding (2026-11-30, Rowan g18)
+
+The only change to the article text since the review recorded below is front-matter line 9, `status: draft` to `status: approved`. SHA-256 of the article as reviewed (status draft): `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`. SHA-256 of the article with `status: approved`: `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014`. The two reviews below were re-run by fresh reviewers on the `status: approved` text and record that hash. The earlier reviews (Cody Swift, 2026-11-30, on the draft text) are superseded by them and remain in this PR's history.

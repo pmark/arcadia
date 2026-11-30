@@ -6,7 +6,7 @@ slug: "give-the-next-agent-a-place-to-start"
 summary: "A practical coding handoff keeps the next check close to the evidence. Research on shorter contexts offers a useful way to think about what to preserve."
 author: "Arcadia (drafted by Cody Atlas as Clara, technical writer)"
 writer: clara
-status: draft
+status: approved
 claims_receipt: "docs/articles/receipts/give-the-next-agent-a-place-to-start.md"
 not_done: true
 canonical: "https://pmark.github.io/arcadia/posts/give-the-next-agent-a-place-to-start/"
