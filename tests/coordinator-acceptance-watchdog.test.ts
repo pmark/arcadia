@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import {
   DIALOG_EXCERPT_MAX_LINES,
   acceptanceEpisodeKey,
   extractPermissionDialog,
+  permissionDialog,
   runAcceptanceWatch,
   type AcceptanceWatchTmux
 } from "../src/coordinator/acceptanceWatchdog.js";
@@ -51,6 +52,20 @@ const FIXTURES = path.join(import.meta.dirname, "fixtures", "pane-transcripts");
 const DIALOG = readFileSync(path.join(FIXTURES, "claude-outside-read-dialog.txt"), "utf8");
 const BENIGN = "⏺ Reading the snapshot.\n\n> \n  ⏵⏵ auto mode on";
 const min = (minutes: number) => T + minutes * 60_000;
+
+/** Claude Code's Bash approval dialog for `command`, boxed as the TUI draws it. */
+function bashDialog(command: string): string {
+  return [
+    "╭──────────────────────────────────────────────╮",
+    "│ Bash command                                 │",
+    `│   ${command} │`,
+    "│ Do you want to proceed?                      │",
+    "│ ❯ 1. Yes                                     │",
+    "│   2. Yes, and don't ask again for curl commands │",
+    "│   3. No, and tell Claude what to do differently (esc) │",
+    "╰──────────────────────────────────────────────╯"
+  ].join("\n");
+}
 
 const sources: CapsuleSources = {
   plan: () => ({ activePlan: null, currentAction: null, mainSha: "abc" }),
@@ -244,16 +259,7 @@ describe("#3237: a permission dialog seen on two timer runs at least 60 s apart 
     launchingSuccessor(ws);
     const token = `ghp_${"A1b2C3d4E5".repeat(3)}`;
     const bearer = "abcdefghijklmnopqrstuvwxyz0123456789";
-    const pane = [
-      "╭──────────────────────────────────────────────╮",
-      "│ Bash command                                 │",
-      `│   GITHUB_TOKEN=${token} curl -H "Authorization: Bearer ${bearer}" https://api.github.com │`,
-      "│ Do you want to proceed?                      │",
-      "│ ❯ 1. Yes                                     │",
-      "│   2. Yes, and don't ask again for curl commands │",
-      "│   3. No, and tell Claude what to do differently (esc) │",
-      "╰──────────────────────────────────────────────╯"
-    ].join("\n");
+    const pane = bashDialog(`GITHUB_TOKEN=${token} curl -H "Authorization: Bearer ${bearer}" https://api.github.com`);
     const fake = fakeTmux({ [G2]: pane });
     watch(ws, min(1), fake.tmux);
     watch(ws, min(2), fake.tmux);
@@ -270,6 +276,46 @@ describe("#3237: a permission dialog seen on two timer runs at least 60 s apart 
     // The sighting stores only a fingerprint, never the pane text.
     const sighting = readFileSync(path.join(coordinatorPaths(ws, PROJECT, ROLE).root, "dialog-sighting-g2.json"), "utf8");
     expect(sighting).not.toContain(token);
+  });
+
+  it("still finds and pages a dialog below a header-only private-key line, and its excerpt carries no secret", () => {
+    const bearer = "abcdefghijklmnopqrstuvwxyz0123456789";
+    const above = (at: number) => Array.from({ length: 30 }, (_, i) => (i === at
+      ? `tests/validation-evidence.test.ts:274:    "-----BEGIN RSA PRIVATE KEY-----",`
+      : `tests/validation-evidence.test.ts:${200 + i}:    expect(redactSecrets(text)).toBe(expected);`));
+    for (const at of [2, 27]) {
+      const ws = fresh();
+      launchingSuccessor(ws);
+      const pane = [...above(at), "", bashDialog(`curl -H "Authorization: Bearer ${bearer}" https://api.github.com`)].join("\n");
+      expect(extractPermissionDialog(pane)).not.toBeNull();
+      const fake = fakeTmux({ [G2]: pane });
+      watch(ws, min(1), fake.tmux);
+      watch(ws, min(2), fake.tmux);
+      watch(ws, min(3), fake.tmux);
+      const all = pages(ws);
+      expect(all).toHaveLength(1);
+      expect(all[0]).toContain("Do you want to proceed?");
+      expect(all[0]).toContain("Bearer [redacted]");
+      expect(all[0]).not.toContain(bearer);
+    }
+  });
+
+  it("gives two different commands under the same dialog title different identities", () => {
+    const one = permissionDialog(bashDialog("git push -u origin main"))!;
+    const two = permissionDialog(bashDialog("rm -rf build"))!;
+    expect(one.identity).not.toEqual(two.identity);
+    expect(one.identity[0]).toBe("Bash command");
+    const ws = fresh();
+    launchingSuccessor(ws);
+    const fake = fakeTmux({ [G2]: bashDialog("git push -u origin main") });
+    watch(ws, min(1), fake.tmux);
+    // A different command a minute later is a new dialog: its 60 s starts again.
+    fake.state.panes[G2] = bashDialog("rm -rf build");
+    watch(ws, min(2), fake.tmux);
+    expect(pages(ws)).toEqual([]);
+    watch(ws, min(3), fake.tmux);
+    expect(pages(ws)).toHaveLength(1);
+    expect(pages(ws)[0]).toContain("rm -rf build");
   });
 
   it("fingerprints only the dialog itself, so a status line that changes below it still pages once", () => {
@@ -307,6 +353,37 @@ describe("#3237: a permission dialog seen on two timer runs at least 60 s apart 
     watch(superseded, min(2), fake.tmux);
     expect(() => statSync(sightingOf(superseded))).toThrow();
     expect(pages(superseded)).toEqual([]);
+  });
+
+  it("removes a handed-off generation's leftover sighting, and a corrupt leftover sighting too", () => {
+    const sightingOf = (ws: string) => path.join(coordinatorPaths(ws, PROJECT, ROLE).root, "dialog-sighting-g2.json");
+    const ws = fresh();
+    launchingSuccessor(ws);
+    withDatabase(ws, (db) => {
+      recordStandDown(db, ws, { project: PROJECT, role: ROLE, successor: 2, now: new Date(min(4)) });
+      acceptGeneration(db, coordinatorPaths(ws, PROJECT, ROLE), newestLaunching(db, PROJECT, ROLE)!, new Date(min(5)));
+    });
+    const fake = fakeTmux({ [G2]: DIALOG });
+    watch(ws, min(20), fake.tmux);
+    expect(() => statSync(sightingOf(ws))).not.toThrow();
+    // Generation 3 is launched and accepted, so generation 2 is handed off while its dialog still shows.
+    withDatabase(ws, (db) => {
+      claimNextGeneration(db, ws, { project: PROJECT, role: ROLE, provider: "claude", model: "opus", tier: "heavy", identity: "Claudia Atlas", nativeSessionId: "33333333-3333-4333-8333-333333333333", sources, now: new Date(min(20.5)) });
+      recordStandDown(db, ws, { project: PROJECT, role: ROLE, successor: 3, now: new Date(min(20.6)) });
+      acceptGeneration(db, coordinatorPaths(ws, PROJECT, ROLE), newestLaunching(db, PROJECT, ROLE)!, new Date(min(20.7)));
+    });
+    expect(withDatabase(ws, (db) => listGenerations(db, PROJECT, ROLE).find((row) => row.generation === 2)!.status)).toBe("handed_off");
+    watch(ws, min(21), fake.tmux);
+    expect(() => statSync(sightingOf(ws))).toThrow();
+    expect(pages(ws)).toEqual([]);
+
+    const corrupt = fresh();
+    launchingSuccessor(corrupt);
+    withDatabase(corrupt, (db) => failGeneration(db, corrupt, { project: PROJECT, role: ROLE, generation: 2, reason: "no_acceptance", now: new Date(min(1)) }));
+    mkdirSync(path.dirname(sightingOf(corrupt)), { recursive: true });
+    writeFileSync(sightingOf(corrupt), "{not json");
+    watch(corrupt, min(2), fakeTmux({}).tmux);
+    expect(() => statSync(sightingOf(corrupt))).toThrow();
   });
 
   it("extracts the dialog block from the pane's bottom, and finds none in ordinary output", () => {

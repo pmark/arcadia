@@ -104,21 +104,25 @@ export function acceptanceEpisodeKey(cause: AcceptanceWatchCause, project: strin
 /**
  * The permission dialog at the bottom of a pane. `excerpt` is at most DIALOG_EXCERPT_MAX_LINES cleaned lines: up to two
  * lines above the dialog's first matching line (the tool header and file path) through the end of the scanned tail.
- * `identity` is only the dialog's own first through last matching lines, so a status line below the options that
- * changes from run to run does not make the same dialog look new. Terminal escapes are stripped and well-known secret
- * shapes redacted (over the whole pane, before any line is kept), so a token on a dialog's command line never reaches a
- * page. Null when the pane's last DIALOG_SCAN_LINES non-blank lines hold no `permission_prompt` text.
+ * `identity` is the dialog itself, from that first kept line through its last matching line, so two different
+ * commands never share one, and a status line below the options that changes from run to run does not make the same
+ * dialog look new. The dialog is found and selected on the pane with terminal escapes stripped but nothing redacted
+ * (a multi-line redaction rule could otherwise swallow the dialog below an unrelated match); each kept line is then
+ * redacted on its own, so a token on a dialog's command line never reaches a page or the fingerprint. A secret
+ * wrapped across two pane rows is not recognised (known residual). Null when the pane's last DIALOG_SCAN_LINES
+ * non-blank lines hold no `permission_prompt` text.
  */
 export function permissionDialog(paneText: string): { excerpt: string[]; identity: string[] } | null {
-  const raw = redactSecrets(sanitizeOutput(paneText)).split("\n").filter((line) => line.trim() !== "").slice(-DIALOG_SCAN_LINES);
+  const raw = sanitizeOutput(paneText).split("\n").filter((line) => line.trim() !== "").slice(-DIALOG_SCAN_LINES);
   if (!scanPane(raw.join("\n")).classes.includes("permission_prompt")) return null;
   const lines = raw.map((line) => line.replace(BORDER, "").replace(/^[❯›]\s*/, "").replace(/\s+/g, " ")).filter((line) => line !== "");
   const matches = lines.map((line, index) => (PERMISSION_PATTERNS.some((pattern) => pattern.test(line)) ? index : -1)).filter((index) => index >= 0);
-  if (matches.length === 0) { const excerpt = lines.slice(-DIALOG_EXCERPT_MAX_LINES); return { excerpt, identity: excerpt }; }
+  const redact = (kept: string[]) => kept.map((line) => redactSecrets(line));
+  if (matches.length === 0) { const excerpt = redact(lines.slice(-DIALOG_EXCERPT_MAX_LINES)); return { excerpt, identity: excerpt }; }
   const last = matches[matches.length - 1];
   const first = matches.find((index) => last - index <= 6) ?? last;
   const start = Math.max(0, first - 2);
-  return { excerpt: lines.slice(start, start + DIALOG_EXCERPT_MAX_LINES), identity: lines.slice(first, last + 1) };
+  return { excerpt: redact(lines.slice(start, start + DIALOG_EXCERPT_MAX_LINES)), identity: redact(lines.slice(start, last + 1)) };
 }
 
 /** The page excerpt of {@link permissionDialog}, or null when the pane shows no dialog. */
@@ -232,9 +236,10 @@ export function runAcceptanceWatch(workspacePath: string, deps: AcceptanceWatchD
       // A launching generation with any later generation recorded was superseded: it pages nothing.
       const superseded = generation.status === "launching" && rows.some((row) => row.generation > generation.generation);
       if ((generation.status !== "launching" && generation.status !== "custodian") || superseded) {
-        // No longer watched (failed, handed off or superseded): a sighting left from a dialog it showed is removed.
+        // No longer watched (failed, handed off or superseded): a sighting left from a dialog it showed is removed,
+        // a corrupt one too (it reads as null, so the removal does not depend on reading it; removing none is a no-op).
         try {
-          if (sightings.read(generation.project, generation.role, generation.generation) !== null) sightings.write(generation.project, generation.role, generation.generation, null);
+          sightings.write(generation.project, generation.role, generation.generation, null);
         } catch (error) {
           data.errors.push(`${generation.role} generation ${generation.generation} (${generation.project}): ${errorText(error)}`);
         }
