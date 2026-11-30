@@ -126,14 +126,28 @@ recommendation because you're given a very clear signal. I'd prefer that stronge
 models do the heavy intelligence work and give you an accessible report that's
 easy to interpret."
 
-A standard-tier coordinator (Mason-level: Signal, Rowan) that must make a
-judgment call with consequence consults **one** higher-tier adviser instead of
-carrying the heavy reasoning itself. Calls with consequence: a PR merge verdict,
-a spend or authority question, a record-versus-answer conflict, a cause analysis,
-an operator menu. Skip it when the call is plainly cheap to check or to undo.
-The adviser is chosen, briefed and bounded as above, uses the existing tiers (no
-new tier) and the role brief's own `escalationTier` ceiling, and still follows
-the minimum-viable-spend rule.
+He then clarified the floor (Signal g3 transcript, uuid
+af987023-245c-448d-ad44-2838bdaed771, 2026-11-30T22:56:57Z), verbatim: "I don’t
+agree with “one tier above” since a Swift-class model (e.g. Haiku) would rely upon
+Mason-class (e.g. Sonnet), when my intent is for critical judgment calls to be made
+by Atlas-class models (e.g. Opus), including advice."
+
+**The rule.** For a critical judgment call, the judgment, and any advice on it, is
+made by a **heavy-tier (Atlas-class) model**, whatever tier the coordinator or
+helper asking for it runs on. It is a floor of heavy, not "one tier above": a
+light or standard agent consults a heavy adviser directly. Critical judgment calls
+are: a PR merge verdict, a spend or authority question, a record-versus-answer
+conflict, a cause analysis, an operator menu, and advice on any of them. Skip it
+when the call is plainly cheap to check or to undo. The heaviest tier is not the
+default: it runs only on a named signal (for example the Gauntlet apex seat,
+once that tier exists).
+
+A coordinator already running at heavy judges the call itself; it may still fetch
+a fresh independent heavy read when independence matters. The adviser is chosen,
+briefed and bounded as above (one adviser, one bounded pass), resolved with
+`arcadia role brief` at the heavy tier like any other launch, and follows the
+minimum-viable-spend rule. If the authorized route or the role's own ceiling does
+not allow a heavy adviser, report that boundary; do not invent a route.
 
 **The adviser returns, in this order:**
 
@@ -156,11 +170,17 @@ status) and never passes on a repo claim without a source.
 
 This is advice. It grants no authority and approves nothing: a strong
 recommendation is not a merge, spend, press, messaging or credential decision, and
-every gate stays as it is. It changes no cost rule: lowest-tier-first still
-governs *doing* work ([helper-launch](helper-launch.md)); this adds no mandatory
-consultation, no escalation ladder and no default to the strongest model. If a
-reviewer finds that it would change the cost directive, stop and raise a Decision
-question instead of widening it.
+every gate stays as it is.
+
+**Exception to the one-tier rule, for these calls only.** [helper-launch](helper-launch.md)
+says to start at the resolved tier and escalate one tier only after a named
+failure ("Do not start higher because a job feels hard"). For the critical
+judgment calls above, and only for them, the operator has directed the heavy floor
+in the words quoted above, so a light or standard agent may take a heavy adviser
+without a named failure and without stepping one tier at a time. That is the whole
+exception. *Doing* work stays lowest-tier-first and escalates one tier on a named
+failure, exactly as helper-launch says; this adds no mandatory consultation, no
+escalation ladder and no default to the strongest model.
 
 ## Advice and execution use the same ownership rules
 
