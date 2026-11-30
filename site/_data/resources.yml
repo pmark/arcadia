@@ -21,3 +21,9 @@
   url: https://github.blog/ai-and-ml/github-copilot/build-once-run-on-any-agent-a-practical-guide-to-agent-skills/
   relevance: The Field Note compares GitHub’s examples with Arcadia’s shared skills and independent review, and proposes a three-client workflow test.
   posts: [one-skill-three-coding-agents]
+- title: "You don’t need long context"
+  publisher: arXiv
+  url: "https://arxiv.org/html/2611.05306v1"
+  relevance: "Peter Belcak et al.'s study of context length frames a practical question about what evidence an agent handoff should carry."
+  posts:
+    - give-the-next-agent-a-place-to-start
