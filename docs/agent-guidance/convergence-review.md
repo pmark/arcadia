@@ -1,0 +1,28 @@
+# Gauntlet (Convergence Review)
+
+> **NOT IN FORCE until the operator answers the adoption Decision and merges this change. Until then nobody starts a Gauntlet on their own say-so.**
+> Decision: `<number assigned at settlement>`
+
+The Gauntlet is the formal Convergence Review: a multi-seat review that runs until
+fresh independent readers find nothing significant on the same revision. The full
+procedure, formats and seat briefs live in the portable skill:
+
+- `.agents/skills/arcadia-convergence-review/SKILL.md` (Claude Code: `.claude/skills/arcadia-convergence-review`)
+- `.agents/skills/arcadia-convergence-review/formats.md`
+- `.agents/skills/arcadia-convergence-review/seat-briefs.md`
+
+## Short procedure
+
+1. Check the entry rule: a costly or hard-to-see mistake, others will follow the work, and it can be checked against sources. Choose full, light, or skip by the class lists in the skill.
+2. For a PR merge verdict doubt, the doubt triggers in the skill (section 2) block asking the operator to merge. Route a single checkable fact to a fresh exact-head re-review; route an authority, safety, production or spend doubt, or one that survived a re-review, to a full Gauntlet.
+3. Every PR the operator is asked to merge carries a merge verdict card. A card with an open doubt trigger is invalid.
+4. Print the start, round and finish banners from the skill (section 7).
+5. Keep the ledger append-only. Caps and pause windows are in the skill (section 6).
+6. The `arcadia converge` helpers do not exist. Use the by-hand method in the skill.
+
+## Boundaries
+
+Grants no authority. A Gauntlet does not approve, merge, admit, dispatch, spend,
+deploy, use credentials, message the operator or start production. The apex read
+runs only when the document drives authority, safety, production or committed
+dates. Merges, Decisions and all approval gates are unchanged.
