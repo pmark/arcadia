@@ -1,7 +1,7 @@
 # Gauntlet seat briefs
 
-> **NOT IN FORCE until the operator answers the adoption Decision and merges this change.**
-> Decision: `<number assigned at settlement>`. Grants no authority.
+> **NOT IN FORCE until Decision 0311 is answered and this change is merged.**
+> Decision: `0311`. Grants no authority.
 
 Each seat receives one packet (the parts, their shas, the ledger summary, the
 significance definition from `formats.md`, the caps) and these rules. A seat
@@ -45,8 +45,9 @@ worktree in any live checkout.
 ## Coordinator
 
 - Owns custody, the ledger, the snapshot and the packet. Judges no content.
-- Routes live-risk findings to the operator at once through the configured
-  channel, and everything else to the close picker.
+- Routes live-risk findings at once to whoever its role already reports to,
+  and to the operator only through a channel its role is already permitted to
+  use (this skill adds none); everything else goes to the close picker.
 - Starts seats only in sessions it is already authorized to start, or stops at
   that operation boundary and says so.
 - Prints the banners in `SKILL.md` section 7.
