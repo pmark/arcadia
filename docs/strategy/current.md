@@ -134,6 +134,30 @@ The operator answered "Pressed, A" (verbatim, a human-origin turn at 2026-11-27T
 - **When the admission closes:** the PR has merged or been dropped, and Rowan or Signal notes that on #3189 and here.
 - **It still lands like every admitted PR:** on its own exact-head independent review and green checks, in an Off window, by its stated merge route. It changes the executor, so every START card after it needs a fresh mint, review and rule-1 rehearsal.
 
+## Admission (Sun 2026-11-29, evening): "A yes" on the forced launch
+
+The operator directed (verbatim, a human-origin turn at 2026-11-29T23:53:45Z, 3:53 PM Pacific, in Signal 22's session `668384f1-9a40-425e-b0a4-2602aaf32b28`, line 1580, uuid `494a855c-0533-4ffe-bb9d-78af8f57065d`; other paragraphs of that turn are omitted here):
+
+> Signal, get Decision 0284 A working and verified on the live Arcadia coordinator timer. Use 200k input tokens to prepare, 260k to hand off at the next safe point, 320k to force renewal, and 400k as the ceiling. Apply this to Rowan and relay-hosted Signal.
+>
+> Verify the release actually loaded by the host timer and the thresholds it uses. Then verify that a real handoff reaches custody acceptance, including that the forced path starts a successor when due. Record alert, launch, and acceptance separately so we know which part worked.
+
+He then answered "A yes" (verbatim, a human-origin turn at 2026-11-30T00:43:26Z, 4:43 PM Pacific, in the same session, line 1983, uuid `1cce298e-6b16-46d0-a792-edd07cf616d4`). Signal 22 read it as option A for the capture fix (chain the status-line capture script into his global `statusLine`, which Signal 22 then did) and "yes" to Rowan opening this admission PR. The menu text is not in that transcript; Signal 22's handoff note records it as the capture-fix options A, B and C, and this admission as its item 2.
+
+- **Why it needs an admission.** The relay launch already exists (`arcadia coordinator renew`, Decision 0191), and Decision 0284 A's absolute lines are merged and loaded on the host timer (#3232, release `fa6b670b8`). At the forced line the timer still only pages ("HANDOFF OVERDUE ... start its successor now"); nothing on the timer calls `coordinator renew`. His "forced path starts a successor when due" therefore needs one new engine change, which is not in any earlier admission.
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze,** as one PR citing `Phase-cause: #3233`, the admission Issue. Rowan or Signal labels #3233 `phase-cause` only after this section merges:
+
+  | PR | Admitted change |
+  |---|---|
+  | New Plan D Action `start-the-successor-at-the-forced-line` (registered by its own governed Agent Ask before building) | The liveness timer's coordinator step (`src/commands/productionMomentum.ts`, `src/commands/coordinatorBudget.ts`, and `src/coordinator/relay.ts` only for a caller identity the timer may declare) calls `renewCoordinator` once per generation when a Claude Rowan or relay-hosted Signal reaches 320000 input tokens. Every refused or failed launch pages the operator once per generation with the reason and the token count, and a capacity refusal caused by a stale status-line capture pages with its age and file; the step never refreshes the capture or runs a usage or credential probe. The custody guard accepts the timer's declared caller and still refuses any other non-custodian. The relay never stops the predecessor. A launch refused or failed at 400000 or more sends one distinct ceiling page. The relay's gates are unchanged (Decision 0191's 30-day expiry, 6 renewals a day, 2 attempts, the START-press-in-progress hold, the folder-trust check). Tests for each, plus the existing relay and coordinator budget tests. |
+
+- **Only this is admitted.** A PR citing #3233 that changes any engine path other than those named above and their tests and fixtures is not admitted. Nothing here admits changes to a coordinator's context lines, the status-line capture, the relay's gates or any START or press code.
+- **Not admitted:** every other held engine PR.
+- **Authority.** The launch is inside Decision 0191's standing authority (one successor per registered coordinator role at due or forced; it expires 30 days after its decided date), so this admission adds no new authority. It does widen what the timer does unattended, so the engine PR is the operator's merge, not an agent merge under Decision 0230, and it needs a rehearsal in a disposable HOME with a fake tmux before it is installed.
+- **When the admission closes:** the PR has merged or been dropped, and Rowan or Signal notes that on #3233 and here.
+- **It still lands like every admitted PR:** on its own exact-head independent review and green checks, in an Off window, by its stated merge route, with a release install before it takes effect on the timer.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
