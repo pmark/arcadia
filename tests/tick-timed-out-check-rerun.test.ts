@@ -45,12 +45,14 @@ const AGGREGATOR_LOG = "2026-11-26T03:21:50.1000000Z unit shards: cancelled\n202
  * unit-1..unit-4 aggregators red from the same run id (unit-4 FAILURE, unit-1..3 CANCELLED by fail-fast), and,
  * optionally, a second shard that really failed.
  */
-function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggregators?: boolean; gates?: string[]; failedShard?: boolean; staysRed?: boolean; shardConclusion?: string; aggregatorLog?: string; annotations?: Array<{ annotation_level: string; message: string }> | null } = {}): void {
+function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggregators?: boolean; gates?: string[]; failedShard?: boolean; staysRed?: boolean; shardConclusion?: string; aggregatorLog?: string; annotations?: Array<{ annotation_level: string; message: string }> | null; shardSeconds?: number; hiddenFailedJob?: boolean } = {}): void {
   const aggregators = opts.aggregators ?? true;
   const gates = opts.gates ?? ["CANCELLED", "CANCELLED", "CANCELLED", "FAILURE"];
   const conclusion = opts.shardConclusion ?? "CANCELLED";
   const rollup: PullRequestCheckRun[] = [...check(conclusion)];
-  const jobs = [{ databaseId: 77, name: "unit-shard-1", status: "completed", conclusion: conclusion.toLowerCase() }, { databaseId: 70, name: "lint", status: "completed", conclusion: "success" }];
+  // The real #3094 shard ran 602 s against its 10 minute limit (03:11:41Z to 03:21:43Z).
+  const completedAt = new Date(Date.parse("2026-11-26T03:11:41Z") + (opts.shardSeconds ?? 602) * 1000).toISOString();
+  const jobs: Array<Record<string, unknown>> = [{ databaseId: 77, name: "unit-shard-1", status: "completed", conclusion: conclusion.toLowerCase(), startedAt: "2026-11-26T03:11:41Z", completedAt }, { databaseId: 70, name: "lint", status: "completed", conclusion: "success" }];
   if (aggregators) {
     for (const gate of [1, 2, 3, 4]) {
       rollup.push({ __typename: "CheckRun", name: `unit-${gate}`, status: "COMPLETED", conclusion: gates[gate - 1], detailsUrl: jobUrl(90 + gate), workflowName: "CI" });
@@ -61,6 +63,8 @@ function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggrega
     rollup.push({ __typename: "CheckRun", name: "unit-shard-2", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: jobUrl(78), workflowName: "CI" });
     jobs.push({ databaseId: 78, name: "unit-shard-2", status: "completed", conclusion: "failure" });
   }
+  // A failed job of the run the rollup does not list (not required): only the job list shows it.
+  if (opts.hiddenFailedJob) jobs.push({ databaseId: 78, name: "unit-shard-2", status: "completed", conclusion: "failure" });
   rehearsal.github.runJobs = () => jobs;
   rehearsal.github.jobAnnotations = (job) => job === "77" ? (opts.annotations === undefined ? TIME_LIMIT_ANNOTATIONS : opts.annotations) : [];
   rehearsal.github.failedLog = (_run, job) => {
@@ -202,6 +206,8 @@ describe("the worker's one re-run of a check cancelled at its job time limit wit
     ["the log carries an Unhandled Errors banner", { shardLog: ` ⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\n${PASSING_LOG}` }],
     ["an aggregator does not say the shards were cancelled", { aggregatorLog: "2026-11-26T03:21:50.1000000Z unit shards: failure\n2026-11-26T03:21:50.1100000Z ##[error]Process completed with exit code 1." }],
     ["a second shard of the same run really failed a test (real mixed aggregator shape)", { failedShard: true }],
+    ["a failed job of the run shows only in the job list", { hiddenFailedJob: true }],
+    ["the shard ran shorter than the annotated limit (cancelled by something else)", { shardSeconds: 300 }],
     ["a cancelled aggregator log does not say the shards were cancelled", { aggregatorLog: "2026-11-26T03:21:50.1000000Z ##[error]Process completed with exit code 1." }]
   ])("never re-runs and escalates required_checks_failed when %s", (_name, opts) => {
     const { rehearsal } = finishedA();
@@ -238,6 +244,40 @@ describe("the worker's one re-run of a check cancelled at its job time limit wit
     ticks(rehearsal, 5);
     expect(rehearsal.github.runReruns).toEqual([]);
     expect(escalation(rehearsal)?.kind).toBe("required_checks_failed");
+    // The rollup alone ruled it out: no run, annotation or log was read.
+    expect(rehearsal.github.ghCalls.filter((call) => /--json jobs|annotations|--job /.test(call))).toEqual([]);
+  });
+
+  it("reads a refused head's job list once across polls, and no log when the job list already refuses it", () => {
+    const { rehearsal } = finishedA();
+    arrange(rehearsal, { hiddenFailedJob: true });
+    ticks(rehearsal, 3);
+    const reads = (): string[] => rehearsal.github.ghCalls.filter((call) => /--json jobs|annotations|--job /.test(call));
+    const first = reads();
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.some((call) => call.includes("--log") || call.includes("annotations"))).toBe(false);
+    ticks(rehearsal, 6);
+    expect(reads()).toEqual(first);
+    expect(rehearsal.github.runReruns).toEqual([]);
+    expect(escalation(rehearsal)?.kind).toBe("required_checks_failed");
+  });
+
+  it("never re-runs when a once-per-head record appears while the evidence is being read", () => {
+    const { rehearsal, a } = finishedA();
+    arrange(rehearsal);
+    const original = rehearsal.github.runCommand;
+    (rehearsal.github as { runCommand: typeof original }).runCommand = (input) => {
+      if (input.command === "gh" && input.args[0] === "api" && /annotations$/.test(input.args[1] ?? "")) {
+        withDatabase(rehearsal.workspace, (db) => {
+          db.prepare("UPDATE production_review_steps SET checks_retrigger_at = ?, checks_retrigger_json = ? WHERE target_head = ?")
+            .run(rehearsal.now.toISOString(), JSON.stringify({ route: "reopen", runIds: [], phase: "done", detail: null }), headOf(rehearsal, a));
+        });
+      }
+      return original(input);
+    };
+    ticks(rehearsal, 3);
+    expect(rehearsal.github.runReruns).toEqual([]);
+    expect(recoveryRows(rehearsal)).toEqual([]);
   });
 
   it("never re-runs a head that already used its one re-trigger", () => {
