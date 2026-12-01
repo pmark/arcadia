@@ -423,15 +423,32 @@ export function passingTestRunnerSummary(log: string): string | null {
   return /\b[1-9]\d* passed\b/.test(tests) && /\b[1-9]\d* passed\b/.test(files) ? tests : null;
 }
 
-/** GitHub's job time-limit message, reduced to its limit in minutes (the text is untrusted), or null. */
-function jobTimeLimitMinutes(log: string): string | null {
-  return /has exceeded the maximum execution time of (\d{1,4}) minutes?\b/.exec(log.replace(LOG_ANSI, ""))?.[1] ?? null;
+/**
+ * GitHub records a job time limit as a check-run annotation on the job (its log
+ * carries no such text): "The job has exceeded the maximum execution time of
+ * 10m0s". Returns the limit (e.g. "10m0s") from the annotations JSON, or null.
+ */
+function jobTimeLimitFromAnnotations(json: string): string | null {
+  try {
+    const annotations = JSON.parse(json) as unknown;
+    if (!Array.isArray(annotations)) return null;
+    for (const annotation of annotations as Array<{ message?: unknown }>) {
+      const match = typeof annotation?.message === "string" ? /exceeded the maximum execution time of (\d{1,4}(?:h\d{1,2})?(?:m\d{1,2})?s?)/.exec(annotation.message) : null;
+      if (match) return match[1];
+    }
+  } catch { /* unreadable annotations are no evidence */ }
+  return null;
 }
+
+/** The `unit-gate` aggregator jobs (`name: unit-${{ matrix.gate }}` in ci.yml): they only report what the unit shards did. */
+const UNIT_GATE_JOB_NAME = /^unit-[1-4]$/;
 
 /**
  * Decide, from the run's own job list and logs, whether every red job of the
  * runs behind the open gating checks is the time-limit cancellation of a job
- * whose test runner passed, or the `unit-gate` aggregator that reports only
+ * whose test runner passed (the time limit is the job's check-run annotation;
+ * a TIMED_OUT conclusion also suffices), or a `unit-gate` aggregator (named
+ * unit-1..unit-4, FAILURE or CANCELLED by fail-fast) whose log says only
  * "unit shards: cancelled". Any other failed, errored or unfinished job in
  * those runs (a real failed test in another shard) returns null. Returns the
  * run ids to re-run, the summary line(s) relied on and the limit evidence.
@@ -465,22 +482,26 @@ function timeLimitRerunEvidence(input: {
       if (conclusion === "success" || conclusion === "skipped") continue;
       const log = input.readRun(["run", "view", run, "--repo", input.repository, "--job", id, "--log"]);
       if (log.status !== 0) return null;
-      if (conclusion === "failure") {
-        // The aggregator only reports what the shards did; it must say the shards were cancelled.
-        const aggregator = log.stdout.split("\n").some((raw) => {
+      if (UNIT_GATE_JOB_NAME.test(String(job.name)) && (conclusion === "failure" || conclusion === "cancelled")) {
+        // An aggregator is FAILURE, or CANCELLED by the matrix's fail-fast; it must say the shards were cancelled.
+        const says = log.stdout.split("\n").some((raw) => {
           const parts = raw.split("\t");
           return (parts.length >= 3 ? parts.slice(2).join("\t") : raw).replace(LOG_ANSI, "").replace(LOG_TIMESTAMP_PREFIX, "").trim() === "unit shards: cancelled";
         });
-        if (!aggregator) return null;
+        if (!says) return null;
         continue;
       }
       if (conclusion !== "cancelled" && conclusion !== "timed_out") return null;
       const summary = passingTestRunnerSummary(log.stdout);
-      const minutes = jobTimeLimitMinutes(log.stdout);
-      const timedOut = conclusion === "timed_out" || checks.some((c) => c.job === id && c.conclusion === "TIMED_OUT");
-      if (summary === null || (minutes === null && !timedOut)) return null;
+      if (summary === null) return null;
+      let limit: string | null = null;
+      if (conclusion !== "timed_out" && !checks.some((c) => c.job === id && c.conclusion === "TIMED_OUT")) {
+        const annotations = input.readRun(["api", `repos/${input.repository}/check-runs/${id}/annotations`]);
+        limit = annotations.status === 0 ? jobTimeLimitFromAnnotations(annotations.stdout) : null;
+        if (limit === null) return null;
+      }
       summaries.push(summary);
-      limits.push(minutes !== null ? `its ${minutes}-minute job time limit` : "its job time limit");
+      limits.push(limit !== null ? `its job time limit (${limit})` : "its job time limit");
     }
   }
   return summaries.length > 0 ? { runIds: [...cancelledRuns], summary: [...new Set(summaries)].join("; "), limit: [...new Set(limits)].join("; ") } : null;

@@ -941,6 +941,8 @@ export class FakeGitHub {
   /** `gh run view <id> --log-failed`: the failed jobs' log (job<TAB>step<TAB>line), or null to fail the read. */
   failedLog: (runId: string, jobId?: string) => string | null = () => "";
   /** `gh run view <id> --json jobs`: the run's jobs as GitHub reports them, or null to fail the read; default is no jobs reported (the read fails). */
+  /** `gh api repos/<repo>/check-runs/<job id>/annotations`: the job's check-run annotations, or null to fail the read; default none. */
+  jobAnnotations: (jobId: string) => Array<{ annotation_level: string; message: string }> | null = () => [];
   runJobs: (runId: string) => Array<{ databaseId: number; name: string; status: string; conclusion: string }> | null = () => null;
   /** GitHub's mergeStateStatus; branch protection reports BLOCKED while required checks run. */
   mergeState: (pr: FakePullRequest) => string = () => "CLEAN";
@@ -1178,6 +1180,10 @@ export class FakeGitHub {
       if (this.commentFailures.length > 0) return { status: 1, stdout: "", stderr: this.commentFailures.shift()!, error: null };
       this.comments.push({ url: pr.url, body: args[args.indexOf("--body") + 1] ?? "" });
       return ok("");
+    }
+    if (command === "gh" && args[0] === "api" && /\/check-runs\/\d+\/annotations$/.test(args[1] ?? "")) {
+      const annotations = this.jobAnnotations(/\/check-runs\/(\d+)\/annotations$/.exec(args[1])![1]);
+      return annotations ? ok(`${JSON.stringify(annotations)}\n`) : { status: 1, stdout: "", stderr: "HTTP 404: Not Found", error: null };
     }
     if (command === "gh" && args[0] === "api" && /\/commits\/([0-9a-f]{40})\/check-runs/.test(args[1] ?? "")) {
       const sha = /\/commits\/([0-9a-f]{40})\/check-runs/.exec(args[1])![1];

@@ -23,30 +23,38 @@ const jobUrl = (job: number): string => `https://github.com/pmark/rehearsal/acti
 const RUN_URL = jobUrl(77);
 const check = (conclusion: string, detailsUrl = RUN_URL): PullRequestCheckRun[] =>
   [{ __typename: "CheckRun", name: "unit-shard-1", status: "COMPLETED", conclusion, detailsUrl, workflowName: "CI" }];
-const LIMIT_LINE = "unit-shard-1\tRun this shard's test files\t2026-11-25T10:29:59.0000000Z ##[error]The job running on runner GitHub Actions 1000003 has exceeded the maximum execution time of 15 minutes.";
+// The real log tail of the #3094 shard (run 45747281847, job 139666443188): the summary, then git cleanup, and
+// no "exceeded" or "canceled" text at all. GitHub records the time limit as a check-run annotation instead.
 const PASSING_LOG = [
-  "unit-shard-1\tRun tests\t2026-11-25T10:00:00.0000000Z  Test Files  41 passed (41)",
-  "unit-shard-1\tRun tests\t2026-11-25T10:00:00.0000000Z       Tests  812 passed (812)",
-  LIMIT_LINE,
-  "unit-shard-1\tRun tests\t2026-11-25T10:29:59.0000000Z ##[error]The operation was canceled."
+  "\uFEFF2026-11-26T03:21:41.9240157Z  Test Files  36 passed | 1 skipped (37)",
+  "2026-11-26T03:21:41.9241165Z       Tests  791 passed | 7 skipped (798)",
+  "2026-11-26T03:21:41.9242785Z    Duration  553.88s (transform 10.67s, setup 0ms, import 29.25s, tests 684.61s, environment 6ms)",
+  "2026-11-26T03:21:42.2561436Z Cleaning up orphan processes",
+  "2026-11-26T03:21:42.3047970Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24"
 ].join("\n");
-const SUMMARY = "Tests 812 passed (812)";
+const SUMMARY = "Tests 791 passed | 7 skipped (798)";
+const TIME_LIMIT_ANNOTATIONS = [
+  { annotation_level: "failure", message: "The job has exceeded the maximum execution time of 10m0s" },
+  { annotation_level: "warning", message: "Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24" }
+];
 const FAILED_TEST_LOG = " Test Files  1 failed | 40 passed (41)\n      Tests  1 failed | 811 passed (812)\n FAIL  tests/x.test.ts > a > b";
-const AGGREGATOR_LOG = "unit-1\tRequire every unit shard to pass\t2026-11-25T10:30:05.0000000Z unit shards: cancelled";
+const AGGREGATOR_LOG = "2026-11-26T03:21:50.1000000Z unit shards: cancelled\n2026-11-26T03:21:50.1100000Z ##[error]Process completed with exit code 1.";
 
 /**
- * The incident shape (#3072, #3094): shard 1 cancelled at its time limit, the required unit-1..unit-4
- * aggregators FAILED from the same run id, and, optionally, a second shard that really failed.
+ * The incident shape (#3072, #3094): shard 1 cancelled at its time limit (annotation on the job), the required
+ * unit-1..unit-4 aggregators red from the same run id (unit-4 FAILURE, unit-1..3 CANCELLED by fail-fast), and,
+ * optionally, a second shard that really failed.
  */
-function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggregators?: boolean; failedShard?: boolean; staysRed?: boolean; shardConclusion?: string; aggregatorLog?: string } = {}): void {
+function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggregators?: boolean; gates?: string[]; failedShard?: boolean; staysRed?: boolean; shardConclusion?: string; aggregatorLog?: string; annotations?: Array<{ annotation_level: string; message: string }> | null } = {}): void {
   const aggregators = opts.aggregators ?? true;
+  const gates = opts.gates ?? ["CANCELLED", "CANCELLED", "CANCELLED", "FAILURE"];
   const conclusion = opts.shardConclusion ?? "CANCELLED";
   const rollup: PullRequestCheckRun[] = [...check(conclusion)];
   const jobs = [{ databaseId: 77, name: "unit-shard-1", status: "completed", conclusion: conclusion.toLowerCase() }, { databaseId: 70, name: "lint", status: "completed", conclusion: "success" }];
   if (aggregators) {
     for (const gate of [1, 2, 3, 4]) {
-      rollup.push({ __typename: "CheckRun", name: `unit-${gate}`, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: jobUrl(90 + gate), workflowName: "CI" });
-      jobs.push({ databaseId: 90 + gate, name: `unit-${gate}`, status: "completed", conclusion: "failure" });
+      rollup.push({ __typename: "CheckRun", name: `unit-${gate}`, status: "COMPLETED", conclusion: gates[gate - 1], detailsUrl: jobUrl(90 + gate), workflowName: "CI" });
+      jobs.push({ databaseId: 90 + gate, name: `unit-${gate}`, status: "completed", conclusion: gates[gate - 1].toLowerCase() });
     }
   }
   if (opts.failedShard) {
@@ -54,6 +62,7 @@ function arrange(rehearsal: Rehearsal, opts: { shardLog?: string | null; aggrega
     jobs.push({ databaseId: 78, name: "unit-shard-2", status: "completed", conclusion: "failure" });
   }
   rehearsal.github.runJobs = () => jobs;
+  rehearsal.github.jobAnnotations = (job) => job === "77" ? (opts.annotations === undefined ? TIME_LIMIT_ANNOTATIONS : opts.annotations) : [];
   rehearsal.github.failedLog = (_run, job) => {
     if (job === "77") return opts.shardLog === undefined ? PASSING_LOG : opts.shardLog;
     if (job === "78") return FAILED_TEST_LOG;
@@ -110,7 +119,7 @@ describe("passingTestRunnerSummary", () => {
 });
 
 describe("the worker's one re-run of a check cancelled at its job time limit with every test passed", () => {
-  it("in the real incident shape (shard cancelled, unit-1..4 aggregators failed) re-runs the run once, recorded before the GitHub call, and the review continues when the rerun passes", () => {
+  it("in the real incident shape (shard cancelled, unit-4 FAILURE and unit-1..3 CANCELLED aggregators) re-runs the run once, recorded before the GitHub call, and the review continues when the rerun passes", () => {
     const { rehearsal, a } = finishedA();
     arrange(rehearsal);
     // The rerun call observes the durable record already written.
@@ -132,9 +141,17 @@ describe("the worker's one re-run of a check cancelled at its job time limit wit
     expect(escalation(rehearsal)).toBeUndefined();
   });
 
-  it("re-runs a lone cancelled shard with no aggregator among the checks, and a TIMED_OUT check needs no time-limit log line", () => {
+  it("re-runs a lone cancelled shard with no aggregator among the checks, and also the all-FAILURE aggregator shape", () => {
     const { rehearsal } = finishedA();
-    arrange(rehearsal, { aggregators: false, shardConclusion: "TIMED_OUT", shardLog: PASSING_LOG.replace(LIMIT_LINE, "") });
+    arrange(rehearsal, { gates: ["FAILURE", "FAILURE", "FAILURE", "FAILURE"] });
+    ticks(rehearsal, 2);
+    expect(rehearsal.github.runReruns).toEqual([RUN]);
+    expect(escalation(rehearsal)?.kind).toBe("awaiting_independent_verdicts");
+  });
+
+  it("re-runs a TIMED_OUT shard without any time-limit annotation", () => {
+    const { rehearsal } = finishedA();
+    arrange(rehearsal, { aggregators: false, shardConclusion: "TIMED_OUT", annotations: [] });
     ticks(rehearsal, 2);
     expect(rehearsal.github.runReruns).toEqual([RUN]);
     expect(escalation(rehearsal)?.kind).toBe("awaiting_independent_verdicts");
@@ -167,7 +184,7 @@ describe("the worker's one re-run of a check cancelled at its job time limit wit
     expect(rows[0].message).toContain(RUN);
     expect(rows[0].message).toContain(headOf(rehearsal, a).slice(0, 12));
     expect(rows[0].message).toContain(SUMMARY);
-    expect(rows[0].message).toContain("15-minute job time limit");
+    expect(rows[0].message).toContain("its job time limit (10m0s)");
     expect(rehearsal.log.some((line) => line.includes(`Re-ran the failed jobs of GitHub Actions run(s) ${RUN}`) && line.includes(SUMMARY))).toBe(true);
     // Only the ordinary verdict wait shows: no required_checks_* stop and no recovery row among the escalations.
     expect(escalation(rehearsal)?.kind).toBe("awaiting_independent_verdicts");
@@ -177,13 +194,15 @@ describe("the worker's one re-run of a check cancelled at its job time limit wit
 
   it.each([
     ["a failed test shows in the log", { shardLog: FAILED_TEST_LOG }],
-    ["the log has no runner summary", { shardLog: `Run tests\n${LIMIT_LINE}` }],
+    ["the log has no runner summary", { shardLog: "2026-11-26T03:21:42.2561436Z Cleaning up orphan processes" }],
     ["the log cannot be read", { shardLog: null }],
-    ["the cancellation was not a time limit (a manual cancel)", { shardLog: PASSING_LOG.replace(LIMIT_LINE, "") }],
-    ["the summary carries an Errors line", { shardLog: `${PASSING_LOG}\n     Errors  1 error` }],
+    ["the cancellation was not a time limit (a manual cancel: passing summary, no time-limit annotation)", { annotations: [{ annotation_level: "warning", message: "Node.js 20 is deprecated." }] }],
+    ["the annotations cannot be read", { annotations: null }],
+    ["the summary carries an Errors line", { shardLog: `${PASSING_LOG}\n2026-11-26T03:21:41.9250000Z      Errors  1 error` }],
     ["the log carries an Unhandled Errors banner", { shardLog: ` ⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\n${PASSING_LOG}` }],
-    ["an aggregator does not say the shards were cancelled", { aggregatorLog: "unit-1\tRequire\t2026-11-25T10:30:05.0000000Z unit shards: failure" }],
-    ["a second shard of the same run really failed a test", { failedShard: true }]
+    ["an aggregator does not say the shards were cancelled", { aggregatorLog: "2026-11-26T03:21:50.1000000Z unit shards: failure\n2026-11-26T03:21:50.1100000Z ##[error]Process completed with exit code 1." }],
+    ["a second shard of the same run really failed a test (real mixed aggregator shape)", { failedShard: true }],
+    ["a cancelled aggregator log does not say the shards were cancelled", { aggregatorLog: "2026-11-26T03:21:50.1000000Z ##[error]Process completed with exit code 1." }]
   ])("never re-runs and escalates required_checks_failed when %s", (_name, opts) => {
     const { rehearsal } = finishedA();
     arrange(rehearsal, opts);
