@@ -246,9 +246,20 @@ export function upstreamRef(cwd: string, branch: string): string | null {
   return tryGit(cwd, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]);
 }
 
+/** A read-only `git status` must never take the optional index lock to refresh stat data: that write can
+ * collide with, or be blocked by, a stale `index.lock` in a candidate worktree. Other calls keep their env. */
+function readOnlyStatusEnv(args: readonly string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  let subcommand: string | null = null;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "-c" || args[index] === "-C") index += 1;
+    else if (!args[index].startsWith("-")) { subcommand = args[index]; break; }
+  }
+  return subcommand === "status" ? { ...env, GIT_OPTIONAL_LOCKS: "0" } : env;
+}
+
 export function git(cwd: string, args: string[]): string {
   try {
-    return execFileSync("git", args, { ...preservationProcessLimits("git", args), cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("git", args, { ...preservationProcessLimits("git", args), cwd, env: readOnlyStatusEnv(args), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     throw preservationTimeout(error, "git", args, cwd) ?? validationError(`Git command failed: git ${args.join(" ")}`, {
       cwd,
@@ -287,7 +298,7 @@ export function tryGitUntrimmed(cwd: string, args: string[], env: NodeJS.Process
 
 /** Null only for a genuine non-zero exit; a timeout throws its typed error. */
 export function tryGit(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): string | null {
-  const result = spawnSync("git", args, { ...preservationProcessLimits("git", args), cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync("git", args, { ...preservationProcessLimits("git", args), cwd, env: readOnlyStatusEnv(args, env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const timeout = preservationTimeout(result.error, "git", args, cwd);
   if (timeout) throw timeout;
   return result.status === 0 ? result.stdout.trim() : null;
