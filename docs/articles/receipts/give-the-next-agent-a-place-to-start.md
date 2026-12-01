@@ -7,7 +7,7 @@
 - Cadence window: none applies. Decision 0257 (2026-11-17) dropped enforcement of the old monthly essay count.
 - Evidence collection: bounded public-source reading on 2026-11-29, pinned policy rereading and Lead-supplied publication verification on 2026-11-30
 - Previous verified essay: [AI-written articles and their first fact-check failures](https://pmark.github.io/arcadia/posts/ai-written-articles-first-fact-check-failures/), published November 18, 2026. The Lead verified the live November feed on 2026-11-30. This draft has not been published.
-- Eligibility: released on the operator's explicit instruction of 2026-11-30, 3:54 PM Pacific (see Publication readiness). Milestone evidence: none is claimed. Status is approved only with a final PASS and APPROVE recorded on the approved article hash in the review sections below.
+- Eligibility: NOT released. The editorial review below is REJECT (2026-11-30). That stops publication whatever the operator's release instruction; status is draft.
 - Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
 
 ## Authorship and scope
@@ -59,16 +59,15 @@ Release approval: the operator's own turn of 2026-11-30, 3:54 PM Pacific (23:54:
 
 ## Editorial review
 
-- Reviewer identity and independent lineage: Critic Cody Swift, separate Codex editorial critic session. Reviewed November 30, 2026.
-- Reviewed article SHA-256: `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`.
-- Reviewed pre-verdict receipt SHA-256: `2a5db8c6fe8d0d10b00f36a3753ef7097a2e1b3fd56e3c48391c681081857877`.
-- Editorial verdict: APPROVE
-- The hypothetical CSV handoff gives the reader a checkable first move. The scoped delta preserves that example and clarifies the coordinator policy and the publication evidence still required.
+- Reviewer identity and independent lineage: Claude Opus 5.5 (`claude-opus-5-5`), heavy tier, a separate read-only Claude Code subagent in the Nadia (critic) role. Not the author, Clara, the fact-checker or Rowan. Reviewed November 30, 2026.
+- Reviewed article SHA-256: `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014` (the text with `status: approved`; it differs from the draft text only in that front-matter line, so the review applies to both).
+- Editorial verdict: REJECT
+- Findings: the essay reports no result of its own and the only Arcadia numbers are policy thresholds; it has no distinct angle, because handoff notes for coding agents are widely covered; the title is not searchable; the headline is a prescription its caveats do not support; and about 40% of the body is internal policy that does not connect to the handoff note. Edits that add no claims cannot fix the missing result or angle. What would change the verdict, each needing a fresh fact-check: run the proposed trial on real successor handoffs and report it; report a reproducible count from existing handoff records; or make the preprint's Appendix A the angle, mapped to a code handoff. The earlier editorial approval by Critic Cody Swift (draft hash, 2026-11-30) is superseded by this review.
 
 ## Delivery handoff
 
 Draft returned to Rowan for comparison, integration and independent review. No commit, push, publication, deployment, verified hosted page, RSS delivery, notification or unpublish action occurred in this assignment. The intended canonical URL is not a preview or verified delivery receipt.
 
-## Release rebinding (2026-11-30, Rowan g18)
+## Release rebinding (2026-11-30, Rowan g18): reverted
 
-The only change to the article text since the first review is front-matter line 9, `status: draft` to `status: approved`. SHA-256 of the article as first reviewed (status draft): `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`. SHA-256 of the article with `status: approved`: `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014`. The Independent review and Editorial review sections above still record the draft hash. They are being re-run by fresh reviewers on the approved text and will be replaced in place, so that the release gate reads exactly one of each.
+The article was briefly set to `status: approved` (SHA-256 `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014`) for release. The editorial review above is REJECT, so it was returned to `status: draft` (SHA-256 `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`, the text the first independent review covered). The release gate reads the REJECT and publishes neither.
