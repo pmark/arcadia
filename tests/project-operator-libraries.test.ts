@@ -182,6 +182,22 @@ describe("the checking checkout's own repository", () => {
     expect(result.stderr).toContain("UNSUPPORTED_PROJECT_ENTRY");
   });
 
+  it.each(["GIT_DIR", "GIT_COMMON_DIR"])("is not fooled by an inherited %s: an unrelated repository's library is still judged", (variable) => {
+    const base = temp("arcadia-git-env-");
+    const primary = repoWithCard(path.join(base, "primary"));
+    const other = repoWithCard(path.join(base, "other"));
+    const { result, summary } = checkFromWorktree(primary, { arcadia: other }, { [variable]: path.join(primary, ".git") });
+    expect(result.status, result.stderr).toBe(1);
+    expect(summary.ownRepositoryLibraries).toBeUndefined();
+    expect(summary.projects).toMatchObject([{ project: "arcadia", failures: 1 }]);
+  });
+
+  it("names each skipped slug and its repository on stderr, not only in the JSON", () => {
+    const primary = repoWithCard(path.join(temp("arcadia-skip-note-"), "primary"));
+    const { result } = checkFromWorktree(primary, { arcadia: primary });
+    expect(result.stderr).toContain(`skipped Project library arcadia (same repository: ${primary})`);
+  });
+
   it("keeps the library under full Project rules when git cannot answer", () => {
     const primary = repoWithCard(path.join(temp("arcadia-no-git-"), "primary"));
     const noGit = temp("arcadia-no-git-path-");

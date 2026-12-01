@@ -106,8 +106,11 @@ function checkLibrary(library: string, project: string | null): LibraryResult {
 
 /** The git common directory of the repository holding `directory`, realpath'd; null when git cannot say (the caller then keeps the library). */
 function gitCommonDirectory(directory: string): string | null {
+  // An inherited GIT_DIR or GIT_COMMON_DIR overrides -C and would make every library look like this repository's own.
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CEILING_DIRECTORIES"]) delete env[key];
   try {
-    return realpathSync(execFileSync("git", ["-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+    return realpathSync(execFileSync("git", ["-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] }).trim());
   } catch { return null; }
 }
 
@@ -132,7 +135,7 @@ if (projectOnly !== undefined) {
   const ownCommonDirectory = discovery.libraries.length ? gitCommonDirectory(library) : null;
   const ownRepositoryLibraries: string[] = [];
   const judged = discovery.libraries.filter(({ project, path: projectLibrary }) => {
-    if (ownCommonDirectory !== null && gitCommonDirectory(projectLibrary) === ownCommonDirectory) { ownRepositoryLibraries.push(project); return false; }
+    if (ownCommonDirectory !== null && gitCommonDirectory(projectLibrary) === ownCommonDirectory) { ownRepositoryLibraries.push(project); process.stderr.write(`skipped Project library ${project} (same repository: ${path.dirname(ownCommonDirectory)})\n`); return false; }
     return true;
   });
   const projects = judged.map(({ project, path: projectLibrary }) => {
