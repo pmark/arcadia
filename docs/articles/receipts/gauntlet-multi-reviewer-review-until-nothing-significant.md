@@ -4,7 +4,7 @@
 - Article: docs/articles/2026-11-30-gauntlet-multi-reviewer-review-until-nothing-significant.md
 - Source repository and pinned revision: pmark/arcadia@02082d8bd10510c889ea0a08768433115f7b567c (origin/main on 2026-11-30)
 - Source reviewed: 2026-11-30
-- Eligibility: PENDING. Cadence slot and a qualifying Milestone are unchecked; Decision 0120 gates apply. Keep status draft.
+- Eligibility: NOT released. The editorial review below is REJECT (2026-11-30). That stops publication whatever the operator's release instruction; status is draft.
 - Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
 
 ## Authorship and scope
@@ -72,7 +72,12 @@ Not done. A separate read-only fact-checker must re-verify every claim above on 
 
 ## Editorial review
 
-Not done. Nadia's interest gate comes after the fact-check.
+- Reviewer identity and independent lineage: Claude Opus 5.5 (`claude-opus-5-5`), heavy tier, a separate read-only Claude Code subagent in the Nadia (critic) role. Not the author, Clara, the fact-checker, Rowan or the earlier Nadia session. Reviewed November 30, 2026.
+- Reviewed article SHA-256: `e07b31fe8791ab9242cab56fc27502e5e111b30d49dcaedf0f687c9bb0aa0a8d` (commit 5dc55acba; judged as if the opening banner sentences were already rewritten for #3253).
+- Editorial verdict: REJECT
+- Findings: the article is honest that it has no result, but nothing has been attempted to report: the procedure was merged the day it was written up and no run, ledger or control result exists on main. It fails the no-result test as the other rejected essays did, and no edit can create a result. The one distinct element, a test written in up front that fails the efficiency claim unless reported tokens per run fall by at least 30% against a control, cannot be reported. About 40% of the body is internal policy (the governance and banner paragraph, the merge-policy paragraph, identity names, the paragraph on a heavier tier that does not exist) or an invented walk-through. The title is long and not searchable. The tier section's first paragraph (three tiers, smallest sufficient tier first, one step up only on a named signal, every move logged) is the strongest part.
+- What would change the verdict, each needing a fresh fact-check: (a) the first control run of the 30% test, with reported tokens, significant items found, the baseline definition (the skill does not define "normalized baseline") and the denominator; a failed test is publishable too; (b) three to five real recorded runs from the append-only logs: rounds to convergence, significant items per round, how many tier escalations fired and why, tokens against the caps, how often a cap stopped a run; (c) one documented case where a fresh reviewer in a later round found a significant item that earlier rounds or the normal independent review missed, with the PR or commit link. If resubmitted with data: lead with the result and the 30% test, cut the governance paragraph to "adopted 2026-11-30", drop the merge-policy paragraph, the identity names and the nonexistent-tier paragraph, and replace the walk-through with a real run. Suggested title: "Review until fresh AI reviewers find nothing significant: rounds, tokens and when to escalate the model" with the real numbers inserted.
+- Placement: not published. The content already lives as the Arcadia guide (docs/agent-guidance/convergence-review.md and the skill).
 
 ## Delivery handoff
 
