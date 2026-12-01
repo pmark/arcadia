@@ -40,10 +40,6 @@ export const WORK: Record<string, ActionWork> = {
       "tests/marker.test.mjs": `import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { useSyncTerminalProofs } from "../../helpers/syncTerminalProofs.js";
-
-// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
-useSyncTerminalProofs();
 test("marker lines are in order", () => {
   assert.ok(readFileSync("MARKER.md", "utf8").startsWith(${JSON.stringify(`${LINE_A}\n${LINE_B}\n`)}));
 });
