@@ -24,9 +24,11 @@ IPC socket that a sandboxed shell refuses, so the command above uses the loader.
 | #3248 expiry | `expiry90` |
 | combined head | `handoffs,watchdog,expiry90` |
 
-`--expect` names the changes the head must show; a named change that is absent or wrong FAILS the run. Without it, a
-change the source lacks is reported as `SKIP` with the reason, so a run on `main` still passes. Optional: `--keep`
-keeps the disposable root (path in the receipt `kept` field) for inspection.
+`--expect` names the changes the head must show; a named change that is absent or wrong FAILS the run. **Always pass
+`--expect` for the PR under test.** Without it, a change the source lacks is reported as `SKIP` with the reason, the run
+prints `PASS (n skipped: ...)`, and the receipt has `ok: true`, `complete: false` and a `skipped` list; that is not a
+clean pass. `--require-complete` exits non-zero when anything was skipped. `--keep` keeps the disposable root (path in
+the receipt `kept` field) for inspection; without it the root is removed on every path.
 
 Exit code 0: every step passed or skipped. Exit 1: any failed step, a refusal, or a driver crash. Exit 2: bad arguments.
 
@@ -57,22 +59,27 @@ Readable lines, then one JSON line as the last output line:
 
 ```json
 {"schema":"relay-practice-receipt/1","ok":true,"source":{"path":"...","head":"<sha or null>"},"expect":["watchdog"],
+ "complete":true,"skipped":[],
  "steps":[{"id":"launch","status":"pass|fail|skip","detail":"..."}],"observed":{"relayExpiryDays":30,...},
  "authority":"A pass is evidence for one head only. ...","kept":"<root, only with --keep>"}
 ```
 
 A refusal has `ok:false`, a `refusal` message and no steps.
 
-## Safety, enforced
+## Containment, as enforced
 
 - `guard.ts` resolves symlinks and refuses (before creating anything) a root, HOME or workspace that is the real home
-  directory, contains it, names a live workspace (`martianrover`, `.arcadia-workspace`), is outside the OS temp
-  directory or the disposable root, or overlaps the source checkout. `--home`, `--workspace` and `--root` exist only
-  so this refusal can be tested and used; they must still pass the guard.
+  directory, contains it, names a live workspace (`martianrover`, `.arcadia-workspace`, any letter case), is outside
+  the OS temp directory or the disposable root, already exists and is not empty, or overlaps the source checkout. It
+  also refuses a temp directory that is `/` or contains the real HOME. Paths compare case-insensitively on macOS.
+  `--home` and `--root` exist so this refusal can be tested and used; they must still pass the guard.
 - The child environment is a whitelist (HOME, TMPDIR, PATH, proxies pointing at a closed local port): no token, key
   or provider variable passes. `git` config is nulled. The relay's sign-in, capacity, decision and worktree
   dependencies are injected stand-ins, so no code path used calls `gh`, `git fetch` or a provider.
-- The fake tmux never executes a real tmux, and exits 2 on any command outside the launch and read set.
+- This is environment-level containment (whitelisted environment, PATH shadows, disposable roots, proxies at a closed
+  port with `NODE_USE_ENV_PROXY=1`), not OS-level enforcement. A process that calls an absolute path such as
+  `/usr/bin/curl`, or opens a socket itself, is not intercepted.
+- The fake tmux never executes a real tmux, and exits 2 on any command outside the launch and read set. Its launcher is bounded (60 s, process group killed).
 
 ## What a pass proves, and does not
 

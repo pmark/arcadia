@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assertDisposable, PracticeRefusal, scrubbedEnvironment } from "./guard.js";
-import { runPractice } from "./run.js";
+import { renderReceipt, runPractice } from "./run.js";
 
 /**
  * The relay practice run's own tests, against main's code. The PR-specific checks (the handoffs path, the watchdog, the
@@ -33,9 +34,20 @@ describe("the practice run on main's code", () => {
     expect(receipt.kept).toBeUndefined();
   }, 240_000);
 
-  it("exits non-zero and reports a failed step when an expected feature is missing from the source", () => {
-    // main has none of the three PR changes; naming one as expected must fail the run, not skip it.
-    const receipt = runPractice({ source: repository, expect: hasHandoffs ? ["watchdog"] : ["handoffs"], keep: false });
+  it("reports skipped steps in the receipt: ok stays true, complete is false, and --require-complete fails the run", () => {
+    const receipt = runPractice({ source: repository, expect: [], keep: false });
+    expect(receipt.ok).toBe(true);
+    if (receipt.skipped.length === 0) return; // every change is merged: nothing is skipped any more
+    expect(receipt.complete).toBe(false);
+    expect(renderReceipt(receipt)[0]).toMatch(/^relay practice run: PASS \(\d+ skipped: /);
+    const strict = runPractice({ source: repository, expect: [], keep: false, requireComplete: true });
+    expect(strict.ok).toBe(false);
+    expect(strict.steps.at(-1)).toMatchObject({ id: "require-complete", status: "fail" });
+  }, 480_000);
+
+  // Holds only while main lacks the handoffs change; it is skipped, not flipped, once #3239 merges.
+  it.skipIf(hasHandoffs)("exits non-zero and reports a failed step when an expected feature is missing from the source", () => {
+    const receipt = runPractice({ source: repository, expect: ["handoffs"], keep: false });
     expect(receipt.ok).toBe(false);
     expect(receipt.steps.some((step) => step.status === "fail")).toBe(true);
   }, 240_000);
@@ -88,20 +100,63 @@ describe("the disposable-location guard", () => {
     expect(() => assertDisposable(good, { source: good.root })).toThrow(/overlaps the source/);
   });
 
-  it("makes runPractice refuse, before creating anything, when asked to use the real HOME or a live workspace", () => {
+  it("makes runPractice refuse, before creating anything, when asked to use the real HOME or a populated root", () => {
     const real = runPractice({ source: repository, expect: [], keep: false, home: homedir() });
     expect(real.ok).toBe(false);
     expect(real.refusal).toMatch(/Refusing/);
     expect(real.steps).toEqual([]);
-    const live = runPractice({ source: repository, expect: [], keep: false, workspace: path.join(homedir(), "Dev", "MR", "Arcadia", "workspaces", "martianrover") });
-    expect(live.refusal).toMatch(/Refusing/);
+    const populated = scratch();
+    writeFileSync(path.join(populated, "keep.txt"), "x");
+    expect(runPractice({ source: repository, expect: [], keep: false, root: populated }).refusal).toMatch(/not empty/);
+    expect(existsSync(path.join(populated, "keep.txt"))).toBe(true);
+  });
+
+  it("requires fresh or empty locations, refuses a live-workspace name in any case, and refuses a hostile TMPDIR", () => {
+    const good = inTmp();
+    mkdirSync(good.home, { recursive: true });
+    writeFileSync(path.join(good.home, "old.txt"), "x");
+    expect(() => assertDisposable(good)).toThrow(/not empty/);
+    const other = inTmp();
+    expect(() => assertDisposable({ ...other, workspace: path.join(other.root, "MartianRover") })).toThrow(/live Arcadia workspace/);
+    expect(() => assertDisposable(inTmp(), { tmp: "/" })).toThrow(/filesystem root/);
+    expect(() => assertDisposable(inTmp(), { tmp: path.dirname(homedir()) })).toThrow(/contains the real home/);
+    if (process.platform === "darwin") expect(() => assertDisposable({ ...inTmp(), home: homedir().toUpperCase() })).toThrow(PracticeRefusal);
   });
 
   it("hands child processes a scrubbed environment: no inherited token, key or proxy", () => {
     const environment = scrubbedEnvironment({ home: "/h", tmpdir: "/t", bin: "/b", nodeDirectory: "/n" });
-    expect(Object.keys(environment).sort()).toEqual(["ALL_PROXY", "ARCADIA_CODEX_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "LANG", "NO_PROXY", "PATH", "TMPDIR"]);
+    expect(Object.keys(environment).sort()).toEqual(["ALL_PROXY", "ARCADIA_CODEX_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "LANG", "NODE_USE_ENV_PROXY", "NO_PROXY", "PATH", "TMPDIR"]);
     expect(environment.PATH.split(path.delimiter)[0]).toBe("/b");
     expect(environment.HTTPS_PROXY).toBe("http://127.0.0.1:9");
+  });
+});
+
+describe("the command-line entry (F1: a run that exercised nothing must never exit 0)", () => {
+  const loader = pathToFileURL(path.join(repository, "node_modules", "tsx", "dist", "loader.mjs")).href;
+  const cli = (script: string, args: string[]) => spawnSync(process.execPath, ["--import", loader, script, ...args], { encoding: "utf8", timeout: 120_000 });
+  const real = path.join(import.meta.dirname, "run.ts");
+
+  it("prints a receipt and exits non-zero on a refusal, run directly", () => {
+    const run = cli(real, ["--source", repository, "--expect", "bogus"]);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('"schema":"relay-practice-receipt/1"');
+    expect(run.stdout).toContain("REFUSED");
+  });
+
+  it("does the same through a symlinked path and a path containing a space", () => {
+    const base = scratch();
+    const spaced = path.join(base, "a b");
+    symlinkSync(import.meta.dirname, spaced);
+    const linked = path.join(base, "link-run.ts");
+    symlinkSync(real, linked);
+    for (const script of [path.join(spaced, "run.ts"), linked]) {
+      const run = cli(script, ["--source", repository, "--expect", "bogus"]);
+      expect(run.status, script).toBe(1);
+      expect(run.stdout, script).toContain('"schema":"relay-practice-receipt/1"');
+      const usage = cli(script, []);
+      expect(usage.status, script).toBe(2);
+      expect(usage.stderr, script).toMatch(/Usage/);
+    }
   });
 });
 

@@ -41,7 +41,9 @@ if (command === "new-session") {
   writeFileSync(sessionFile(name), `${JSON.stringify({ name, cwd })}\n`);
   writeFileSync(paneFile(name), "");
   if ((process.env.FAKE_TMUX_LAUNCH ?? "run") === "run") {
-    const run = spawnSync("sh", [launcher], { cwd, encoding: "utf8", env: process.env });
+    // Bounded: its own process group, killed whole on timeout, so a hung fake claude cannot outlive the run.
+    const run = spawnSync("sh", [launcher], { cwd, encoding: "utf8", env: process.env, detached: true, timeout: 60_000, killSignal: "SIGKILL" });
+    if (run.pid) { try { process.kill(-run.pid, "SIGKILL"); } catch { /* group already gone */ } }
     appendFileSync(paneFile(name), `${run.stdout ?? ""}${run.stderr ?? ""}`);
     appendFileSync(path.join(state, "launches.jsonl"), `${JSON.stringify({ name, cwd, status: run.status })}\n`);
   } else {
