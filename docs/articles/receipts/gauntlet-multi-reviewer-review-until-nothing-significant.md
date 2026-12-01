@@ -38,7 +38,7 @@ Paths below are relative to the repository root. S = `.agents/skills/arcadia-con
 | C19 | Coordinator keeps the record and judges no content. | S:95-96; B:45-47 | |
 | C20 | Apex judge: one whole read, only when the document drives authority, safety, production or committed dates; never authored or reviewed in the run. | S:93-95, 107; B:37-43 | |
 | C21 | Mechanical gate checks cited files, commands, PRs and Decisions exist before a model reads. | S:102 | |
-| C22 | Definition of significant: changes a recommendation, order of work or dependency; an authority or safety claim; a committed date by 2 or more days; a fact or mechanism that would change an action. Everything else minor. | F:8-15 | Article compresses "dependency" and "mechanism" wording. |
+| C22 | Definition of significant: changes a recommendation, the order of work or a dependency; an authority or safety claim; a committed date by 2 or more days; a fact or mechanism that would change an action. Everything else is minor. | F:8-15 | The article states the full definition. |
 | C23 | Minor items are listed, not looped on. | S:110-112 | |
 | C24 | Converged means every part has a fresh reviewer and an author verdict with zero significant items on the same sha, and the last round was a whole read. | S:110-112 | |
 | C25 | Each round is logged in an append-only file. | S:162-164; F:65-68 | |
@@ -47,17 +47,17 @@ Paths below are relative to the repository root. S = `.agents/skills/arcadia-con
 | C28 | Agent identities call them Swift, Mason, Atlas. | I:72-76 | |
 | C29 | For the Claude agent they map to Haiku, Sonnet, Opus. | M:27-29; T:54-68 | Bundled defaults, overridable per workspace (T:46-49 comment, M:22). |
 | C30 | Start each seat at the smallest sufficient tier; move up one tier only on a named signal (reviewer disagreement, low adviser confidence, live-risk alert); record it in the log. | S:168; F:72-76; G:25 | |
-| C31 | A fourth tier with surname Apex has been discussed; it does not exist in the code; no model is bound to it. | T:15 and I:72-76 (three tiers only); C:141-143 ("once that tier exists"). | The only mention on main is the C phrase. Whether it was proposed elsewhere is outside the cited sources. |
-| C32 | Skill names an apex seat that runs only when the document drives authority, safety, production or committed dates. | S:93-95, 107, 168 | S:168 also allows a named signal. The article's statement omits that. |
+| C31 | Arcadia's consultation guidance refers to a heaviest tier for the Gauntlet apex seat, "once that tier exists"; it does not exist in the code; no model is bound to it. | T:15 and I:72-76 (three tiers only); C:141-143 ("once that tier exists"). | The only mention on main is the C phrase. No surname for a fourth tier is cited. Whether a tier was proposed elsewhere is outside the cited sources. |
+| C32 | The skill names an apex seat that runs only when the document drives authority, safety, production or committed dates, or on a named signal, never by default. | S:93-95, 107, 168; G:25 | S:168 and G:25 allow a named signal as well as the consequence test. The article now says so. |
 | C33 | The skill says to use existing tiers only. | S:168; F:72 | |
 | C34 | "So I infer that today such a read can use at most heavy." | Inference from C33 and C31. | Labelled inference. The skill does not state it. |
-| C35 | Caps: four rounds per part, six per run, about 200,000 tokens per reviewer round, about 1.0M per run excluding apex, about 250,000 for apex, about 60 minutes; labelled estimates. | S:122-129 | |
+| C35 | Caps include four rounds per part, six per run, about 200,000 tokens per reviewer round, about 1.0M per run excluding apex, about 250,000 for apex, about 60 minutes; labelled estimates. | S:122-129 | |
 | C36 | At a cap the run stops, records open items and goes to the closing step. | S:131 | |
 | C37 | Hypothetical walk-through. | Invented example, labelled as such in the article. | Its mechanics follow C21, C30, C24, C20. Its round counts and findings are invented and not evidence. |
 | C38 | A full run is capped near a million reported tokens; the Decision says it costs more tokens and slows doubtful PRs. | S:127; D:14, D:36 | |
 | C39 | The Gauntlet grants no authority: does not merge, spend or deploy, and does not replace independent review and checks. | S:13-17, 81-84; G:29-32 | |
-| C40 | For work cheap to undo, trying it is cheaper than reviewing it. | S:69 (never run for something cheaper to try and undo); S:38 | Paraphrase. |
-| C41 | "What is not done": control results unanswered (C9), caps untuned (S:122 "tune from the metrics row"), helpers absent (C26), fourth tier not built (C31). | as cited | |
+| C40 | The skill says never to run one for something cheaper to try and undo. | S:69; S:38 | Close to the skill's wording. |
+| C41 | "What is not done": control results unanswered (C9), caps untuned (S:122 "tune from the metrics row"), helpers absent (C26), the heavier tier the guidance mentions is not built (C31). | as cited | |
 | C42 | One suggestion: publish tokens and significant-item counts at first control run. | Author's editorial suggestion. | Not a factual claim. The control run is S:172. |
 
 ## Mechanical checks
