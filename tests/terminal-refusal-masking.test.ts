@@ -99,7 +99,8 @@ describe("defect 4: a merged candidate closes its gated repair row", () => {
     expect(releaseMergedReviewRepairs(d, input(root, "MERGED"))).toBe(0); // cand is not on main yet
     run(root, ["merge", "-q", "--no-ff", "-m", "m", "cand"]);
     expect(releaseMergedReviewRepairs(d, input(root, "OPEN"))).toBe(0); // on base locally is not proof (fast-rehearsal shape)
-    expect(releaseMergedReviewRepairs(d, input(root, "MERGED"))).toBe(1);
+    // A row that read "not merged" is asked again only after the negative TTL (#3264), so the later read is a tick later.
+    expect(releaseMergedReviewRepairs(d, { ...input(root, "MERGED"), now: new Date(NOW.getTime() + 11 * 60_000) })).toBe(1);
     expect((d.prepare("SELECT outcome FROM production_review_repairs").get() as { outcome: string }).outcome).toBe("released");
   });
 });

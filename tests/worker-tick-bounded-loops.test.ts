@@ -4,18 +4,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_MERGE_PROOFS_PER_TICK, releaseMergedReviewRepairs } from "../src/production/reviewRepair.js";
+import type { PatchProofResult } from "../src/git/worktrees.js";
+import { MAX_MERGE_PROOFS_PER_TICK, MERGE_PROOF_NEGATIVE_TTL_MS, MERGE_PROOF_TIMEOUT_MS, releaseMergedReviewRepairs } from "../src/production/reviewRepair.js";
 import { ensureReviewRepairTable } from "../src/sessions/reviewRepair.js";
 import { ensureProductionTickTables } from "../src/production/tick.js";
-import { MAX_CHERRY_PER_CALL, clearCherryCache, listPendingTerminalCandidates } from "../src/production/terminalCandidates.js";
+import { listPendingTerminalCandidates, pendingTerminalCandidateFor, resetTerminalProofsForTests } from "../src/production/terminalCandidates.js";
 import { canonicalPath } from "../src/sessions/index.js";
 
-/** Issue #3264: the worker tick's two git loops make a bounded number of Git calls however many rows/receipts are stale. */
+/** Issue #3264: the worker tick's two loops make a bounded number of calls however many rows/receipts are stale, and never prove on the tick. */
 const roots: string[] = [];
 const originalPath = process.env.PATH;
 let gitLog = "";
-afterEach(() => { process.env.PATH = originalPath; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-beforeEach(() => { gitLog = ""; clearCherryCache(); });
+afterEach(() => { process.env.PATH = originalPath; resetTerminalProofsForTests(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+beforeEach(() => { gitLog = ""; });
 
 const ident = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 const run = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...ident } }).trim();
@@ -52,6 +53,7 @@ function repo(branches: string[], merged: Set<string> = new Set()): string {
   commit("moved"); // base advances so no candidate is trivially a fast-forward tip
   return root;
 }
+const advance = (root: string, name: string) => { writeFileSync(path.join(root, name), name); run(root, ["add", "."]); run(root, ["commit", "-qm", name]); };
 
 describe("releaseMergedReviewRepairs (#3263 loop)", () => {
   const mkdb = () => {
@@ -67,6 +69,7 @@ describe("releaseMergedReviewRepairs (#3263 loop)", () => {
       .run(id, `s-${id}`, branch, url, NOW.toISOString(), NOW.toISOString());
   const outcomes = (d: BetterSqlite3.Database) => (d.prepare("SELECT request_id, outcome FROM production_review_repairs ORDER BY request_id").all() as Array<{ request_id: string; outcome: string }>);
   const merged = () => ({ status: 0, stdout: JSON.stringify({ state: "MERGED" }), stderr: "" });
+  const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
 
   it("empty table: no git call at all", () => {
     const calls = countGitCalls();
@@ -90,39 +93,48 @@ describe("releaseMergedReviewRepairs (#3263 loop)", () => {
     expect(outcomes(d).every((row) => row.outcome === "gated")).toBe(true);
   });
 
-  it("all merged: every row is released, a few gh proofs per tick, rotating until none are left", () => {
+  it("T9: all merged: one gh proof per tick (5 s bound), every row released across ticks", () => {
     countGitCalls();
     const names = Array.from({ length: 8 }, (_, i) => `claude/m${i}`);
     const root = repo(names, new Set(names));
     const d = mkdb();
     names.forEach((name, i) => addRow(d, `r${i}`, name));
+    const timeouts: number[] = [];
     let gh = 0;
-    const runCommand = (() => { gh += 1; return merged(); }) as never;
+    const runCommand = ((input: { timeoutMs: number }) => { gh += 1; timeouts.push(input.timeoutMs); return merged(); }) as never;
     let total = 0;
     for (let tick = 0; tick < 10 && total < names.length; tick++) {
       const before = gh;
-      total += releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: NOW, runCommand });
+      total += releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: at(tick), runCommand });
       expect(gh - before).toBeLessThanOrEqual(MAX_MERGE_PROOFS_PER_TICK);
     }
     expect(total).toBe(8);
+    expect(new Set(timeouts)).toEqual(new Set([MERGE_PROOF_TIMEOUT_MS]));
     expect(outcomes(d).every((row) => row.outcome === "released")).toBe(true);
   });
 
-  it("a row whose PR never merges does not starve the others (budget rotates oldest-checked first)", () => {
+  it("T9: a PR that never merges is asked once per TTL, does not starve the rest, and is asked again after the TTL", () => {
     countGitCalls();
-    const names = Array.from({ length: 6 }, (_, i) => `claude/s${i}`);
+    const names = Array.from({ length: 4 }, (_, i) => `claude/s${i}`);
     const root = repo(names, new Set(names));
     const d = mkdb();
     names.forEach((name, i) => addRow(d, `r${i}`, name, `https://github.com/o/r/pull/${i}`));
-    // The first MAX rows' PRs are OPEN forever; the later ones read MERGED.
+    const asked: number[] = [];
+    // PR 0 and 1 stay OPEN forever; 2 and 3 read MERGED.
     const runCommand = ((input: { args: string[] }) => {
       const n = Number(input.args[2].split("/").pop());
-      return { status: 0, stdout: JSON.stringify({ state: n < MAX_MERGE_PROOFS_PER_TICK ? "OPEN" : "MERGED" }), stderr: "" };
+      asked.push(n);
+      return { status: 0, stdout: JSON.stringify({ state: n < 2 ? "OPEN" : "MERGED" }), stderr: "" };
     }) as never;
     let total = 0;
-    for (let tick = 0; tick < 4; tick++) total += releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: NOW, runCommand });
-    expect(total).toBe(6 - MAX_MERGE_PROOFS_PER_TICK);
-    expect(outcomes(d).filter((row) => row.outcome === "released")).toHaveLength(6 - MAX_MERGE_PROOFS_PER_TICK);
+    for (let tick = 0; tick < 4; tick++) total += releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: at(tick), runCommand });
+    expect(total).toBe(2); // the later rows were reached despite two OPEN rows ahead of them
+    expect(asked).toEqual([0, 1, 2, 3]);
+    asked.length = 0;
+    releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: at(5), runCommand });
+    expect(asked).toEqual([]); // inside the negative TTL: no call
+    releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: new Date(NOW.getTime() + 3 * 60_000 + MERGE_PROOF_NEGATIVE_TTL_MS + 1), runCommand });
+    expect(asked).toHaveLength(1); // after the TTL it is asked again, one per tick
   });
 
   it("a branch tip on the base whose PR is not MERGED stays gated; a deleted ref mid-loop is simply not on the base", () => {
@@ -134,12 +146,20 @@ describe("releaseMergedReviewRepairs (#3263 loop)", () => {
     run(root, ["branch", "-D", "claude/deleted"]);
     const open = (() => ({ status: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" })) as never;
     expect(releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: NOW, runCommand: open })).toBe(0);
-    expect(releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: NOW, runCommand: merged as never })).toBe(1);
+    expect(releaseMergedReviewRepairs(d, { repoRoot: root, baseBranch: "main", now: at(11), runCommand: merged as never })).toBe(1);
     expect(outcomes(d)).toEqual([{ request_id: "r1", outcome: "released" }, { request_id: "r2", outcome: "gated" }]);
   });
 });
 
-describe("listPendingTerminalCandidates (cherry loop)", () => {
+describe("listPendingTerminalCandidates (landing proofs off the tick)", () => {
+  /** A proof runner whose every call stays open until the test resolves it. */
+  function fakeProofs() {
+    const calls: Array<{ base: string; tip: string; resolve: (result: PatchProofResult) => void }> = [];
+    const runner = (_cwd: string, base: string, tip: string) => new Promise<PatchProofResult>((resolve) => { calls.push({ base, tip, resolve }); });
+    return { calls, runner };
+  }
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
   function receipts(root: string, branches: string[]): BetterSqlite3.Database {
     const d = new BetterSqlite3(":memory:");
     d.exec(`CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, project_slug TEXT, repository_path TEXT, plan_slug TEXT, action_id TEXT, branch TEXT,
@@ -153,65 +173,142 @@ describe("listPendingTerminalCandidates (cherry loop)", () => {
     });
     return d;
   }
+  const list = (d: BetterSqlite3.Database, root: string) => {
+    const result = listPendingTerminalCandidates(d, root, "proj")!;
+    return { pending: result.pending.map((s) => s.branch), unproven: result.unproven.map((s) => s.branch) };
+  };
 
-  it("N=172 pending receipts: git calls per listing are bounded by the cherry budget, not by N", () => {
+  it("T8: 50 receipts with proofs that never finish: at most 3 synchronous git calls, 0 synchronous proofs, one proof in flight", () => {
     const calls = countGitCalls();
-    const names = Array.from({ length: 30 }, (_, i) => `claude/c${i}`);
-    const root = repo(names);
-    const all = [...names, ...Array.from({ length: 142 }, (_, i) => `claude/gone${i}`)];
-    const d = receipts(root, all);
-    const before = calls().length;
-    const listing = listPendingTerminalCandidates(d, root, "proj")!;
-    const used = calls().slice(before);
-    expect(listing.pending).toHaveLength(172); // a deferred or unproven candidate is still pending, never dropped
-    const cherry = used.filter((line) => line.startsWith("cherry ")).length;
-    expect(cherry).toBeLessThanOrEqual(MAX_CHERRY_PER_CALL);
-    // 3 setup calls (heads, merged set, base sha) + resolveBaseBranch + <= MAX cherry proofs (each a handful of calls).
-    expect(used.length).toBeLessThan(40);
-  });
-
-  it("converges: later listings settle the rest from the cache, then make no cherry call at all", () => {
-    const calls = countGitCalls();
-    const names = Array.from({ length: 12 }, (_, i) => `claude/c${i}`);
+    const names = Array.from({ length: 50 }, (_, i) => `claude/c${i}`);
     const root = repo(names);
     const d = receipts(root, names);
-    const cherries = () => calls().filter((line) => line.startsWith("cherry ")).length;
-    for (let i = 0; i < 4; i++) listPendingTerminalCandidates(d, root, "proj");
-    expect(cherries()).toBe(12);
-    const before = cherries();
-    expect(listPendingTerminalCandidates(d, root, "proj")!.pending).toHaveLength(12);
-    expect(cherries()).toBe(before);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    const before = calls().length;
+    const result = list(d, root);
+    const used = calls().slice(before).filter((line) => !/^(symbolic-ref|show-ref)/.test(line)); // resolveBaseBranch's own lookup
+    expect(used.length).toBeLessThanOrEqual(3);
+    expect(used.some((line) => /^(cherry|merge-base|diff|read-tree|apply)/.test(line))).toBe(false);
+    expect(result.pending).toEqual([]);
+    expect(result.unproven).toHaveLength(50); // held, never pending and never landed
+    expect(proofs.calls).toHaveLength(1); // one job in flight per repository
+    expect(list(d, root).unproven).toHaveLength(50);
+    expect(proofs.calls).toHaveLength(1);
   });
 
-  it("a merged branch is dropped by the set check with no cherry; an equivalent rewrite is dropped once proven", () => {
-    const calls = countGitCalls();
-    const root = repo(["claude/merged", "claude/dup", "claude/pending"], new Set(["claude/merged"]));
-    run(root, ["cherry-pick", "claude/dup"]); // dup's patch is now on main under a different commit
-    const d = receipts(root, ["claude/merged", "claude/dup", "claude/pending"]);
-    const pending = listPendingTerminalCandidates(d, root, "proj")!.pending.map((s) => s.branch).sort();
-    expect(pending).toEqual(["claude/pending"]);
-    expect(calls().filter((line) => line.startsWith("cherry ")).length).toBeLessThanOrEqual(2);
-  });
-
-  it("base moved between ticks: the cache is keyed on the base tip, so the answer is recomputed", () => {
-    const calls = countGitCalls();
+  it("T4/T5: a resolved positive is landed; after a base advance it stays landed with no new unproven and is re-proved in the background", async () => {
     const root = repo(["claude/x"]);
     const d = receipts(root, ["claude/x"]);
-    expect(listPendingTerminalCandidates(d, root, "proj")!.pending).toHaveLength(1);
-    const cherries = () => calls().filter((line) => line.startsWith("cherry ")).length;
-    expect(cherries()).toBe(1);
-    listPendingTerminalCandidates(d, root, "proj");
-    expect(cherries()).toBe(1); // cached while neither tip moved
-    run(root, ["merge", "-q", "--no-ff", "-m", "land", "claude/x"]);
-    expect(listPendingTerminalCandidates(d, root, "proj")).toMatchObject({ pending: [] });
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    expect(list(d, root)).toEqual({ pending: [], unproven: ["claude/x"] });
+    proofs.calls[0].resolve("equivalent");
+    await settle();
+    expect(list(d, root)).toEqual({ pending: [], unproven: [] });
+    expect(pendingTerminalCandidateFor(d, root, "proj", "act0")).toEqual({ kind: "none" });
+    advance(root, "later");
+    expect(list(d, root)).toEqual({ pending: [], unproven: [] }); // kept: the new base descends from the proof base
+    expect(proofs.calls).toHaveLength(2); // only the background revalidation was queued
+    proofs.calls[1].resolve("equivalent");
+    await settle();
+    expect(list(d, root)).toEqual({ pending: [], unproven: [] });
+    expect(proofs.calls).toHaveLength(2);
   });
 
-  it("empty table: no git call", () => {
+  it("T3/T4: an unproven candidate makes pendingTerminalCandidateFor answer unknown (the scheduler holds), and a proof of not-landed makes it pending", async () => {
+    const root = repo(["claude/y"]);
+    const d = receipts(root, ["claude/y"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    expect(pendingTerminalCandidateFor(d, root, "proj", "act0")).toMatchObject({ kind: "unknown", reason: expect.stringContaining("claude/y") });
+    proofs.calls[0].resolve("not_equivalent");
+    await settle();
+    expect(pendingTerminalCandidateFor(d, root, "proj", "act0")).toMatchObject({ kind: "pending" });
+  });
+
+  it("T5: a negative is valid only for its exact base: after a base advance the candidate is held again, not pending", async () => {
+    const root = repo(["claude/n"]);
+    const d = receipts(root, ["claude/n"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    list(d, root);
+    proofs.calls[0].resolve("not_equivalent");
+    await settle();
+    expect(list(d, root)).toEqual({ pending: ["claude/n"], unproven: [] });
+    advance(root, "squash-of-n-lands-here");
+    expect(list(d, root)).toEqual({ pending: [], unproven: ["claude/n"] });
+    expect(proofs.calls).toHaveLength(2);
+  });
+
+  it("T6: a rewound base drops the positive", async () => {
+    const root = repo(["claude/r"]);
+    const d = receipts(root, ["claude/r"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    list(d, root);
+    proofs.calls[0].resolve("equivalent");
+    await settle();
+    expect(list(d, root).unproven).toEqual([]);
+    run(root, ["reset", "-q", "--hard", "HEAD~1"]); // the proof base is no longer an ancestor of the base
+    expect(list(d, root)).toEqual({ pending: [], unproven: ["claude/r"] });
+  });
+
+  it("T7: a revert on the base flips a positive to pending once the background re-proof fails", async () => {
+    const root = repo(["claude/v"]);
+    const d = receipts(root, ["claude/v"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    list(d, root);
+    proofs.calls[0].resolve("equivalent");
+    await settle();
+    advance(root, "revert-of-v");
+    expect(list(d, root)).toEqual({ pending: [], unproven: [] }); // landed while the re-proof runs
+    proofs.calls[1].resolve("not_equivalent");
+    await settle();
+    expect(list(d, root)).toEqual({ pending: ["claude/v"], unproven: [] });
+  });
+
+  it("a timed-out proof is UNKNOWN: still held, retried only after the backoff (injectable clock)", async () => {
+    const root = repo(["claude/t"]);
+    const d = receipts(root, ["claude/t"]);
+    const proofs = fakeProofs();
+    let now = 1_000_000;
+    resetTerminalProofsForTests({ run: proofs.runner, now: () => now });
+    list(d, root);
+    proofs.calls[0].resolve("unknown");
+    await settle();
+    expect(list(d, root)).toEqual({ pending: [], unproven: ["claude/t"] });
+    expect(proofs.calls).toHaveLength(1); // backing off
+    now += 61_000;
+    expect(list(d, root).unproven).toEqual(["claude/t"]);
+    expect(proofs.calls).toHaveLength(2);
+  });
+
+  it("a merged branch is landed by the set check with no proof; a branch with no local branch is pending; empty table is null", () => {
     const calls = countGitCalls();
-    const root = repo([]);
-    const d = receipts(root, []);
+    const root = repo(["claude/merged"], new Set(["claude/merged"]));
+    const d = receipts(root, ["claude/merged", "claude/gone"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    expect(list(d, root)).toEqual({ pending: ["claude/gone"], unproven: [] });
+    expect(proofs.calls).toHaveLength(0);
+    const empty = receipts(root, []);
     const before = calls().length;
-    expect(listPendingTerminalCandidates(d, root, "proj")).toBeNull();
+    expect(listPendingTerminalCandidates(empty, root, "proj")).toBeNull();
     expect(calls().length).toBe(before);
+  });
+
+  it("the real async proof agrees with the synchronous one on an equivalent and a pending branch", async () => {
+    const root = repo(["claude/dup", "claude/pending"]);
+    run(root, ["cherry-pick", "claude/dup"]); // dup's patch is now on main under a different commit
+    const d = receipts(root, ["claude/dup", "claude/pending"]);
+    resetTerminalProofsForTests({ run: undefined, now: undefined });
+    process.env.VITEST = ""; // the harness fast path is for single-threaded fixtures; exercise the real chain here
+    try {
+      list(d, root);
+      for (let i = 0; i < 100 && list(d, root).unproven.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(list(d, root)).toEqual({ pending: ["claude/pending"], unproven: [] });
+    } finally { process.env.VITEST = "true"; }
   });
 });

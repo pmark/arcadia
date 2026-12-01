@@ -244,7 +244,15 @@ function recoverTerminalHandoff(
     }
   });
   if (!candidates) return null;
-  const { baseBranch, pending } = candidates;
+  const { baseBranch, pending, unproven } = candidates;
+  // #3264: a candidate whose landing is not yet proven is neither pending nor landed. tick.ts:2633 launches when recovery
+  // returns null, and the guards below would preserve, review or integrate it, so hold: a refused handoff with no
+  // refusal facts (nothing is escalated, parked or cleared) until the background proof answers.
+  if (unproven.length > 0) {
+    const reason = `The landing of ${unproven.map((s) => s.branch).join(", ")} on ${baseBranch} is being proven; terminal recovery waits for the answer.`;
+    return { handoff: { preservation: { kind: "refused", reason }, integration: { kind: "refused", reason, operatorMergeCommand: null } },
+      sessionId: unproven[0].id, head: null, refusal: null, hold: true };
+  }
   if (pending.length === 0) return null;
 
   const session = pending[0];
@@ -427,6 +435,8 @@ interface TerminalHandoffRecovery {
   head: string | null;
   /** Set only when a terminal guard refused; null once every guard passed (integration may still refuse). */
   refusal: TerminalRefusalFacts | null;
+  /** True while a candidate's landing proof is pending (#3264): the launch is held and escalations are neither recorded nor cleared. */
+  hold?: boolean;
   /** The candidate whose guards all passed, and the review step's outcome this tick, when one ran. */
   session?: AgentSession;
   review?: ReviewStepOutcome;
@@ -2311,6 +2321,7 @@ export function runManagedProductionTick(
     let handoffSessionId: string | null = null;
     let handoffHead: string | null = null;
     let terminalRefusal: TerminalRefusalFacts | null = null;
+    let terminalHold = false;
     // The review step's outcome for the recovered candidate, when one ran (the review repair loop's trigger).
     let handoffReview: ReviewStepOutcome | undefined;
     let handoffSession: AgentSession | undefined;
@@ -2601,6 +2612,7 @@ export function runManagedProductionTick(
         handoffSessionId = recovery?.sessionId ?? null;
         handoffHead = recovery?.head ?? null;
         terminalRefusal = recovery?.refusal ?? null;
+        terminalHold = recovery?.hold === true;
         handoffReview = recovery?.review;
         handoffSession = recovery?.session;
       }
@@ -2728,7 +2740,7 @@ export function runManagedProductionTick(
           releaseStalePark(db, refusedKey, TERMINAL_CANDIDATE_ESCALATION);
         }
         clearProjectTerminalCandidateEscalations(db, project.slug, refusedKey);
-      } else {
+      } else if (!terminalHold) {
         clearProjectTerminalCandidateEscalations(db, project.slug, null);
       }
     } catch (error) {

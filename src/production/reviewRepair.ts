@@ -1075,10 +1075,13 @@ export function releaseStalePendingRepair(db: Database.Database, input: { sessio
 }
 
 /** Slow `gh pr view` merge proofs one tick may make (#3264); the rest wait, oldest-checked first, for a later tick. */
-export const MAX_MERGE_PROOFS_PER_TICK = 3;
-/** In-memory rotation order for the merge proofs: request id -> a monotonically increasing check stamp. */
-const mergeProofCheckedAt = new Map<string, number>();
-let mergeProofClock = 0;
+export const MAX_MERGE_PROOFS_PER_TICK = 1;
+/** One proof's bound; a hung `gh` must not hold the tick for the 30 s it used to. */
+export const MERGE_PROOF_TIMEOUT_MS = 5_000;
+/** A row whose PR did not read MERGED is not asked again for this long. */
+export const MERGE_PROOF_NEGATIVE_TTL_MS = 10 * 60_000;
+/** In-memory, per database, never persisted: request id -> when it was last asked and until when "not merged" stands. Time is the tick's own `now`. */
+const mergeProofState = new WeakMap<Database.Database, Map<string, { askedAt: number; notMergedUntil: number }>>();
 
 /**
  * A gated repair row never launched a repair; once its candidate branch is on
@@ -1097,22 +1100,30 @@ export function releaseMergedReviewRepairs(db: Database.Database, input: { repoR
   if (onBase === null) return 0;
   // A branch tip on the base is only a cheap filter, not proof (a candidate with no
   // commits of its own is "on" the base); the PR must read MERGED. That `gh` call is
-  // the slow one, so a tick makes at most MAX_MERGE_PROOFS_PER_TICK of them, the row
-  // checked longest ago first, so a row whose PR never merges cannot starve the rest.
-  const onBaseRows = rows.filter((row) => onBase.has(`refs/heads/${row.failed_branch}`))
-    .sort((a, b) => (mergeProofCheckedAt.get(a.request_id) ?? 0) - (mergeProofCheckedAt.get(b.request_id) ?? 0));
+  // the slow one, so a tick makes at most MAX_MERGE_PROOFS_PER_TICK of them (each bounded
+  // by MERGE_PROOF_TIMEOUT_MS), the row asked longest ago first, and a row that read "not
+  // merged" is skipped for MERGE_PROOF_NEGATIVE_TTL_MS, so a PR that never merges neither
+  // costs a call every tick nor starves the rest.
+  const nowMs = input.now.getTime();
+  let state = mergeProofState.get(db);
+  if (!state) { state = new Map(); mergeProofState.set(db, state); }
+  const asked = state;
   const live = new Set(rows.map((row) => row.request_id));
-  for (const id of mergeProofCheckedAt.keys()) if (!live.has(id)) mergeProofCheckedAt.delete(id);
+  for (const id of asked.keys()) if (!live.has(id)) asked.delete(id);
+  const onBaseRows = rows.filter((row) => onBase.has(`refs/heads/${row.failed_branch}`))
+    .sort((a, b) => (asked.get(a.request_id)?.askedAt ?? 0) - (asked.get(b.request_id)?.askedAt ?? 0));
   let released = 0;
   let proofs = 0;
   for (const row of onBaseRows) {
     let merged = false;
-    if (row.pull_request_url && proofs < MAX_MERGE_PROOFS_PER_TICK) {
+    const known = asked.get(row.request_id);
+    if (row.pull_request_url && proofs < MAX_MERGE_PROOFS_PER_TICK && !(known && known.notMergedUntil > nowMs)) {
       proofs += 1;
-      mergeProofCheckedAt.set(row.request_id, ++mergeProofClock);
+      asked.set(row.request_id, { askedAt: nowMs, notMergedUntil: 0 });
       try {
-        const viewed = (input.runCommand ?? runHostCommand)({ command: "gh", args: ["pr", "view", row.pull_request_url, "--json", "state"], cwd: input.repoRoot, timeoutMs: 30_000 });
+        const viewed = (input.runCommand ?? runHostCommand)({ command: "gh", args: ["pr", "view", row.pull_request_url, "--json", "state"], cwd: input.repoRoot, timeoutMs: MERGE_PROOF_TIMEOUT_MS });
         if (viewed.status === 0) merged = String((JSON.parse(viewed.stdout) as { state?: unknown }).state ?? "").toUpperCase() === "MERGED";
+        if (viewed.status === 0 && !merged) asked.set(row.request_id, { askedAt: nowMs, notMergedUntil: nowMs + MERGE_PROOF_NEGATIVE_TTL_MS });
       } catch { /* not provable this tick */ }
     }
     if (!merged) continue;

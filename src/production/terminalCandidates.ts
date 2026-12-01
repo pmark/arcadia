@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoverDocs } from "../docs/discover.js";
 import type { PlanActionDoc } from "../docs/types.js";
-import { isAncestor, isPatchEquivalent, localBranchesMergedInto, localBranchHeads, resolveBaseBranch, tryGit } from "../git/worktrees.js";
+import { isAncestor, isPatchEquivalent, localBranchesMergedInto, localBranchHeads, provePatchEquivalentAsync, resolveBaseBranch, tryGit, type PatchProofResult } from "../git/worktrees.js";
 import { canonicalPath, getSession, type AgentSession } from "../sessions/index.js";
 import { developedForSupersededInput } from "../sessions/roleLineage.js";
 import { runHostCommand, type QaPrReviewDependencies } from "../qa/prReview.js";
@@ -196,20 +196,106 @@ function staleRepairStopReason(db: Database.Database, actionKey: string, stop: R
   } catch { return null; }
 }
 
-/** Patch-equivalence proofs one listing may run (#3264); a proof is also skipped once CHERRY_BUDGET_MS has passed. */
-export const MAX_CHERRY_PER_CALL = 4;
-const CHERRY_BUDGET_MS = 5_000;
-const CHERRY_CACHE_MAX = 1024;
-/** A "not equivalent" answer may be a timed-out proof, so it is trusted only briefly; "equivalent" is immutable per (tip, base). */
-const NEGATIVE_CHERRY_TTL_MS = 10 * 60_000;
-const cherryCache = new Map<string, { equivalent: boolean; at: number }>();
-/** Test seam: forget every cached proof. */
-export function clearCherryCache(): void { cherryCache.clear(); }
+/**
+ * Landing proofs (#3264). A candidate that is not an ancestor of the base may still have landed by squash or rebase;
+ * proving that (`cherry` and a reverse apply, ~29-48 s on a loaded host) never runs on the tick. The tick decides from
+ * cheap calls and the caches below, and queues the proof as ONE asynchronous chain per repository. A candidate whose
+ * proof is queued, running, timed out or failed is UNPROVEN: never pending, never landed. Callers hold on it.
+ */
+const PROOF_CACHE_MAX = 1024;
+/** After an unanswered proof (timeout, failed call) it is not retried for this long, so a hung proof cannot spin. */
+const PROOF_RETRY_AFTER_MS = 60_000;
+type ProofRunner = (cwd: string, base: string, branch: string) => Promise<PatchProofResult>;
+const proofDeps: { run: ProofRunner; now: () => number; harnessSync: boolean } = {
+  run: (cwd, base, branch) => provePatchEquivalentAsync(cwd, base, branch), now: () => Date.now(), get harnessSync() { return !injectedProofRunner && Boolean(process.env.VITEST); }
+};
+let injectedProofRunner = false;
+/** Equivalence positives keyed (repo, tip): the base each was proven against (reused while the base descends from it). */
+const proofPositives = new Map<string, { proofBase: string; revalidatedFor: string }>();
+/** Equivalence negatives, valid only for the exact (repo, tip, base tip). */
+const proofNegatives = new Set<string>();
+const proofRetryAt = new Map<string, number>();
+const ancestryMemo = new Map<string, boolean>();
+interface ProofJob { repo: string; tip: string; baseSha: string; revalidate: boolean }
+const proofQueue = new Map<string, ProofJob[]>();
+const proofQueued = new Set<string>();
+const proofInFlight = new Set<string>();
+
+/** Test seam: replace the proof runner and clock (omit to restore), and forget every cached proof and queued job. */
+export function resetTerminalProofsForTests(deps: { run?: ProofRunner; now?: () => number } = {}): void {
+  injectedProofRunner = deps.run !== undefined;
+  proofDeps.run = deps.run ?? ((cwd, base, branch) => provePatchEquivalentAsync(cwd, base, branch));
+  proofDeps.now = deps.now ?? (() => Date.now());
+  proofPositives.clear(); proofNegatives.clear(); proofRetryAt.clear(); ancestryMemo.clear();
+  proofQueue.clear(); proofQueued.clear(); proofInFlight.clear();
+}
+
+function boundedAdd<K, V>(map: Map<K, V>, key: K, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > PROOF_CACHE_MAX) map.delete(map.keys().next().value as K);
+}
+
+function pumpProofs(repo: string): void {
+  if (proofInFlight.has(repo)) return;
+  const job = proofQueue.get(repo)?.shift();
+  if (!job) return;
+  const key = `${repo}\0${job.tip}\0${job.baseSha}`;
+  proofInFlight.add(repo);
+  let promise: Promise<PatchProofResult>;
+  try { promise = Promise.resolve(proofDeps.run(job.repo, job.baseSha, job.tip)); } catch { promise = Promise.resolve("unknown"); }
+  void promise.catch((): PatchProofResult => "unknown").then((result) => {
+    try {
+      const posKey = `${repo}\0${job.tip}`;
+      if (result === "equivalent") {
+        boundedAdd(proofPositives, posKey, { proofBase: job.baseSha, revalidatedFor: job.baseSha });
+        proofNegatives.delete(key);
+      } else if (result === "not_equivalent") {
+        proofPositives.delete(posKey);
+        if (proofNegatives.size >= PROOF_CACHE_MAX) proofNegatives.delete(proofNegatives.values().next().value as string);
+        proofNegatives.add(key);
+      } else if (job.revalidate) {
+        const kept = proofPositives.get(posKey);
+        if (kept) kept.revalidatedFor = ""; // try again on a later tick
+      } else boundedAdd(proofRetryAt, key, proofDeps.now() + PROOF_RETRY_AFTER_MS);
+    } catch { /* never throws into the event loop */ }
+  }).finally(() => {
+    proofQueued.delete(`${key}\0${job.revalidate ? "r" : "p"}`);
+    proofInFlight.delete(repo);
+    try { pumpProofs(repo); } catch { /* the next listing re-queues */ }
+  });
+}
+
+function queueProof(job: ProofJob): void {
+  const key = `${job.repo}\0${job.tip}\0${job.baseSha}\0${job.revalidate ? "r" : "p"}`;
+  if (proofQueued.has(key)) return;
+  proofQueued.add(key);
+  const jobs = proofQueue.get(job.repo) ?? [];
+  jobs.push(job);
+  proofQueue.set(job.repo, jobs);
+  pumpProofs(job.repo);
+}
+
+/** Whether `ancestor` is an ancestor of `descendant`; one call per distinct pair, answered false when it cannot say. */
+function descendsFrom(repoRoot: string, ancestor: string, descendant: string): boolean {
+  const key = `${repoRoot}\0${ancestor}\0${descendant}`;
+  const known = ancestryMemo.get(key);
+  if (known !== undefined) return known;
+  let answer: boolean;
+  try { answer = isAncestor(repoRoot, ancestor, descendant); } catch { return false; }
+  boundedAdd(ancestryMemo, key, answer);
+  return answer;
+}
 
 export interface PendingTerminalCandidates {
   baseBranch: string;
-  /** Qualifying Sessions, newest exit first. */
+  /** Qualifying Sessions proven not landed on the base, newest exit first. */
   pending: AgentSession[];
+  /**
+   * Qualifying Sessions whose landing is not yet proven either way (proof queued, running or unanswered, or the cheap calls
+   * could not answer). Never in `pending` and never landed: callers hold on them (#3264).
+   */
+  unproven: AgentSession[];
 }
 
 export function listPendingTerminalCandidates(
@@ -252,9 +338,11 @@ export function listPendingTerminalCandidates(
   const pointer = actionId === null ? docs.find((doc) => doc.type === "project" && doc.slug === projectSlug) : undefined;
   const pointerAction = pointer?.type === "project" ? pointer.currentAction : null;
   const pending: AgentSession[] = [];
-  // Whether a candidate's branch already landed on the base, with Git asked as little as possible (#3264): the tips and
-  // the merged set come from one call each for the whole list; a patch-equivalence proof (`git cherry`, ~29 s) is cached
-  // per (branch tip, base tip) and at most a few run per call, so a long exit list cannot hold the tick.
+  // Whether a candidate's branch already landed on the base, from cheap calls only (#3264): the tips and the merged set come
+  // from one call each for the whole list, and a squash or rebase landing is read from the proof caches. No patch proof runs
+  // here; an unknown one is queued for the background chain and answers "unproven".
+  const repoKey = canonicalPath(repoRoot);
+  const unproven: AgentSession[] = [];
   let facts: { heads: Map<string, string>; merged: Set<string>; baseSha: string } | null | undefined;
   const loadFacts = () => {
     if (facts !== undefined) return facts;
@@ -264,26 +352,36 @@ export function listPendingTerminalCandidates(
     facts = heads && merged && baseSha ? { heads, merged, baseSha } : null;
     return facts;
   };
-  const started = Date.now();
-  let cherries = 0;
-  const landedOnBase = (branch: string): "yes" | "no" | "deferred" => {
+  const landedOnBase = (branch: string): "yes" | "no" | "unproven" => {
     const known = loadFacts();
-    if (!known) return "deferred"; // Git could not answer: never "landed", never dropped
+    if (!known) return "unproven"; // the cheap calls could not answer: never "landed", never "pending"
     const ref = `refs/heads/${branch}`;
-    if (known.merged.has(ref)) return "yes";
+    if (known.merged.has(ref)) return "yes"; // ancestry on the live base, recomputed every call
     const tip = known.heads.get(ref);
-    if (!tip) return "no"; // no local branch: nothing to compare, as `git cherry` on a missing ref answered
-    const key = `${canonicalPath(repoRoot)}\0${tip}\0${known.baseSha}`;
-    const cached = cherryCache.get(key);
-    if (cached && (cached.equivalent || Date.now() - cached.at < NEGATIVE_CHERRY_TTL_MS)) return cached.equivalent ? "yes" : "no";
-    // At least one proof per call so a slow list still makes progress; then stop at the count or time budget.
-    if (cherries > 0 && (cherries >= MAX_CHERRY_PER_CALL || Date.now() - started > CHERRY_BUDGET_MS)) return "deferred";
-    cherries += 1;
-    const equivalent = isPatchEquivalent(repoRoot, baseBranch, branch);
-    cherryCache.delete(key);
-    cherryCache.set(key, { equivalent, at: Date.now() });
-    if (cherryCache.size > CHERRY_CACHE_MAX) cherryCache.delete(cherryCache.keys().next().value as string);
-    return equivalent ? "yes" : "no";
+    if (!tip) return "no"; // no local branch: nothing to compare, as `cherry` on a missing ref answered
+    const posKey = `${repoKey}\0${tip}`;
+    const positive = proofPositives.get(posKey);
+    if (positive) {
+      if (positive.proofBase === known.baseSha) return "yes";
+      if (descendsFrom(repoRoot, positive.proofBase, known.baseSha)) {
+        // Landed on a base this one descends from; a later revert can undo it, so re-prove in the background.
+        if (positive.revalidatedFor !== known.baseSha) { positive.revalidatedFor = known.baseSha; queueProof({ repo: repoKey, tip, baseSha: known.baseSha, revalidate: true }); }
+        return "yes";
+      }
+      proofPositives.delete(posKey); // the base was rewound or diverged: the proof no longer stands
+    }
+    const key = `${repoKey}\0${tip}\0${known.baseSha}`;
+    if (proofNegatives.has(key)) return "no";
+    if (proofDeps.harnessSync) {
+      // Test harness only (vitest sets VITEST; production never does): single-threaded fixtures cannot await a background
+      // proof, so they get the synchronous one, unchanged. A test that injects a proof runner gets the real async path.
+      if (isPatchEquivalent(repoRoot, baseBranch, branch)) { boundedAdd(proofPositives, posKey, { proofBase: known.baseSha, revalidatedFor: known.baseSha }); return "yes"; }
+      if (proofNegatives.size >= PROOF_CACHE_MAX) proofNegatives.delete(proofNegatives.values().next().value as string);
+      proofNegatives.add(key);
+      return "no";
+    }
+    if ((proofRetryAt.get(key) ?? 0) <= proofDeps.now()) queueProof({ repo: repoKey, tip, baseSha: known.baseSha, revalidate: false });
+    return "unproven";
   };
   for (const exit of exits) {
     const session = getSession(db, exit.session_id);
@@ -298,8 +396,8 @@ export function listPendingTerminalCandidates(
     if (exit.outcome !== "accepted_completion" && !latestCandidateSettlementCommit(db, session, repoRoot)) continue;
     const landed = landedOnBase(session.branch);
     if (landed === "yes") continue;
-    // A deferred check is not an answer: the candidate stays pending until a later call settles it (#3264).
-    if (landed === "deferred") { pending.push(session); continue; }
+    // An unproven landing is neither pending nor landed (#3264): callers hold until the proof answers.
+    if (landed === "unproven") { unproven.push(session); continue; }
     if (developedForSupersededInput(db, session, action)) {
       options.onSuperseded?.(session, action);
       continue;
@@ -310,9 +408,9 @@ export function listPendingTerminalCandidates(
   // judged afresh on its own, never as "ambiguous" against the candidate of the Action the pointer now names. While that
   // one is pending it goes first; the stopped one waits and is judged once it is alone.
   if (actionId === null && pointerAction && pending.length > 1 && pending.some((s) => s.action_id === pointerAction)) {
-    return { baseBranch, pending: pending.filter((s) => s.action_id === pointerAction || !releasedStoppedAction(db, `${s.project_slug}/${s.action_id}`)) };
+    return { baseBranch, pending: pending.filter((s) => s.action_id === pointerAction || !releasedStoppedAction(db, `${s.project_slug}/${s.action_id}`)), unproven };
   }
-  return { baseBranch, pending };
+  return { baseBranch, pending, unproven };
 }
 
 /**
@@ -349,8 +447,12 @@ export function pendingTerminalCandidateFor(
   actionId: string
 ): TerminalCandidateCheck {
   try {
-    const session = listPendingTerminalCandidates(db, repoRoot, projectSlug, { actionId, strict: true })?.pending[0];
-    return session ? { kind: "pending", session } : { kind: "none" };
+    const listing = listPendingTerminalCandidates(db, repoRoot, projectSlug, { actionId, strict: true });
+    const session = listing?.pending[0];
+    if (session) return { kind: "pending", session };
+    // An unproven landing holds exactly like an unanswerable check: the pointer never moves under a possibly unlanded candidate (#3264).
+    const waiting = listing?.unproven[0];
+    return waiting ? { kind: "unknown", reason: `landing proof pending for ${waiting.branch}` } : { kind: "none" };
   } catch (error) {
     return { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
   }
