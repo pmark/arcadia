@@ -36,7 +36,7 @@ Paths below are relative to the repository root. S = `.agents/skills/arcadia-con
 | C17 | Author never approves its own work. | S:90; B:17-18 | |
 | C18 | Fresh reviewer is read-only, new context each round, never authored any part. | S:91; B:22-24 | |
 | C19 | Coordinator keeps the record and judges no content. | S:95-96; B:45-47 | |
-| C20 | Apex judge: one whole read, only when the document drives authority, safety, production or committed dates; never authored or reviewed in the run. | S:93-95, 107; B:37-43 | |
+| C20 | Apex judge: one whole read, never authored or reviewed in the run; the seat list says only when the document drives authority, safety, production or committed dates (S:168 and G:25 also allow a named signal; see C32). | S:93-95, 107; B:37-43; G:25 | |
 | C21 | Mechanical gate checks cited files, commands, PRs and Decisions exist before a model reads. | S:102 | |
 | C22 | Definition of significant: changes a recommendation, the order of work or a dependency; an authority or safety claim; a committed date by 2 or more days; a fact or mechanism that would change an action. Everything else is minor. | F:8-15 | The article states the full definition. |
 | C23 | Minor items are listed, not looped on. | S:110-112 | |
@@ -62,7 +62,7 @@ Paths below are relative to the repository root. S = `.agents/skills/arcadia-con
 
 ## Mechanical checks
 
-- Word count of the article body from the H1 to the end: 1098 words (limit about 1,200).
+- Word count of the article body from the H1 to the end: 1120 words (limit about 1,200).
 - Not run: staging check (`site/stage.mjs`), link check, independent fact-check, editorial review.
 - No `site/_data/resources.yml` entry added: the article cites no outside resource.
 
