@@ -4,15 +4,15 @@
 - Article: docs/articles/2026-11-29-give-the-next-agent-a-place-to-start.md
 - Source repository and pinned revision: pmark/arcadia@fa6b670b8cd4a0a9a18ca8afa6751aceefe40ba3
 - Source reviewed: 2026-11-29, scoped policy clarification on 2026-11-30
-- Cadence window: November 2026, America/Los_Angeles. The monthly essay slot is occupied. The next eligible calendar month begins December 1, 2026 at 00:00 Pacific (08:00 UTC). Recheck the slot before any release.
+- Cadence window: none applies. Decision 0257 (2026-11-17) dropped enforcement of the old monthly essay count.
 - Evidence collection: bounded public-source reading on 2026-11-29, pinned policy rereading and Lead-supplied publication verification on 2026-11-30
 - Previous verified essay: [AI-written articles and their first fact-check failures](https://pmark.github.io/arcadia/posts/ai-written-articles-first-fact-check-failures/), published November 18, 2026. The Lead verified the live November feed on 2026-11-30. This draft has not been published.
-- Eligibility: PENDING. A qualifying proven Milestone still needs to be identified and evidenced independently of merged PR #3232. The next calendar month alone does not establish eligibility. Keep status draft until the publication gates are satisfied.
+- Eligibility: released on the operator's explicit instruction of 2026-11-30, 3:54 PM Pacific (see Publication readiness). Milestone evidence: none is claimed. Status is approved only with a final PASS and APPROVE recorded on the approved article hash in the review sections below.
 - Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
 
 ## Authorship and scope
 
-Cody Swift wrote the superseded draft. The supervising Lead retained that exact version separately before this assignment. Cody Atlas, acting as Clara with technical-writing specialization, independently authored this replacement from the same assignment and sources, without reading the Swift article. The comparison and integration belong to the Lead. This receipt records no independent review of either version.
+Cody Swift wrote the superseded draft. The supervising Lead retained that exact version separately before this assignment. Cody Atlas, acting as Clara with technical-writing specialization, independently authored this replacement from the same assignment and sources, without reading the Swift article. The comparison and integration belong to the Lead. This section describes the drafting assignment; the independent and editorial reviews are recorded in their own sections below.
 
 The assigned destination is an Arcadia Field Notes draft. The existing article index and Resources pairing are outside this two-file assignment. The canonical URL in metadata is intended and unverified. No runtime, private transcript or local operational observation supplies a public claim here.
 
@@ -32,11 +32,11 @@ The assigned destination is an Arcadia Field Notes draft. The existing article i
 
 ## Publication readiness
 
-Decision 0120 permits essays at genuine Milestones. Its monthly limit no longer applies: Decision 0257 (answer A, decided 2026-11-17, on main) records the operator's words "It's definitely fine to have more than one essay a month." and drops enforcement of the monthly count; every other Decision 0120 condition is unchanged. The November 18 essay therefore no longer occupies a slot.
+Decision 0120's monthly essay limit no longer applies. Decision 0257 (answer A, decided 2026-11-17, on main) records the operator's words "It's definitely fine to have more than one essay a month." and drops enforcement of the old monthly count. It changes no other Decision 0120 condition (Decisions 0165, 0234 and 0235 amend the destination, the writers and the ping separately). Decision 0120's remaining conditions apply: an independent fact-check by someone other than the author, linked claims, a "What is not done" section, a ping and an unpublish path.
 
-Milestone evidence: none is claimed. No Arcadia Milestone record covers this essay (PROJECT.md's current Milestone is "Milestone 9 display fixes 20261128"). The article concerns merged PR #3232 (coordinator context measurement and alerts) and Decision 0284's thresholds, which are shipped work but not a recorded Milestone.
+Milestone evidence: none is claimed; released on the operator's explicit instruction. The only Milestone in docs/milestones.md that names this work, Milestone 4 "Coordinator never dies silently", is not reached. No reached or declared Milestone covers this essay. PROJECT.md's current-Milestone field reads "Milestone 9 display fixes 20261128"; Milestone 9 was declared on 2026-11-29 and concerns other work.
 
-Release approval: the operator's own turn of 2026-11-30, about 4:05 PM Pacific, in Signal g3's chat (transcript aee20816-8c56-425d-931a-4076ad05de63, uuid f265423c-b2a0-4777-b995-c9c2b000bcc2, human origin), verbatim: "Have Clara write an article about the gauntlet and have it touch on the different agent tiers. I want the recent article that's waiting to be published to go out as well. Let's get the new article and yesterday's to go out also." This names this article (the one waiting, dated 2026-11-29) for release. It is recorded here as the release approval in place of Milestone evidence. Merging is the release; `status: withdrawn` in a reviewed change unpublishes.
+Release approval: the operator's own turn of 2026-11-30, 3:54 PM Pacific (23:54:43Z), in Signal g3's chat (transcript aee20816-8c56-425d-931a-4076ad05de63, uuid f265423c-b2a0-4777-b995-c9c2b000bcc2, origin kind human), verbatim: "Have Clara write an article about the gauntlet and have it touch on the different agent tiers. I want the recent article that's waiting to be published to go out as well. Let's get the new article and yesterday's to go out also." He did not name this article. #3245 is the only open Field Notes article PR and this essay is dated 2026-11-29, so the lead identifies it as "the recent article that's waiting" and "yesterday's"; that identification is an inference. Merging is the release; `status: withdrawn` in a reviewed change unpublishes.
 
 ## Mechanical checks
 
@@ -45,7 +45,7 @@ Release approval: the operator's own turn of 2026-11-30, about 4:05 PM Pacific, 
 - `git diff --check` and a direct whitespace check of both untracked files exited 0. The latter checked trailing whitespace, tabs and the final newline in the actual file contents.
 - `PATH=/opt/homebrew/bin:/usr/bin:/bin node site/stage.mjs <fresh temporary output>` exited 0. It logged `not published: 2026-11-29-give-the-next-agent-a-place-to-start.md: status is "draft", not approved`. No matching post appeared in staged `_posts`.
 - Bounded repair on 2026-11-30 reran exact metadata, scope and 372-word checks successfully. Full-file `git diff --no-index --check /dev/null <file>` returned 1 for each new file with empty diagnostics, indicating differences without whitespace findings. An initial wrapper incorrectly expected exit 0 and stopped before staging. The corrected wrapper accepts the documented difference result and requires empty diagnostics. Direct whitespace checks passed. Fresh source staging exited 0 and again skipped this draft. Evidence is retained in the task temporary directory. No successful hosted-page check was performed by this writer.
-- Candidate changes are limited to the assigned article and receipt. Both remain untracked for the Lead to integrate. No claim of independent validation or approval follows from these author checks.
+- Candidate changes are limited to the assigned article and receipt. Both were untracked at the time and were integrated by the Lead afterwards. No claim of independent validation or approval follows from these author checks.
 
 ## Independent review
 
@@ -71,4 +71,4 @@ Draft returned to Rowan for comparison, integration and independent review. No c
 
 ## Release rebinding (2026-11-30, Rowan g18)
 
-The only change to the article text since the review recorded below is front-matter line 9, `status: draft` to `status: approved`. SHA-256 of the article as reviewed (status draft): `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`. SHA-256 of the article with `status: approved`: `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014`. The two reviews below were re-run by fresh reviewers on the `status: approved` text and record that hash. The earlier reviews (Cody Swift, 2026-11-30, on the draft text) are superseded by them and remain in this PR's history.
+The only change to the article text since the first review is front-matter line 9, `status: draft` to `status: approved`. SHA-256 of the article as first reviewed (status draft): `1d73f593c48dda537b32b0ffc340102e23091ed12942117075061ce7e80c0189`. SHA-256 of the article with `status: approved`: `8d94fc9648e9588c4c6d37604cfe712aa5faec522ac50ca2408b2678fd3b5014`. The Independent review and Editorial review sections above still record the draft hash. They are being re-run by fresh reviewers on the approved text and will be replaced in place, so that the release gate reads exactly one of each.
