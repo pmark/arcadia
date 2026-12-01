@@ -44,7 +44,8 @@ Every agent merge path to main calls the gate first and refuses with
 pinned and unpressed: the worker merge (`merge_freeze` refusal), the batch-merge card
 script, and the merge step the nightshift and arcadia-signal skills and Momentum
 Keeper sessions follow, `arcadia work merge-check --pr <n>` (exit 1 refuses; run it
-immediately before `gh pr merge`). The freeze lifts when the card is pressed
+immediately before `gh pr merge`, and before arming `gh pr merge --auto`; disarm an
+armed auto-merge with `--disable-auto` when a card is pinned later). The freeze lifts when the card is pressed
 (consumed), expires, is retired or held (`arcadia start-run hold`). A merge the run
 itself makes is never refused: its card is already pressed, and a batch's own card is
 excluded. A timer-derived standing-grant card and a running batch freeze nothing.
