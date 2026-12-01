@@ -55,6 +55,12 @@ describe("protected compiled worker startup", () => {
     expect(plist).toContain(`<key>WorkingDirectory</key>\n  <string>${f.directory}</string>`);
     expect(plist).not.toContain("cli.ts");
     expect(plist).not.toContain("tsx/dist/cli.mjs");
+    expect(plist.match(/<key>ProcessType<\/key>/g)).toHaveLength(1);
+    expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+    expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>\s*<key>ProcessType<\/key>/);
+    expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+    expect(plist).toContain("<key>EnvironmentVariables</key>");
+    expect(plist).toContain(`<string>${process.execPath}</string>\n    <string>${f.directory}/dist/src/cli.js</string>\n    <string>worker</string>`);
   });
   it.each(["dist/config/defaults/intent-registry.json", "dist/src/commands/workerHeartbeatBeacon.js",
     "dist/src/sessions/preservationRequestPayload.js"])("refuses removed %s through the actual protected launch resolver", entry => {

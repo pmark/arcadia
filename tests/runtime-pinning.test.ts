@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -70,6 +71,41 @@ describe("generated launch agents run under the pinned runtime", () => {
     expect(keepAlive?.[1]?.replace(/\s+/g, " ").trim()).toBe(
       "<dict> <key>SuccessfulExit</key> <false/> </dict>"
     );
+  });
+
+  it("gives the worker agent ProcessType Interactive exactly once so launchd does not throttle it (#3274)", () => {
+    const plist = buildWorkerPlist({
+      workspacePath: "/tmp/ws",
+      repositoryRoot: "/repo",
+      miseBin: "/opt/homebrew/bin/mise",
+      logPath: "/tmp/ws/worker.log",
+      home: "/Users/example"
+    });
+
+    expect(plist.match(/<key>ProcessType<\/key>/g)).toHaveLength(1);
+    expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+    // Neighbouring keys stay as they were.
+    expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+    expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>\s*<key>ProcessType<\/key>\s*<string>Interactive<\/string>\s*<key>StandardOutPath<\/key>/);
+    expect(plist).toContain("<key>EnvironmentVariables</key>");
+    for (const key of ["Nice", "LowPriorityIO"]) expect(plist).not.toContain(`<key>${key}</key>`);
+  });
+
+  it("still generates a well-formed property list for the worker agent", () => {
+    const plist = buildWorkerPlist({
+      workspacePath: "/tmp/ws",
+      repositoryRoot: "/repo",
+      miseBin: "/opt/homebrew/bin/mise",
+      logPath: "/tmp/ws/worker.log",
+      home: "/Users/example"
+    });
+    expect(plist.startsWith("<?xml")).toBe(true);
+    expect(plist.trimEnd().endsWith("</plist>")).toBe(true);
+    if (process.platform !== "darwin") return;
+    const directory = temporary("arcadia-worker-plist-lint-");
+    const file = path.join(directory, "worker.plist");
+    writeFileSync(file, plist);
+    expect(execFileSync("plutil", ["-lint", file], { encoding: "utf8" })).toContain("OK");
   });
 
   it("routes the ingress agent through mise", () => {
