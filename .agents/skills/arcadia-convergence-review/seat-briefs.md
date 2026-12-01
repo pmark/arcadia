@@ -1,7 +1,6 @@
 # Gauntlet seat briefs
 
-> **NOT IN FORCE until Decision 0311 is answered and this change is merged.**
-> Decision: `0311`. Grants no authority.
+> **In force since 2026-11-30: Decision `0311`, answer A.** Grants no authority.
 
 Each seat receives one packet (the parts, their shas, the ledger summary, the
 significance definition from `formats.md`, the caps) and these rules. A seat

@@ -1,7 +1,6 @@
 # Gauntlet (Convergence Review)
 
-> **NOT IN FORCE until Decision 0311 is answered and this change is merged. Until then nobody starts a Gauntlet on their own say-so.**
-> Decision: `0311`
+> **In force since 2026-11-30: Decision `0311`, answer A (routine Gauntlet uses and the PR merge-verdict rule).** The responsible agent decides when and which Gauntlet or fresh re-review runs, within existing approvals. Grants no authority.
 
 The Gauntlet is the formal Convergence Review: a multi-seat review that runs until
 fresh independent readers find nothing significant on the same revision. The full
