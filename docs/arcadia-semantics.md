@@ -35,13 +35,14 @@ Domain
     Mission
     Outcome
       Milestone
-        Action
-          Artifact
+        Plan
+          Action
+            Artifact
           Decision
     Log
 ```
 
-A Domain groups Projects. A Project has a Mission and pursues Outcomes. Outcomes are advanced through Milestones. Milestones are advanced through Actions. Actions produce Artifacts, may require Decisions, and leave durable history in the Log.
+A Domain groups Projects. A Project has a Mission and pursues Outcomes. Outcomes are advanced through Milestones. A Plan is the ordered route of Actions toward a Milestone, stored as a checked-in document in the Project (see `docs/managed-documents.md`); it is the middle tier the operator sees and adds no separate top-level concept. Milestones are advanced through Actions. Actions produce Artifacts, may require Decisions, and leave durable history in the Log.
 
 ## Canonical Concepts
 
