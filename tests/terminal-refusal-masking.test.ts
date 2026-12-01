@@ -83,6 +83,12 @@ describe("defect 3: the launch skip names the truthful reason", () => {
     expect(reason).toContain("s1");
     expect(reason).toContain("gh pr merge 7");
   });
+  it("names an unproven terminal landing as its own hold, even when a Session was reconciled (#3264)", () => {
+    const reason = launchSkipReason({ reconciledCount: 1, refusal: { reason: "x", operatorMergeCommand: null }, sessionId: "s9", hold: true });
+    expect(reason).toContain("Terminal candidate landing is not yet proven");
+    expect(reason).toContain("s9");
+    expect(reason).not.toContain("just reconciled");
+  });
   it("keeps the reconciliation wording when a Session was reconciled", () => {
     expect(launchSkipReason({ reconciledCount: 1, refusal: null, sessionId: null })).toContain("just reconciled");
   });

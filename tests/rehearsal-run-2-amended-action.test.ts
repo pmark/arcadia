@@ -14,6 +14,10 @@ import { canReleaseSupersededActionClaim, getActiveActionClaim, releaseSupersede
 import { beginDevelopmentAttempt, planDevelopmentAttempt, requirementIdentity, sessionDevelopedForSupersededInput } from "../src/sessions/roleLineage.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import { git, LINE_A, Rehearsal } from "./helpers/rehearsalHarness.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * Rehearsal run 2 reuses the run-1 fixture. Run 1 left a passed development

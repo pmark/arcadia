@@ -24,7 +24,7 @@ import { packetSha256 } from "../src/execution/planningAuthorization.js";
 import type { CodingAgentProfile } from "../src/intent/registries.js";
 import { activateProduction, deactivateProduction, fingerprintProductionScope, normalizeIntegrationGrant, normalizeProductionScope, type ProductionScope } from "../src/production/policy.js";
 import { integrateSessionCandidate, preserveSessionCandidate } from "../src/production/sessionHandoff.js";
-import { listOperatorEscalations, runManagedProductionTick } from "../src/production/tick.js";
+import { listOperatorEscalations, runManagedProductionTick, setTerminalHoldWarnAfterForTests } from "../src/production/tick.js";
 import { listPendingTerminalCandidates, pendingTerminalCandidateFor, resetTerminalProofsForTests } from "../src/production/terminalCandidates.js";
 import { runSchedulingPass } from "../src/scheduling/scheduler.js";
 import { snapshotCandidate } from "../src/sessions/candidateSnapshot.js";
@@ -39,6 +39,10 @@ import { preservationIndexLocked, preservationIndexLockMalformed } from "../src/
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import { recordClearProbeEvidence } from "./helpers/sessionProbeEvidence.js";
 import { workItemInputRevision } from "../src/sessions/packetInputRevision.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 const roots: string[] = [];
 afterEach(() => {
@@ -1469,7 +1473,7 @@ updated: 2026-08-30
 
 describe("an unproven landing holds terminal recovery (#3264)", () => {
   const neverProves = () => resetTerminalProofsForTests({ run: () => new Promise<never>(() => undefined) });
-  afterEach(() => resetTerminalProofsForTests());
+  afterEach(() => { setTerminalHoldWarnAfterForTests(); useSyncTerminalProofs(); });
   const grant = () => scopeWith({ decisionRef: "0058", expiresAt: "2099-01-01T00:00:00.000Z", actions: [] });
   const count = (fixture: Fixture, sql: string) => withReadOnlyDatabase(fixture.workspace, (db) => (db.prepare(sql).get() as { n: number }).n);
 
@@ -1519,6 +1523,29 @@ describe("an unproven landing holds terminal recovery (#3264)", () => {
     // The scheduler's pointer hold fails closed on the same answer (scheduler.ts reads pendingTerminalCandidateFor).
     expect(withDatabase(fixture.workspace, (db) => pendingTerminalCandidateFor(db, fixture.repo, "test-project", session.action_id)))
       .toMatchObject({ kind: "unknown", reason: expect.stringContaining("landing proof pending") });
+  });
+
+  it("N2: the held tick names itself, and one line is logged after N consecutive unknowns without un-holding or dispatching", () => {
+    const { fixture, tmux } = completedWhileOff();
+    activatePolicy(fixture, grant(), "unproven-grant-n2");
+    neverProves();
+    setTerminalHoldWarnAfterForTests(3);
+    const logs: string[] = [];
+    const launchesBefore = tmux.launches.length;
+    const tick = (offsetMs: number) => withDatabase(fixture.workspace, (db) => runManagedProductionTick(db, fixture.workspace, {
+      profiles, adapters, tmux, now: new Date(fixture.now.getTime() + offsetMs), log: (line) => logs.push(line),
+      capacityObservation: fixtureCapacityObservation(), agentWorktreeRoot: fixture.agentWorktreeRoot,
+      handoff: { preserve: { validate: fixtureValidator(true) } }
+    })).projects[0];
+    const results = [120_000, 123_000, 126_000, 129_000, 132_000].map(tick);
+    for (const result of results) {
+      expect(result.launch?.reason).toContain("Terminal candidate landing is not yet proven");
+      expect(result.launch?.reason).toContain("holding admission");
+      expect(result.launch?.reason).not.toContain("just reconciled");
+      expect(result.launch).toMatchObject({ attempted: false, outcome: "skipped" });
+    }
+    expect(logs.filter((line) => line.includes("stayed unproven for 3 consecutive ticks"))).toHaveLength(1);
+    expect(tmux.launches).toHaveLength(launchesBefore);
   });
 
   it("T3: the scheduler leaves the pointer unchanged under an unproven candidate, naming why", () => {

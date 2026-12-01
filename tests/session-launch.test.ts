@@ -45,6 +45,10 @@ import { goResolutionIdentity } from "../apps/dashboard/lib/go-continue.js";
 import { runManagedProductionTick } from "../src/production/tick.js";
 import { applyRecoverySuccessorDisposition, previewRecoverySuccessorDisposition } from "../src/sessions/recoverySuccessorDisposition.js";
 import { workItemInputRevision } from "../src/sessions/packetInputRevision.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 const roots: string[] = [];
 

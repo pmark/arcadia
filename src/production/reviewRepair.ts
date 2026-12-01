@@ -1080,8 +1080,9 @@ export const MAX_MERGE_PROOFS_PER_TICK = 1;
 export const MERGE_PROOF_TIMEOUT_MS = 5_000;
 /** A row whose PR did not read MERGED is not asked again for this long. */
 export const MERGE_PROOF_NEGATIVE_TTL_MS = 10 * 60_000;
-/** In-memory, per database, never persisted: request id -> when it was last asked and until when "not merged" stands. Time is the tick's own `now`. */
-const mergeProofState = new WeakMap<Database.Database, Map<string, { askedAt: number; notMergedUntil: number }>>();
+/** In-memory, never persisted: (database file, repository, project) -> request id -> when it was last asked and until when "not merged" stands. Time is the tick's own `now`; pruned to live rows each call. */
+const mergeProofState = new Map<string, Map<string, { askedAt: number; notMergedUntil: number }>>();
+const MERGE_PROOF_SCOPES_MAX = 64;
 
 /**
  * A gated repair row never launched a repair; once its candidate branch is on
@@ -1105,9 +1106,14 @@ export function releaseMergedReviewRepairs(db: Database.Database, input: { repoR
   // merged" is skipped for MERGE_PROOF_NEGATIVE_TTL_MS, so a PR that never merges neither
   // costs a call every tick nor starves the rest.
   const nowMs = input.now.getTime();
-  let state = mergeProofState.get(db);
-  if (!state) { state = new Map(); mergeProofState.set(db, state); }
-  const asked = state;
+  // The worker opens a fresh database handle every tick, so the state is keyed by what outlives it: the database file and the repository.
+  const scope = `${db.name}\0${input.repoRoot}\0${input.projectSlug ?? ""}`;
+  let asked = mergeProofState.get(scope);
+  if (!asked) {
+    asked = new Map();
+    mergeProofState.set(scope, asked);
+    if (mergeProofState.size > MERGE_PROOF_SCOPES_MAX) mergeProofState.delete(mergeProofState.keys().next().value as string);
+  }
   const live = new Set(rows.map((row) => row.request_id));
   for (const id of asked.keys()) if (!live.has(id)) asked.delete(id);
   const onBaseRows = rows.filter((row) => onBase.has(`refs/heads/${row.failed_branch}`))

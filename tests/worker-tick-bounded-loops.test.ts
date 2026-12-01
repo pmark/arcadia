@@ -113,6 +113,37 @@ describe("releaseMergedReviewRepairs (#3263 loop)", () => {
     expect(outcomes(d).every((row) => row.outcome === "released")).toBe(true);
   });
 
+  it("B2: the worker opens a FRESH database handle every tick; the TTL and the rotation still hold across handles", () => {
+    countGitCalls();
+    const names = Array.from({ length: 4 }, (_, i) => `claude/h${i}`);
+    const root = repo(names, new Set(names));
+    const file = path.join(scratch(), "workspace.sqlite");
+    const seed = new BetterSqlite3(file);
+    ensureProductionTickTables(seed);
+    ensureReviewRepairTable(seed);
+    names.forEach((name, i) => addRow(seed, `r${i}`, name, `https://github.com/o/r/pull/${i}`));
+    seed.close();
+    const asked: number[] = [];
+    const runCommand = ((input: { args: string[] }) => {
+      const n = Number(input.args[2].split("/").pop());
+      asked.push(n);
+      return { status: 0, stdout: JSON.stringify({ state: n < 2 ? "OPEN" : "MERGED" }), stderr: "" };
+    }) as never;
+    const tick = (now: Date) => {
+      const handle = new BetterSqlite3(file); // a new handle per call, closed after, exactly as tickBody does
+      try { return releaseMergedReviewRepairs(handle, { repoRoot: root, baseBranch: "main", now, runCommand }); } finally { handle.close(); }
+    };
+    let total = 0;
+    for (let minute = 0; minute < 4; minute++) total += tick(at(minute));
+    expect(asked).toEqual([0, 1, 2, 3]); // the OPEN rows did not starve the later ones
+    expect(total).toBe(2);
+    asked.length = 0;
+    tick(at(5));
+    expect(asked).toEqual([]); // inside the TTL, no call, although the handle is new
+    tick(new Date(NOW.getTime() + 3 * 60_000 + MERGE_PROOF_NEGATIVE_TTL_MS + 1));
+    expect(asked).toHaveLength(1);
+  });
+
   it("T9: a PR that never merges is asked once per TTL, does not starve the rest, and is asked again after the TTL", () => {
     countGitCalls();
     const names = Array.from({ length: 4 }, (_, i) => `claude/s${i}`);
@@ -303,12 +334,37 @@ describe("listPendingTerminalCandidates (landing proofs off the tick)", () => {
     const root = repo(["claude/dup", "claude/pending"]);
     run(root, ["cherry-pick", "claude/dup"]); // dup's patch is now on main under a different commit
     const d = receipts(root, ["claude/dup", "claude/pending"]);
-    resetTerminalProofsForTests({ run: undefined, now: undefined });
-    process.env.VITEST = ""; // the harness fast path is for single-threaded fixtures; exercise the real chain here
-    try {
-      list(d, root);
-      for (let i = 0; i < 100 && list(d, root).unproven.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(list(d, root)).toEqual({ pending: ["claude/pending"], unproven: [] });
-    } finally { process.env.VITEST = "true"; }
+    resetTerminalProofsForTests(); // the shipped runner: the real asynchronous chain
+    list(d, root);
+    for (let i = 0; i < 100 && list(d, root).unproven.length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(list(d, root)).toEqual({ pending: ["claude/pending"], unproven: [] });
+  });
+
+  it("N3: a proof that holds a candidate runs before a queued background revalidation", async () => {
+    const root = repo(["claude/u", "claude/p"]); // p is the newer exit, so it is listed (and queued) first
+    const d = receipts(root, ["claude/u", "claude/p"]);
+    const proofs = fakeProofs();
+    resetTerminalProofsForTests({ run: proofs.runner });
+    list(d, root); // p is in flight, u queued behind it
+    proofs.calls[0].resolve("equivalent");
+    await settle(); // p is positive; u is now in flight
+    expect(proofs.calls).toHaveLength(2);
+    advance(root, "base-moves-again");
+    list(d, root); // queues revalidate(p) first, then u at the new base, behind the in-flight u
+    const uTip = run(root, ["rev-parse", "claude/u"]);
+    const baseNow = run(root, ["rev-parse", "main"]);
+    proofs.calls[1].resolve("not_equivalent");
+    await settle();
+    expect(proofs.calls).toHaveLength(3);
+    expect(proofs.calls[2]).toMatchObject({ tip: uTip, base: baseNow }); // u at the new base, not the revalidation of p
+  });
+
+  it("a runner that answers at once (a fixture's synchronous proof) settles inside the listing", () => {
+    const root = repo(["claude/s"]);
+    const d = receipts(root, ["claude/s"]);
+    resetTerminalProofsForTests({ run: () => "not_equivalent" });
+    expect(list(d, root)).toEqual({ pending: ["claude/s"], unproven: [] });
+    resetTerminalProofsForTests({ run: () => "equivalent" });
+    expect(list(d, root)).toEqual({ pending: [], unproven: [] });
   });
 });

@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoverDocs } from "../docs/discover.js";
 import type { PlanActionDoc } from "../docs/types.js";
-import { isAncestor, isPatchEquivalent, localBranchesMergedInto, localBranchHeads, provePatchEquivalentAsync, resolveBaseBranch, tryGit, type PatchProofResult } from "../git/worktrees.js";
+import { isAncestor, localBranchesMergedInto, localBranchHeads, provePatchEquivalentAsync, resolveBaseBranch, tryGit, type PatchProofResult } from "../git/worktrees.js";
 import { canonicalPath, getSession, type AgentSession } from "../sessions/index.js";
 import { developedForSupersededInput } from "../sessions/roleLineage.js";
 import { runHostCommand, type QaPrReviewDependencies } from "../qa/prReview.js";
@@ -205,11 +205,10 @@ function staleRepairStopReason(db: Database.Database, actionKey: string, stop: R
 const PROOF_CACHE_MAX = 1024;
 /** After an unanswered proof (timeout, failed call) it is not retried for this long, so a hung proof cannot spin. */
 const PROOF_RETRY_AFTER_MS = 60_000;
-type ProofRunner = (cwd: string, base: string, branch: string) => Promise<PatchProofResult>;
-const proofDeps: { run: ProofRunner; now: () => number; harnessSync: boolean } = {
-  run: (cwd, base, branch) => provePatchEquivalentAsync(cwd, base, branch), now: () => Date.now(), get harnessSync() { return !injectedProofRunner && Boolean(process.env.VITEST); }
-};
-let injectedProofRunner = false;
+/** A proof runner may answer at once (a fixture's synchronous proof) or later (the shipped background chain). */
+type ProofRunner = (cwd: string, base: string, branch: string) => PatchProofResult | Promise<PatchProofResult>;
+const defaultProofRunner: ProofRunner = (cwd, base, branch) => provePatchEquivalentAsync(cwd, base, branch);
+const proofDeps: { run: ProofRunner; now: () => number } = { run: defaultProofRunner, now: () => Date.now() };
 /** Equivalence positives keyed (repo, tip): the base each was proven against (reused while the base descends from it). */
 const proofPositives = new Map<string, { proofBase: string; revalidatedFor: string }>();
 /** Equivalence negatives, valid only for the exact (repo, tip, base tip). */
@@ -221,10 +220,9 @@ const proofQueue = new Map<string, ProofJob[]>();
 const proofQueued = new Set<string>();
 const proofInFlight = new Set<string>();
 
-/** Test seam: replace the proof runner and clock (omit to restore), and forget every cached proof and queued job. */
+/** Test seam: replace the proof runner and clock (omit to restore the shipped async chain), and forget every cached proof and queued job. */
 export function resetTerminalProofsForTests(deps: { run?: ProofRunner; now?: () => number } = {}): void {
-  injectedProofRunner = deps.run !== undefined;
-  proofDeps.run = deps.run ?? ((cwd, base, branch) => provePatchEquivalentAsync(cwd, base, branch));
+  proofDeps.run = deps.run ?? defaultProofRunner;
   proofDeps.now = deps.now ?? (() => Date.now());
   proofPositives.clear(); proofNegatives.clear(); proofRetryAt.clear(); ancestryMemo.clear();
   proofQueue.clear(); proofQueued.clear(); proofInFlight.clear();
@@ -236,34 +234,42 @@ function boundedAdd<K, V>(map: Map<K, V>, key: K, value: V): void {
   if (map.size > PROOF_CACHE_MAX) map.delete(map.keys().next().value as K);
 }
 
+function applyProofResult(job: ProofJob, result: PatchProofResult): void {
+  try {
+    const key = `${job.repo}\0${job.tip}\0${job.baseSha}`;
+    const posKey = `${job.repo}\0${job.tip}`;
+    if (result === "equivalent") {
+      boundedAdd(proofPositives, posKey, { proofBase: job.baseSha, revalidatedFor: job.baseSha });
+      proofNegatives.delete(key);
+    } else if (result === "not_equivalent") {
+      proofPositives.delete(posKey);
+      if (proofNegatives.size >= PROOF_CACHE_MAX) proofNegatives.delete(proofNegatives.values().next().value as string);
+      proofNegatives.add(key);
+    } else if (job.revalidate) {
+      const kept = proofPositives.get(posKey);
+      if (kept) kept.revalidatedFor = ""; // try again on a later tick
+    } else boundedAdd(proofRetryAt, key, proofDeps.now() + PROOF_RETRY_AFTER_MS);
+  } catch { /* never throws into the event loop */ }
+}
+
+/** Runs queued jobs one at a time per repository. A job that holds a candidate runs before a background revalidation. */
 function pumpProofs(repo: string): void {
-  if (proofInFlight.has(repo)) return;
-  const job = proofQueue.get(repo)?.shift();
-  if (!job) return;
-  const key = `${repo}\0${job.tip}\0${job.baseSha}`;
-  proofInFlight.add(repo);
-  let promise: Promise<PatchProofResult>;
-  try { promise = Promise.resolve(proofDeps.run(job.repo, job.baseSha, job.tip)); } catch { promise = Promise.resolve("unknown"); }
-  void promise.catch((): PatchProofResult => "unknown").then((result) => {
-    try {
-      const posKey = `${repo}\0${job.tip}`;
-      if (result === "equivalent") {
-        boundedAdd(proofPositives, posKey, { proofBase: job.baseSha, revalidatedFor: job.baseSha });
-        proofNegatives.delete(key);
-      } else if (result === "not_equivalent") {
-        proofPositives.delete(posKey);
-        if (proofNegatives.size >= PROOF_CACHE_MAX) proofNegatives.delete(proofNegatives.values().next().value as string);
-        proofNegatives.add(key);
-      } else if (job.revalidate) {
-        const kept = proofPositives.get(posKey);
-        if (kept) kept.revalidatedFor = ""; // try again on a later tick
-      } else boundedAdd(proofRetryAt, key, proofDeps.now() + PROOF_RETRY_AFTER_MS);
-    } catch { /* never throws into the event loop */ }
-  }).finally(() => {
-    proofQueued.delete(`${key}\0${job.revalidate ? "r" : "p"}`);
-    proofInFlight.delete(repo);
-    try { pumpProofs(repo); } catch { /* the next listing re-queues */ }
-  });
+  while (!proofInFlight.has(repo)) {
+    const jobs = proofQueue.get(repo);
+    if (!jobs || jobs.length === 0) return;
+    const job = jobs.splice(Math.max(0, jobs.findIndex((queued) => !queued.revalidate)), 1)[0];
+    const queuedKey = `${job.repo}\0${job.tip}\0${job.baseSha}\0${job.revalidate ? "r" : "p"}`;
+    let out: PatchProofResult | Promise<PatchProofResult>;
+    try { out = proofDeps.run(job.repo, job.baseSha, job.tip); } catch { out = "unknown"; }
+    if (typeof out === "string") { applyProofResult(job, out); proofQueued.delete(queuedKey); continue; }
+    proofInFlight.add(repo);
+    void Promise.resolve(out).then((result) => applyProofResult(job, result), () => applyProofResult(job, "unknown")).finally(() => {
+      proofQueued.delete(queuedKey);
+      proofInFlight.delete(repo);
+      try { pumpProofs(repo); } catch { /* the next listing re-queues */ }
+    });
+    return;
+  }
 }
 
 function queueProof(job: ProofJob): void {
@@ -372,15 +378,10 @@ export function listPendingTerminalCandidates(
     }
     const key = `${repoKey}\0${tip}\0${known.baseSha}`;
     if (proofNegatives.has(key)) return "no";
-    if (proofDeps.harnessSync) {
-      // Test harness only (vitest sets VITEST; production never does): single-threaded fixtures cannot await a background
-      // proof, so they get the synchronous one, unchanged. A test that injects a proof runner gets the real async path.
-      if (isPatchEquivalent(repoRoot, baseBranch, branch)) { boundedAdd(proofPositives, posKey, { proofBase: known.baseSha, revalidatedFor: known.baseSha }); return "yes"; }
-      if (proofNegatives.size >= PROOF_CACHE_MAX) proofNegatives.delete(proofNegatives.values().next().value as string);
-      proofNegatives.add(key);
-      return "no";
-    }
     if ((proofRetryAt.get(key) ?? 0) <= proofDeps.now()) queueProof({ repo: repoKey, tip, baseSha: known.baseSha, revalidate: false });
+    // A runner that answers at once (a fixture's synchronous proof) has already settled the caches.
+    if (proofNegatives.has(key)) return "no";
+    if (proofPositives.get(posKey)?.proofBase === known.baseSha) return "yes";
     return "unproven";
   };
   for (const exit of exits) {
