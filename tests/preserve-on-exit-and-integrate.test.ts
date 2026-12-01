@@ -24,8 +24,8 @@ import { packetSha256 } from "../src/execution/planningAuthorization.js";
 import type { CodingAgentProfile } from "../src/intent/registries.js";
 import { activateProduction, deactivateProduction, fingerprintProductionScope, normalizeIntegrationGrant, normalizeProductionScope, type ProductionScope } from "../src/production/policy.js";
 import { integrateSessionCandidate, preserveSessionCandidate } from "../src/production/sessionHandoff.js";
-import { listOperatorEscalations, runManagedProductionTick } from "../src/production/tick.js";
-import { listPendingTerminalCandidates, pendingTerminalCandidateFor } from "../src/production/terminalCandidates.js";
+import { listOperatorEscalations, runManagedProductionTick, setTerminalHoldWarnAfterForTests } from "../src/production/tick.js";
+import { listPendingTerminalCandidates, pendingTerminalCandidateFor, resetTerminalProofsForTests } from "../src/production/terminalCandidates.js";
 import { runSchedulingPass } from "../src/scheduling/scheduler.js";
 import { snapshotCandidate } from "../src/sessions/candidateSnapshot.js";
 import { getRepositoryLease, getSession, type TmuxAdapter } from "../src/sessions/index.js";
@@ -39,6 +39,10 @@ import { preservationIndexLocked, preservationIndexLockMalformed } from "../src/
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import { recordClearProbeEvidence } from "./helpers/sessionProbeEvidence.js";
 import { workItemInputRevision } from "../src/sessions/packetInputRevision.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 const roots: string[] = [];
 afterEach(() => {
@@ -1466,3 +1470,110 @@ updated: 2026-08-30
 
 # Decision
 `;
+
+describe("an unproven landing holds terminal recovery (#3264)", () => {
+  const neverProves = () => resetTerminalProofsForTests({ run: () => new Promise<never>(() => undefined) });
+  afterEach(() => { setTerminalHoldWarnAfterForTests(); useSyncTerminalProofs(); });
+  const grant = () => scopeWith({ decisionRef: "0058", expiresAt: "2099-01-01T00:00:00.000Z", actions: [] });
+  const count = (fixture: Fixture, sql: string) => withReadOnlyDatabase(fixture.workspace, (db) => (db.prepare(sql).get() as { n: number }).n);
+
+  /** A second terminal candidate of another Action whose branch sits on the same commit: two squash-landed-looking exits. */
+  function addTwin(fixture: Fixture, session: { id: string; branch: string }) {
+    git(fixture.repo, ["branch", "claude/twin", session.branch]);
+    withDatabase(fixture.workspace, (db) => {
+      const insertClone = (table: string, row: Record<string, unknown>) =>
+        db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map((key) => `@${key}`).join(", ")})`).run(row);
+      const sessionRow = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(session.id) as Record<string, unknown>;
+      insertClone("agent_sessions", { ...sessionRow, id: "twin-session", action_id: "second-action", branch: "claude/twin",
+        tmux_session_name: "twin-tmux", provider_session_id: "twin-provider" });
+      const receipt = db.prepare("SELECT * FROM session_exit_receipts WHERE session_id = ?").get(session.id) as Record<string, unknown>;
+      insertClone("session_exit_receipts", { ...receipt, id: "twin-receipt", session_id: "twin-session", request_id: "worker-tick-reconcile-twin-session" });
+    });
+  }
+
+  it("T1: two candidates whose proofs never finish: no 'Multiple unfinished', no escalation written or cleared, no launch", () => {
+    const { fixture, tmux, session } = completedWhileOff();
+    addTwin(fixture, session);
+    activatePolicy(fixture, grant(), "unproven-grant-1");
+    neverProves();
+    const escalationsBefore = count(fixture, "SELECT COUNT(*) AS n FROM production_operator_escalations");
+    const launchesBefore = tmux.launches.length;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = retryHandoff(fixture, tmux);
+      const integration = result.handoff?.integration;
+      expect(integration).toMatchObject({ kind: "refused", reason: expect.stringContaining("being proven") });
+      expect(integration?.kind === "refused" ? integration.reason : "").not.toContain("Multiple unfinished");
+      expect(result.launch).toMatchObject({ attempted: false, outcome: "skipped" });
+    }
+    expect(count(fixture, "SELECT COUNT(*) AS n FROM production_operator_escalations")).toBe(escalationsBefore);
+    expect(tmux.launches).toHaveLength(launchesBefore);
+  });
+
+  it("T2/T3: one unproven candidate with production Active and a grant: no preservation, no review, no launch, the pointer is held", () => {
+    const { fixture, tmux, session, baseBefore } = completedWhileOff();
+    activatePolicy(fixture, grant(), "unproven-grant-2");
+    neverProves();
+    const launchesBefore = tmux.launches.length;
+    const result = retryHandoff(fixture, tmux);
+    expect(result.handoff?.preservation).toMatchObject({ kind: "refused", reason: expect.stringContaining("being proven") });
+    expect(result.launch).toMatchObject({ attempted: false, outcome: "skipped" });
+    expect(count(fixture, "SELECT COUNT(*) AS n FROM candidate_preservation_receipts")).toBe(0);
+    expect(tmux.launches).toHaveLength(launchesBefore);
+    expect(git(fixture.repo, ["rev-parse", "HEAD"]).trim()).toBe(baseBefore);
+    // The scheduler's pointer hold fails closed on the same answer (scheduler.ts reads pendingTerminalCandidateFor).
+    expect(withDatabase(fixture.workspace, (db) => pendingTerminalCandidateFor(db, fixture.repo, "test-project", session.action_id)))
+      .toMatchObject({ kind: "unknown", reason: expect.stringContaining("landing proof pending") });
+  });
+
+  it("N2: the held tick names itself, and one line is logged after N consecutive unknowns without un-holding or dispatching", () => {
+    const { fixture, tmux } = completedWhileOff();
+    activatePolicy(fixture, grant(), "unproven-grant-n2");
+    neverProves();
+    setTerminalHoldWarnAfterForTests(3);
+    const logs: string[] = [];
+    const launchesBefore = tmux.launches.length;
+    const tick = (offsetMs: number) => withDatabase(fixture.workspace, (db) => runManagedProductionTick(db, fixture.workspace, {
+      profiles, adapters, tmux, now: new Date(fixture.now.getTime() + offsetMs), log: (line) => logs.push(line),
+      capacityObservation: fixtureCapacityObservation(), agentWorktreeRoot: fixture.agentWorktreeRoot,
+      handoff: { preserve: { validate: fixtureValidator(true) } }
+    })).projects[0];
+    const results = [120_000, 123_000, 126_000, 129_000, 132_000].map(tick);
+    for (const result of results) {
+      expect(result.launch?.reason).toContain("Terminal candidate landing is not yet proven");
+      expect(result.launch?.reason).toContain("holding admission");
+      expect(result.launch?.reason).not.toContain("just reconciled");
+      expect(result.launch).toMatchObject({ attempted: false, outcome: "skipped" });
+    }
+    expect(logs.filter((line) => line.includes("stayed unproven for 3 consecutive ticks"))).toHaveLength(1);
+    expect(tmux.launches).toHaveLength(launchesBefore);
+  });
+
+  it("T3: the scheduler leaves the pointer unchanged under an unproven candidate, naming why", () => {
+    const { fixture, tmux, baseBefore } = completedWhileOff();
+    const scope = normalizeProductionScope({
+      intent: "Only the dependent Action remains in scope.", projects: ["test-project"], plans: ["test-project/copy-proof"],
+      actions: ["test-project/second-action"], providers: ["claude-code-cli"], maxConcurrentSessions: 1,
+      mechanicalTransitions: ["validation", "acceptance", "pointer"]
+    });
+    activatePolicy(fixture, scope, "unproven-scoped-grant");
+    neverProves();
+    const pass = withDatabase(fixture.workspace, (db) => runSchedulingPass(db, { now: new Date(fixture.now.getTime() + 130_000) }));
+    expect(pass.projects[0]?.pointer).toMatchObject({ moved: false, from: "define-contract", reason: expect.stringContaining("could not be determined") });
+    expect(git(fixture.repo, ["rev-parse", "HEAD"]).trim()).toBe(baseBefore);
+    expect(tmux.launches).toHaveLength(1);
+  });
+
+  it("T4: once the proof answers, recovery resumes: not landed means the existing guards run", async () => {
+    const { fixture, tmux } = completedWhileOff();
+    activatePolicy(fixture, grant(), "unproven-grant-3");
+    const pending: Array<(result: "equivalent" | "not_equivalent") => void> = [];
+    resetTerminalProofsForTests({ run: () => new Promise((resolve) => { pending.push(resolve); }) });
+    expect(retryHandoff(fixture, tmux).handoff?.preservation).toMatchObject({ kind: "refused", reason: expect.stringContaining("being proven") });
+    pending[0]("not_equivalent");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // Proven not landed: the existing terminal guards take over (here they preserve it and wait for independent verdicts).
+    const resumed = retryHandoff(fixture, tmux);
+    expect(resumed.handoff?.preservation.kind).toBe("preserved");
+    expect(resumed.handoff?.integration).toMatchObject({ kind: "refused", reason: expect.not.stringContaining("being proven") });
+  });
+});

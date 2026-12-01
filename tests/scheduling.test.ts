@@ -22,6 +22,10 @@ import {
 } from "../src/scheduling/scheduler.js";
 import { getSchedulingProject, listSchedulingLog, upsertSchedulingAction, upsertSchedulingProject } from "../src/scheduling/store.js";
 import { gitIn as git, schedulingFixture, type ProjectSpec } from "./schedulingFixture.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 const roots: string[] = [];
 

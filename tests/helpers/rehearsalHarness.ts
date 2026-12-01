@@ -42,6 +42,10 @@ import {
   type QaPrModelVerdict,
   type QaPrReviewDependencies
 } from "../../src/qa/prReview.js";
+import { useSyncTerminalProofs } from "./syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * A hermetic replica of the operator's two-Action rehearsal
