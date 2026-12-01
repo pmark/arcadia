@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -134,5 +134,60 @@ describe("Project library discovery and checking", () => {
       ["demo--reject-others", "UNSUPPORTED_PROJECT_ENTRY"],
       ["demo--settle-other", "UNSUPPORTED_PROJECT_ENTRY"]
     ]);
+  });
+});
+
+describe("the checking checkout's own repository", () => {
+  const author = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+  const git = (cwd: string, ...gitArgs: string[]) => { const r = spawnSync("git", gitArgs, { cwd, encoding: "utf8", env: { ...process.env, ...author } }); expect(r.status, r.stderr).toBe(0); };
+  const spent = () => ({ ...pinned(), id: "standing-start", script: "standing-start.sh", project: "arcadia", agentAsk: undefined, agentAskSettlement: undefined, planAmendment: {} }) as unknown as OperatorScriptDescriptor;
+  /** A git repository whose library holds a card that is valid in Arcadia's own library but forbidden to a Project's. */
+  function repoWithCard(dir: string): string {
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q"); git(dir, "commit", "-q", "--allow-empty", "-m", "init");
+    const library = path.join(dir, "artifacts/generated/operator-scripts");
+    mkdirSync(library, { recursive: true });
+    writeFileSync(path.join(library, "standing-start.json"), JSON.stringify(spent()));
+    writeFileSync(path.join(library, "standing-start.sh"), planAmendmentLauncher("standing-start"), { mode: 0o755 });
+    return dir;
+  }
+  /** A worktree of `primary` with its own empty library and a copy of the checker, run as `pnpm check:operator-scripts` runs it. */
+  function checkFromWorktree(primary: string, registry: Record<string, string>, extraEnv: NodeJS.ProcessEnv = {}) {
+    const worktree = path.join(path.dirname(primary), "wt");
+    git(primary, "worktree", "add", "-q", "-b", "wt", worktree);
+    mkdirSync(path.join(worktree, "artifacts/generated/operator-scripts"), { recursive: true });
+    mkdirSync(path.join(worktree, "scripts"), { recursive: true });
+    copyFileSync(path.join(root, "scripts/check-operator-scripts.ts"), path.join(worktree, "scripts/check-operator-scripts.ts"));
+    symlinkSync(path.join(root, "src"), path.join(worktree, "src"), "dir");
+    const result = spawnSync(process.execPath, ["--import", "tsx", path.join(worktree, "scripts/check-operator-scripts.ts")], { cwd: root, encoding: "utf8", env: { ...process.env, ...extraEnv, ARCADIA_OPERATOR_SCRIPT_PROJECT_LIBRARIES: JSON.stringify(registry) } });
+    return { result, summary: JSON.parse(result.stdout) as { failures: number; projects: { project: string; failures: number }[]; ownRepositoryLibraries?: string[] } };
+  }
+
+  it("skips a registered Project's library in the same git repository, by git common directory, and reports its slug", () => {
+    const primary = repoWithCard(path.join(temp("arcadia-own-repo-"), "primary"));
+    const { result, summary } = checkFromWorktree(primary, { arcadia: primary });
+    expect(result.status, result.stderr).toBe(0);
+    expect(summary).toMatchObject({ failures: 0, projects: [], ownRepositoryLibraries: ["arcadia"] });
+  });
+
+  it("still judges the same card in another repository, whatever its slug, including a nested clone", () => {
+    const base = temp("arcadia-other-repo-");
+    const primary = repoWithCard(path.join(base, "primary"));
+    const other = repoWithCard(path.join(base, "other"));
+    const nested = repoWithCard(path.join(primary, "nested"));
+    const { result, summary } = checkFromWorktree(primary, { arcadia: other, nested, own: primary });
+    expect(result.status).toBe(1);
+    expect(summary.ownRepositoryLibraries).toEqual(["own"]);
+    expect(summary.projects.map(({ project, failures }) => [project, failures])).toEqual([["arcadia", 1], ["nested", 0]]); // the nested clone is judged, not skipped; its card names another Project, so it is merely unpublished
+    expect(result.stderr).toContain("UNSUPPORTED_PROJECT_ENTRY");
+  });
+
+  it("keeps the library under full Project rules when git cannot answer", () => {
+    const primary = repoWithCard(path.join(temp("arcadia-no-git-"), "primary"));
+    const noGit = temp("arcadia-no-git-path-");
+    const { result, summary } = checkFromWorktree(primary, { arcadia: primary }, { PATH: noGit });
+    expect(result.status).toBe(1);
+    expect(summary.ownRepositoryLibraries).toBeUndefined();
+    expect(summary.projects).toMatchObject([{ project: "arcadia", failures: 1 }]);
   });
 });

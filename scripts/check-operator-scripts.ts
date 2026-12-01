@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { assertProjectLibraryEntry, OperatorScriptContractError, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { matchRetirement, parseRetirementManifest } from "../src/operatorActions/libraryRetirements.js";
@@ -103,6 +104,13 @@ function checkLibrary(library: string, project: string | null): LibraryResult {
   return result;
 }
 
+/** The git common directory of the repository holding `directory`, realpath'd; null when git cannot say (the caller then keeps the library). */
+function gitCommonDirectory(directory: string): string | null {
+  try {
+    return realpathSync(execFileSync("git", ["-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch { return null; }
+}
+
 if (projectOnly !== undefined) {
   const repository = args[0];
   const library = projectOnly && repository ? confinedProjectLibrary(projectOnly, path.resolve(repository)) : null;
@@ -118,7 +126,16 @@ if (projectOnly !== undefined) {
   const own = checkLibrary(library, null);
   // An explicit library argument checks that library alone; the default also checks every registered Project's.
   const discovery = args[0] === undefined ? discoverProjectOperatorLibraries(library) : { libraries: [], unavailable: null };
-  const projects = discovery.libraries.map(({ project, path: projectLibrary }) => {
+  // A registered Project whose library lives in this same git repository (the primary checkout seen from a worktree) is
+  // Arcadia's own library, not an adopter's: skip it, by git common directory and never by slug. If git cannot tell, or the
+  // directories differ, the library stays under full Project rules.
+  const ownCommonDirectory = discovery.libraries.length ? gitCommonDirectory(library) : null;
+  const ownRepositoryLibraries: string[] = [];
+  const judged = discovery.libraries.filter(({ project, path: projectLibrary }) => {
+    if (ownCommonDirectory !== null && gitCommonDirectory(projectLibrary) === ownCommonDirectory) { ownRepositoryLibraries.push(project); return false; }
+    return true;
+  });
+  const projects = judged.map(({ project, path: projectLibrary }) => {
     const result = checkLibrary(projectLibrary, project);
     return { project, checked: result.checked, unpublished: result.unpublished.length, failures: result.failures };
   });
@@ -126,7 +143,7 @@ if (projectOnly !== undefined) {
   process.stdout.write(JSON.stringify({
     checked: own.checked, retired: own.retired.length, retiredIds: own.retired, failures,
     ...(own.staleExecutorPins.length ? { staleExecutorPins: own.staleExecutorPins } : {}),
-    ...(args[0] === undefined ? { projects, ...(discovery.unavailable ? { projectLibraries: discovery.unavailable } : {}) } : {})
+    ...(args[0] === undefined ? { projects, ...(ownRepositoryLibraries.length ? { ownRepositoryLibraries } : {}), ...(discovery.unavailable ? { projectLibraries: discovery.unavailable } : {}) } : {})
   }) + "\n");
   process.exitCode = failures ? 1 : 0;
 }
