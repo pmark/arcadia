@@ -651,3 +651,28 @@ export function parseGithubSlug(remoteUrl: string): string | null {
   const match = remoteUrl.match(/github\.com[/:]([^/]+)\/(.+?)(?:\.git)?\/?$/);
   return match ? `${match[1]}/${match[2]}` : null;
 }
+
+/**
+ * Every local branch tip in one Git call (`refs/heads/<name>` -> sha). Null when
+ * Git cannot answer; callers treat that as "not provable this tick" (#3264).
+ */
+export function localBranchHeads(cwd: string): Map<string, string> | null {
+  const out = tryGit(cwd, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"]);
+  if (out === null) return null;
+  const heads = new Map<string, string>();
+  for (const line of out.split("\n")) {
+    const space = line.indexOf(" ");
+    if (space > 0) heads.set(line.slice(space + 1), line.slice(0, space));
+  }
+  return heads;
+}
+
+/**
+ * The local branches whose tip is an ancestor of `base`, in one Git call: the set
+ * form of {@link isAncestor} for a whole list of branches (`refs/heads/<name>`).
+ * Null when Git cannot answer.
+ */
+export function localBranchesMergedInto(cwd: string, base: string): Set<string> | null {
+  const out = tryGit(cwd, ["for-each-ref", "--merged", base, "--format=%(refname)", "refs/heads"]);
+  return out === null ? null : new Set(out.split("\n").filter(Boolean));
+}

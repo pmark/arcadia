@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { discoverDocs } from "../docs/discover.js";
 import type { PlanActionDoc } from "../docs/types.js";
-import { isAncestor, isPatchEquivalent, resolveBaseBranch } from "../git/worktrees.js";
+import { isAncestor, isPatchEquivalent, localBranchesMergedInto, localBranchHeads, resolveBaseBranch, tryGit } from "../git/worktrees.js";
 import { canonicalPath, getSession, type AgentSession } from "../sessions/index.js";
 import { developedForSupersededInput } from "../sessions/roleLineage.js";
 import { runHostCommand, type QaPrReviewDependencies } from "../qa/prReview.js";
@@ -196,6 +196,16 @@ function staleRepairStopReason(db: Database.Database, actionKey: string, stop: R
   } catch { return null; }
 }
 
+/** Patch-equivalence proofs one listing may run (#3264); a proof is also skipped once CHERRY_BUDGET_MS has passed. */
+export const MAX_CHERRY_PER_CALL = 4;
+const CHERRY_BUDGET_MS = 5_000;
+const CHERRY_CACHE_MAX = 1024;
+/** A "not equivalent" answer may be a timed-out proof, so it is trusted only briefly; "equivalent" is immutable per (tip, base). */
+const NEGATIVE_CHERRY_TTL_MS = 10 * 60_000;
+const cherryCache = new Map<string, { equivalent: boolean; at: number }>();
+/** Test seam: forget every cached proof. */
+export function clearCherryCache(): void { cherryCache.clear(); }
+
 export interface PendingTerminalCandidates {
   baseBranch: string;
   /** Qualifying Sessions, newest exit first. */
@@ -242,6 +252,39 @@ export function listPendingTerminalCandidates(
   const pointer = actionId === null ? docs.find((doc) => doc.type === "project" && doc.slug === projectSlug) : undefined;
   const pointerAction = pointer?.type === "project" ? pointer.currentAction : null;
   const pending: AgentSession[] = [];
+  // Whether a candidate's branch already landed on the base, with Git asked as little as possible (#3264): the tips and
+  // the merged set come from one call each for the whole list; a patch-equivalence proof (`git cherry`, ~29 s) is cached
+  // per (branch tip, base tip) and at most a few run per call, so a long exit list cannot hold the tick.
+  let facts: { heads: Map<string, string>; merged: Set<string>; baseSha: string } | null | undefined;
+  const loadFacts = () => {
+    if (facts !== undefined) return facts;
+    const heads = localBranchHeads(repoRoot);
+    const merged = localBranchesMergedInto(repoRoot, baseBranch);
+    const baseSha = tryGit(repoRoot, ["rev-parse", "--verify", `${baseBranch}^{commit}`]);
+    facts = heads && merged && baseSha ? { heads, merged, baseSha } : null;
+    return facts;
+  };
+  const started = Date.now();
+  let cherries = 0;
+  const landedOnBase = (branch: string): "yes" | "no" | "deferred" => {
+    const known = loadFacts();
+    if (!known) return "deferred"; // Git could not answer: never "landed", never dropped
+    const ref = `refs/heads/${branch}`;
+    if (known.merged.has(ref)) return "yes";
+    const tip = known.heads.get(ref);
+    if (!tip) return "no"; // no local branch: nothing to compare, as `git cherry` on a missing ref answered
+    const key = `${canonicalPath(repoRoot)}\0${tip}\0${known.baseSha}`;
+    const cached = cherryCache.get(key);
+    if (cached && (cached.equivalent || Date.now() - cached.at < NEGATIVE_CHERRY_TTL_MS)) return cached.equivalent ? "yes" : "no";
+    // At least one proof per call so a slow list still makes progress; then stop at the count or time budget.
+    if (cherries > 0 && (cherries >= MAX_CHERRY_PER_CALL || Date.now() - started > CHERRY_BUDGET_MS)) return "deferred";
+    cherries += 1;
+    const equivalent = isPatchEquivalent(repoRoot, baseBranch, branch);
+    cherryCache.delete(key);
+    cherryCache.set(key, { equivalent, at: Date.now() });
+    if (cherryCache.size > CHERRY_CACHE_MAX) cherryCache.delete(cherryCache.keys().next().value as string);
+    return equivalent ? "yes" : "no";
+  };
   for (const exit of exits) {
     const session = getSession(db, exit.session_id);
     if (!session) continue;
@@ -253,7 +296,10 @@ export function listPendingTerminalCandidates(
       && operatorHeldEscalation(db, `${session.project_slug}/${session.action_id}`, { planSlug: session.plan_slug, action })) continue;
     if (action?.status === "done") continue;
     if (exit.outcome !== "accepted_completion" && !latestCandidateSettlementCommit(db, session, repoRoot)) continue;
-    if (isAncestor(repoRoot, session.branch, baseBranch) || isPatchEquivalent(repoRoot, baseBranch, session.branch)) continue;
+    const landed = landedOnBase(session.branch);
+    if (landed === "yes") continue;
+    // A deferred check is not an answer: the candidate stays pending until a later call settles it (#3264).
+    if (landed === "deferred") { pending.push(session); continue; }
     if (developedForSupersededInput(db, session, action)) {
       options.onSuperseded?.(session, action);
       continue;
