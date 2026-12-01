@@ -102,10 +102,20 @@ for attempt in 1 2; do
   # A build rewrites this tracked file to point at its own folder. It's marked so the checkout reads as clean meanwhile, and git restores it afterwards.
   git -C "$REPO" update-index --skip-worktree "$NEXT_ENV"
 
-  log "Building $head into .live/$target."
+  # next build outgrows Node's default heap (about 4 GB) and aborts; give that child alone more (Issue #3214).
+  heap_mb="${ARCADIA_DASHBOARD_BUILD_HEAP_MB:-8192}"
+  [[ "$heap_mb" =~ ^[0-9]+$ ]] || heap_mb=8192
+  build_node_options="${NODE_OPTIONS:-}"
+  if [[ "$build_node_options" == *--max-old-space-size* ]]; then
+    heap_note="the caller's heap setting"
+  else
+    build_node_options="${build_node_options:+$build_node_options }--max-old-space-size=$heap_mb"
+    heap_note="a ${heap_mb} MB heap"
+  fi
+  log "Building $head into .live/$target with $heap_note."
   export ARCADIA_DASHBOARD_DIST=".live/$target"
   rm -f "${LIVE:?}/${target:?}/BUILD_ID"
-  (cd "$DASHBOARD" && exec node "$NEXT" build --no-lint) &
+  (cd "$DASHBOARD" && NODE_OPTIONS="$build_node_options" exec node "$NEXT" build --no-lint) &
   build_pid=$!
   waited=0
   while kill -0 "$build_pid" 2>/dev/null; do
