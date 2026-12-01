@@ -15,6 +15,7 @@ import { clearPreservationRefusal, fingerprintPreservationRefusal, MAX_IDENTICAL
 import { attemptAutoSettlePendingCompletion, AUTO_SETTLE_EVIDENCE_INCOMPLETE, AUTO_SETTLE_NO_DRAFT, AUTO_SETTLE_REVISION_CHANGED, AUTO_SETTLE_STALE_REVISION, AUTO_SETTLE_VALIDATION_REFUSED } from "../ask/autoSettleBeforeDispatch.js";
 import type { AgentAskSettlementReceipt } from "../ask/settlement.js";
 import { git } from "../git/worktrees.js";
+import { healStaleCandidateIndexLock, indexLockHealReceipt } from "./candidateIndexLockHeal.js";
 import { createId } from "../utils/id.js";
 import { canonicalPath, getSession, hasWorktreeReservationTable, type AgentSession } from "./index.js";
 import { effectiveDevelopmentAttempt, requirementIdentity, settleDevelopmentAttemptForExit } from "./roleLineage.js";
@@ -614,6 +615,14 @@ function settleCandidateDraftedCompletion(db: Database.Database, session: AgentS
     return validation.status === "refused" ? { ok: false as const, reason: validation.reason } : { ok: true as const };
   };
   const actionKey = `${session.project_slug}/${session.action_id}`;
+  // A reconciled Session has exited. A stale, unheld index.lock in its candidate would make the settlement's commit
+  // fail and escalate; clear it once (host repair) before settling. Every non-provable case keeps the lock, as before.
+  let otherLiveLease = true; // fail closed when the lease table cannot be read
+  try {
+    otherLiveLease = db.prepare("SELECT 1 FROM agent_sessions WHERE worktree_path = ? AND id != ? AND status IN ('prepared', 'running') LIMIT 1")
+      .get(session.worktree_path, session.id) !== undefined;
+  } catch { /* keep the lock */ }
+  const lockHeal = healStaleCandidateIndexLock({ worktreePath: worktree, sessionExited: true, otherLiveLease });
   const result = attemptAutoSettlePendingCompletion(db, {
     repoRoot: worktree,
     projectSlug: session.project_slug,
@@ -679,7 +688,9 @@ function settleCandidateDraftedCompletion(db: Database.Database, session: AgentS
   let head: string | null;
   try { head = git(worktree, ["rev-parse", "HEAD"]).trim(); } catch { head = null; }
   const carried = head ? findCandidateSettledCompletion(db, session, head) : null;
-  if (carried && carried.id === settlementId && carried.documentsCommit === head) return { kind: "settled", settlementId };
+  if (carried && carried.id === settlementId && carried.documentsCommit === head) {
+    return { kind: "settled", settlementId, ...(lockHeal?.status === "cleared" ? { receiptNote: indexLockHealReceipt(lockHeal, settlementId) } : {}) };
+  }
   const receipt = readSettlementReceipt(db, settlementId);
   const why = receipt?.recovery?.documentsCommitted === false
     ? `its documents were written but not committed (${receipt.recovery.reason})`
@@ -711,7 +722,7 @@ function readSettlementReceipt(db: Database.Database, id: string): AgentAskSettl
 export const COMPLETION_SETTLEMENT_NOT_IN_CANDIDATE_PREFIX = "Completion settlement not in candidate";
 
 type DraftedCompletionSettlement =
-  | { kind: "settled"; settlementId: string }
+  | { kind: "settled"; settlementId: string; /** Names the stale index lock the host cleared to unblock this settlement. */ receiptNote?: string }
   | { kind: "not_in_candidate"; settlementId: string; reason: string }
   | { kind: "refused"; reason: string; hold?: CompletionHold };
 
@@ -924,7 +935,7 @@ export function reconcileSessionExit(input: ReconcileSessionExitInput): Reconcil
       : settled
       ? { completed: true, reason: `The Session settled its own governed completion on its candidate (settlement ${settled.id}).` }
       : drafted?.kind === "settled"
-        ? { completed: true, reason: `Settled the Session's drafted complete Ask on its candidate (settlement ${drafted.settlementId}).` }
+        ? { completed: true, reason: `Settled the Session's drafted complete Ask on its candidate (settlement ${drafted.settlementId}).${drafted.receiptNote ? ` ${drafted.receiptNote}` : ""}` }
         : drafted?.kind === "not_in_candidate" || drafted?.kind === "refused"
           ? { completed: false, reason: drafted.reason }
           : { completed: false, reason: "Completion requires a canonical settlement or a drafted complete Ask with criterion-level evidence; a Run alone does not prove acceptance." };

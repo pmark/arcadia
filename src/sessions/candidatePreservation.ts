@@ -11,6 +11,7 @@ import { getActiveWorktreeReservation, getRepositoryLease, getSession } from "./
 import type { CompletionEvidenceReference, CompletionEvidenceView } from "./completionValidationEvidence.js";
 import { completionEvidenceForReview, findAcceptedTerminalCompletion, getSessionExitReceipt } from "./reconciliation.js";
 import { fileIsHeldOpen } from "./worktreeLiveness.js";
+import { STALE_INDEX_LOCK_MS } from "./candidateIndexLockHeal.js";
 import {
   refusedOperatorQaPlan,
   detectTestRun,
@@ -261,7 +262,7 @@ function canonical(value: string): string {
  * process-group kill) after the commit was already durable -- unless some
  * other Git process (a `git commit` waiting on an editor) still runs in the
  * candidate or a process holds the lock open, which are checked separately. */
-const STALE_INDEX_LOCK_MS = 5 * 60 * 1000;
+// The bound lives in candidateIndexLockHeal.ts so the host self-heal agrees with it.
 
 let beforeIndexLockRemoval: ((lockPath: string) => void) | null = null;
 
