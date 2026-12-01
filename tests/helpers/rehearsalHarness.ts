@@ -939,7 +939,11 @@ export class FakeGitHub {
   baseCheckRuns: (sha: string) => Array<{ name: string; status: string; conclusion: string | null }> = () =>
     GREEN_CHECKS.map((check) => ({ name: String(check.name), status: "completed", conclusion: "success" }));
   /** `gh run view <id> --log-failed`: the failed jobs' log (job<TAB>step<TAB>line), or null to fail the read. */
-  failedLog: (runId: string) => string | null = () => "";
+  failedLog: (runId: string, jobId?: string) => string | null = () => "";
+  /** `gh run view <id> --json jobs`: the run's jobs as GitHub reports them, or null to fail the read; default is no jobs reported (the read fails). */
+  /** `gh api repos/<repo>/check-runs/<job id>/annotations`: the job's check-run annotations, or null to fail the read; default none. */
+  jobAnnotations: (jobId: string) => Array<{ annotation_level: string; message: string }> | null = () => [];
+  runJobs: (runId: string) => Array<{ databaseId: number; name: string; status: string; conclusion: string }> | null = () => null;
   /** GitHub's mergeStateStatus; branch protection reports BLOCKED while required checks run. */
   mergeState: (pr: FakePullRequest) => string = () => "CLEAN";
   /** Every push, with the exact commit it named (null: the local tip). */
@@ -1143,6 +1147,10 @@ export class FakeGitHub {
       (args[1] === "cancel" ? this.runCancels : this.runReruns).push(args[2]);
       return ok("");
     }
+    if (command === "gh" && args[0] === "run" && args[1] === "view" && args[args.indexOf("--json") + 1] === "jobs") {
+      const jobs = this.runJobs(args[2]);
+      return jobs ? ok(`${JSON.stringify({ jobs })}\n`) : { status: 1, stdout: "", stderr: `could not find any workflow run with ID ${args[2]}`, error: null };
+    }
     if (command === "gh" && args[0] === "run" && args[1] === "view" && args.includes("--json")) {
       const run = this.runView(args[2]);
       return run ? ok(`${JSON.stringify(run)}\n`) : { status: 1, stdout: "", stderr: `could not find any workflow run with ID ${args[2]}`, error: null };
@@ -1173,13 +1181,17 @@ export class FakeGitHub {
       this.comments.push({ url: pr.url, body: args[args.indexOf("--body") + 1] ?? "" });
       return ok("");
     }
+    if (command === "gh" && args[0] === "api" && /\/check-runs\/\d+\/annotations$/.test(args[1] ?? "")) {
+      const annotations = this.jobAnnotations(/\/check-runs\/(\d+)\/annotations$/.exec(args[1])![1]);
+      return annotations ? ok(`${JSON.stringify(annotations)}\n`) : { status: 1, stdout: "", stderr: "HTTP 404: Not Found", error: null };
+    }
     if (command === "gh" && args[0] === "api" && /\/commits\/([0-9a-f]{40})\/check-runs/.test(args[1] ?? "")) {
       const sha = /\/commits\/([0-9a-f]{40})\/check-runs/.exec(args[1])![1];
       const runs = this.baseCheckRuns(sha);
       return ok(`${JSON.stringify({ total_count: runs.length, check_runs: runs })}\n`);
     }
     if (command === "gh" && args[0] === "run" && args[1] === "view") {
-      const log = this.failedLog(args[2]);
+      const log = this.failedLog(args[2], args.includes("--job") ? args[args.indexOf("--job") + 1] : undefined);
       return log === null ? { status: 1, stdout: "", stderr: `could not read the log of run ${args[2]}`, error: null } : ok(log);
     }
     if (command === "gh" && args[0] === "api") return ok(this.comparePatch(args));
