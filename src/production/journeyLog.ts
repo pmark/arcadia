@@ -12,6 +12,9 @@ import type Database from "better-sqlite3";
  */
 export type JourneyLogSource = "escalation" | "launch_refusal" | "review_repair";
 
+/** Journal kind prefix (source `escalation`) for what the worker recovered by itself: a recovery, never an obstacle or operator escalation. */
+export const WORKER_RECOVERY_KIND_PREFIX = "worker_recovery_";
+
 /**
  * Created by the schema migrations `applyInitialSchema` runs (so a read-only
  * `arcadia journey` open sees it) and by the tick and review-repair table ensures (so a writer whose

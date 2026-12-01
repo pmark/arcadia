@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { appendJourneyLog, appendReviewRepairJourneyLog } from "./journeyLog.js";
+import { appendJourneyLog, appendReviewRepairJourneyLog, WORKER_RECOVERY_KIND_PREFIX } from "./journeyLog.js";
 import { classifyRecoverySignals, OPERATOR_QA_PLAN_CRITERION } from "./recoverySignals.js";
 import { ArcadiaError } from "../cli/errors.js";
 import type { AgentSession } from "../sessions/index.js";
@@ -353,6 +353,8 @@ interface ChecksRetrigger {
   /** `rerun` passes through `cancelled`; `failed` is a GitHub error after the record (escalated as before). */
   phase: "requested" | "close_failed" | "closed" | "reopen_failed" | "cancelled" | "done" | "failed";
   detail: string | null;
+  /** For a `rerun` of a check GitHub cancelled at its job time limit: the test runner summary line the worker relied on. */
+  summary?: string;
 }
 
 const isFailedPhase = (phase: string | undefined): boolean => phase === "failed" || phase === "close_failed" || phase === "reopen_failed";
@@ -362,7 +364,8 @@ function parseChecksRetrigger(json: string | null): ChecksRetrigger | null {
   try {
     const value = JSON.parse(json) as Partial<ChecksRetrigger>;
     if ((value.route !== "reopen" && value.route !== "rerun") || !Array.isArray(value.runIds) || typeof value.phase !== "string") return null;
-    return { route: value.route, runIds: value.runIds.map(String), phase: value.phase, detail: typeof value.detail === "string" ? value.detail : null };
+    return { route: value.route, runIds: value.runIds.map(String), phase: value.phase, detail: typeof value.detail === "string" ? value.detail : null,
+      ...(typeof value.summary === "string" ? { summary: value.summary } : {}) };
   } catch {
     return null;
   }
@@ -377,6 +380,36 @@ function pullRequestRepository(url: string): string | null {
 function actionsRunId(url: string | null, repository: string): string | null {
   const match = url ? /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(url) : null;
   return match && match[1].toLowerCase() === repository.toLowerCase() ? match[2] : null;
+}
+
+/** The Actions job id a check's details URL names (`.../runs/<run>/job/<job>`), or null. */
+function actionsJobId(url: string | null): string | null {
+  return url ? /\/actions\/runs\/\d+\/job\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? null : null;
+}
+
+// eslint-disable-next-line no-control-regex
+const LOG_ANSI = /(?:\u001b|\^\[)\[[0-9;?]*[A-Za-z]/g;
+const LOG_TIMESTAMP_PREFIX = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
+
+/**
+ * The vitest summary of a job log whose test runner finished with zero failed
+ * tests: the `Tests  N passed (N)` line, or null when the log has no complete
+ * summary (the runner was cut off), shows any failed test or failed test file,
+ * or reports no passed test. A log is untrusted text: only these shapes count.
+ */
+export function passingTestRunnerSummary(log: string): string | null {
+  let tests: string | null = null;
+  let files: string | null = null;
+  for (const raw of log.split("\n")) {
+    const parts = raw.split("\t");
+    const text = (parts.length >= 3 ? parts.slice(2).join("\t") : raw).replace(LOG_ANSI, "").replace(LOG_TIMESTAMP_PREFIX, "").trim();
+    if (/\bFAIL\s+\S+\.(?:test|spec)\.[cm]?[jt]sx?/.test(text)) return null;
+    if (/^Tests\s+\S/.test(text)) tests = text.replace(/\s+/g, " ");
+    else if (/^Test Files\s+\S/.test(text)) files = text.replace(/\s+/g, " ");
+  }
+  if (!tests || !files) return null;
+  for (const line of [tests, files]) if (/\b(?:failed|errored|error)\b/i.test(line) || !/\b[1-9]\d* passed\b/.test(line)) return null;
+  return tests;
 }
 
 /** Conclusions a cancelled run leaves on its jobs: its own cancellation and the jobs that never ran after it. */
@@ -1341,6 +1374,47 @@ export function advanceIndependentReview(db: Database.Database, input: {
         }
         setRetrigger(recorded.requestId, { ...record, phase: "done" }, recorded.at);
         return { kind: "waiting", reason: `Re-ran the cancelled GitHub Actions run(s) ${record.runIds.join(", ")} on ${head.slice(0, 12)}; waiting for their checks.` };
+      }
+    }
+
+    // A required check GitHub cancelled at its job time limit whose job log
+    // shows the test runner finished with zero failed tests is re-run once per
+    // head (Plan production-runs-clean-by-itself Action 1; Decision 0297 C1).
+    // A failed test, a missing or unreadable summary, any other red or running
+    // check, or a head that already spent its one re-trigger changes nothing:
+    // the required_checks_failed path below stands.
+    if (checks.state === "failed" && !recorded && repository) {
+      const open = readPullRequestChecks(pr.statusCheckRollup).gating
+        .filter((check) => check.shape === "unknown" || check.status?.toUpperCase() !== "COMPLETED" || check.conclusion?.toUpperCase() !== "SUCCESS");
+      const timedOut = open.length > 0 && open.every((check) => check.shape !== "unknown" && check.status?.toUpperCase() === "COMPLETED"
+        && ["CANCELLED", "TIMED_OUT"].includes(check.conclusion?.toUpperCase() ?? "") && actionsRunId(check.url, repository) !== null && actionsJobId(check.url) !== null);
+      if (timedOut) {
+        const runIds = [...new Set(open.map((check) => actionsRunId(check.url, repository)!))];
+        let summary: string | null = null;
+        for (const check of open) {
+          const read = runCommand({ command: "gh", args: ["run", "view", actionsRunId(check.url, repository)!, "--repo", repository, "--job", actionsJobId(check.url)!, "--log"], cwd: repoRoot, timeoutMs: 60_000 });
+          summary = read.status === 0 ? passingTestRunnerSummary(read.stdout) : null;
+          if (summary === null) break;
+        }
+        if (summary !== null && !authorityChanged()) {
+          const record: ChecksRetrigger = { route: "rerun", runIds, phase: "requested", detail: null, summary };
+          // Recorded before the first mutating GitHub call: a crash after it never re-runs this head again.
+          setRetrigger(requestId, record);
+          let rerunDetail: string | null = null;
+          for (const id of runIds) {
+            const rerun = runCommand({ command: "gh", args: ["run", "rerun", id, "--failed", "--repo", repository], cwd: repoRoot, timeoutMs: 30_000 });
+            if (rerun.status !== 0) { rerunDetail = `gh run rerun ${id} failed: ${ghFailure(rerun)}`; break; }
+          }
+          if (rerunDetail === null) {
+            setRetrigger(requestId, { ...record, phase: "done" });
+            const receipt = `Re-ran GitHub Actions run(s) ${runIds.join(", ")} on ${head.slice(0, 12)} once: GitHub cancelled the check at its job time limit and the job log's test runner summary read "${summary}".`;
+            // A worker recovery, never an operator escalation: journaled, with no escalation row.
+            appendJourneyLog(db, { actionKey, source: "escalation", kind: `${WORKER_RECOVERY_KIND_PREFIX}check_rerun:${head.slice(0, 12)}`, message: receipt, at });
+            input.log?.(receipt);
+            return { kind: "waiting", reason: `${receipt} Waiting for their checks.` };
+          }
+          setRetrigger(requestId, { ...record, phase: "failed", detail: rerunDetail });
+        }
       }
     }
 
