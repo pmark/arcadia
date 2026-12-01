@@ -1,0 +1,79 @@
+# Field Notes evidence: gauntlet-multi-reviewer-review-until-nothing-significant
+
+- Type: essay
+- Article: docs/articles/2026-11-30-gauntlet-multi-reviewer-review-until-nothing-significant.md
+- Source repository and pinned revision: pmark/arcadia@02082d8bd10510c889ea0a08768433115f7b567c (origin/main on 2026-11-30)
+- Source reviewed: 2026-11-30
+- Eligibility: PENDING. Cadence slot and a qualifying Milestone are unchecked; Decision 0120 gates apply. Keep status draft.
+- Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
+
+## Authorship and scope
+
+Drafted by Claudia Mason acting as Clara. Every source is a file on the pinned revision. No chat transcript, private workspace document, runtime observation or token baseline outside the repository is used. No independent review has been done. This receipt records none.
+
+Paths below are relative to the repository root. S = `.agents/skills/arcadia-convergence-review/SKILL.md`, F = `.../formats.md`, B = `.../seat-briefs.md`, G = `docs/agent-guidance/convergence-review.md`, D = `docs/decisions/0311-open-the-decision-that-records-the-operator-s-answer-on-making-the-gauntlet.md`, M = `docs/model-selection.md`, T = `src/codingAgents/modelTiers.ts`, I = `src/codingAgents/agentIdentity.ts`, C = `docs/agent-guidance/consultation.md`.
+
+## Claims
+
+| ID | Article sentence or passage | Pinned evidence | What it proves and its limits |
+| --- | --- | --- | --- |
+| C1 | Gauntlet is a review where fresh reviewers read until no significant finding on the same revision; formal name Convergence Review. | G:6-7; S:3, 9-11 | Definition from the guidance. |
+| C2 | An author writes, fresh reviewers read one round at a time. | S:93-104 (stages), B:11-35 | Describes the procedure as written. |
+| C3 | Skill and guidance merged 2026-11-30. | `git log` commit 57f688b06, subject "docs(skills): Gauntlet (Convergence Review) skill, not in force (#3249)", committed 2026-11-30T15:13:51-08:00, ancestor of the pinned revision. | Merge date from commit metadata, not a file line. |
+| C4 | Decision 0311 was answered "A" on 2026-11-30. | D:28-29 | Front matter records answer and date. |
+| C5 | Skill files still carry a banner: not in force until the Decision is answered and the change is merged. | S:6-7; F:3-4; B:3-4; G:3-4 | Banner text on the pinned revision. |
+| C6 | "Both conditions look met" and "banner has not been removed". | Inference from C3-C5. | Labelled as reading in the article. The Decision text (D:8, D:43) also says it is in force only after the operator merges the skill PR; the receipt does not show who merged #3249. |
+| C7 | Skill contains a test that can fail it: control run, and efficiency claim fails if no 30% cut in reported tokens per run against a normalized baseline. | S:172 | Quoted rule, labelled by the skill as estimates. The skill does not define the baseline. |
+| C8 | Skill calls its numbers estimates; token figures are reported, not billed. | S:122, 170, 172; F:96-97 | |
+| C9 | No results from the control test appear in the sources read. | Absence in S, G, F, B, D at the pinned revision. | Negative claim, bounded to those files. |
+| C10 | Entry rule: costly or hard-to-see mistake; others act on the work; checkable against sources. | S:21-23; G:16 | |
+| C11 | A full Gauntlet applies to six listed classes, including campaign plan, loosened safety gate or widened authority, hard-to-reverse migration. | S:25-32 | The six items are at S:27-32. |
+| C12 | Light form: one challenger seat plus a final read; covers a multi-lane build plan or new standing procedure. | S:34-35 | |
+| C13 | Skip list: single-Action work, routine test-only tracks, copy or visual iteration, status reports, anything cheaper to try and undo. | S:37-38 | The article says "single-task work" for "single-Action work", where Action is Arcadia's term for one governed unit. |
+| C14 | A PR doubt, such as a review covering an old revision, blocks asking the operator to merge. | S:53-58 | |
+| C15 | A single checkable fact goes to a fresh exact-head re-review; an authority, safety, production or spend doubt, or one surviving a re-review, goes to a full Gauntlet. | S:65-68; G:17 | |
+| C16 | Four seats: author, fresh reviewer, coordinator, conditional apex judge. | S:86-96; B:11-53 | |
+| C17 | Author never approves its own work. | S:90; B:17-18 | |
+| C18 | Fresh reviewer is read-only, new context each round, never authored any part. | S:91; B:22-24 | |
+| C19 | Coordinator keeps the record and judges no content. | S:95-96; B:45-47 | |
+| C20 | Apex judge: one whole read, only when the document drives authority, safety, production or committed dates; never authored or reviewed in the run. | S:93-95, 107; B:37-43 | |
+| C21 | Mechanical gate checks cited files, commands, PRs and Decisions exist before a model reads. | S:102 | |
+| C22 | Definition of significant: changes a recommendation, order of work or dependency; an authority or safety claim; a committed date by 2 or more days; a fact or mechanism that would change an action. Everything else minor. | F:8-15 | Article compresses "dependency" and "mechanism" wording. |
+| C23 | Minor items are listed, not looped on. | S:110-112 | |
+| C24 | Converged means every part has a fresh reviewer and an author verdict with zero significant items on the same sha, and the last round was a whole read. | S:110-112 | |
+| C25 | Each round is logged in an append-only file. | S:162-164; F:65-68 | |
+| C26 | Helper commands in the original proposal do not exist; method is by hand today. | S:178-181; G:21 | |
+| C27 | Three registered tiers: light, standard, heavy. | T:15; M:19 | |
+| C28 | Agent identities call them Swift, Mason, Atlas. | I:72-76 | |
+| C29 | For the Claude agent they map to Haiku, Sonnet, Opus. | M:27-29; T:54-68 | Bundled defaults, overridable per workspace (T:46-49 comment, M:22). |
+| C30 | Start each seat at the smallest sufficient tier; move up one tier only on a named signal (reviewer disagreement, low adviser confidence, live-risk alert); record it in the log. | S:168; F:72-76; G:25 | |
+| C31 | A fourth tier with surname Apex has been discussed; it does not exist in the code; no model is bound to it. | T:15 and I:72-76 (three tiers only); C:141-143 ("once that tier exists"). | The only mention on main is the C phrase. Whether it was proposed elsewhere is outside the cited sources. |
+| C32 | Skill names an apex seat that runs only when the document drives authority, safety, production or committed dates. | S:93-95, 107, 168 | S:168 also allows a named signal. The article's statement omits that. |
+| C33 | The skill says to use existing tiers only. | S:168; F:72 | |
+| C34 | "So I infer that today such a read can use at most heavy." | Inference from C33 and C31. | Labelled inference. The skill does not state it. |
+| C35 | Caps: four rounds per part, six per run, about 200,000 tokens per reviewer round, about 1.0M per run excluding apex, about 250,000 for apex, about 60 minutes; labelled estimates. | S:122-129 | |
+| C36 | At a cap the run stops, records open items and goes to the closing step. | S:131 | |
+| C37 | Hypothetical walk-through. | Invented example, labelled as such in the article. | Its mechanics follow C21, C30, C24, C20. Its round counts and findings are invented and not evidence. |
+| C38 | A full run is capped near a million reported tokens; the Decision says it costs more tokens and slows doubtful PRs. | S:127; D:14, D:36 | |
+| C39 | The Gauntlet grants no authority: does not merge, spend or deploy, and does not replace independent review and checks. | S:13-17, 81-84; G:29-32 | |
+| C40 | For work cheap to undo, trying it is cheaper than reviewing it. | S:69 (never run for something cheaper to try and undo); S:38 | Paraphrase. |
+| C41 | "What is not done": control results unanswered (C9), caps untuned (S:122 "tune from the metrics row"), helpers absent (C26), fourth tier not built (C31). | as cited | |
+| C42 | One suggestion: publish tokens and significant-item counts at first control run. | Author's editorial suggestion. | Not a factual claim. The control run is S:172. |
+
+## Mechanical checks
+
+- Word count of the article body from the H1 to the end: 1098 words (limit about 1,200).
+- Not run: staging check (`site/stage.mjs`), link check, independent fact-check, editorial review.
+- No `site/_data/resources.yml` entry added: the article cites no outside resource.
+
+## Independent review
+
+Not done. A separate read-only fact-checker must re-verify every claim above on the pinned revision.
+
+## Editorial review
+
+Not done. Nadia's interest gate comes after the fact-check.
+
+## Delivery handoff
+
+Draft files only, uncommitted, in the author's worktree. No commit, push, PR, publication or status change.
