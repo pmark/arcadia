@@ -177,10 +177,16 @@ Being clear about this is part of the design:
 
 ```sh
 pnpm arcadia init ~/my-workspace       # create a workspace
-pnpm arcadia project add               # register a repository
+pnpm arcadia project import --name ... # register a Project (see INSTALL_WITH_A_CODING_AGENT.md, Part 2)
 pnpm arcadia docket                    # what matters right now (read-only)
 pnpm arcadia go --repo /path/to/project --agent claude   # preview a handoff
 ```
+
+These are shown so you can see what happens. You should not need to type them:
+ask your coding agent to run them (see "First time here?" in
+[`START_HERE.md`](../START_HERE.md)). Which command adds a Project depends on
+the case: `project import` for an existing repository (then `project metadata`
+and `project setup-context`), `project create` for a new Project, interactively.
 
 `docket` and `attention` are read-only and safe to run anytime. `go` without
 `--apply` is always a preview that changes nothing.
