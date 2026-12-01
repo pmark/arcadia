@@ -216,6 +216,26 @@ The operator said "yes" (verbatim, a human-origin turn at 2026-11-30T17:36:20Z, 
 - **Not admitted:** every other held engine PR. **When the admission closes:** the PR has merged or been dropped, and Rowan or Signal notes that on #3246 and here.
 - **Stacked.** This PR is stacked on #3244 and retargets to `main` after #3244 merges. It may need one further merge of `main` then, and any push resets its review proof.
 
+## Answers (Mon 2026-11-30, night): the backlog menu
+
+The operator answered the backlog menu by picker (verbatim, a human-origin AskUserQuestion result, 2026-12-01T06:48:09Z, 10:48 PM Pacific on 11-30, in Signal g6's session `c024502b-b05b-437f-ad3b-fb32d98694b2`, line 1308, uuid `df3f4af8-0965-46c3-8d44-c90e18af67fb`). Signal g6 relayed the selections and the pointer to Rowan g20, who then read that one line of the transcript and confirmed that it is an external (human-origin) tool result carrying exactly these four answers. The menu's Ask is `agentask_53196e71505a134343`. The selections:
+
+1. Plan G UI: "B: Admit #2996 (read-only) only".
+2. Relay UI gaps: "B: Authorize #2013 only (guidance gaps)".
+3. Track 8 wait: "A: Treat it as ended now (Recommended)". The question read: "Your earlier merge condition says the held PRs (#3239, #3240, #3248) wait 'until the Track 8 chain ends'. Track 8 has never run, so the condition has no end, and relay launch authority expires Sun 12-06 at 4 PM Pacific. How should it be read?"
+4. Second Lead: "A: Not now, but I’m concerned about using the lowest tier model (Haiku) for anything other than very specific tasks. Let’s make sure Rowan runs on standard/Mason (Sonnet) by default unless existing escalation rules call for an increase."
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **1. Admitted through the freeze: #2996 only** (the read-only Plan picker across every Project, Plan G). It is an `apps/` change, so it is an engine path. Its cause Issue is filed after this record exists, and Rowan or Signal labels it `phase-cause` only after this section merges; the PR then cites `Phase-cause: #N` for that Issue and names #2996 in its body. **Still frozen:** #3039 and #2997. #2996 still needs an exact-head independent review, green required checks, an Off window and **his merge**. This admits nothing else.
+- **2. Authorized: #2013 only** (the first-time operator guidance gaps, docs). Builders may build it; it is not an engine change and needs no admission. **Not authorized:** #2346 and #2347. Gaps in #2013 that name a missing capability (an image request path, a cost view) are written up as the plain current truth, and the capability is a proposal, not part of this authorization.
+- **3. The Track 8 wait has ended as a precondition.** The condition "no merge to main before the Track 8 chain ends" (this file's "Answers (Mon 2026-11-30, morning)" Q2, and the 0246 admission's "no merge to main before the Track 8 chain ends") no longer holds for #3239, #3240 and #3248. They proceed through their **other** gates, unchanged:
+  - **#3239 and #3240:** this file's Q2 route (Rowan merges under Decision 0230 A) needs this record merged by him, an exact-head independent review PASS (for #3240, restated against the amended criterion 6), green required checks, a clean merge and `arcadia work merge-check` clean, production Off, and the disposable-HOME fake-tmux practice run passing. The release install comes after.
+  - **#3248:** his merge, in an Off window, after a passing disposable-HOME practice run and a release install. The pre-approved fallback stands: if it has not merged by Sat 2026-12-05, the Decision 0191 30-day re-record is prepared for him as a tap (the recording is his), hard deadline Sun 2026-12-06 4:00 PM Pacific.
+  - **#3241** is unchanged: held, his merge, and its spend question is still open.
+  - **A Track 8 START card, once installed, still freezes merges to main until it is pressed or expires.** Rowan tells Signal before installing it, so a merge window can be taken first if he wants one.
+- **4. No second Lead for now, and standard tier by default.** Rowan and its builders default to the standard tier (Sonnet, "Mason"). The light tier (Haiku) is for very specific, bounded tasks only. A tier rises only by the existing escalation rules (one tier after a named failure, or a role's own floor such as the heavy-tier adviser for critical judgment calls). This differs from `docs/agent-guidance/helper-launch.md` ("start light, `sessionStartTier` light by default") and from the role-brief default; that shared guidance is governed, so it changes only through an Agent Ask proposal, and this section edits no guidance. Until that Ask settles, every Rowan launch passes an explicit `--tier standard` (or the role's named tier).
+- **Not answered, so unchanged:** #3241's spend and parking questions, #3083, the optional multi-Lead Decision (his "Not now" defers it; it revives when he asks for a second Lead, and no Decision is opened until then).
+
 ## How it is enforced
 
 | Guard | Where | What it does |
