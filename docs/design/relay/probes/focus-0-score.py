@@ -88,3 +88,9 @@ if os.environ.get("RESTRICT"):
     for ref in os.environ["RESTRICT_REFS"].split("|"):
         toks,kinds,rows,n,outcome,nf=resolve(ref)
         print("##",repr(ref),"full",nf,"=>",outcome, [(r[3]['id'],r[0]) for r in rows])
+
+# Comparison with today's scoreReference (produced the "existing scoreReference best" lines of the output file).
+if os.environ.get("COMPARE"):
+    for ref in os.environ["COMPARE"].split("|"):
+        best=sorted(((max(score_existing(ref,c['slug']),score_existing(ref,c['title'])),c['kind'],c['id']) for c in cands),reverse=True)[:3]
+        print(repr(ref),'existing scoreReference best:',[(round(b[0],2),b[1],b[2]) for b in best],'n>=0.55:',sum(1 for c in cands if max(score_existing(ref,c['slug']),score_existing(ref,c['title']))>=0.55))

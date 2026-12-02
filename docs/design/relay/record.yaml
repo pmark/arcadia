@@ -160,10 +160,10 @@ frame:
       proof: A Playwright run of the acceptance walkthrough in workspace-focus-and-context.md section I at phone and desktop sizes, with refresh restored from the server and browser storage cleared, plus the operator running it once on a phone in supervised use.
     - id: REQ-022
       status: proposed
-      statement: Resolving a reference changes no state beyond Ask's own capture of the message (the conversation record), creating no review item, To-do, Plan, Action or Decision, and no resolved reference changes the target of a pending instruction or confirmation unless the operator retargets it explicitly.
+      statement: Resolving a reference changes no state beyond the conversation record (the message's Ask capture, and an ask_requests row only if the operator chooses that in Choice 5), creating no review item, To-do, Plan, Action or Decision, and no resolved reference changes or releases a held instruction or confirmation unless the operator acts on it explicitly.
       mission:
         - M5
-      proof: An integration test over a temporary workspace showing a reference message adds exactly one Ask capture envelope and changes no other table's row count and no sqlite_master entry; and a step where an instruction with an ambiguous reference is held by the menu and its receipt names the target it was sent with.
+      proof: An integration test over a temporary workspace showing a reference message adds exactly the rows Choice 5 allows and no sqlite_master entry; and walkthrough steps 4 to 6 where an instruction with an ambiguous reference is held, visible, with its original target, and nothing is routed.
   non_goals:
     - Replacing governance. Decisions, Agent Asks and approval gates remain the only path to changing state.
     - Speaking in a group or to a client before a Decision allows it.
@@ -351,7 +351,7 @@ sources:
     added: 2026-11-03
     retention: repo
     path: workspace-layers.md
-    sha256: e5c9b15f469ad7001995c5b9cf9613870610a173138e37bf2a30c47eb0f8cb89
+    sha256: 9c6b4795470bcabb0295d04fb9460ee2fdf5a4b00146a4f42b625a34173e7c4e
   - id: S029
     title: Operator's approval of the layer design
     kind: operator
@@ -445,7 +445,7 @@ sources:
     added: 2026-12-01
     retention: repo
     path: workspace-focus-and-context.md
-    sha256: e464e4d2a98a20d03d70afd91b501cb920f141bf8e1f081c9737b5ef7f75206c
+    sha256: 5f4c1c13b692938828cf5ab4dfcca4a964e3750c1ca528a8cd503a4e788a5ea3
 concepts:
   - id: C-001
     title: Way-grounded answers with citations
@@ -3286,7 +3286,7 @@ concepts:
   - id: C-083
     title: A typed, server-held focus, distinct from the View scope and the Ask target
     kind: interface
-    statement: "Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state of proposed, confirmed or unresolved, carried in each Ask's context packet on the server. One clear match is confirmed with Undo; Undo is refused if a newer focus exists. A pointing word means the focus, and Relay asks once when the View or a stale tab disagrees. It never becomes an Ask target."
+    statement: "Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state, recorded on the message's Ask capture envelope. One full match is confirmed with Undo focus, which reverts only the focus and is refused if a newer focus exists. A pointing word means the most recent of the focus or what the tab navigated to; a stale tab asks once. It never becomes an Ask target."
     origins:
       - { source: S036, locator: "paragraph 3, visible and correctable" }
       - { source: S037, locator: "(E) The gap" }
@@ -3306,7 +3306,7 @@ concepts:
   - id: C-084
     title: A deterministic, read-only focus resolver in src
     kind: mechanism
-    statement: "Reference resolution is a set of read-only IntakeAction kinds inside Ask (Ask goes first, no second router), enabled for the dashboard ingress first. A closed set of reference forms extracts a slot scored by coverage of its content tokens (stop and kind words dropped, prefix matching within two letters, numeric Decision ids first, kind words filtering). One full match confirms; several or partial matches give the approved menu; a slot naming no record falls through to Ask's existing ladder. No model; Go's state is not a ranking input in the first slice."
+    statement: "Reference resolution is a set of read-only forms inside Ask (Ask goes first, no second router), for the dashboard ingress first. A slot is scored by coverage of its content tokens, with Projects as candidates through a bounded 'in <Project>' rule. One full match confirms; several full matches give the approved menu; partial or no coverage falls through to Ask's existing ladder. Corrections by sentence apply to the latest focus act at any time. No model; Go's state is not a ranking input in the first slice."
     origins:
       - { source: S036, locator: "paragraph 2, automatic context extraction" }
       - { source: S037, locator: "(E) The gap" }
@@ -3342,7 +3342,7 @@ concepts:
   - id: C-086
     title: The focus log as the first record of the server-side thread
     kind: mechanism
-    statement: "The focus packet is stored in each Ask capture envelope's envelope_json, outside the fingerprint, as actor and project already are, with no new table. The latest envelopes restore the current focus, an open menu that is still the latest focus act, and recent foci on any tab or device; it is the first record of C-060's server thread."
+    statement: "The focus is recorded by updating the message's Ask capture envelope after resolution, as directions do, with no new table; whether an ask_requests row is also written is the operator's Choice 5. The newest 50 dashboard envelopes restore the focus, an open menu, held instructions and recent foci on any tab or device; it is the first record of C-060's server thread."
     origins:
       - { source: S036, locator: "paragraph 6, after a refresh" }
       - { source: S037, locator: "(F) Strongest alternative explanation" }
@@ -3359,7 +3359,7 @@ concepts:
   - id: C-087
     title: Reference messages are read-only Asks that create no review item
     kind: mechanism
-    statement: "A reference message is an ordinary Ask with effect read: it writes its capture envelope and creates no review item, To-do, Plan, Action or Decision; a message whose slot names no record takes Ask's existing path unchanged."
+    statement: "A reference message creates no review item, To-do, Plan, Action or Decision and changes only the conversation record; a message whose slot is not fully covered takes Ask's existing path unchanged."
     origins:
       - { source: S037, locator: "(C) item 3" }
       - { source: S038, locator: "C. Resolution: Ask goes first, Writes" }
@@ -3375,7 +3375,7 @@ concepts:
   - id: C-088
     title: A resolved reference never retargets a pending instruction or confirmation
     kind: constraint
-    statement: "A draft's target is fixed at its first keystroke and changes only by the existing Use this view tap. An instruction whose reference is ambiguous, or whose reference or pointing word lands in another Project, is held by one menu question with each option's consequence and keeps the target it was sent with; a tap runs it once for that same Ask. An open confirmation stays pinned by its own fingerprint or resolution id."
+    statement: "A draft's target is fixed at its first keystroke. An instruction whose reference is ambiguous or lands in another Project is held: no create_work and no safe run until the operator taps Send, Send to the referent's Project instead, or Discard. The hold stays visible when a menu is superseded and survives reloads. An open confirmation stays pinned by its own fingerprint or resolution id."
     origins:
       - { source: S036, locator: "paragraph 4, original target visible and fixed" }
       - { source: S037, locator: "(C) item 2" }
@@ -3478,7 +3478,7 @@ concepts:
   - id: C-096
     title: A read-only peek of the focused record inside Relay
     kind: interface
-    statement: "The focus card opens into a read-only rendering of the record inside Relay: route components for Plans and Actions, and the text of a Design brief or Decision document shown as text. URL and Back are untouched, and Relay never navigates to the raw file route."
+    statement: "The focus card opens into a read-only peek inside Relay: route components for Plans and Actions, and Decision documents and Design briefs rendered by the existing MarkdownBody with links shown as text. URL and Back are untouched, and Relay never navigates to the raw file route."
     origins:
       - { source: S038, locator: "D. Visible and correctable, Peek" }
       - { source: S036, locator: "paragraph 1, so I can see what Relay thinks we're discussing" }
@@ -3563,7 +3563,7 @@ choices:
     question: How far should the Workspace follow the conversation? CH-05 stands; this asks only whether to widen it.
     options:
       - concept: C-089
-        consequence: The card and its read-only peek follow at once and the View moves on a tap or "take me there", exactly as 1A. The operator sees the record Relay means without leaving the conversation; nothing behind Relay moves unless the operator moves it.
+        consequence: The card and its read-only peek follow at once and the View moves on the operator's tap, as 1A; words move it only after build step 5's own gate. The operator sees the record Relay means without leaving the conversation.
       - concept: C-090
         consequence: Fewer taps and closer to the concept's words. It widens 1A to any subject-change phrase with one clear match, so a wrong match moves the screen, though it never changes anything; it needs its own golden set and the 94% bar first.
       - concept: C-065
@@ -3572,7 +3572,7 @@ choices:
     question: How does a Design appear in the first slice, given that Designs have no Workspace address?
     options:
       - concept: C-091
-        consequence: The walkthrough runs end to end in the first slice; the design shows in the focus card, and "take me to the design" opens the brief file rather than a Workspace view.
+        consequence: The walkthrough runs end to end in the first slice; the design shows in the focus card and its brief renders, formatted, in Relay's peek rather than on a Workspace page with its own address.
       - concept: C-092
         consequence: The View truly shows the design, at the cost of a larger first slice, a new address in the scope model and more to review under the freeze.
       - concept: C-093

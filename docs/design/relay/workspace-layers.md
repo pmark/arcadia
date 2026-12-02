@@ -6,7 +6,7 @@ as part of [the Relay brief](brief.md). Recorded as source S025.
 
 **Amended by a proposal (2026-12-01):** [focus and context](workspace-focus-and-context.md) adds a server-held focus that
 Relay shows and the operator corrects. It adds a row to "Who may move what" (a new focus changes Relay's card and its
-read-only peek, and the View stays), keeps "this" as what's on screen, and puts a first slice before build step 3. Everything here stands until the
+read-only peek, and the View stays), keeps "this" as what's on screen, and asks the operator (Choice 4) where its first slice sits in this build order. Everything here stands until the
 operator answers its choices. Its [supersession map](workspace-focus-and-context.md#l-supersession-map) lists each passage.
 
 **Try it:** [`prototypes/relay-workspace-layers.html`](../prototypes/relay-workspace-layers.html) is a throwaway
