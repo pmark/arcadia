@@ -4,11 +4,6 @@
 
 ## Where it stands
 
-**Newest, proposed (2026-12-01): [focus and context](workspace-focus-and-context.md).** The operator's context concept
-(S036), with Mira's evidence (S037), becomes a design for a visible, correctable focus (S038). It amends the layer design
-without reopening CH-05, proposes REQ-021 and REQ-022, and puts CH-07, CH-08, the freeze admission, the build order and the Ask contract to the operator.
-Nothing in it is approved.
-
 **The frame is confirmed (S022), and the operator approved the three Workspace layers with 1A and 2A (S029).** The
 [layer design](workspace-layers.md) sets what the scene, the view and the Relay overlay each do and who may move what, with a
 [throwaway prototype](../prototypes/relay-workspace-layers.html) and [one probe](probes/layers-1.md). The operator's phone test revised its build order, and that revision

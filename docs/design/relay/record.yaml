@@ -445,7 +445,7 @@ sources:
     added: 2026-12-01
     retention: repo
     path: workspace-focus-and-context.md
-    sha256: 5f4c1c13b692938828cf5ab4dfcca4a964e3750c1ca528a8cd503a4e788a5ea3
+    sha256: 552d6d2bfbb30a34eb832c394743595dd92e60c851cf3b6765d6252aad533156
 concepts:
   - id: C-001
     title: Way-grounded answers with citations

@@ -392,7 +392,7 @@ build step 3 and matching the pending proposal `relay-view-scope-and-cues-202611
 | `workspace-layers.md` steps 4 and 5 (lines 352-356) | Step 4's first record is the focus update; step 5 unchanged |
 | `docs/proposals/relay.md` "The proposed first slice", items 1 to 3 (lines 123-134) | **Applied** to record references; order per Choice 4; Ask's other routing classes unchanged |
 | `record.yaml` REQ-016, CH-05 | **Stand;** CH-07 asks only whether to widen CH-05 |
-| `brief.md` "Where it stands" | **Pointer added** |
+| `brief.md` "Where it stands" | **Not edited:** it is a pinned guidance source reference (`docs/agent-guidance/source-references.json:19`); the pointers are in `workspace-layers.md`, `docs/proposals/relay.md` and the record |
 | `docs/design/arcadia-conversational-workspace.md` "Navigation establishes conversational scope" (lines 59-65) | **Applied:** navigation sets "this"; cross-Project instructions ask first |
 | `docs/design/downlink.md` "Never automatic" (line 98) | **Stands;** applied by analogy in Choice 1C |
 
