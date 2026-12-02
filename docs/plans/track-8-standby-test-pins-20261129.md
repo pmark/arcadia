@@ -71,11 +71,11 @@ actions:
     references: ["src/timeline/identity.ts", "tests/pin-timeline-claim-builders.test.ts"]
   - id: pin-short-branch-same-path
     title: Pin how a worktree branch name is shortened and how two repository paths are compared, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how a worktree branch name is shortened and how two repository paths are compared, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-short-branch-same-path-a24da9040917; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-short-branch-same-path
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-short-branch-same-path
+current_action: pin-not-found-errors
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
