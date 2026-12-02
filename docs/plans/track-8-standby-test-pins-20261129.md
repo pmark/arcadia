@@ -11,11 +11,11 @@ updated: 2026-12-02
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-instant-window-9b06b1e1ed51; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-instant-window
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-timeline-instant-window
+current_action: pin-timeline-key-and-sha
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
