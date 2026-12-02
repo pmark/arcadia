@@ -163,7 +163,7 @@ frame:
       statement: Resolving a reference changes no state, and no resolved reference changes the target of a pending instruction or confirmation unless the operator retargets it explicitly.
       mission:
         - M5
-      proof: A test counting Ask captures and review items before and after a resolve, an import test showing the resolver reaches no writer, and a Playwright step where an ambiguous reference leaves a pinned draft's target unchanged.
+      proof: An integration test over a temporary workspace showing a resolve changes the row count of no table, including the focus log; an import test showing the resolver reaches no writer; and a Playwright step where an ambiguous reference leaves a pinned draft's target unchanged.
   non_goals:
     - Replacing governance. Decisions, Agent Asks and approval gates remain the only path to changing state.
     - Speaking in a group or to a client before a Decision allows it.
@@ -351,7 +351,7 @@ sources:
     added: 2026-11-03
     retention: repo
     path: workspace-layers.md
-    sha256: 85dbda1fac6f19ccd10b2a3e5919575687bde2fb4dda364571ed2373ee2ac7af
+    sha256: e5c9b15f469ad7001995c5b9cf9613870610a173138e37bf2a30c47eb0f8cb89
   - id: S029
     title: Operator's approval of the layer design
     kind: operator
@@ -445,7 +445,7 @@ sources:
     added: 2026-12-01
     retention: repo
     path: workspace-focus-and-context.md
-    sha256: d19939875263335ef0ab4e230aa3aa890c47bb4f696be981936b0cb494b909f7
+    sha256: cfea692ae24071e1b7ccbf63f6ec6749b7dde0de230c18ebe073832f5f0ecb84
 concepts:
   - id: C-001
     title: Way-grounded answers with citations
@@ -3286,7 +3286,7 @@ concepts:
   - id: C-083
     title: A typed, server-held focus, distinct from the View scope and the Ask target
     kind: interface
-    statement: Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state of proposed, confirmed or unresolved. It lives on the server, is implied by navigation without a write, and never becomes an Ask target by itself.
+    statement: Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state of proposed, confirmed or unresolved. One clear deterministic match is confirmed at once with Undo; close matches ask. It is shared by the one conversation on the server; navigation sets what "this" means in that tab without a write; it never becomes an Ask target.
     origins:
       - { source: S036, locator: "paragraph 3, visible and correctable" }
       - { source: S037, locator: "(E) The gap" }
@@ -3306,7 +3306,7 @@ concepts:
   - id: C-084
     title: A deterministic, read-only focus resolver in src
     kind: mechanism
-    statement: A closed grammar decides whether a message changes subject; the resolver scores only the referring slot against record names, kinds, recency, nearness, liveness, Go's state and the conversation's corrections, and returns one proposal, one question of at most three, or unresolved. It opens the database read-only, runs in process, and uses no model.
+    statement: A closed grammar decides whether a message changes subject; the resolver is a pure function over injected candidates that scores only the referring slot by kind word, pointing word, history, name, nearness and liveness, and returns one clear match, one question of at most three, or unresolved. It writes nothing, runs in process, and uses no model; Go's state is not a ranking input in the first slice because reading it spawns a CLI process.
     origins:
       - { source: S036, locator: "paragraph 2, automatic context extraction" }
       - { source: S037, locator: "(E) The gap" }
@@ -3317,6 +3317,7 @@ concepts:
         - src/intake/index.ts
         - src/db/connection.ts
         - apps/dashboard/lib/plans-server.ts
+        - apps/dashboard/lib/repo-docs.ts
     position: leaning
     serves:
       - REQ-021
@@ -3325,9 +3326,9 @@ concepts:
     load_bearing: true
     reason: Proposed by Claudia Atlas; its premise is untested until probe focus-1 runs.
   - id: C-085
-    title: A focus card with keep, choose another and plain-language correction
+    title: A focus card with a factual reply, Undo, choose another and plain-language correction
     kind: interface
-    statement: Relay shows the focus as a card with kind, Project, status, Go evidence and one deterministic why-line, with Show in Workspace, Keep and Choose another; a typed correction re-resolves and is recorded as corrected, and carries to the next turn within the conversation.
+    statement: Relay shows the focus as a card opening with a one-sentence reply composed by code from the record's facts, then kind, Project, status, Go evidence and one deterministic why-line, with Show in Workspace, Undo and Choose another, all keyboard-operable and announced politely; a typed correction re-resolves, is recorded as corrected, and carries to the next turn.
     origins:
       - { source: S036, locator: "paragraph 3, visible and correctable" }
       - { source: S038, locator: "D. Visible and correctable" }
@@ -3341,7 +3342,7 @@ concepts:
   - id: C-086
     title: The focus log as the first record of the server-side thread
     kind: mechanism
-    statement: An append-only focus log in the workspace database records proposed, confirmed, corrected, unresolved and answered events with the operator's words, so a refresh or another device restores the last confirmed focus and any open question; it is the first piece of C-060's server thread rather than a parallel store.
+    statement: An append-only focus log in the workspace database, shared by every tab and device of the one conversation, records confirmed, corrected, undone, unresolved, answered and proposed events with the operator's words. Any load restores the last confirmed focus and every open question regardless of the URL; navigation writes nothing. Reads treat a missing table as empty. It is the first piece of C-060's server thread rather than a parallel store.
     origins:
       - { source: S036, locator: "paragraph 6, after a refresh" }
       - { source: S037, locator: "(F) Strongest alternative explanation" }
@@ -3374,7 +3375,7 @@ concepts:
   - id: C-088
     title: A resolved reference never retargets a pending instruction or confirmation
     kind: constraint
-    statement: A draft's target is fixed at its first keystroke and changes only by Use this view or an explicit Use this focus instead tap; an instruction that names another Project waits on that tap; an open confirmation stays pinned by its own fingerprint or resolution id.
+    statement: A draft's target is fixed at its first keystroke and changes only by the existing Use this view tap; no resolution or focus change alters it; an open confirmation stays pinned by its own fingerprint or resolution id.
     origins:
       - { source: S036, locator: "paragraph 4, original target visible and fixed" }
       - { source: S037, locator: "(C) item 2" }
@@ -3392,7 +3393,7 @@ concepts:
   - id: C-089
     title: The card follows the conversation; the View moves on a tap or an explicit request
     kind: mechanism
-    statement: A new focus changes the card at once; the View moves only when the operator taps Show in Workspace or asks to go there, so CH-05's chosen option is unchanged and "this" means the focus shown in the card.
+    statement: A new focus changes the card and its read-only peek at once; the View moves only when the operator taps Show in Workspace or asks to go there, so CH-05's chosen option is unchanged; "this" and "here" mean the View, and "it" and "that" mean the focus.
     origins:
       - { source: S036, locator: "paragraph 1, Workspace follows the conversation" }
       - { source: S038, locator: "E. Choice 1 A" }
@@ -3451,7 +3452,7 @@ concepts:
   - id: C-094
     title: Controls reached from the focus reuse existing controls
     kind: interface
-    statement: The card holds only cues; a Project or Action reaches Next Move, Action Sessions and the protected Continue in its View, a Decision reaches its fingerprinted to-do page, and a Design reaches its brief; links come from identifiers or the fixed control table, never from text.
+    statement: The card holds only cues; a Project or Action reaches Next Move, Action Sessions and the protected Continue in its View, an open Decision reaches its fingerprinted to-do page by slug alias, an answered Decision and a Design open their documents read-only; links come from identifiers or the fixed control table, never from text.
     origins:
       - { source: S036, locator: "paragraph 4, controls follow the context" }
       - { source: S038, locator: "F. Controls follow the context" }
@@ -3473,7 +3474,22 @@ concepts:
       - { source: S036, locator: "paragraph 2, automatic context extraction" }
       - { source: S037, locator: "(C) item 4" }
     position: parked
-    revival: The golden set's coverage of real operator phrases stays under the operator's 50 to 80% goal after vocabulary fixes.
+    revival: The held-out set's coverage of real operator phrases stays under the operator's 50 to 80% goal after vocabulary fixes.
+  - id: C-096
+    title: A read-only peek of the focused record inside Relay
+    kind: interface
+    statement: The focus card opens into a read-only rendering of the record using the existing route components, without changing the URL or Back, so on a phone, where Relay is modal, the operator can see the record Relay means without the View moving.
+    origins:
+      - { source: S038, locator: "D. Visible and correctable, the peek" }
+      - { source: S036, locator: "paragraph 1, so I can see what Relay thinks we're discussing" }
+    fit:
+      status: partial
+      evidence:
+        - apps/dashboard/components/workspace/routes/route-views.tsx
+    position: leaning
+    serves:
+      - REQ-021
+      - REQ-016
 choices:
   - id: CH-01
     question: One conversation record, or one per Project?
@@ -3547,7 +3563,7 @@ choices:
     question: How far should the Workspace follow the conversation? CH-05 stands; this asks only whether to widen it.
     options:
       - concept: C-089
-        consequence: The card follows at once and the View moves on a tap or "take me there", exactly as 1A. Nothing behind Relay moves unless the operator moves it; one tap per subject change.
+        consequence: The card and its read-only peek follow at once and the View moves on a tap or "take me there", exactly as 1A. The operator sees the record Relay means without leaving the conversation; nothing behind Relay moves unless the operator moves it.
       - concept: C-090
         consequence: Fewer taps and closer to the concept's words. It widens 1A to any subject-change phrase with one clear match, so a wrong match moves the screen, though it never changes anything; it needs its own golden set and the 94% bar first.
       - concept: C-065
