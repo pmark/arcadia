@@ -51,11 +51,11 @@ actions:
     references: ["src/timeline/collectors/context.ts", "tests/pin-timeline-key-and-sha.test.ts"]
   - id: pin-timeline-claim-builders
     title: Pin the actor claims the timeline builds for the operator, the managed worker and a provider id, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the actor claims the timeline builds for the operator, the managed worker and a provider id, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-claim-builders-67109995c150; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-claim-builders
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-timeline-claim-builders
+current_action: pin-short-branch-same-path
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
