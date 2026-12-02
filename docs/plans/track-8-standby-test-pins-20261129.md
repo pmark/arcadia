@@ -31,11 +31,11 @@ actions:
     references: ["src/timeline/schema.ts", "tests/pin-timeline-instant-window.test.ts"]
   - id: pin-timeline-key-and-sha
     title: Pin how the timeline splits an Action key into project and action and shortens a commit id, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how the timeline splits an Action key into project and action and shortens a commit id, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-key-and-sha-53f6199cef64; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-key-and-sha
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-timeline-key-and-sha
+current_action: pin-timeline-claim-builders
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
