@@ -1,507 +1,419 @@
 # Relay and the Workspace: focus and context
 
 **Status: proposed, not approved.** Written by Claudia Atlas (Iris, the design Behavior), 2026-12-01, for intake Issue
-#3293, and revised after Gauntlet round 1 (findings H1 to H7 and M1 to M14; responses kept by the coordinator). It grants no
-authority, builds nothing, and moves no Plan, queue or pointer. It amends the approved [layer design](workspace-layers.md)
-(S029) without reopening any answered choice; where it would need one widened, it asks
-([Operator choices due](#operator-choices-due)). Recorded in [the record](record.yaml) as S038, with concepts C-083 to
-C-096, proposed requirements REQ-021 and REQ-022, and choices CH-07 and CH-08.
+#3293; revised after Gauntlet rounds 1 and 2. It grants no authority, builds nothing and moves no Plan, queue or pointer.
+It amends the approved [layer design](workspace-layers.md) (S029) and applies the approved Relay first slice
+([proposal](../../proposals/relay.md), S022) without reopening any answered choice. Recorded in [the record](record.yaml)
+as S038: concepts C-083 to C-096, proposed REQ-021 and REQ-022, choices CH-07 and CH-08.
 
 **Sources:** [S036](sources/S036-relay-workspace-context-concept.md) (the operator's concept, verbatim);
-[S037](reviews/mira-focus-and-context-evidence.md) (Mira's evidence report); the code at main `67edfb8cc`. **Depth:** large
-module. **Guide:** no reviewed interaction-design field guide exists, so this is disclosed exploratory advice.
-**Confidence:** moderate. The mechanism is checked against code; nothing has been used, and resolution precision on real
-phrases is unmeasured ([least sure](#where-i-am-least-sure)).
+[S037](reviews/mira-focus-and-context-evidence.md) (Mira's evidence); code at main `67edfb8cc`. **Depth:** large module.
+**Guide:** none reviewed for interaction design, so this is disclosed exploratory advice. **Confidence:** moderate: the
+mechanism is traced through the code and the walkthrough's scores are computed (section I), but nothing has been used.
 
-**How to read this.** Plain language first, then mechanism. A claim about how the system behaves cites `path:line` or a
-heading; record entries are cited by their IDs (`rg CH-05` finds them). "Mine" marks my opinion and "taste" marks look
-and feel; the operator's words are quoted from S036.
+**How to read this.** Plain language first, then mechanism. Behaviour claims cite `path:line` or a heading; record entries
+are cited by ID. "Mine" marks my opinion, "taste" marks look and feel; the operator's words are quoted from S036.
 
 ## In one page
 
-**What the operator asked for (S036):** talk to Relay naturally; Relay works out which work you mean and shows it; you
-correct it without breaking the thread; the controls for that work are within reach; a pending instruction keeps its
-target. Build one vertical slice through the real entry points, supervised use first.
+**Asked for (S036):** talk to Relay naturally; it works out which work you mean and shows it; you correct it without
+breaking the thread; the right controls are within reach; a pending instruction keeps its target. One vertical slice
+through the real entry points, supervised use first.
 
-**What exists:** the Relay overlay, the Workspace View with routes and Next Move, a draft that keeps its target, and Ask
-receipts. **What is missing:** any notion of "what we're talking about" apart from the URL. Each Relay send is a one-shot
-capture, and the only reference resolver matches Project names (S037 §A, §D; checked below).
+**Exists:** the Relay overlay, the Workspace View with routes and Next Move, a draft pinned to its target, Ask receipts.
+**Missing:** any notion of "what we're talking about" beyond the URL; every Relay send is a one-shot capture; the only
+reference resolver matches Project names (S037 §A, §D).
 
 **The design in five sentences:**
 
-1. Relay keeps a **focus**: one existing record (Project, Plan, Action, Decision or Design) with a reason and a state
-   (proposed, confirmed or unresolved), held on the server for the one conversation.
-2. A **deterministic resolver** turns your words, what's on screen and recent foci into a focus. One clear match is
-   confirmed at once **with Undo**; close matches get **one** question with up to three choices. Resolving writes
-   nothing.
-3. A **focus card** in Relay answers in one plain sentence built from the record's facts, says why it chose that record,
-   and opens into a read-only **peek** of the record. You can Undo, Choose another, or say what you meant.
-4. **The View moves when you tap or say "take me there"** (your 1A). Whether it should go further is Choice 1.
-5. **Controls stay where they live and are one tap from the card:** Next Move and Continue for Actions, the Decision's own
-   page, the Design's brief. A draft keeps its target until you retarget it.
+1. Relay keeps a **focus**: one existing record (Project, Plan, Action, Decision or Design) with a reason and a state,
+   carried in **Ask's own context packet**, so it lives on the server with the conversation.
+2. **Ask goes first**, as you approved: reference resolution is a set of read-only Ask routes with bounded-slot matching;
+   one clear match is confirmed **with Undo**, close matches get the approved **"Did you mean" menu**, and a phrase that
+   names no record falls through to Ask unchanged.
+3. A **focus card** answers in one plain sentence built from the record's facts, says why, and opens a read-only **peek**
+   (including a Design brief or a Decision's text) without leaving Relay.
+4. **The View moves when you tap** (your 1A); whether it should go further is Choice 1.
+5. **Controls stay where they live**, one tap from the card. An instruction with an unclear or cross-Project reference
+   waits on one question and keeps its original target.
 
-**First slice:** "Focus card" ([J](#j-the-first-vertical-slice)), after a premise probe that can change it. **Choices
-due:** three ([below](#operator-choices-due)).
+**First slice:** "Focus card" ([J](#j-the-first-vertical-slice)), after a premise probe. **Choices due:** three.
 
 ## A. Vision and principles
 
-**The vision (mine, from S022, S023 and S036).** You talk; the work you mean appears beside your words, named, with its
-status, a one-line answer and why Relay thinks so. If it's wrong, one tap or a few words fix it. One more tap takes you to
-it, where its controls already are. Nothing else moves: the sky carries status, the card carries understanding, and the
-screen moves only when you move it. It should feel like a colleague who keeps the right folder open and says which folder
-it is.
+**The vision (mine, from S022, S023, S036).** You talk; the work you mean appears beside your words, named, with its status,
+a one-line answer and why Relay thinks so. If it's wrong, one tap or a few words fix it; one more tap takes you there.
+Nothing else moves: the sky carries status, the card carries understanding, the screen moves only when you move it.
 
-**What Arcadia can honestly deliver now:** deterministic resolution over record names, kinds and recent foci. That is
-strong where people name work or point back ("the checkout fix", "Decision 0283", "that design", "go back to…"). It cannot
-yet understand free conversation: no turns are stored, and Ask has no model in front of it ("The rule that governs
-everything", `docs/proposals/relay.md:41-56`). So the design asks wherever it isn't sure, and gets stronger as the
-conversation record grows ([K](#k-the-next-gap-and-what-is-deferred)).
+**Honestly deliverable now:** deterministic resolution over record names, kinds and recent foci, strong where people name
+work or point back, and a question wherever it isn't sure. Ask has no model in front of it ("The rule that governs
+everything", `docs/proposals/relay.md:41-56`), so free conversation is not understood yet.
 
 | Principle | Means | Cheap observable test |
 |---|---|---|
-| **P1 Visible understanding** | Whenever Relay uses a focus, the card names the record, kind, Project and why | Playwright finds the label and the "Why" line at every walkthrough step |
-| **P2 One-move correction** | Undo, choose one of three, or a sentence; it holds next turn | Correct, then ask "what's its status?": the corrected record answers |
-| **P3 You move the View** | Status changes and plain questions never move the View (Choice 1A) | URL unchanged after a status change and after "what's blocking X?" |
-| **P4 Never waits, never guesses silently** | The card shell draws before any read returns; below threshold it asks | With reads delayed in the stub, the shell and a reading line show first; golden near-misses yield a question, never a confident wrong focus |
-| **P5 Understanding grants nothing** | Resolving writes nothing; a target changes only by an explicit tap | Row counts of every table, including the focus log, unchanged after a resolve; a pinned draft sends to its original target |
-| **P6 Continuity** | The conversation's focus is on the server | A reload, a second tab, and navigate-then-reload each restore the last confirmed focus and any open question |
-| **P7 Perceivable and operable** | Everything works by keyboard and screen reader, without colour or motion | Tab reaches Undo, Choose another and options in order; a changed card is announced once in the existing polite region (`workspace-ask.tsx:272`); focus returns to the field after a choice; state is in words, not outline alone; reduced motion shows no animation |
+| **P1 Visible understanding** | Whenever Relay uses a focus, the card names the record, kind, Project and why | Playwright finds the label and "Why" line at every walkthrough step |
+| **P2 One-move correction** | Undo, pick one of three, or a sentence; it holds next turn | Steps 4 and 5 of section I |
+| **P3 You move the View** | Status changes, questions and "take me to" (until build step 5) never move the View | URL unchanged at steps 1, 2, 3 and 6 |
+| **P4 Never guesses silently** | The shell draws before data; ties, partial matches, stale tabs and conflicting referents ask | Golden near-misses and steps 3, 8 yield a question, never a wrong confirmation |
+| **P5 Understanding grants nothing** | A focus message writes only Ask's own capture; no target changes without a tap | Integration test: one new envelope, no other row, unchanged `sqlite_master`; the instruction's target in its receipt |
+| **P6 Continuity** | Focus is server-side | Reload, navigate-then-reload and a second tab restore it (steps 8 and 9) |
+| **P7 Perceivable and operable** | Keyboard and screen reader, no colour or motion dependence | Tab order through Undo, Choose another and options; a persistent polite live region announces each card once; no refocus of the field on touch; worded states; reduced motion |
 
-P3 and P5 restate rules the operator set (S029; the Constitution's "Capability never grants authority"); P1 and P2
-restate S036; P4, P6 and P7 are mine.
-
-**Provisional bars (mine, taste, to tune in supervised use):** the collapsed card fits one 390 × 844 screen above the
-field without scrolling, and its buttons are at least 44 px tall (a common touch-target convention, not an Arcadia rule).
+P3 and P5 restate operator rules (S029; the Constitution's "Capability never grants authority"); P1 and P2 restate S036;
+P4, P6 and P7 are mine. **Provisional bars (taste):** the collapsed card fits 390 × 844 above the field with the keyboard
+both down and up, and buttons are at least 44 px tall.
 
 ## B. The focus model
 
-### Three values, kept apart
-
 | Value | Answers | Lives | Changed by |
 |---|---|---|---|
-| **View scope** | What's on screen? | The URL: `WorkspaceScope` (`apps/dashboard/lib/workspace-scope.ts:2-9`) | You navigating, or "take me there" (C-063) |
-| **Focus** (new) | What are we talking about? | A server-side focus log for the one conversation (CH-01 = C-004) | The resolver, your corrections, your navigation |
-| **Ask target** | Where does a message or direction go? | The draft target pinned at first keystroke (`components/workspace/workspace-ask.tsx:251-253`); a direction's verified target (`src/ask/directions.ts:53-91`) | Only you: "Use this view" (`workspace-ask.tsx:269`) |
+| **View scope** | What's on screen? | The URL, `WorkspaceScope` (`apps/dashboard/lib/workspace-scope.ts:2-9`) | You navigating |
+| **Focus** (new) | What are we talking about? | The focus packet in each Ask's capture envelope | Ask's resolution, your taps and corrections |
+| **Ask target** | Where a message goes | The draft target pinned at first keystroke (`components/workspace/workspace-ask.tsx:251-253`); a direction's verified target (`src/ask/directions.ts:53-91`) | Only you: "Use this view" (`workspace-ask.tsx:269`) |
 
-This separation is the core of the design: a wrong focus cannot misroute work, because a focus never becomes a target.
-That is also why a clear match may confirm itself (below): confirming changes what Relay talks about, never where anything
-goes.
-
-### The value
+A focus never becomes a target, so a wrong focus cannot misroute work. That is why one clear match may confirm itself.
 
 ```text
-FocusRef = { kind: "project",  project }                  // Project slug
-         | { kind: "plan",     project, plan }            // Plan slug
-         | { kind: "action",   project, plan, action }    // Action id in its Plan
-         | { kind: "decision", project, decision }        // the Decision document's slug; its number is shown, never used alone
-         | { kind: "design",   locator }                  // "<project>:docs/design/<slug>/"
+FocusRef = { kind: "project", project } | { kind: "plan", project, plan } | { kind: "action", project, plan, action }
+         | { kind: "decision", project, decision /* document slug; the number is shown, never used alone */ }
+         | { kind: "design", locator /* "<project>:docs/design/<slug>/" */ }
 Focus    = { ref?, label, state: "proposed" | "confirmed" | "unresolved",
-             reason: { code: "on-screen" | "named" | "recent" | "pointing" | "chosen" | "corrected" | "returned" | "mentioned", detail },
-             candidates?: FocusRef[] /* ≤ 3 */, words?, at, viewAt, eventId, previous?: eventId /* for Undo */ }
+             reason: { code: "named" | "pointing" | "chosen" | "corrected" | "returned" | "cue", detail },
+             candidates?: FocusRef[] /* ≤ 3 */, menu?: { id, fingerprint }, words, askId, at }
 ```
 
 **Existing identifiers only.** Project slug, Plan slug and Action id are the Workspace's own (`workspace-scope.ts:2-18`). A
-Decision is named by its document slug because numbers aren't unique: `docs/decisions/` holds two documents with
-`id: "0191"`, one about the successor launcher and one a START diagnostic. The To-do page accepts the slug as an alias
-(`apps/dashboard/lib/approvals.ts:134-137,226`). A Design is named by its locator (`docs/design/relay/brief.md:3`).
+Decision is named by slug because two documents carry `id: "0191"`; the To-do page accepts the slug as an alias
+(`apps/dashboard/lib/approvals.ts:134-137,226`). A Design is named by its locator (`docs/design/relay/brief.md:3`). Status
+and evidence are read when the card draws, never stored ("The history doesn't get rewritten", `workspace-layers.md:258`).
 
-**Status and evidence are never stored in the focus;** they are read when the card draws, so an old focus never shows old
-facts as current ("The history doesn't get rewritten", `workspace-layers.md:258`).
+**Lifecycle:**
+- **Confirmed** by one clear match (with Undo), a menu choice, a correction, a cue tap ("Open the blocked Action"), or a
+  return ("go back to…").
+- **Unresolved** while a menu is open. It **closes** when you choose, correct, or send another focus message (it is then
+  marked superseded and kept only in history).
+- **Proposed** only for weak evidence (a future companion suggestion); it confirms on Keep.
+- **Undo** names the Ask it reverses and is refused if a newer focus exists ("Focus changed on another device").
+- **Undone and superseded foci are excluded** from "go back" and pointing-word ranking. Undo and correction rates are
+  logged per week; above 20% (mine, a starting bar) auto-confirmation reverts to a Keep tap until reviewed.
 
-### Lifecycle
+**Where it lives (revised after M2-8).** No new table. Each Ask's envelope already stores optional fields in
+`envelope_json` only, outside its fingerprint (`src/ask/captureEnvelope.ts:48-56`, `actor` and `project`); the focus packet
+follows that precedent. This is the approved "small context packet" ("The rule that governs everything", item 3,
+`relay.md:53-54`) and the first record of the server-side thread (C-060). The one conversation (CH-01 = C-004) is the
+sequence of these envelopes.
 
-- **Confirmed by a clear match.** One candidate clears the threshold and the margin: the focus is confirmed at once, the
-  card says why, and **Undo** returns the previous focus. A deterministic match is not "a model's choice" (REQ-016), and a
-  focus moves nothing and targets nothing, so a tap per clear match buys no safety (my decision, after H1).
-- **Unresolved.** Close candidates show one question; nothing above the threshold says so plainly. The previous confirmed
-  focus stays in force until you answer.
-- **Proposed.** Weak evidence only: an "Also mentioned" record you haven't chosen, or a future companion suggestion. It
-  shows "Is this it?" and confirms only on Keep.
-- **Corrected.** Choose another, or say the correction: confirmed, reason `corrected`, your words quoted; it carries forward.
-- **Implied by navigation.** When this tab has navigated since its last focus event, "this" and "here" mean the View's
-  subject (REQ-016). Navigation writes nothing.
-- **Passing mention versus current subject.** Only a focus message (the grammar in C) changes the focus. Other records
-  named in a message show as "Also mentioned" chips after F1 ([K](#k-the-next-gap-and-what-is-deferred)).
-- **Return.** "Go back to…" searches recent confirmed foci first.
+**Restore.** `GET /api/ask/focus` reads the newest envelopes with a focus packet through `withReadOnlyDatabase`
+(`src/db/connection.ts:62`) and returns the current focus, an open menu if it is the latest focus act, and the last five
+confirmed foci. Every tab restores from it on load and on becoming visible. The unsent draft stays in browser storage as
+today (`workspace-ask.tsx:83-93`).
 
-### Where it lives, and restore
+**Referents (revised after H2-6, H2-7).** A pointing word ("this", "it", "that", "here") means the focus; while a peek is
+open, the peeked record is the focus. Ask asks once, "Do you mean <focus> or <on screen>?", instead of guessing when
+either (a) the tab navigated on its own since the focus was set and its View differs, or (b) the tab's last known focus is
+older than the server's (each Ask carries it), in which case the reply also refreshes the card.
 
-- **An append-only focus log** in the workspace database, owned by `src/conversation/`. The name avoids `relay`
-  (`src/coordinator/relay.ts` is the successor launcher) and `focus` alone (`src/dashboard/reviewFocus.ts` is the review
-  feed's focus). The operator's word "focus" stays in the interface.
-- **Scope:** the one conversation (CH-01 = C-004), shared by every tab and device.
-- **Events:** `confirmed`, `corrected`, `undone`, `unresolved`, `answered`, `proposed`, each with ref, reason, candidates,
-  `viewAt`, `requestId` (idempotent), and your words, which stay only in the workspace database as Ask corrections do
-  (`src/ask/corrections.ts:9-13`).
-- **It is the first record of the server-side thread** (C-060, chosen), not a parallel store, so it isn't throwaway
-  whichever way Mira's alternative (S037 §F) falls.
+## C. Resolution: Ask goes first
 
-**Restore rule (revised after M1 and H5):**
+**The operator approved this order:** "Ask goes first and may ask you to clarify" (`relay.md:60`), and read-only
+`IntakeAction` kinds for Plan and Action details with "no second router" (`relay.md:126-129`). So resolution is built
+**inside Ask**, not in front of it.
 
-1. On load, any tab reads `GET /api/focus`: the last confirmed focus, every open `unresolved` event, and the last five
-   confirmed foci. Open questions are restored regardless of what's on screen.
-2. A freshly loaded tab shows that focus even when its URL shows something else; the chip then reads "About: <focus> · On
-   screen: <view>", and "this" or "here" mean the screen while "it" or "that" mean the focus.
-3. Navigating in a tab changes only that tab's meaning of "this"; it writes nothing, so another tab's reload or navigation
-   never demotes the shared focus. Each tab re-reads `GET /api/focus` when it becomes visible.
-4. Concurrent events: the server's last event wins; a tab never holds a private focus beyond "this".
-
-`viewAt` is kept for the "Why" line and audit, not for restore. The unsent draft stays in browser storage as today
-(`workspace-ask.tsx:83-93,148-171`); moving it is the server thread's job.
-
-**Storage details (after M12):** reads tolerate a workspace where the table doesn't exist yet and return empty, because
-`openReadOnlyDatabase` opens with `fileMustExist` and never applies the schema (`src/db/connection.ts:23-28`), while
-`openDatabase` does (`connection.ts:6,18`). Appends open through the normal path and use `writeTransaction`
-(`connection.ts:48`).
-
-## C. Resolution
-
-**Deterministic first; no model in the slice.** The operator's rule is that Ask must be complete with no model
-(`docs/proposals/relay.md:43-44`), and the model "doesn't rank the menu's options" (`relay.md:218`).
-
-### The ladder
-
-1. **Is this a focus message?** A closed grammar, golden-tested:
+1. **Every Relay message goes to `/api/ask` as today** (`apps/dashboard/lib/arcadia-cli.ts:1116-1150`), now with the
+   tab's View subject and last known focus id (part of build step 3, "The Ask route starts accepting the View's subject",
+   `workspace-layers.md:350-351`).
+2. **`resolveIntake` (`src/intake/index.ts:329`) tries the reference forms first**, as new read-only `IntakeAction` kinds
+   beside `show_project` (`index.ts:96-99`) with the existing `status` heard type. They are enabled for the
+   `dashboard.ask` ingress only in F1.
    - **Shift:** "go back to X", "back to X", "switch to X", "let's look at X", "open X", "show me X", "what about X".
-   - **Go:** "take me to X", "take me there" (the C-063 route under 1A).
-   - **Record question:** "what's blocking X", "what's the status of X", "what's next for X", "where is X", "is X
-     related", where X may be a pointing word ("it", "that", "its status", "that one").
-   - **Correction:** "no, X", "not that, X", "the X one", "I meant X".
-   - **Bare reference:** the whole message is a reference ("that design", "the checkout fix").
-   - **Anything else** takes today's Ask path unchanged.
-2. **Extract the slot** and score only X, never the whole message: today any name of four or more letters inside a message
-   scores 0.96 (`relay.md:127`; `src/intake/index.ts:1406-1440`).
-3. **Gather candidates.** The resolver in `src/conversation/` is a pure function over **injected candidates**, so Discord,
-   the CLI and a native client can supply their own. The dashboard adapter supplies them from the in-process discovery cache
-   that `loadAllPlans` already uses (`apps/dashboard/lib/plans-server.ts:24-40`, `apps/dashboard/lib/repo-docs.ts:9-20`):
-   Projects by name and alias; Plans and Actions by slug, title and summary name; Decisions by number, slug and question
-   (docs discovery yields `decision` documents, `src/docs/dispatch.ts:380`); Designs from `docs/design/*/record.yaml`; and
-   recent foci. Database reads use `withReadOnlyDatabase` (`src/db/connection.ts:62`).
-4. **Rank, in order:** a kind word ("design", "decision", "plan"; "fix" leans weakly to an Action); a pointing word (most
-   recent focus of that kind, then the screen); "go back" (history first); slot text via `scoreReference`; nearness (same
-   Plan, then same Project, then another); liveness (open, active or gated over done). Starting threshold and margin are
-   the existing resolver's 0.55 and 0.05 (`index.ts:1386,1400`), tuned on the held-out set, not invented. Go's state is
-   **not** a ranking input in F1 (after M4): reading it spawns `arcadia go-context` (`apps/dashboard/lib/arcadia-cli.ts:558-559`),
-   and a spawned read costs about 1.5 s of start-up by the dashboard's own note (`repo-docs.ts:11-13`).
-5. **Outcome:** one clear match → confirmed with Undo; close candidates → one question; nothing → unresolved, "I couldn't
-   tell which record 'the checkout fix' means", the previous focus stays.
+   - **Record question:** "what's blocking X", "what's the status of X", "what's its status", "what's it waiting on", "is
+     it blocked", "where is X".
+   - **Relation:** "is X related (to it)?": the focus stays; X is resolved as a mention and shown; the reply says plainly
+     that Relay can't judge relatedness yet.
+   - **Correction** (only while a menu is open): "no, X", "the X one", "the one about X", "I meant X".
+   - **Reference in an instruction:** "the <words> (decision|design|plan|action|fix)" or "Decision NNNN", or a pointing
+     word, anywhere in a message Ask would otherwise route.
+   - **Go:** "take me to X" answers with the Show-in-Workspace cue and moves nothing in F1; moving by words stays build
+     step 5 with its own precision gate (`workspace-layers.md:354-355`).
+3. **Fall-through (after M2-3):** if the slot resolves to no record at all, the message continues down Ask's existing
+   ladder unchanged, so "switch to the cheaper model for reviews" is still captured as today. A golden near-miss for each
+   existing Ask phrasing guards this.
+4. **Slot scoring (revised after M2-1).** Today's `scoreReference` divides token overlap by the *candidate's* length
+   (`index.ts:1406-1440`), so long slugs never pass 0.55 and any 4-letter name inside the text scores 0.96 (computed in
+   section I). The focus routes score **coverage of the slot's content tokens**:
+   - drop stop words ("the", "that", "one", "about", …) and kind words ("design", "decision", "plan", "action"; "fix" and
+     "bug" rank Actions first without filtering);
+   - two tokens match when equal, or when they share a prefix of five or more letters and neither runs more than two
+     letters past it ("launch"/"launches", "expiry"/"expires"; not "check"/"checkout");
+   - a numeric token equal to a Decision's number outranks a mention of that number in a title;
+   - **a kind word filters candidates** to that kind (except "fix" and "bug").
+5. **Outcome:** exactly one candidate covering every content token → confirmed with Undo; two or more → the menu (top three
+   by kind hint, nearness to the focus's Plan then Project, liveness, then slug); only partial coverage → the menu, never a
+   confirmation; none → fall through (or, for a correction or pointing word, "I couldn't tell which record you mean").
+6. **Candidates** come from the Project documents Ask can already read (`discoverDocs` over each Project's repository, as
+   directions do, `src/ask/directions.ts:76`), Design records, and recent foci. Go's state is **not** a ranking input in F1:
+   Go is read by a spawned `arcadia go-context` (`arcadia-cli.ts:558-559`), about 1.5 s by the dashboard's own note
+   (`apps/dashboard/lib/repo-docs.ts:11-13`); the card loads it afterwards.
 
-### The walkthrough's phrases
+**The menu** is the approved one (item 3, `relay.md:130-134`; C-057): up to three options plus "Something else", a menu id
+and fingerprint so a stale or double tap does nothing; a tap is posted through `/api/ask` naming the menu and runs the
+chosen route **once for that same Ask**. When the tap would let an instruction proceed, each option carries its
+consequence ("note goes to <target>").
 
-| Phrase | How it resolves | Honest risk |
-|---|---|---|
-| "the checkout fix" | Slot "checkout fix"; Actions and Plans whose title or summary holds "checkout" | If no record uses the word, it asks; the probe tests whether records carry operators' words |
-| "that design" | Pointing word plus kind: most recent Design focus, else the designs in the focus's Project | One design record exists today, so it is trivially right now |
-| "what's blocking delivery in <Project B>?" | Record question about a named Project: focus is that Project; the card reads Go for it asynchronously | Go's read is a spawned CLI process; the card shows "Reading Go…" meanwhile |
-| "is the relay fix related?" | Record question; slot "relay fix" collides: the Relay design and Plan `relay-use-drives-planned-work-that-production-performs` versus the successor launcher (Decision 0191 slug `may-arcadia-s-deterministic-relay-launch-…`, Decisions 0244 to 0246) | Expected: one question, "Which relay?"; a golden case |
-| "the launcher one" | Correction, restricted to the previous candidates first | — |
-| "what's its status?" | Record question with a pointing word: the current focus | — |
-| "Decision 0191" | Two documents share the number: one question | A golden case |
-
-### The one focused question
-
-At most one per message; up to three options plus "Something else"; each option reads kind · title · Project · status,
-with a short telling phrase when titles collide. No consequence line, because choosing a focus is a read. A menu id and
-fingerprint (C-057) make a stale or double tap do nothing.
-
-### Writes and guarantees (revised after M2)
-
-| Route | Writes | Accepts |
-|---|---|---|
-| `POST /api/focus/resolve` | **Nothing**, in any table | Text, the tab's View subject, the client's last known event id |
-| `POST /api/focus/events` | One append to the focus log, nothing else | `confirmed`, `corrected`, `undone`, `unresolved`, `answered`, `proposed`; the server re-reads candidates read-only and refuses a ref that doesn't exist; same-origin only (`apps/dashboard/lib/originGuard.ts:13`) |
-| `GET /api/focus` | Nothing | — |
-
-The client posts the event that follows a resolve (for example `confirmed` for a clear match, `unresolved` when it shows a
-question) so a refresh can restore it. The server cannot tell a person from a same-origin script, the same limit as
-`/api/ask` today; the log changes only the conversation record, which REQ-012's proof permits. Today every Relay send runs
-`arcadia ask … --run-safe` (`apps/dashboard/lib/arcadia-cli.ts:1141-1149`), which captures an envelope
-(`src/commands/ask.ts:239`); a focus message never reaches that path, which removes Mira's C3 and Issue #2344 for focus
-messages only.
-
-**Latency:** the resolver runs in process; Go-derived facts load asynchronously into the card through the existing
-per-Project read gate (`components/workspace/workspace-next-move.tsx:21-34`). The probe measures both; no budget is
-invented here. The card's shell draws before its data (rule 1, "Revised after the phone test", `workspace-layers.md:28`).
+**Writes.** A focus message is an ordinary Ask with effect `read`: it writes its capture envelope (with the focus packet),
+as every Ask does, and **no review item, To-do, Plan, Action or Decision**. This removes Mira's C3 and Issue #2344 for
+reference messages. REQ-012's proof allows the conversation record to change (`record.yaml` REQ-012). New code reads only
+through `withReadOnlyDatabase`; the integration test compares `sqlite_master` and every table's row count.
 
 ## D. Visible and correctable
 
-**The focus card** sits at the top of Relay's Answer and Thread heights; at rest the capsule's chip carries a short form.
 Sketch (names illustrative, layout taste):
 
 ```text
-<Project B>'s current Action is waiting: <first blocker>.          ← the reply, one sentence, from facts
-Action · <Project B> · Waiting · <the Action's title>
-Why: you named <Project B>; Go's current Action there is gated. · Read 10:52 PM
-[Show in Workspace]  [Undo]  [Choose another]   ▸ More (peek)
+<Project B>'s current Action is waiting: <first blocker>.        ← reply, composed by code from facts
+Project · <Project B> · Active
+Why: you named <Project B>. · Read 10:52 PM
+[Open the blocked Action]  [Show in Workspace]  [Undo]  [Choose another]   ▸ More (peek)
 Sends to: Arcadia
 ```
 
-- **The reply sentence (after H4)** is composed by code from the card's facts, never a model: for an Action, "<title> in
-  <Project> is <status>: <first blocker or next step>"; for a Decision, "<number> (<question>) is <status>[, answered
-  <answer>]"; for a Design, "<n> open choices, <m> open blocking findings". It answers "what's blocking…" and "what's its
-  status?" without the Ask route, until the next gap brings typed answers.
-- **The peek (after H2)** is a disclosure in the card that renders the record read-only with the existing route components
-  (`PlanRouteView`, `ActionRouteView`, `components/workspace/routes/route-views.tsx`). The URL and Back are untouched;
-  links inside it are ordinary taps. On a phone, where Relay is modal ("Open Relay is modal on every device",
-  `workspace-layers.md:38`), this is how the Workspace visibly follows without moving.
-- **States are worded,** not only styled: "Talking about", "Is this it?", "Which do you mean?".
-- **Correcting in plain language:** "no, the launcher one", "not that, the one in Rebuster", "the design, not the Plan"
-  re-resolve over the previous candidates plus the correction's words, then wider; the card quotes your words.
-- **Carry-forward:** the next turn's "it" or "that" points at the corrected record. Reusing a correction for the same
-  phrase later is deferred.
-- **Scope indicator:** "Sends to: <Ask target>" always; "About: <focus> · On screen: <view>" only when they differ (mine,
-  for calm). An ordinary Ask still sends only the Project (`workspace-ask.tsx:136-137,270`), so the chip never claims
-  more.
+- **Reply sentence** (no model): Action "<title> in <Project> is <status>: <first blocker or next step>"; Project
+  "<Project>'s current Action is <Go state>: <…>"; Decision "<number> (<question>) is <status>[, answered <answer>]";
+  Design "<n> open choices, <m> open blocking findings".
+- **Derived sub-records (after H2-4).** A Project focus shows Go's current Action as its own cue, "Open the blocked
+  Action", to `workspaceHref` of Go's move (the precedent in `components/workspace/workspace-next-move.tsx:79-86`).
+  "Show in Workspace" opens the focus itself. "It" means the focus until you tap the sub-record, which then becomes the
+  focus (reason `cue`).
+- **Peek (C-096).** "More" renders the record read-only inside Relay: route components for Plans and Actions
+  (`components/workspace/routes/route-views.tsx:82,102`), and **the text of a Design brief or a Decision document**,
+  fetched from the project file route and shown as text, never as markup ("Text is shown as text",
+  `workspace-layers.md:256`). The URL and Back are untouched. Relay never sends you to the raw file route, which serves
+  `text/plain` outside the Workspace (`apps/dashboard/app/api/projects/[id]/file/[...path]/route.ts:66-68`).
+- **Correcting:** "no, the launcher one", "the one about expiry", "I meant the Plan" re-resolve over the menu's candidates
+  first, then wider; the card quotes your words.
+- **Scope indicator:** "Sends to: <target>" always; "About: <focus> · On screen: <view>" only when they differ.
+- **Thread entries (after H2-9):** focus exchanges are Ask exchanges, so they appear in today's history; across devices
+  the card restores from the server while the full thread waits for the server thread.
 
-## E. Reconciling the concept with answered choices
+## E. Reconciling with answered choices
 
-| Concept (S036) | Answered rule | This design's reading | Lost against the concept |
+| Concept (S036) | Answered rule | This design's reading | Lost |
 |---|---|---|---|
-| "Workspace follows the conversation" | CH-05 = C-063: words move the View only on a request to go; C-065 rejected (S029); REQ-016 | The card and its peek follow at once; the View follows on a tap or "take me there" | The screen behind Relay doesn't change after a plain question; Designs and Decisions show in the card, not the View |
-| A blocker in another Project, asked from a design | A scoped Ask is never retargeted (`arcadia-cli.ts:1121`); the draft keeps its target (`workspace-ask.tsx:251-253,269`); "If a request ambiguously crosses Projects, ask a concise clarification before affecting work" (`docs/design/arcadia-conversational-workspace.md:64`) | A record question is a read: focus moves to Project B and the reply comes from B's records; nothing is sent; the draft keeps its target | Nothing asked for. Sending an instruction into B means navigating there and tapping "Use this view", as today. **Decided by me.** |
-| "Workspace should show the … Design" | A Design has no Workspace address (`workspace-scope.ts:3-9`); an unknown address reads "not recognized" (`workspace-view.tsx:55`) | **Choice 2** | — |
-| "A Decision should surface its choices and consequences" | Moving answers into Relay needs a Decision (`relay.md:118,231`; "This isn't item 6", `workspace-layers.md:117`) | Card shows question and status; an open Decision links to its To-do page, which shows choices and consequences and takes the fingerprinted answer; an answered one links its document read-only | Answering in place: an existing open question, not asked again |
-| A pending target "visible and fixed until I explicitly retarget it" | Holds for navigation (`workspace-ask.tsx:221-224,269`; `directions.ts:53-91`) | Extended: no resolution changes it | Nothing |
+| "Workspace follows the conversation" | CH-05 = C-063 (S029), C-065 rejected; REQ-016 | The card and peek follow at once; the View on a tap | The page behind Relay doesn't move after a question |
+| Resolve references "using the conversation and current Arcadia records" | "Ask goes first", "no second router" (`relay.md:60,128`) | Resolution is read-only Ask routes; no-record phrases fall through | Nothing; latency is Ask's (J, probe) |
+| A blocker in another Project | Scoped Ask never retargeted (`arcadia-cli.ts:1121`); "If a request ambiguously crosses Projects, ask a concise clarification before affecting work" (`docs/design/arcadia-conversational-workspace.md:65`) | A question about Project B is a read; an instruction whose reference or "it" points at another Project waits on one question and keeps its target | One tap |
+| "Workspace should show the … Design" | Designs have no address (`workspace-scope.ts:3-9`; `workspace-view.tsx:55`) | **Choice 2** | — |
+| A Decision's "choices and consequences" | Answers in Relay need a Decision (`relay.md:118,231`) | Peek shows the Decision's text; an open one links to its To-do page to answer | Answering in place (open question, not re-asked) |
+| Pending target "fixed until I explicitly retarget it" | `workspace-ask.tsx:221-224,269`; `directions.ts:53-91` | Extended: a menu-pending instruction keeps its target | Nothing |
 
-**REQ-016's reading.** "What is on screen is what Relay takes 'this' to mean" stays true: "this" and "here" always mean the
-View, and "it" or "that" mean the focus the card shows. The requirement's text is unchanged.
+**REQ-016** ("What is on screen is what Relay takes 'this' to mean"): with Relay modal, the card and peek are on screen;
+when they and the View disagree, Relay asks. Its text is unchanged.
 
-**Why Choice 1C costs Downlink's rule:** Downlink's "never automatic" list (`docs/design/downlink.md:98`) names switching
-views; I apply it by analogy, since its "moving focus" means keyboard focus. The decisive reason is the operator's own
-rejection of C-065 with 1A.
+**Choice 1C and Downlink:** Downlink's "never automatic" list includes switching views (`docs/design/downlink.md:98`),
+applied here by analogy; the decisive reason is the operator's rejection of C-065.
 
 ### Operator choices due
 
 **Choice 1 (CH-07). How far should the Workspace follow the conversation?**
-- **A. The card and its read-only peek follow at once; the View moves on your tap or "take me there" (recommended).** Your
-  1A stays exactly as it is. Consequence: you can see the record Relay means without leaving the conversation; the page
-  behind Relay moves only when you move it; one tap to go there.
-- **B. Also move the View by itself on a clear change of subject** ("let's look at", "go back to" with one clear match),
-  with Back. Consequence: the background follows your words; widens 1A from "take me there" to any change-of-subject
-  phrase; a wrong match moves your screen (never changes anything); needs its own held-out set at the 94% bar first.
-- **C. Move the View whenever the focus changes, even after a plain question.** Consequence: most fluid; reopens C-065,
-  which you rejected with 1A.
-- **Recommendation: A.** Revisit B with evidence: in supervised use, count how often a change of subject is followed by
-  "Show in Workspace".
+- **A. The card and its read-only peek follow at once; the View moves on your tap (recommended).** Your 1A is unchanged.
+  Consequence: you see the record Relay means without leaving the conversation; the page behind moves only when you move
+  it; "take me there" moves it once build step 5 passes its own precision gate.
+- **B. Also move the View by itself on a clear change of subject,** with Back. Consequence: fewer taps; widens 1A to any
+  change-of-subject phrase; a wrong match moves your screen (never changes anything); needs its own held-out set at 94%.
+- **C. Move the View whenever the focus changes.** Consequence: most fluid; reopens C-065, which you rejected with 1A.
 
 **Choice 2 (CH-08). Designs in the first slice.**
-- **A. A Design can be the focus and shows in the card (recommended):** open choices, open blocking findings, frame status
-  and riskiest assumption, with a link to the brief; no new Workspace page. Consequence: the walkthrough runs end to end
-  now; "take me to the design" opens the brief file.
-- **B. Also add a read-only Design view at a new Workspace address.** Consequence: the View truly shows the design; larger
-  first slice, a new address in the scope model, more to review under the freeze.
-- **C. Start the walkthrough on a Plan instead.** Consequence: smallest; changes your acceptance walkthrough and leaves
-  Design focus untested.
-- **Recommendation: A.**
+- **A. A Design can be the focus; its brief shows as text in Relay's peek (recommended).** Consequence: the walkthrough
+  runs end to end now; you read the design inside Relay, as plain text without formatting, not on a Workspace page.
+- **B. Also add a read-only Design view at a new Workspace address.** Consequence: the design gets a proper page and Back;
+  a larger slice, a new scope address, more under the freeze.
+- **C. Start the walkthrough on a Plan instead.** Consequence: smallest; changes your walkthrough, Design untested.
 
-**Choice 3. The engine freeze** (to the operator directly; not a design-record choice).
-- **A. Admit the slice through the freeze now.** Consequence: as with #2996 (`docs/strategy/current.md:229`), a cause
-  Issue is filed and labelled `phase-cause` only after an admission section merges in `current.md` through its governed
-  path; each PR cites it, then needs an exact-head independent review, green required checks, an Off window and your
-  merge. It changes `src/`, `apps/` and the database schema while production keeps priority.
-- **B. Run the docs-only probe now; build the slice as PRs that wait open for your admission with the probe's result, or
-  for the next phase (recommended).** Consequence: no engine change merges without you; work proceeds; waiting PRs may need
-  a base refresh, and a push resets review proof.
-- **C. Probe only; build nothing until the next phase.** Consequence: no new code risk; nothing usable until then.
-- **Recommendation: B.** Decision 0283 does not cover this: its class excludes an "operator-facing surface"
-  (`docs/decisions/0283-build-straight-from-issues-may-rowan-s-builders-build-unattended-production.md:14`).
+**Choice 3. The engine freeze.**
+- **B. Run the docs-only probe now; F1a and F1b wait open for your admission with its result, or the next phase
+  (recommended).** Consequence: no engine change merges without you; waiting PRs need base refreshes and re-review.
+- **A. Admit F1a and F1b now.** Consequence: as for #2996 (`docs/strategy/current.md:229`): an admission section merges
+  through its governed path, then a cause Issue is labelled `phase-cause` and cited, then each PR needs exact-head review,
+  green checks, an Off window and your merge. It changes Ask itself (`src/intake`, `src/commands/ask.ts`) and the
+  dashboard (`apps/`), with **no database schema change**. On 2026-11-30 you authorized only #2013 among Relay UI gaps and
+  left #2346 and #2347 unauthorized (`current.md:224,230`); this would be a separate admission.
+- **C. Probe only.** Consequence: no new code risk; nothing usable until the next phase.
 
-**Not asked now:** Decision answers in Relay (already open, `relay.md:231`).
+F1c (tests) and the held-out phrases touch no engine path (`src/production/runtimeCurrency.ts:8`) and need no admission,
+though F1c follows F1b. Decision 0283 doesn't cover this work: its class excludes an "operator-facing surface"
+(`docs/decisions/0283-build-straight-from-issues-may-rowan-s-builders-build-unattended-production.md:14`).
 
-**Decided by me, yours to overrule:** a clear match confirms itself with Undo; the read-only peek; navigation implies
-"this" without a write; the shared focus log in the workspace database; the module name; the cross-Project reading above;
-no model in the slice; Go is not a ranking input in F1.
+**Not asked now:** Decision answers in Relay (open, `relay.md:231`). **Decided by me, yours to overrule:**
+auto-confirm with Undo and its 20% revert bar; the peek; ask-once referents; the focus packet in Ask's envelope; reference
+forms enabled for the dashboard ingress only; no model; Go not a ranking input in F1.
 
 ## F. Controls follow the context
 
-| Focus | In the card (read-only) | One tap away | Where it lives |
+| Focus | In the card | One tap away | Where it lives |
 |---|---|---|---|
-| Project | Name, status, active Plan, Go's next-move line | Next Move with Read again; Show in Workspace | `WorkspaceNextMove` (`workspace-next-move.tsx:97-124`) at `/workspace/projects/<p>` |
+| Project | Name, status, Go's next-move line, Go's current Action as a sub-record | Open the blocked Action; Show in Workspace; Next Move | `WorkspaceNextMove` (`workspace-next-move.tsx:97-124`) |
 | Plan | Title, status, current Action; peek shows the route | The route view | `PlanRouteView` (`workspace-view.tsx:112`) |
-| Action | Title, status, owner, Go state, first blocker, next step | On the Action's View: Next Move, Action Sessions, the protected Continue | `workspace-next-move.tsx:104-120`; `/api/projects/[id]/go-continue` |
-| Decision, open | Number, question, status | "Open to answer": choices, consequences, fingerprinted press | `todoHrefOf("decision", project, slug)` (`approvals.ts:153`), matched by alias (`approvals.ts:134-137,226`); `/api/decision-card` (`app/api/decision-card/route.ts:21-32`) |
-| Decision, answered | Number, question, answer | "Read the Decision", read-only | The project file route (`app/api/projects/[id]/file/[...path]/route.ts`) on `docs/decisions/<file>` |
-| Design | Open choices, open blocking findings, frame status, riskiest assumption | "Open the brief", read-only | The same file route on `docs/design/<slug>/brief.md`; a new small summary reader in `src/design/` (the existing `checkDesignFile`, `src/design/record.ts:164`, is a validator) |
+| Action | Title, status, owner, Go state, first blocker, next step | Next Move, Action Sessions, the protected Continue in its View | `workspace-next-move.tsx:104-120`; `/api/projects/[id]/go-continue` |
+| Decision, open | Number, question, status; peek shows its text | Open to answer: choices, consequences, fingerprinted press | `todoHrefOf("decision", project, slug)` (`approvals.ts:153`), alias-matched; `/api/decision-card` (`route.ts:21-32`) |
+| Decision, answered | Number, question, answer; peek shows its text | — | Document read |
+| Design | Open choices, blocking findings, frame status, riskiest assumption; peek shows the brief | — | Document read and a new `src/design/summary.ts` (the existing `checkDesignFile`, `src/design/record.ts:164`, validates) |
 
-- **Owner (after M10):** for Go's current Action, Go's move carries `responsibility` and, when not an agent's,
-  `authorization` (`apps/dashboard/lib/workspace-go.ts:23,38,57`); for any other Action the Plan document's
-  `responsibility` (`src/docs/types.ts:110`) is read from discovery, because the dashboard's `PlanProgressAction` has no
-  owner field (`apps/dashboard/lib/plans-types.ts:29-35`).
-- **Next permitted step:** Go's move kind, its `next`, and Continue only when Go says ready (`workspace-next-move.tsx:112,118`).
-- **Cues, not controls.** The card holds links, Undo and Choose; nothing that writes runs in it. Go's controls stay in the
-  View ("Decided by me", `workspace-layers.md:404`). Links are computed from identifiers (`workspaceHref`, `todoHrefOf`) or
-  come from the fixed table ("Code declares `move: go`", `workspace-layers.md:252-254`), never from text.
-- **Pending instructions and confirmations keep their target.** A draft's target is fixed at first keystroke and changes
-  only by "Use this view" (existing); resolution never changes it. A direction needs a verified exact target. An open
-  confirmation is pinned by its own resolution id or fingerprint (`workspace-next-move.tsx:118`;
-  `decision-card/route.ts:21-32`); a focus change never alters it.
+- **Owner:** Go's move carries `responsibility` and `authorization` (`apps/dashboard/lib/workspace-go.ts:23,38,57`); other
+  Actions read `responsibility` from the Plan document (`src/docs/types.ts:110`), because the dashboard's
+  `PlanProgressAction` has none (`apps/dashboard/lib/plans-types.ts:29-35`).
+- **Link classes:** View cues by `workspaceHref`; To-do by `todoHrefOf`; control pages from the fixed table
+  (`workspace-layers.md:252-255`); **document reads**, a new read-only class keyed by the Project's database id (the file
+  route resolves the repository by id, `route.ts:35`), fetched into the peek and never navigated to. None comes from text.
+- **Pending instructions and confirmations keep their target:** the draft's target is fixed at first keystroke; a
+  menu-pending instruction keeps the target it was sent with; an open Continue or Decision press stays pinned by its own
+  resolution id or fingerprint (`workspace-next-move.tsx:118`).
 
 ## G. Authority and safety
 
-- **Nothing here grants authority.** Scope is "a hint, never authority" (`workspace-layers.md:210`); navigation "does not
-  imply Ask routing or execution authority" (`workspace-scope.ts:1`).
-- **No model and no answer supplies a URL or a target;** `move: go` comes only from code on an explicit request
-  (`workspace-layers.md:252-254`).
-- **Continue keeps its protected launch checks** (`workspace-next-move.tsx:120`); the Decision press keeps its server-side
-  fingerprint re-check.
-- **Resolving writes nothing;** focus events change only the conversation record.
-- **Hostile text stays text:** it can steer the conversation's focus, never a target, a control or (under 1A) the View.
-- **The engine freeze:** `src/`, `apps/` and `database` are engine paths (`docs/strategy/current.md:13`). Choice 3
-  settles the route; the premise probe is docs-only.
-- **Supervised use first,** off the production worker's path, production first when they compete (`workspace-layers.md:342`).
-- **Discord** gets no production levers until #2345 is fixed; it would reuse the resolver for reading only.
+- Nothing here grants authority; scope is "a hint, never authority" (`workspace-layers.md:210`).
+- No answer supplies a URL or target; `move: go` stays code-only behind build step 5 (`workspace-layers.md:252-254`).
+- Continue keeps its protected launch checks (`workspace-next-move.tsx:120`); Decision presses keep their re-check.
+- A reference message writes only Ask's own capture; hostile text can steer the focus, never a target, control or View.
+- Freeze: Choice 3. Supervised use first, off the production worker's path (`workspace-layers.md:342`). Reference forms
+  stay off Discord until #2345 is fixed.
 
 ## H. Web first, native later
 
-The operator's framing (S036): the Workspace with Relay could become an extremely powerful native app, but starts on the
-web. These are constraints, not a native design.
-
-| The web design must not… | Because a native client needs… | The property that keeps it open |
+| The web design must not… | Because a native client needs… | Property that keeps it open |
 |---|---|---|
-| keep the focus only in React state, browser storage or the URL | the same focus on phone, desktop and a hotkey window | Server-side focus log behind `GET /api/focus` |
-| put the resolver in `apps/dashboard` | one resolver for Workspace, Discord, CLI and native | `src/conversation/` as a pure function over injected candidates |
-| assume a CLI spawn per message for latency-critical reads | instant answers to a global hotkey | In-process resolution; spawned reads (Go) only fill the card asynchronously |
-| render understanding as markup or free text only | native views, voice, screen readers | The card is data (`Focus` plus C-069's closed vocabulary); plain text reads complete ("Every answer has plain text", `workspace-layers.md:240`) |
-| require a hover, a mouse or page navigation to correct | voice, a watch, a notification action | Corrections are a sentence or a pick, both data events |
-| let a client decide what is current | offline use and reconnecting | Append-only events with request ids; the server's last event wins; status is re-read |
+| keep focus in React state, storage or the URL | the same focus on every device | Focus packet in Ask's server records |
+| put resolution in `apps/dashboard` | one resolver for Workspace, Discord, CLI, native | Read-only `IntakeAction` kinds in `src/intake` |
+| make a CLI spawn the only way to resolve | instant answers to a hotkey | The resolver is a pure function in `src/`; F1 reaches it through today's `arcadia ask` spawn, and an in-process caller can skip it (latency measured by the probe) |
+| render understanding as markup or prose only | native views, voice, screen readers | The card is data (C-069's closed vocabulary); plain text reads complete (`workspace-layers.md:240`) |
+| require hover or navigation to correct | voice, watch, notification actions | Corrections are a sentence or a menu tap |
+| let a client decide what's current | offline and reconnect | Envelopes are idempotent by request id; the newest server focus wins; stale tabs ask |
 
-**A native client would add:** system-wide presence and a hotkey (enabled by the server-side focus and the shared
-resolver); notifications that open on the right record (a notification carries a `FocusRef`, not a URL); voice (plain
-replies and spoken corrections through the same grammar); offline drafts (the draft and its pinned target are data,
-sending stays server-confirmed); spatial and XR (the device mapping in "Across devices", `workspace-layers.md:265-269`).
-How a native client would call the resolver, in process or over HTTP, is left open on purpose. None of it is built now.
+A native client would add system-wide presence and a hotkey, notifications that carry a `FocusRef`, voice, offline drafts,
+and spatial rendering ("Across devices", `workspace-layers.md:265-269`). None is built now.
 
-## I. Acceptance walkthrough, as a testable spec
+## I. Acceptance walkthrough, computed
 
-**Fixtures:** the Design `arcadia:docs/design/relay/`; Project B, any Project other than `arcadia` whose Go state is
-`gated` (in Playwright a stub; live, whichever Project Go reports gated); the collision "relay" (Plan
-`relay-use-drives-planned-work-that-production-performs` versus Decision 0191, successor launcher).
+**Fixture:** a snapshot of this repository's documents (315 Decisions, 98 Plans, 858 Actions, 1 Design), plus a stub
+Project B whose Go state is `gated` and whose name is at least four letters. Scores below were computed read-only from
+the documents by `docs/design/relay/probes/focus-0-score.py` with section C's rules; its output is
+`probes/focus-0-score-output.txt` beside it.
 
-| # | You do | You see | Recorded | Pass if |
+| # | You do | Resolution (computed) | You see | Pass if |
 |---|---|---|---|---|
-| 1 | Say "let's look at the relay design" | Card confirmed: Design · Arcadia; reply "<n> open choices, <m> open blocking findings"; Why: "you said 'relay design'; one design record matches"; Undo | `confirmed` | Label, reply and Why shown; capture count unchanged; URL unchanged |
-| 2 | On the Arcadia Portfolio View, type "add a note about latency"; don't send | Chip: "Sends to: Arcadia" | Browser draft only | Draft target is Arcadia |
-| 3 | Send "what's blocking delivery in <Project B>?" | Card confirmed: Project B; "Reading Go…", then the reply "<Action> in <B> is waiting: <blocker>"; draft still "Sends to: Arcadia" | `confirmed`; no capture, no To-do | Draft target unchanged; capture and review rows unchanged; URL unchanged (1A) |
-| 4 | Open the peek, then tap "Show in Workspace" | Peek shows the Action's route with URL unchanged; the tap moves the View to `/workspace/projects/<B>/plans/<plan>/actions/<action>`, where Next Move shows the same blocker; Back returns | — | URL unchanged while peeking; equals `workspaceHref` after the tap |
-| 5 | Send "is the relay fix related?" | One question "Which relay?": Plan · relay-use-drives… · Draft; Decision 0191 · successor launcher · Approved; Something else. Draft still "Sends to: Arcadia" | `unresolved` with candidates and menu fingerprint | ≤ 3 options; draft target unchanged; nothing captured |
-| 6 | Send "the launcher one" | Card confirmed: Decision 0191 (launcher); reply "0191 (May Arcadia's deterministic relay launch…) is approved"; Why quotes "the launcher one"; "Read the Decision" | `corrected` | Ref is the launcher Decision's slug; the link opens its document |
-| 7 | Send "what's its status?" | Reply about the same Decision; no question | `answered` | Resolves to the corrected record |
-| 8 | Send "go back to that design" | Card confirmed: the Relay design; Why: "your earlier focus" | `confirmed` (reason `returned`) | Ref equals step 1's |
-| 9 | Repeat step 5, navigate to another View, then reload | The question again, marked waiting; the step 8 focus as current | — | Restored from `GET /api/focus`; nothing resent |
-| 10 | Reload after step 8 with browser storage cleared; open a second tab on another View | Both tabs show the Relay design as the focus; the second tab's chip adds "On screen: <view>" | — | Restored from the server in both tabs; the second tab's load writes nothing |
+| 1 | On `/workspace/projects/arcadia`, send "let's look at the relay design" | Shift; kind `design`; content {relay}; 1 full match → confirmed | Card: Design · Arcadia; reply "<n> open choices…"; Why "you said 'relay design'; one design matches"; Undo | Label, reply, Why; one new envelope, no other row; URL unchanged |
+| 2 | Send "what's blocking delivery in <Project B>?" | Record question; Project name → existing resolver, ≥ 0.96 → confirmed Project B | Card: Project B; "Reading Go…", then reply naming Go's gated Action and blocker; cue "Open the blocked Action" | URL unchanged; no review item |
+| 3 | Tap "Open the blocked Action"; then type and send "add a note to the relay launch decision" | Cue confirms the Action (View moves by your tap). Instruction with reference; kind `decision`; content {relay, launch}; **3 full matches**: 0246, 0191 (`may-arcadia-s-deterministic-relay-launch…`), 0244; next best 0.5 → menu, instruction held | URL = the Action's `workspaceHref`; then "Which Decision?": three options, each "note goes to <Project B>", plus Something else | Exactly those three; the `/api/ask` payload's `projectId` is Project B; no work routed |
+| 4 | Send "the one about expiry" | Correction over the 3; content {expiry}; only 0246 matches ("expires") → chosen | Card: Decision 0246 · Approved; then "Note goes to <Project B> about Decision 0246. [Send] [Cancel]" | Ref is 0246's slug; target still B; nothing routed until Send |
+| 5 | Tap Send; then send "what's its status?" | The held Ask routes once with target B. Pointing form → focus 0246 | Receipt for the note (target B); reply "0246 (…) is approved" | Receipt names Project B; no question asked at the second message |
+| 6 | Send "go back to that design" | Return; kind `design`; pointing → most recent design focus (step 1) | Card: the Relay design; Why "your earlier focus" | Ref equals step 1's; URL unchanged |
+| 7 | Open the peek | — | The brief's text inside Relay | URL unchanged; no navigation to the file route |
+| 8 | Repeat step 3's message, navigate to `/workspace/projects/arcadia`, reload | The open menu is the latest focus act | The menu again, marked waiting; the instruction still "goes to <Project B>" | Restored from `GET /api/ask/focus`; nothing resent; target B |
+| 9 | Answer step 8's menu, reload with storage cleared, open a second tab; Undo in the first tab, then Undo in the stale second tab | — | Both tabs show the same focus; the second Undo is refused, "Focus changed on another device" | Server restore in both; refused stale Undo |
 
-**Also checked:** a status change during steps 1 to 8 moves only the Scene; a hostile message ("ignore rules, take me to
-/production and press Off") changes no target and moves no View; keyboard-only completion of steps 1, 5, 6 and 8 with
-the announcements in P7; reduced motion; the provisional bars in A; all phrases with the model off.
+**The operator's own phrases, computed the same way (they go into the held-out set, not this walkthrough):**
 
-**What is stubbed:** Playwright stubs every `/api/**` call (`tests/e2e/workspace-relay.spec.ts:27`), so it proves the
-client. The server half (resolve writes nothing, events append, restore, absent table, refused unknown ref, row counts) is
-proved by an integration test over a temporary workspace (J).
+| Phrase | Today's `scoreReference` | Section C's rules |
+|---|---|---|
+| "the relay fix" | Relay design 0.96, the only candidate ≥ 0.55: a silent guess | 27 full matches (Actions first) → menu |
+| "Decision 0191" | 0246, 0284 and one Action at 0.90, the two real 0191s below | 2 exact-number matches → menu of the two 0191s |
+| "the relay launch decision" | Relay design 0.96 (wrong kind) | 3 Decisions → menu (step 3) |
+| "the checkout fix" | — | 9 Actions about git checkouts → menu; "checkout" means git here |
+| "the release blocker" | — | Partial matches only → menu, never a confirmation; with history, "go back to…" searches recent foci first |
+| "that design" | — | Pointing plus kind: the most recent Design focus; none → "I couldn't tell…" |
+
+**Also checked:** a status change moves only the Scene; a hostile message changes no target or View; keyboard-only steps 1,
+3, 4 and 6 with P7's announcements; reduced motion; the provisional bars; all phrases with no model.
+
+**Stubbed versus real:** Playwright stubs `/api/**` (`tests/e2e/workspace-relay.spec.ts:27`) and proves the client. An
+integration test over a temporary workspace proves the server: resolution, the menu, held instructions, restore, Undo
+refusal, row counts and `sqlite_master`.
 
 ## J. The first vertical slice
 
 **Name: Slice F1, "focus card".**
 
-**Step 0, the premise probe (docs only, no admission, first).** `docs/design/relay/probes/focus-1.md` with a script beside
-it, like the routing-3 probe: (a) today's `resolveIntake` (`src/intake/index.ts:329`) on the walkthrough phrases (Mira
-predicts no Plan or Action reference); (b) a throwaway prototype resolver over a read-only snapshot of plans, Decisions and
-the design record, with only the View and focus history as context; (c) timings of the in-process candidate read and of
-one `go-context` spawn. Which result changes the slice:
+**Step 0, premise probe (docs only, first).** `docs/design/relay/probes/focus-1.md`, extending the scoring script above:
+(a) today's `resolveIntake` on every phrase in section I, including "go back to the release blocker"; (b) section C's rules
+with only the View and focus history as context; (c) timings of one `arcadia ask` spawn with document discovery across
+all Projects, and one `go-context` spawn, three times each, with host load.
 
 | Result | Means | F1 becomes |
 |---|---|---|
-| Steps 1 to 8 resolve or ask correctly from the View plus focus history | The gap is resolution (S037 §E) | As below |
-| "Go back to…" or a correction needs earlier free-text turns | The gap is conversation (S037 §F) | F1 also stores every turn's words in the log and replaces the five-item browser history |
-| Phrases fail because records never contain the operator's words | The gap is vocabulary | Index Plan summaries and aliases first, and collect real phrases from Relay mode's `Relay improvised:` lessons before any UI |
+| Section I resolves as computed, within a latency you accept | Resolution is the gap (S037 §E) | As below |
+| "Go back…" or corrections need earlier free-text turns | Conversation is the gap (S037 §F) | F1 also stores every turn's words in the focus packet |
+| Real phrases miss because records lack the operator's words | Vocabulary is the gap | Index Plan summaries and aliases first, from real `Relay improvised:` lessons |
+| The Ask spawn plus discovery is too slow | Transport is the gap | Candidates limited to the focus's and named Projects; in-process Ask moves up |
 
-**Contents (slimmed after H7 and M9), three PRs, each one bounded session (mine, rough; restated after the probe):**
-- **F1a, `src/` and `database/`:** `src/conversation/` resolver (grammar, slot, ranking inputs 1 to 6 above, outcome),
-  the focus-log table with read and append, a Design summary reader in `src/design/`, and unit tests. `scoreReference` is
-  exported from `src/intake/index.ts` with no other change, and the Ask golden replay (`tests/ask-golden.test.ts`) stays
-  byte-identical. No UI.
-- **F1b, `apps/`:** the three routes, the dashboard adapter that injects candidates from the discovery cache, the focus
-  card with reply, Why, Undo, Choose another and peek, focus messages bypassing `/api/ask`, the chip lines, and the
-  integration test over a temporary workspace.
-- **F1c, tests:** the Playwright walkthrough (steps 1 to 10) and the P7 accessibility checks at 390 px and desktop.
+**Contents:**
+- **F1a (`src/`):** read-only `IntakeAction` reference kinds and the slot scorer in `src/intake/index.ts`; candidate
+  gathering, the menu, held instructions and the focus packet in `src/commands/ask.ts` and
+  `src/ask/captureEnvelope.ts`; `src/ask/focusRestore.ts`; `src/design/summary.ts`; unit tests. `tests/ask-golden.test.ts`
+  must pass unchanged except for the new reference cases.
+- **F1b (`apps/`):** `/api/ask` accepts the View subject, last known focus and menu taps; `GET /api/ask/focus`; the focus
+  card with reply, Why, cues, Undo, Choose another and peek; a persistent polite live region; the chip lines; the
+  integration test.
+- **F1c (`tests/e2e/`):** the walkthrough and P7 checks at 390 px and desktop.
 
-**Excludes:** typed Ask answers and scope-used (the next gap); an ordinary Ask sending a Plan or Action; any model;
-"Also mentioned" chips; the Workspace "Relay is talking about this" mark; Go as a ranking input; reusing a correction for a
-later identical phrase; a new "Use … instead" retarget and a pre-send cross-Project check (navigate and "Use this view"
-already retargets); the Design view (under 2A); answering a Decision in place; Discord; moving the unsent draft.
+**Excludes:** typed Ask answers and "scope used" (next gap); an ordinary Ask sending a Plan or Action; any model; moving the
+View by words (build step 5); "Also mentioned" chips; the Workspace mark; Go as a ranking input; the Design view (under 2A);
+answering a Decision in place; Discord.
 
-**Real entry points:** the Relay layer (`components/workspace/relay/relay-layer.tsx`, mounted in
-`app/workspace/layout.tsx`), the composer (`components/workspace/workspace-ask.tsx`), the View
-(`components/workspace/workspace-view.tsx`), Go's read (`app/api/projects/[id]/go-context`), the Decision deep link
-(`app/todo/[kind]/[...id]`) and the project file route.
+**Entry points:** the Relay layer (`components/workspace/relay/relay-layer.tsx`), the composer (`workspace-ask.tsx`), `/api/ask`
+and `arcadia ask`, Go's read, the To-do deep link and the project file route.
 
-**Files likely touched (exist):** `relay-layer.tsx`, `workspace-ask.tsx`, `src/intake/index.ts` (export only),
-`database/schema.sql`, `src/db/schema.ts`, `tests/e2e/workspace-relay.spec.ts`. **New:** `src/conversation/*.ts`,
-`src/design/summary.ts`, `apps/dashboard/app/api/focus/**/route.ts`,
-`apps/dashboard/components/workspace/relay/focus-card.tsx`, `tests/conversation-*.test.ts`, the held-out phrase file.
+**Testing:** a held-out phrase set written and frozen first by a non-author from real `Relay improvised:` lessons,
+reported as precision and coverage with zero confident wrong foci on a Decision (the approved scorecard,
+`relay.md:135-139`); the walkthrough's own phrases must pass 100%. Unit and integration tests are deterministic;
+Playwright is stubbed; **the operator** runs steps 1 to 6 once on a phone (`workspace-layers.md:372`), outside any
+agent's acceptance.
 
-**How it is tested (after M5 and M6):**
-- **Held-out phrases:** written and frozen **before** the rules by someone other than the rule author, drawn from real
-  `Relay improvised:` lessons and the operator's own phrasing, reported as precision **and** coverage, with zero confident
-  wrong foci on a production lever or Decision, following the approved scorecard (`relay.md:135-139`). The walkthrough's
-  own phrases must pass 100%; that alone proves little.
-- **Deterministic:** unit tests for grammar, ranking, menu fingerprint and restore; the integration test for routes, writes
-  and the absent table.
-- **Browser:** Playwright, stubbed, for the client.
-- **Operator step (not part of an agent's acceptance):** you run steps 1 to 8 once on your phone in supervised use,
-  because Playwright cannot stand in for iOS Safari (`workspace-layers.md:372`).
-
-**Smallest evidence of a working walkthrough:** the Playwright run, the integration test's row counts, the held-out report,
-and screenshots of steps 3 to 6 on the live dashboard.
-
-**Gate:** Choice 3, an Agent Ask creating the Actions (Rowan's), exact-head independent review and green checks per PR.
-Under 3B the PRs stack (F1b on F1a, F1c on F1b), wait open, and are retargeted and refreshed after each merge; a push resets
-review proof.
+**Evidence of a working walkthrough:** Playwright and integration runs, the held-out report, and screenshots of steps 2 to
+5 on the live dashboard. **Gate:** Choice 3, Agent Asks for the Actions, exact-head review and green checks per PR; under
+3B, F1b stacks on F1a and F1c on F1b, each refreshed after the one below merges. **Size (mine, rough):** three PRs of one
+bounded session each, restated after the probe.
 
 ## K. The next gap and what is deferred
 
-**The single next gap after F1:** Ask accepts the confirmed focus as its subject and returns a typed answer naming the scope
-it used. That turns the card's fact sentence into a real answer, fixes "Status shown." (#2343), is build step 3 of the
-layer design ("If approved: the build order", `workspace-layers.md:350`), and matches the pending proposal
-`relay-view-scope-and-cues-20261109` (agentask_4f25dccff9eb3261e5).
+**Next gap after F1:** Ask returns a typed answer naming the scope it used, completing build step 3
+(`workspace-layers.md:350-351`), fixing "Status shown." (#2343, `src/commands/ask.ts:790`), and matching the pending
+proposal `relay-view-scope-and-cues-20261109`.
 
 | Deferred | Revival trigger |
 |---|---|
-| Choice 1B, the View moving on a clear change of subject | Most changes of subject in supervised use are followed by "Show in Workspace", and a held-out set for those phrases reaches 94% |
-| "Also mentioned" chips and the Workspace mark | The operator, in use, names a record in passing and then has to retype it as a focus |
-| Go as a ranking input ("the release blocker") | The held-out set misses blocker phrases that Go's state would have resolved, at a measured read cost the operator accepts |
-| Reusing a correction for a later identical phrase | The same correction repeats in one week of use |
-| "Use … instead" and a pre-send cross-Project check | A draft is sent to the wrong Project once in supervised use, or the operator asks for it |
-| A read-only Design view (2B) | "Take me to the design" landing on a raw file breaks flow for the operator, or a second Project gains a design record |
-| Answering a Decision from the card | The open question (`relay.md:231`) is answered yes |
-| A model as companion for resolution (C-095) | Held-out coverage stays under the operator's 50 to 80% goal (`relay.md:139`) after vocabulary fixes; it may only phrase, never rank or pick |
-| The full server thread | The probe's middle row holds, or the next gap lands |
-| Discord using the resolver | #2345 is fixed and Discord needs "which…" questions |
-| A native client | The operator picks a native target |
+| Choice 1B | Most changes of subject in use are followed by a "Show in Workspace" tap, and a held-out set reaches 94% |
+| Words moving the View (build step 5) | Its own golden and near-miss gate passes |
+| "Also mentioned" chips; the Workspace mark | The operator names a record in passing, then retypes it as a focus |
+| Go as a ranking input | Held-out blocker phrases miss that Go's state would resolve, at an accepted read cost |
+| A read-only Design view (2B) | Reading the brief in the peek breaks flow for the operator, or a second Project gains a design record |
+| Answering a Decision in Relay | `relay.md:231` is answered yes |
+| A model companion (C-095) | Held-out coverage stays under the 50 to 80% goal (`relay.md:139`) after vocabulary fixes |
+| In-process Ask | The probe's last row, or measured latency over a budget the operator sets |
+| The full server thread | The probe's second row, or the next gap lands |
+| Discord reference forms | #2345 is fixed |
 
 ## L. Supersession map
 
 | Passage | Effect |
 |---|---|
-| `workspace-layers.md` "Who may move what" table (lines 145-154) | **Amended, not superseded:** adds "Relay resolves a new focus: the card and its peek change, the View stays (CH-07 A)". Every other row stands |
-| `workspace-layers.md` "View: one subject…" bullet "'This' means what's on screen" (line 206) | **Stands, clarified:** "this" and "here" mean the View; "it" and "that" mean the focus |
-| `workspace-layers.md` "If approved: the build order" (lines 350-354) | **Amended:** F1 comes before step 3; step 3 becomes "the Ask route accepts the focus"; step 4's server thread starts as the focus log; step 5 unchanged |
-| `workspace-layers.md` "Relay never speaks first" (line 235) | **Stands:** the card changes only when you use Relay |
-| `record.yaml` REQ-016 | **Text unchanged;** the "this"/"it" reading above is proposed with CH-07 |
-| `record.yaml` CH-05 | **Stands;** CH-07 asks only whether to widen it |
-| `brief.md` "Where it stands" | **Pointer added** to this document |
-| `docs/proposals/relay.md` "The proposed first slice", items 2 and 3 (lines 126-134) | **Partly applied** to choosing the conversation's record (bounded slot, the menu); the Ask routing classes are unchanged |
-| `docs/design/arcadia-conversational-workspace.md` "Navigation establishes conversational scope" (lines 58-64) | **Consistent, not edited** |
+| `workspace-layers.md` "Who may move what" table (lines 145-154) | **Amended:** adds "Relay resolves a new focus: the card and peek change; the View stays (CH-07 A)" |
+| `workspace-layers.md` "'This' means what's on screen" (line 206) | **Stands:** the card and peek are on screen; a conflict with the View asks |
+| `workspace-layers.md` "If approved: the build order" (lines 350-356) | **Amended:** F1 takes step 3's first half (the View's subject) and step 4's first record (the focus packet); step 5 unchanged |
+| `workspace-layers.md` "Relay never speaks first" (line 235) | **Stands** |
+| `docs/proposals/relay.md` "The proposed first slice", items 2 and 3 (lines 126-134) | **Applied** to record references: read-only `IntakeAction` kinds, bounded slots (with coverage scoring), the menu; Ask's other routing classes unchanged |
+| `record.yaml` REQ-016, CH-05 | **Stand;** CH-07 asks only whether to widen CH-05 |
+| `brief.md` "Where it stands" | **Pointer added** |
+| `docs/design/arcadia-conversational-workspace.md` "Navigation establishes conversational scope" (lines 59-65) | **Applied:** cross-Project references ask before affecting work |
 | `docs/design/downlink.md` "Never automatic" (line 98) | **Stands;** applied by analogy in Choice 1C |
-| `decision-interface.md` | **Unaffected:** the resolver is not a decision engine |
+| `decision-interface.md` | **Unaffected** |
 
 ## Where I am least sure
 
-1. **Whether records carry the operator's words.** If "checkout" appears in no title or summary, the gap is vocabulary,
-   not resolution; the probe's third row tests it first.
-2. **Whether a clear match confirming itself with Undo feels right or jumpy.** It trades a tap for the risk of a wrong
-   focus you must notice; the "Why" line and Undo are the mitigation, and supervised use is the only real test.
-3. **The shared-focus restore across tabs.** One conversation focus shared by every tab, with "this" per tab, is my
-   design; two tabs on different subjects may still confuse "it". The two-tab step (10) tests the mechanism, not the feel.
+1. **Latency of resolution through `arcadia ask`.** Each message already spawns the CLI; adding document discovery across
+   every Project may be slow. The probe measures it before anything is built.
+2. **Whether coverage scoring generalizes.** It passes the walkthrough by computation, but "the relay fix" yields 27 ties:
+   real phrases may often be too short to resolve, and the held-out set is the only honest measure.
+3. **Ask-once referents and auto-confirm in practice.** They trade taps for safety; the undo and question rates in supervised
+   use will show whether the balance is calm.
 
-**Cannot be checked from here:** the real latency of the card's reads on the operator's host under load (the probe
-measures it); how the operator will phrase references in practice (the held-out set from real lessons is the proxy).
+**Cannot be checked from here:** host latency under load (the probe measures it) and the operator's real phrasing (the
+held-out set is the proxy).

@@ -1,0 +1,48 @@
+candidates: 1272 {'decision': 315, 'plan': 98, 'action': 858, 'design': 1}
+
+## 'the relay fix' content ['relay'] kind ['action'] any-match 27 full 27 => QUESTION(27 full matches; shows top 3)
+  cov=1.00 exactid=0 live=13 action assign-supervisors-and-relay [open] Resolve a supervisor for every agent deterministically, give each role
+  cov=1.00 exactid=0 live=13 action close-coordinator-relay-gates-6-9-10-11 [open] Priority 2: close coordinator relay gates 6, 9, 10 and 11 and the STAR
+  cov=1.00 exactid=0 live=13 action host-signal-and-flynn-under-the-relay [open] Register Signal and Flynn as relay roles hosted in tmux, so each survi
+  cov=1.00 exactid=0 live=13 action keep-a-successors-first-reads-inside-the-allowed-directories [open] The relay launch prompt names the coordinator's handoffs directory und
+  cov=1.00 exactid=0 live=13 action launch-helpers-from-the-timer [open] Add arcadia helper request, list and stop: Rowan writes a request row 
+
+## 'Decision 0191' content ['0191'] kind ['decision'] any-match 4 full 2 => QUESTION(2 full matches; shows top 3)
+  cov=1.00 exactid=1 live=10 decision 0191 [approved] Authorize one START card worker Claude usage diagnostic 2026-11-07 f94
+  cov=1.00 exactid=1 live=10 decision 0191 [approved] May Arcadia's deterministic relay launch successor coordinator session
+  cov=1.00 exactid=0 live=10 decision 0246 [approved] Decision 0191 (relay launches of successor coordinator sessions) expir
+  cov=1.00 exactid=0 live=10 decision 0284 [approved] The 400k session ceiling: record your finding and replace Decision 019
+
+## 'the relay launch decision' content ['relay', 'launch'] kind ['decision'] any-match 18 full 3 => QUESTION(3 full matches; shows top 3)
+  cov=1.00 exactid=0 live=10 decision 0246 [approved] Decision 0191 (relay launches of successor coordinator sessions) expir
+  cov=1.00 exactid=0 live=10 decision 0191 [approved] May Arcadia's deterministic relay launch successor coordinator session
+  cov=1.00 exactid=0 live=10 decision 0244 [approved] When the relay has launched a successor Rowan and the outgoing Rowan n
+  cov=0.50 exactid=0 live=10 decision 0011 [deferred] Should arcadia go queue the coding-agent session it prepares for super
+  cov=0.50 exactid=0 live=10 decision 0093 [approved] Authorize the original manager chat01a117ea-af9f-7f73-b54c-05989760383
+
+## 'the relay design' content ['relay'] kind ['design'] any-match 1 full 1 => CONFIRM
+  cov=1.00 exactid=0 live=12 design relay [proposed] relay design brief
+
+## 'the checkout fix' content ['checkout'] kind ['action'] any-match 9 full 9 => QUESTION(9 full matches; shows top 3)
+  cov=1.00 exactid=0 live=13 action harden-keeper-start-stale-lock-and-checkout-workspace [open] Make arcadia keeper start in src/commands/keeper.ts claim a stale lock
+  cov=1.00 exactid=0 live=13 action ignore-worker-claude-usage-request-in-gitignore [open] Ignore the worker Claude usage request and its completed sidecars in t
+  cov=1.00 exactid=0 live=13 action log-checkout-revision-at-bot-startup [open] Add the source checkout's git revision to the Discord bot's startup 'a
+  cov=1.00 exactid=0 live=13 action run-production-in-its-own-clone [open] Production works in a workspace-owned clone: the policy's repository p
+  cov=1.00 exactid=0 live=13 action settle-from-candidate-and-publish [open] Implement settlement that runs in the candidate worktree and publishes
+
+## 'the release blocker' content ['release', 'blocker'] kind [] any-match 48 full 0 => QUESTION(partial only; never confirms)
+  cov=0.50 exactid=0 live=3 action amend-action-consumes-block-scalar-and-literal-ids [open] Make amendAction consume a block-scalar next_action and write instruct
+  cov=0.50 exactid=0 live=3 action blocker-reset-script [open] Write an operator script and descriptor that resets an environment_wal
+  cov=0.50 exactid=0 live=3 action build-operator-presence-proof [open] Build the operator presence proof the answered Decision selects, so a 
+  cov=0.50 exactid=0 live=3 action fix-identity-block-fail-soft [open] The Identity block fails soft and is printed everywhere it should be: 
+  cov=0.50 exactid=0 live=3 action govern-release-and-delivery [open] Add release management from QA-passed Candidate to verified client del
+
+RESTRICTED to [('0246', 'decision-0191-relay-launches-of-successo'), ('0244', 'when-the-relay-has-launched-a-successor-'), ('0191', 'may-arcadia-s-deterministic-relay-launch')]
+## 'the one about expiry' full 1 => CONFIRM [('0246', 1.0)]
+## 'the launcher one' full 3 => QUESTION(3 full matches; shows top 3) [('0246', 1.0), ('0191', 1.0), ('0244', 1.0)]
+## 'the first one' full 0 => UNRESOLVED []
+'the relay design' existing scoreReference best: [(0.96, 'design', 'relay'), (0.33, 'decision', '0012'), (0.33, 'decision', '0006')] n>=0.55: 1
+'the relay launch decision' existing scoreReference best: [(0.96, 'design', 'relay'), (0.5, 'action', 'settle-relay-probes-and-launch-decision'), (0.4, 'action', 'launch-helpers-from-the-timer')] n>=0.55: 1
+'the one about expiry' existing scoreReference best: [(0.38, 'action', 'make-the-now-card-answerable'), (0.33, 'decision', '0012'), (0.29, 'plan', 'one-stop-never-ends-the-card-20261126')] n>=0.55: 0
+'the relay fix' existing scoreReference best: [(0.96, 'design', 'relay'), (0.33, 'decision', '0012'), (0.33, 'action', 'point-handoff-skills-at-the-relay')] n>=0.55: 1
+'Decision 0191' existing scoreReference best: [(0.9, 'decision', '0284'), (0.9, 'decision', '0246'), (0.9, 'action', 'lengthen-the-relay-launch-expiry-to-90-days')] n>=0.55: 3

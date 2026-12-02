@@ -160,10 +160,10 @@ frame:
       proof: A Playwright run of the acceptance walkthrough in workspace-focus-and-context.md section I at phone and desktop sizes, with refresh restored from the server and browser storage cleared, plus the operator running it once on a phone in supervised use.
     - id: REQ-022
       status: proposed
-      statement: Resolving a reference changes no state, and no resolved reference changes the target of a pending instruction or confirmation unless the operator retargets it explicitly.
+      statement: Resolving a reference changes no state beyond Ask's own capture of the message (the conversation record), creating no review item, To-do, Plan, Action or Decision, and no resolved reference changes the target of a pending instruction or confirmation unless the operator retargets it explicitly.
       mission:
         - M5
-      proof: An integration test over a temporary workspace showing a resolve changes the row count of no table, including the focus log; an import test showing the resolver reaches no writer; and a Playwright step where an ambiguous reference leaves a pinned draft's target unchanged.
+      proof: An integration test over a temporary workspace showing a reference message adds exactly one Ask capture envelope and changes no other table's row count and no sqlite_master entry; and a step where an instruction with an ambiguous reference is held by the menu and its receipt names the target it was sent with.
   non_goals:
     - Replacing governance. Decisions, Agent Asks and approval gates remain the only path to changing state.
     - Speaking in a group or to a client before a Decision allows it.
@@ -445,7 +445,7 @@ sources:
     added: 2026-12-01
     retention: repo
     path: workspace-focus-and-context.md
-    sha256: cfea692ae24071e1b7ccbf63f6ec6749b7dde0de230c18ebe073832f5f0ecb84
+    sha256: e464e4d2a98a20d03d70afd91b501cb920f141bf8e1f081c9737b5ef7f75206c
 concepts:
   - id: C-001
     title: Way-grounded answers with citations
@@ -3286,7 +3286,7 @@ concepts:
   - id: C-083
     title: A typed, server-held focus, distinct from the View scope and the Ask target
     kind: interface
-    statement: Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state of proposed, confirmed or unresolved. One clear deterministic match is confirmed at once with Undo; close matches ask. It is shared by the one conversation on the server; navigation sets what "this" means in that tab without a write; it never becomes an Ask target.
+    statement: "Relay keeps one focus naming an existing record (Project, Plan, Action, Decision by slug, or Design by locator) with a reason and a state of proposed, confirmed or unresolved, carried in each Ask's context packet on the server. One clear match is confirmed with Undo; Undo is refused if a newer focus exists. A pointing word means the focus, and Relay asks once when the View or a stale tab disagrees. It never becomes an Ask target."
     origins:
       - { source: S036, locator: "paragraph 3, visible and correctable" }
       - { source: S037, locator: "(E) The gap" }
@@ -3306,11 +3306,11 @@ concepts:
   - id: C-084
     title: A deterministic, read-only focus resolver in src
     kind: mechanism
-    statement: A closed grammar decides whether a message changes subject; the resolver is a pure function over injected candidates that scores only the referring slot by kind word, pointing word, history, name, nearness and liveness, and returns one clear match, one question of at most three, or unresolved. It writes nothing, runs in process, and uses no model; Go's state is not a ranking input in the first slice because reading it spawns a CLI process.
+    statement: "Reference resolution is a set of read-only IntakeAction kinds inside Ask (Ask goes first, no second router), enabled for the dashboard ingress first. A closed set of reference forms extracts a slot scored by coverage of its content tokens (stop and kind words dropped, prefix matching within two letters, numeric Decision ids first, kind words filtering). One full match confirms; several or partial matches give the approved menu; a slot naming no record falls through to Ask's existing ladder. No model; Go's state is not a ranking input in the first slice."
     origins:
       - { source: S036, locator: "paragraph 2, automatic context extraction" }
       - { source: S037, locator: "(E) The gap" }
-      - { source: S038, locator: "C. Resolution" }
+      - { source: S038, locator: "C. Resolution: Ask goes first" }
     fit:
       status: partial
       evidence:
@@ -3324,7 +3324,7 @@ concepts:
       - REQ-022
       - REQ-013
     load_bearing: true
-    reason: Proposed by Claudia Atlas; its premise is untested until probe focus-1 runs.
+    reason: Proposed by Claudia Atlas; scores for the walkthrough are computed in probes/focus-0-score-output.txt; latency is untested until probe focus-1 runs.
   - id: C-085
     title: A focus card with a factual reply, Undo, choose another and plain-language correction
     kind: interface
@@ -3342,11 +3342,11 @@ concepts:
   - id: C-086
     title: The focus log as the first record of the server-side thread
     kind: mechanism
-    statement: An append-only focus log in the workspace database, shared by every tab and device of the one conversation, records confirmed, corrected, undone, unresolved, answered and proposed events with the operator's words. Any load restores the last confirmed focus and every open question regardless of the URL; navigation writes nothing. Reads treat a missing table as empty. It is the first piece of C-060's server thread rather than a parallel store.
+    statement: "The focus packet is stored in each Ask capture envelope's envelope_json, outside the fingerprint, as actor and project already are, with no new table. The latest envelopes restore the current focus, an open menu that is still the latest focus act, and recent foci on any tab or device; it is the first record of C-060's server thread."
     origins:
       - { source: S036, locator: "paragraph 6, after a refresh" }
       - { source: S037, locator: "(F) Strongest alternative explanation" }
-      - { source: S038, locator: "B. Where it lives" }
+      - { source: S038, locator: "B. The focus model, Where it lives" }
     fit:
       status: missing
       evidence:
@@ -3357,12 +3357,12 @@ concepts:
       - REQ-003
       - REQ-021
   - id: C-087
-    title: Focus-only messages are answered without an Ask capture
+    title: Reference messages are read-only Asks that create no review item
     kind: mechanism
-    statement: A message the closed grammar classifies as a subject change, a record question or a bare reference is answered by the read-only resolver and the focus card, creating no Ask capture, review item or To-do; every other message takes today's Ask path unchanged.
+    statement: "A reference message is an ordinary Ask with effect read: it writes its capture envelope and creates no review item, To-do, Plan, Action or Decision; a message whose slot names no record takes Ask's existing path unchanged."
     origins:
       - { source: S037, locator: "(C) item 3" }
-      - { source: S038, locator: "C. What resolving guarantees" }
+      - { source: S038, locator: "C. Resolution: Ask goes first, Writes" }
     fit:
       status: conflicts
       evidence:
@@ -3375,7 +3375,7 @@ concepts:
   - id: C-088
     title: A resolved reference never retargets a pending instruction or confirmation
     kind: constraint
-    statement: A draft's target is fixed at its first keystroke and changes only by the existing Use this view tap; no resolution or focus change alters it; an open confirmation stays pinned by its own fingerprint or resolution id.
+    statement: "A draft's target is fixed at its first keystroke and changes only by the existing Use this view tap. An instruction whose reference is ambiguous, or whose reference or pointing word lands in another Project, is held by one menu question with each option's consequence and keeps the target it was sent with; a tap runs it once for that same Ask. An open confirmation stays pinned by its own fingerprint or resolution id."
     origins:
       - { source: S036, locator: "paragraph 4, original target visible and fixed" }
       - { source: S037, locator: "(C) item 2" }
@@ -3478,9 +3478,9 @@ concepts:
   - id: C-096
     title: A read-only peek of the focused record inside Relay
     kind: interface
-    statement: The focus card opens into a read-only rendering of the record using the existing route components, without changing the URL or Back, so on a phone, where Relay is modal, the operator can see the record Relay means without the View moving.
+    statement: "The focus card opens into a read-only rendering of the record inside Relay: route components for Plans and Actions, and the text of a Design brief or Decision document shown as text. URL and Back are untouched, and Relay never navigates to the raw file route."
     origins:
-      - { source: S038, locator: "D. Visible and correctable, the peek" }
+      - { source: S038, locator: "D. Visible and correctable, Peek" }
       - { source: S036, locator: "paragraph 1, so I can see what Relay thinks we're discussing" }
     fit:
       status: partial
