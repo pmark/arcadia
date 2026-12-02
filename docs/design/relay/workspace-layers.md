@@ -4,6 +4,11 @@ Status: approved by the operator on 2026-11-04, with 1A and 2A ([S029](sources/S
 own PR under the usual gates. Unattended production stays first, and production stays Off. Built through [Arcadia Design](../../../.agents/skills/arcadia-design/SKILL.md)
 as part of [the Relay brief](brief.md). Recorded as source S025.
 
+**Amended by a proposal (2026-12-01):** [focus and context](workspace-focus-and-context.md) adds a server-held focus that
+Relay shows and the operator corrects. It adds a row to "Who may move what" (a new focus changes Relay's card, and the
+View stays), reads "this" as that focus, and puts a first slice before build step 3. Everything here stands until the
+operator answers its choices. Its [supersession map](workspace-focus-and-context.md#l-supersession-map) lists each passage.
+
 **Try it:** [`prototypes/relay-workspace-layers.html`](../prototypes/relay-workspace-layers.html) is a throwaway
 sketch using the real sky and weather drawing code and sample data. It calls nothing in Arcadia.
 
