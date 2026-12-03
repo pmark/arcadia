@@ -14,6 +14,7 @@ const { values } = parseArgs({ options: {
   socket: { type: 'string' },
   port: { type: 'string', default: '58326' },
   origin: { type: 'string' },
+  'tailscale-login': { type: 'string' },
   interactive: { type: 'boolean' },
   demo: { type: 'boolean' },
   'tailnet-address': { type: 'string' },
@@ -21,12 +22,13 @@ const { values } = parseArgs({ options: {
 const namePattern = /^arcadia-[\w-]+$/;
 const port = Number(values.port);
 const tailnetAddress = values['tailnet-address'];
+const tailscaleLogin = values['tailscale-login'];
 if (values.session.some((name) => !namePattern.test(name)) ||
     !Number.isInteger(port) || port < 1 || port > 65535 ||
     (values.interactive && values.session.length === 0)) {
   throw new Error('Use exact arcadia-<name> values for --session, a valid --port, and --session with --interactive.');
 }
-if (values.demo && (values.session.length || values.socket || values.interactive || values.origin)) {
+if (values.demo && (values.session.length || values.socket || values.interactive || values.origin || tailscaleLogin)) {
   throw new Error('Demo uses its own tmux server and sessions.');
 }
 if (tailnetAddress) {
@@ -40,8 +42,12 @@ if (tailnetAddress) {
 const host = tailnetAddress ?? '127.0.0.1';
 const listener = new URL(`http://${host}:${port}`);
 const origin = values.origin ? new URL(values.origin) : listener;
-if (values.origin && (origin.protocol !== 'https:' || origin.origin !== values.origin || values.interactive)) {
-  throw new Error('--origin requires an exact HTTPS origin and read-only mode.');
+if (values.origin && (origin.protocol !== 'https:' || origin.origin !== values.origin || (values.interactive && !tailscaleLogin))) {
+  throw new Error('--origin requires exact HTTPS and an explicit Tailscale login for keyboard access.');
+}
+if (tailscaleLogin !== undefined && (!tailscaleLogin.trim() || !values.origin ||
+    !origin.hostname.endsWith('.ts.net') || values.session.length === 0)) {
+  throw new Error('--tailscale-login requires a Tailscale HTTPS origin and exact --session names.');
 }
 
 const env = { ...process.env };
@@ -50,6 +56,7 @@ delete env.TMUX_PANE;
 const socketPath = values.demo ? startDemo(env) : values.socket;
 const tmuxOptions = socketPath ? ['-S', socketPath] : [];
 const allowed = new Set(values.demo ? demoNames : values.session);
+let pinnedSessions;
 
 function activeSessions() {
   let output;
@@ -63,16 +70,30 @@ function activeSessions() {
     throw error;
   }
   return output.split('\n').flatMap((line) => {
-    const [, , id, , name] = line.split('\t');
+    const [pid, started, id, created, name] = line.split('\t');
     if (!id || !/^\$\d+$/.test(id) || !name || !namePattern.test(name) || (allowed.size && !allowed.has(name))) return [];
     const key = createHash('sha256').update(line).digest('base64url');
+    if (pinnedSessions && !pinnedSessions.has(key)) return [];
     const interactive = values.demo ? name === demoNames[0] : !!values.interactive;
-    return [{ key, id, name, interactive }];
+    return [{ key, id, name, interactive, instance: `${pid}/${started}/${id}/${created}` }];
   }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+if (tailscaleLogin) {
+  const sessions = activeSessions();
+  if (sessions.length !== allowed.size) throw new Error('Every approved session must be running at startup.');
+  pinnedSessions = new Set(sessions.map(({ key }) => key));
 }
 
 const token = randomBytes(32).toString('base64url');
 const validHosts = new Set([listener.host, origin.host]);
+// The Serve proxy strips incoming identity headers. The listener stays on
+// loopback and the per-launch secret is still required for inventory and I/O.
+function allowedRequest(request) {
+  if (!validHosts.has(request.headers.host)) return false;
+  return !tailscaleLogin || (request.socket.remoteAddress === '127.0.0.1' &&
+    request.headers.host === origin.host && request.headers['tailscale-user-login'] === tailscaleLogin);
+}
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/sessions', ['index.html', 'text/html']],
@@ -85,7 +106,7 @@ const assets = new Map([
   type, content: readFileSync(new URL(file, import.meta.url)),
 }]));
 const server = createServer((request, response) => {
-  if (request.method !== 'GET' || !validHosts.has(request.headers.host)) {
+  if (request.method !== 'GET' || !allowedRequest(request)) {
     response.writeHead(404).end();
     return;
   }
@@ -120,8 +141,9 @@ const server = createServer((request, response) => {
 });
 
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+const controllers = new Map();
 server.on('upgrade', (request, connection, head) => {
-  if (request.url !== '/terminal' || !validHosts.has(request.headers.host) ||
+  if (request.url !== '/terminal' || !allowedRequest(request) ||
       request.headers.origin !== origin.origin || sockets.clients.size >= 4) {
     connection.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     return;
@@ -138,15 +160,22 @@ function terminalSize(message) {
 sockets.on('connection', (socket) => {
   let client;
   let session;
+  let inputEnabled = false;
+  const releaseControl = () => {
+    if (controllers.get(session?.key) === socket) controllers.delete(session.key);
+    inputEnabled = false;
+  };
   const authTimeout = setTimeout(() => socket.close(1008, 'Pairing expired'), 5000);
   const cleanup = () => {
     clearTimeout(authTimeout);
+    releaseControl();
     client?.kill();
     client = undefined;
   };
   socket.on('error', () => socket.terminate());
   socket.on('close', cleanup);
   socket.on('message', (data, binary) => {
+    if (socket.readyState !== WebSocket.OPEN) return;
     let message;
     try { message = binary ? null : JSON.parse(data.toString()); } catch { /* invalid message */ }
     if (!client) {
@@ -161,8 +190,14 @@ sockets.on('connection', (socket) => {
         if (!session) throw new Error('Session ended or changed');
         // The bridge blocks input in viewer mode. A native read-only client
         // can make Arcadia's own tmux commands fail when tmux selects it.
-        const flags = session.interactive ? [] : ['-f', 'ignore-size'];
-        client = spawn('tmux', [...tmuxOptions, 'attach-session', ...flags, '-t', session.id], {
+        inputEnabled = session.interactive && !tailscaleLogin;
+        const flags = inputEnabled ? [] : ['-f', 'ignore-size'];
+        // Check the pinned instance in the same tmux command queue as attach.
+        // A daemon restart can otherwise reuse a session ID between processes.
+        const attach = tailscaleLogin ? ['if-shell', '-F', '-t', `=${session.name}:`,
+          `#{==:#{pid}/#{start_time}/#{session_id}/#{session_created},${session.instance}}`,
+          `attach-session -f ignore-size -t =${session.name}`] : ['attach-session', ...flags, '-t', session.id];
+        client = spawn('tmux', [...tmuxOptions, ...attach], {
           ...size, env, name: 'xterm-256color',
         });
       } catch (error) {
@@ -170,13 +205,15 @@ sockets.on('connection', (socket) => {
         socket.close(1011, 'Session unavailable');
         return;
       }
-      socket.send(JSON.stringify({ type: 'ready', session: session.name, interactive: session.interactive }));
+      socket.send(JSON.stringify({ type: 'ready', session: session.name, interactive: inputEnabled,
+        controlAvailable: !!tailscaleLogin && session.interactive }));
       client.onData((output) => {
         if (socket.readyState !== WebSocket.OPEN) return;
         if (socket.bufferedAmount > 1024 * 1024) socket.terminate();
         else socket.send(Buffer.from(output));
       });
       client.onExit(() => {
+        releaseControl();
         client = undefined;
         socket.close(4000, 'tmux detached');
       });
@@ -185,7 +222,16 @@ sockets.on('connection', (socket) => {
     if (message?.type === 'resize') {
       const size = terminalSize(message);
       if (size) client.resize(size.cols, size.rows);
-    } else if (session.interactive && message?.type === 'input' && typeof message.data === 'string') {
+    } else if (tailscaleLogin && session.interactive && message?.type === 'control' && typeof message.enabled === 'boolean') {
+      const current = controllers.get(session.key);
+      const busy = message.enabled && current !== undefined && current !== socket;
+      if (!message.enabled) releaseControl();
+      else if (!busy) {
+        controllers.set(session.key, socket);
+        inputEnabled = true;
+      }
+      socket.send(JSON.stringify({ type: 'control', interactive: inputEnabled, busy }));
+    } else if (inputEnabled && message?.type === 'input' && typeof message.data === 'string') {
       client.write(message.data);
     }
   });
@@ -193,4 +239,11 @@ sockets.on('connection', (socket) => {
 
 server.listen(port, host, () => {
   console.log(`Open privately: ${origin.origin}/sessions#${token}`);
+  if (tailscaleLogin) {
+    setTimeout(() => {
+      for (const socket of sockets.clients) socket.terminate();
+      server.close();
+      server.closeAllConnections();
+    }, 30 * 60 * 1000).unref();
+  }
 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -82,6 +83,93 @@ test('an attached browser cannot type and does not block native tmux input', { t
     assert.doesNotMatch(tmux('capture-pane', '-p', '-t', target), /BROWSER_INPUT_PROBE/);
   } finally {
     socket?.terminate();
+    server?.kill();
+    try { tmux('kill-server'); } catch { /* fixture already stopped */ }
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function controlReply(socket, enabled) {
+  return new Promise((resolve) => {
+    function receive(data, binary) {
+      if (binary) return;
+      const reply = JSON.parse(data.toString());
+      if (reply.type !== 'control') return;
+      socket.off('message', receive);
+      resolve(reply);
+    }
+    socket.on('message', receive);
+    socket.send(JSON.stringify({ type: 'control', enabled }));
+  });
+}
+
+test('Tailscale login and pairing are required, and one browser can take control', { timeout: 15000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'arc-control-'));
+  const socketPath = join(directory, 'tmux');
+  const target = 'arcadia-control-test';
+  const origin = new URL('https://arcadia-test.example.ts.net');
+  const login = 'owner@example.invalid';
+  const tmux = (...args) => execFileSync('tmux', ['-S', socketPath, ...args], { timeout: 2000, stdio: 'ignore' });
+  const viewers = [];
+  let server;
+  try {
+    tmux('-f', '/dev/null', 'new-session', '-d', '-s', target, '/bin/sh');
+    const probe = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    const port = probe.address().port;
+    probe.close();
+    await once(probe, 'close');
+    server = spawn(process.execPath, [fileURLToPath(new URL('server.mjs', import.meta.url)), '--port', String(port),
+      '--socket', socketPath, '--session', target, '--interactive', '--origin', origin.origin, '--tailscale-login', login], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const [startup] = await Promise.race([
+      once(server.stdout, 'data'),
+      once(server, 'exit').then(([code]) => { throw new Error(`Prototype exited ${code}`); }),
+    ]);
+    const token = new URL(startup.toString().trim().split(' ').at(-1)).hash.slice(1);
+    const inventory = (headers) => new Promise((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${port}/api/sessions`, { headers }, (response) => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => { body += chunk; });
+        response.on('end', () => resolve({ status: response.statusCode, body }));
+        response.on('error', reject);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const identity = { Host: origin.host, 'Tailscale-User-Login': login };
+    const authorization = { Authorization: `Bearer ${token}` };
+    assert.equal((await inventory({ Host: origin.host, ...authorization })).status, 404);
+    assert.equal((await inventory(identity)).status, 401);
+    const result = await inventory({ ...identity, ...authorization });
+    assert.equal(result.status, 200);
+    const { sessions } = JSON.parse(result.body);
+    assert.deepEqual(sessions.map(({ name }) => name), [target]);
+
+    async function attach() {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/terminal`, { origin: origin.origin, headers: identity });
+      viewers.push(socket);
+      await once(socket, 'open');
+      const ready = once(socket, 'message');
+      socket.send(JSON.stringify({ type: 'attach', token, session: sessions[0].key, cols: 80, rows: 24 }));
+      const [data] = await ready;
+      assert.deepEqual(JSON.parse(data.toString()), { type: 'ready', session: target, interactive: false, controlAvailable: true });
+      return socket;
+    }
+
+    const first = await attach();
+    const second = await attach();
+    assert.deepEqual(await controlReply(first, true), { type: 'control', interactive: true, busy: false });
+    assert.deepEqual(await controlReply(second, true), { type: 'control', interactive: false, busy: true });
+    const output = waitForOutput(first, 'PHONE_CONTROL');
+    first.send(JSON.stringify({ type: 'input', data: "printf 'PHONE_%s\\n' CONTROL\r" }));
+    await output;
+    assert.deepEqual(await controlReply(first, false), { type: 'control', interactive: false, busy: false });
+    assert.deepEqual(await controlReply(second, true), { type: 'control', interactive: true, busy: false });
+  } finally {
+    for (const viewer of viewers) viewer.terminate();
     server?.kill();
     try { tmux('kill-server'); } catch { /* fixture already stopped */ }
     rmSync(directory, { recursive: true, force: true });
