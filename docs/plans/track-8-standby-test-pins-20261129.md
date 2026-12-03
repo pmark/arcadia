@@ -111,11 +111,11 @@ actions:
     references: ["src/cli/errors.ts", "tests/pin-not-found-errors.test.ts"]
   - id: pin-ask-evidence-placeholder
     title: Pin which Agent Ask intents require a managed document transition and how an evidence placeholder is detected, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which Agent Ask intents require a managed document transition and how an evidence placeholder is detected, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-ask-evidence-placeholder-adf1f93e7a27; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-ask-evidence-placeholder
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-ask-evidence-placeholder
+current_action: pin-design-record-guards
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
