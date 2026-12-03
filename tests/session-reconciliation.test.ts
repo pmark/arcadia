@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -527,6 +527,57 @@ describe("reconcileSessionExit automatic production completion", () => {
     expect(replay.receipt.id).toBe(result.receipt.id);
     expect(replay.created).toBe(false);
     expect(withReadOnlyDatabase(fixture.workspace, (db) => db.prepare("SELECT COUNT(*) AS count FROM agent_ask_settlements").get())).toEqual({ count: 1 });
+  });
+
+  describe("a stale index.lock in a finished Session's candidate", () => {
+    function draftedCandidateWithLock(ageMs: number, requestId: string) {
+      const fixture = preparedFixture({ responsibility: "agent" });
+      const tmux = new FakeTmux();
+      const launched = launchCompletionFixture(fixture, tmux);
+      const sessionId = launched.data.session.id;
+      const worktreePath = launched.data.session.worktree_path;
+      tmux.live = false;
+      writeFileSync(path.join(worktreePath, "contract.md"), "The contract exists.\n");
+      draftCompleteInWorktree(worktreePath, "The contract exists.");
+      git(worktreePath, ["add", "."]);
+      git(worktreePath, ["commit", "-m", "preserve contract and criterion evidence"]);
+      recordClearProbeEvidence(fixture.workspace, withReadOnlyDatabase(fixture.workspace, (db) => getSession(db, sessionId)!));
+      withDatabase(fixture.workspace, (db) => {
+        const scope = productionScope();
+        activateProduction(db, { requestId: `grant-${requestId}`, scope, scopeFingerprint: fingerprintProductionScope(scope), grantedBy: "operator" });
+      });
+      const lock = path.resolve(worktreePath, git(worktreePath, ["rev-parse", "--git-path", "index.lock"]).trim());
+      writeFileSync(lock, "");
+      const when = new Date(Date.now() - ageMs);
+      utimesSync(lock, when, when);
+      const reconcile = () => withDatabase(fixture.workspace, (db) =>
+        reconcileSessionExit({ db, sessionId, requestId, repoRoot: fixture.repo, workspace: fixture.workspace }));
+      return { fixture, lock, reconcile };
+    }
+
+    it("clears a 0-byte lock older than the bound once, auto-settles, and the receipt names the lock, its age and the settlement", () => {
+      const { fixture, lock, reconcile } = draftedCandidateWithLock(10 * 60 * 1000, "reconcile-stale-lock");
+      const result = reconcile();
+      expect(result.receipt.outcome).toBe("accepted_completion");
+      expect(result.receipt.reason).toContain("Host repair: cleared a stale, unheld index lock");
+      expect(result.receipt.reason).toContain(lock);
+      expect(result.receipt.reason).toMatch(/\(\S+, \d+s old\)/);
+      expect(result.receipt.reason).toMatch(/unblocked settlement \S+\.$/);
+      expect(existsSync(lock)).toBe(false);
+      const escalations = withReadOnlyDatabase(fixture.workspace, (db) =>
+        db.prepare("SELECT name FROM sqlite_master WHERE name = 'production_operator_escalations'").get()
+          ? db.prepare("SELECT COUNT(*) AS count FROM production_operator_escalations WHERE kind = 'operator_gate_pending'").get()
+          : { count: 0 });
+      expect(escalations).toEqual({ count: 0 });
+    });
+
+    it("keeps a lock younger than the bound and today's behaviour stands (the completion is not accepted)", () => {
+      const { lock, reconcile } = draftedCandidateWithLock(30 * 1000, "reconcile-fresh-lock");
+      const result = reconcile();
+      expect(result.receipt.outcome).not.toBe("accepted_completion");
+      expect(result.receipt.reason).not.toContain("Host repair");
+      expect(existsSync(lock)).toBe(true);
+    });
   });
 
   it("accepts a completion the Session settled on its own candidate by the brief's protocol, with no Run recorded", () => {

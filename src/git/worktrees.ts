@@ -1,5 +1,5 @@
 import { preservationProcessLimits, preservationTimeout } from "../sessions/preservationStages.js";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -153,26 +153,40 @@ export function isPatchEquivalent(cwd: string, base: string, branch: string): bo
   }
 }
 
+/**
+ * The one step list of the patch-equivalence proof, shared by the synchronous
+ * {@link isPatchEquivalent} and the asynchronous {@link provePatchEquivalentAsync}
+ * so the two cannot drift (#3264).
+ */
+const PATCH_PROOF = {
+  cherry: (base: string, branch: string): string[] => ["cherry", base, branch],
+  /** True only when `git cherry` lists commits and every one has an equivalent patch upstream. */
+  cherryAllApplied: (output: string): boolean => {
+    const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
+    // No commits at all means nothing to apply, which the ancestry check should
+    // already have caught; treating it as equivalent here would let an empty or
+    // failed comparison stand in for proof.
+    return lines.length > 0 && lines.every((line) => line.startsWith("-"));
+  },
+  mergeBase: (base: string, branch: string): string[] => ["merge-base", base, branch],
+  diff: (mergeBase: string, branch: string): string[] => ["diff", "--binary", `${mergeBase}..${branch}`],
+  readTree: (base: string): string[] => ["read-tree", base],
+  apply: ["apply", "--cached", "--reverse", "--check", "--whitespace=nowarn", "-"]
+};
+
 function patchEquivalenceProven(cwd: string, base: string, branch: string): boolean {
-  const output = tryGit(cwd, ["cherry", base, branch]);
+  const output = tryGit(cwd, PATCH_PROOF.cherry(base, branch));
   if (output === null) return false;
-
-  const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
-  // No commits at all means nothing to apply, which the ancestry check should
-  // already have caught; treating it as equivalent here would let an empty or
-  // failed comparison stand in for proof.
-  if (lines.length === 0) return false;
-
-  if (!lines.every((line) => line.startsWith("-"))) return false;
+  if (!PATCH_PROOF.cherryAllApplied(output)) return false;
 
   // Patch-id alone remembers that an equivalent diff occurred somewhere in
   // base history. It does not prove that the diff is still present: apply,
   // then revert is the canonical false positive. Reversing the branch's
   // cumulative diff against a temporary index loaded from the current base
   // proves the net effect still exists without touching either worktree.
-  const mergeBase = tryGit(cwd, ["merge-base", base, branch]);
+  const mergeBase = tryGit(cwd, PATCH_PROOF.mergeBase(base, branch));
   if (!mergeBase) return false;
-  const diffArgs = ["diff", "--binary", `${mergeBase.trim()}..${branch}`];
+  const diffArgs = PATCH_PROOF.diff(mergeBase.trim(), branch);
   const patch = spawnSync("git", diffArgs, {
     ...preservationProcessLimits("git", diffArgs),
     cwd,
@@ -183,11 +197,11 @@ function patchEquivalenceProven(cwd: string, base: string, branch: string): bool
   const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-patch-proof-"));
   try {
     const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, "index") };
-    const readArgs = ["read-tree", base];
+    const readArgs = PATCH_PROOF.readTree(base);
     const loaded = spawnSync("git", readArgs, { ...preservationProcessLimits("git", readArgs), cwd, env, stdio: "ignore" });
     if (loaded.status !== 0) return false;
     // Regular-file stdin has no writer to withhold EOF; a killed call has a null status.
-    const applyArgs = ["apply", "--cached", "--reverse", "--check", "--whitespace=nowarn", "-"];
+    const applyArgs = PATCH_PROOF.apply;
     return withRegularFileStdin(patch.stdout, scratch, stdin => spawnSync("git", applyArgs, {
       ...preservationProcessLimits("git", applyArgs),
       cwd,
@@ -246,9 +260,20 @@ export function upstreamRef(cwd: string, branch: string): string | null {
   return tryGit(cwd, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]);
 }
 
+/** A read-only `git status` must never take the optional index lock to refresh stat data: that write can
+ * collide with, or be blocked by, a stale `index.lock` in a candidate worktree. Other calls keep their env. */
+function readOnlyStatusEnv(args: readonly string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  let subcommand: string | null = null;
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "-c" || args[index] === "-C") index += 1;
+    else if (!args[index].startsWith("-")) { subcommand = args[index]; break; }
+  }
+  return subcommand === "status" ? { ...env, GIT_OPTIONAL_LOCKS: "0" } : env;
+}
+
 export function git(cwd: string, args: string[]): string {
   try {
-    return execFileSync("git", args, { ...preservationProcessLimits("git", args), cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("git", args, { ...preservationProcessLimits("git", args), cwd, env: readOnlyStatusEnv(args), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     throw preservationTimeout(error, "git", args, cwd) ?? validationError(`Git command failed: git ${args.join(" ")}`, {
       cwd,
@@ -287,7 +312,7 @@ export function tryGitUntrimmed(cwd: string, args: string[], env: NodeJS.Process
 
 /** Null only for a genuine non-zero exit; a timeout throws its typed error. */
 export function tryGit(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): string | null {
-  const result = spawnSync("git", args, { ...preservationProcessLimits("git", args), cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync("git", args, { ...preservationProcessLimits("git", args), cwd, env: readOnlyStatusEnv(args, env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const timeout = preservationTimeout(result.error, "git", args, cwd);
   if (timeout) throw timeout;
   return result.status === 0 ? result.stdout.trim() : null;
@@ -650,4 +675,82 @@ export function liveProcessCwds(): Set<string> | null {
 export function parseGithubSlug(remoteUrl: string): string | null {
   const match = remoteUrl.match(/github\.com[/:]([^/]+)\/(.+?)(?:\.git)?\/?$/);
   return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/**
+ * Every local branch tip in one Git call (`refs/heads/<name>` -> sha). Null when
+ * Git cannot answer; callers treat that as "not provable this tick" (#3264).
+ */
+export function localBranchHeads(cwd: string): Map<string, string> | null {
+  const out = tryGit(cwd, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"]);
+  if (out === null) return null;
+  const heads = new Map<string, string>();
+  for (const line of out.split("\n")) {
+    const space = line.indexOf(" ");
+    if (space > 0) heads.set(line.slice(space + 1), line.slice(0, space));
+  }
+  return heads;
+}
+
+/**
+ * The local branches whose tip is an ancestor of `base`, in one Git call: the set
+ * form of {@link isAncestor} for a whole list of branches (`refs/heads/<name>`).
+ * Null when Git cannot answer.
+ */
+export function localBranchesMergedInto(cwd: string, base: string): Set<string> | null {
+  const out = tryGit(cwd, ["for-each-ref", "--merged", base, "--format=%(refname)", "refs/heads"]);
+  return out === null ? null : new Set(out.split("\n").filter(Boolean));
+}
+
+/** The answer of an asynchronous patch-equivalence proof; `unknown` (a timeout or a failed call) is never a verdict. */
+export type PatchProofResult = "equivalent" | "not_equivalent" | "unknown";
+
+/** One asynchronous Git step: resolves its exit status and stdout, or `null` when killed, timed out or unspawnable. */
+function runGitStep(cwd: string, args: string[], options: { timeoutMs: number; env?: NodeJS.ProcessEnv; stdin?: number }): Promise<{ status: number; stdout: Buffer } | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: { status: number; stdout: Buffer } | null) => { if (!settled) { settled = true; resolve(value); } };
+    try {
+      const child = spawn("git", args, { cwd, env: options.env ?? process.env, stdio: [options.stdin ?? "ignore", "pipe", "ignore"] });
+      const chunks: Buffer[] = [];
+      const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } finish(null); }, options.timeoutMs);
+      child.stdout?.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+      child.on("error", () => { clearTimeout(timer); finish(null); });
+      child.on("close", (code) => { clearTimeout(timer); finish(code === null ? null : { status: code, stdout: Buffer.concat(chunks) }); });
+    } catch { finish(null); }
+  });
+}
+
+/**
+ * The asynchronous form of {@link isPatchEquivalent}: the same step list, one
+ * spawned child at a time, each killed after `stepTimeoutMs`. It never throws
+ * and never blocks the caller; a killed or failed step answers `unknown`, which
+ * callers must treat as "not proven either way" (#3264).
+ */
+export async function provePatchEquivalentAsync(cwd: string, base: string, branch: string, stepTimeoutMs = 120_000): Promise<PatchProofResult> {
+  let scratch: string | null = null;
+  try {
+    const cherry = await runGitStep(cwd, PATCH_PROOF.cherry(base, branch), { timeoutMs: stepTimeoutMs });
+    if (!cherry || cherry.status !== 0) return "unknown";
+    if (!PATCH_PROOF.cherryAllApplied(cherry.stdout.toString("utf8"))) return "not_equivalent";
+    const mergeBase = await runGitStep(cwd, PATCH_PROOF.mergeBase(base, branch), { timeoutMs: stepTimeoutMs });
+    if (!mergeBase) return "unknown";
+    const mergeBaseSha = mergeBase.stdout.toString("utf8").trim();
+    if (mergeBase.status !== 0 || !mergeBaseSha) return "not_equivalent";
+    const patch = await runGitStep(cwd, PATCH_PROOF.diff(mergeBaseSha, branch), { timeoutMs: stepTimeoutMs });
+    if (!patch) return "unknown";
+    if (patch.status !== 0 || patch.stdout.length === 0) return "not_equivalent";
+    scratch = mkdtempSync(path.join(tmpdir(), "arcadia-patch-proof-"));
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, "index") };
+    const loaded = await runGitStep(cwd, PATCH_PROOF.readTree(base), { timeoutMs: stepTimeoutMs, env });
+    if (!loaded) return "unknown";
+    if (loaded.status !== 0) return "not_equivalent";
+    const applied = await withRegularFileStdin(patch.stdout, scratch, (stdin) => runGitStep(cwd, PATCH_PROOF.apply, { timeoutMs: stepTimeoutMs, env, stdin }));
+    if (!applied) return "unknown";
+    return applied.status === 0 ? "equivalent" : "not_equivalent";
+  } catch {
+    return "unknown";
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
 }

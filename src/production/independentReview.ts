@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { appendJourneyLog, appendReviewRepairJourneyLog } from "./journeyLog.js";
+import { appendJourneyLog, appendReviewRepairJourneyLog, WORKER_RECOVERY_KIND_PREFIX } from "./journeyLog.js";
 import { classifyRecoverySignals, OPERATOR_QA_PLAN_CRITERION } from "./recoverySignals.js";
 import { ArcadiaError } from "../cli/errors.js";
 import type { AgentSession } from "../sessions/index.js";
@@ -353,6 +353,14 @@ interface ChecksRetrigger {
   /** `rerun` passes through `cancelled`; `failed` is a GitHub error after the record (escalated as before). */
   phase: "requested" | "close_failed" | "closed" | "reopen_failed" | "cancelled" | "done" | "failed";
   detail: string | null;
+  /** For a `rerun` of a check GitHub cancelled at its job time limit: the test runner summary line the worker relied on. */
+  summary?: string;
+  /**
+   * Set for the job-time-limit re-run (`gh run rerun --failed`): it never passes through
+   * `cancelled`, so the cancel-and-rerun block must not claim its record (a failed re-run
+   * escalates as required_checks_failed, not required_checks_timeout).
+   */
+  cause?: "job_time_limit";
 }
 
 const isFailedPhase = (phase: string | undefined): boolean => phase === "failed" || phase === "close_failed" || phase === "reopen_failed";
@@ -362,7 +370,8 @@ function parseChecksRetrigger(json: string | null): ChecksRetrigger | null {
   try {
     const value = JSON.parse(json) as Partial<ChecksRetrigger>;
     if ((value.route !== "reopen" && value.route !== "rerun") || !Array.isArray(value.runIds) || typeof value.phase !== "string") return null;
-    return { route: value.route, runIds: value.runIds.map(String), phase: value.phase, detail: typeof value.detail === "string" ? value.detail : null };
+    return { route: value.route, runIds: value.runIds.map(String), phase: value.phase, detail: typeof value.detail === "string" ? value.detail : null,
+      ...(typeof value.summary === "string" ? { summary: value.summary } : {}), ...(value.cause === "job_time_limit" ? { cause: "job_time_limit" as const } : {}) };
   } catch {
     return null;
   }
@@ -377,6 +386,171 @@ function pullRequestRepository(url: string): string | null {
 function actionsRunId(url: string | null, repository: string): string | null {
   const match = url ? /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(url) : null;
   return match && match[1].toLowerCase() === repository.toLowerCase() ? match[2] : null;
+}
+
+/** The Actions job id a check's details URL names (`.../runs/<run>/job/<job>`), or null. */
+function actionsJobId(url: string | null): string | null {
+  return url ? /\/actions\/runs\/\d+\/job\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? null : null;
+}
+
+// eslint-disable-next-line no-control-regex
+const LOG_ANSI = /(?:\u001b|\^\[)\[[0-9;?]*[A-Za-z]/g;
+const LOG_TIMESTAMP_PREFIX = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
+
+const TESTS_SUMMARY_SHAPE = /^Tests \d+ passed(?: \| \d+ (?:skipped|todo))* \(\d+\)$/;
+const FILES_SUMMARY_SHAPE = /^Test Files \d+ passed(?: \| \d+ skipped)* \(\d+\)$/;
+
+/**
+ * The vitest summary of a job log whose test runner finished with zero failed
+ * tests: the `Tests  N passed (N)` line, or null when the log has no complete
+ * summary (the runner was cut off), shows any failed test or failed test file,
+ * an `Errors  N error` line or an Unhandled Errors banner (vitest exits 1 on
+ * those even with every test passed), or reports no passed test. A log is
+ * untrusted text and the returned line is copied into receipts: only the strict
+ * summary shapes above count.
+ */
+export function passingTestRunnerSummary(log: string): string | null {
+  let tests: string | null = null;
+  let files: string | null = null;
+  for (const raw of log.split("\n")) {
+    const parts = raw.split("\t");
+    const text = (parts.length >= 3 ? parts.slice(2).join("\t") : raw).replace(LOG_ANSI, "").replace(LOG_TIMESTAMP_PREFIX, "").trim();
+    if (/\bFAIL\s+\S+\.(?:test|spec)\.[cm]?[jt]sx?/.test(text) || /^Errors\s+\d+ errors?\b/.test(text) || /\bUnhandled (?:Errors?|Rejections?)\b/.test(text)) return null;
+    if (/^Tests\s+\S/.test(text)) tests = text.replace(/\s+/g, " ");
+    else if (/^Test Files\s+\S/.test(text)) files = text.replace(/\s+/g, " ");
+  }
+  if (!tests || !files || !TESTS_SUMMARY_SHAPE.test(tests) || !FILES_SUMMARY_SHAPE.test(files)) return null;
+  return /\b[1-9]\d* passed\b/.test(tests) && /\b[1-9]\d* passed\b/.test(files) ? tests : null;
+}
+
+/**
+ * GitHub records a job time limit as a check-run annotation on the job (its log
+ * carries no such text): "The job has exceeded the maximum execution time of
+ * 10m0s". Returns the limit (e.g. "10m0s") from the annotations JSON, or null.
+ */
+function jobTimeLimitFromAnnotations(json: string): string | null {
+  try {
+    const annotations = JSON.parse(json) as unknown;
+    if (!Array.isArray(annotations)) return null;
+    for (const annotation of annotations as Array<{ message?: unknown }>) {
+      const match = typeof annotation?.message === "string" ? /exceeded the maximum execution time of (\d{1,4}(?:h\d{1,2})?(?:m\d{1,2})?s?)/.exec(annotation.message) : null;
+      if (match) return match[1];
+    }
+  } catch { /* unreadable annotations are no evidence */ }
+  return null;
+}
+
+/** The `unit-gate` aggregator jobs (`name: unit-${{ matrix.gate }}` in ci.yml): they only report what the unit shards did. */
+const UNIT_GATE_JOB_NAME = /^unit-[1-4]$/;
+
+/** `10m0s` / `1h2m3s` to seconds, or null. */
+function limitSeconds(limit: string): number | null {
+  const match = /^(?:(\d{1,4})h)?(?:(\d{1,4})m)?(?:(\d{1,4})s?)?$/.exec(limit);
+  return match && limit !== "" ? Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0) : null;
+}
+
+/**
+ * Refused heads, so a poll every minute never repeats the job-list, annotation
+ * and log reads for a head already ruled out (key: session, head, run). A
+ * restart re-reads once. Read failures (rate limits, network) are never cached.
+ */
+const REFUSED_RERUN_READS = new Set<string>();
+
+/**
+ * Decide whether the red checks of the PR are only a job time-limit
+ * cancellation of passing tests. The rollup alone decides eligibility first,
+ * with no GitHub call: every open check must be a completed Actions job of this
+ * repository that is either a cancelled/timed-out shard, or a `unit-gate`
+ * aggregator (named unit-1..unit-4, FAILURE or CANCELLED by fail-fast) in a run
+ * that also has such a shard. Only then the run's job list is read, and its
+ * conclusions refuse before any log is downloaded: every non-success job must
+ * be an aggregator or a cancelled shard. A cancelled shard needs its check-run
+ * annotation ("exceeded the maximum execution time of 10m0s"; a TIMED_OUT
+ * conclusion suffices) and a duration at least that limit, then a strict
+ * passing runner summary in its log; an aggregator's log must say only "unit
+ * shards: cancelled". Returns the run ids to re-run, the summary line(s)
+ * relied on and the limit evidence, or null.
+ */
+function timeLimitRerunEvidence(input: {
+  open: ReadonlyArray<{ name?: string; shape?: string; status?: string | null; conclusion?: string | null; url: string | null }>;
+  repository: string;
+  refusalKey: string;
+  readRun: (args: string[]) => { status: number | null; stdout: string };
+}): { runIds: string[]; summary: string; limit: string } | null {
+  const checks = input.open.map((check) => ({
+    run: actionsRunId(check.url, input.repository), job: actionsJobId(check.url), conclusion: check.conclusion?.toUpperCase() ?? "",
+    aggregator: UNIT_GATE_JOB_NAME.test(check.name ?? ""), done: check.status?.toUpperCase() === "COMPLETED", known: check.shape !== "unknown"
+  }));
+  // 1. The rollup alone, with no GitHub call.
+  const eligible = checks.length > 0 && checks.every((c) => c.known && c.done && c.run !== null && c.job !== null
+    && (c.aggregator ? ["FAILURE", "CANCELLED"].includes(c.conclusion) : ["CANCELLED", "TIMED_OUT"].includes(c.conclusion)));
+  if (!eligible) return null;
+  const shardRuns = new Set(checks.filter((c) => !c.aggregator).map((c) => c.run!));
+  if (shardRuns.size === 0 || !checks.every((c) => shardRuns.has(c.run!))) return null;
+
+  const summaries: string[] = [];
+  const limits: string[] = [];
+  for (const run of shardRuns) {
+    const key = `${input.refusalKey}:${run}`;
+    if (REFUSED_RERUN_READS.has(key)) return null;
+    const refuse = (): null => { if (REFUSED_RERUN_READS.size > 500) REFUSED_RERUN_READS.clear(); REFUSED_RERUN_READS.add(key); return null; };
+    // 2. The job list; its conclusions refuse before any log is read.
+    const view = input.readRun(["run", "view", run, "--repo", input.repository, "--json", "jobs"]);
+    if (view.status !== 0) return null;
+    let jobs: Array<{ databaseId?: unknown; name?: unknown; status?: unknown; conclusion?: unknown; startedAt?: unknown; completedAt?: unknown }> = [];
+    try { jobs = (JSON.parse(view.stdout) as { jobs?: typeof jobs }).jobs ?? []; } catch { return refuse(); }
+    if (!Array.isArray(jobs)) return refuse();
+    // The rollup's red checks must be jobs of this very run list (a stale or foreign rollup is not trusted).
+    const listed = new Set(jobs.map((job) => String(job.databaseId)));
+    if (!checks.filter((c) => c.run === run).every((c) => listed.has(c.job!))) return refuse();
+    const shards: Array<{ id: string; timedOut: boolean; seconds: number | null }> = [];
+    const aggregators: string[] = [];
+    for (const job of jobs) {
+      const conclusion = String(job.conclusion).toLowerCase();
+      if (conclusion === "success" || conclusion === "skipped") continue;
+      if (String(job.status).toLowerCase() !== "completed") return refuse();
+      const id = String(job.databaseId);
+      if (UNIT_GATE_JOB_NAME.test(String(job.name)) && (conclusion === "failure" || conclusion === "cancelled")) { aggregators.push(id); continue; }
+      if (conclusion !== "cancelled" && conclusion !== "timed_out") return refuse();
+      const started = typeof job.startedAt === "string" ? Date.parse(job.startedAt) : NaN;
+      const completed = typeof job.completedAt === "string" ? Date.parse(job.completedAt) : NaN;
+      shards.push({ id, timedOut: conclusion === "timed_out" || checks.some((c) => c.job === id && c.conclusion === "TIMED_OUT"),
+        seconds: Number.isFinite(started) && Number.isFinite(completed) ? (completed - started) / 1000 : null });
+    }
+    if (shards.length === 0) return refuse();
+    // 3. The cheap annotation of every cancelled shard before any log.
+    const found = new Map<string, string | null>();
+    for (const shard of shards) {
+      if (shard.timedOut) { found.set(shard.id, null); continue; }
+      const annotations = input.readRun(["api", `repos/${input.repository}/check-runs/${shard.id}/annotations`]);
+      if (annotations.status !== 0) return null;
+      const limit = jobTimeLimitFromAnnotations(annotations.stdout);
+      const needed = limit === null ? null : limitSeconds(limit);
+      // A job cancelled at its time limit ran for at least that long; a shorter one was cancelled by something else.
+      if (limit === null || needed === null || shard.seconds === null || shard.seconds < needed) return refuse();
+      found.set(shard.id, limit);
+    }
+    // 4. Each log at most once.
+    for (const shard of shards) {
+      const log = input.readRun(["run", "view", run, "--repo", input.repository, "--job", shard.id, "--log"]);
+      if (log.status !== 0) return null;
+      const summary = passingTestRunnerSummary(log.stdout);
+      if (summary === null) return refuse();
+      const limit = found.get(shard.id) ?? null;
+      summaries.push(summary);
+      limits.push(limit !== null ? `its job time limit (${limit})` : "its job time limit");
+    }
+    for (const id of aggregators) {
+      const log = input.readRun(["run", "view", run, "--repo", input.repository, "--job", id, "--log"]);
+      if (log.status !== 0) return null;
+      const says = log.stdout.split("\n").some((raw) => {
+        const parts = raw.split("\t");
+        return (parts.length >= 3 ? parts.slice(2).join("\t") : raw).replace(LOG_ANSI, "").replace(LOG_TIMESTAMP_PREFIX, "").trim() === "unit shards: cancelled";
+      });
+      if (!says) return refuse();
+    }
+  }
+  return { runIds: [...shardRuns], summary: [...new Set(summaries)].join("; "), limit: [...new Set(limits)].join("; ") };
 }
 
 /** Conclusions a cancelled run leaves on its jobs: its own cancellation and the jobs that never ran after it. */
@@ -992,7 +1166,9 @@ export function advanceIndependentReview(db: Database.Database, input: {
     db.prepare("UPDATE production_review_steps SET checks_retrigger_at = ?, checks_retrigger_json = ?, updated_at = ? WHERE request_id = ?")
       .run(record ? startedAt : null, record ? JSON.stringify(record) : null, at, requestId);
   };
-  const describeRetrigger = (record: ChecksRetrigger | null): string => record?.route === "rerun"
+  const describeRetrigger = (record: ChecksRetrigger | null): string => record?.cause === "job_time_limit"
+    ? `re-run of the failed jobs of GitHub Actions run(s) ${record.runIds.join(", ")} after a job time limit`
+    : record?.route === "rerun"
     ? `cancel and re-run of GitHub Actions run(s) ${record.runIds.join(", ")}`
     : "close and reopen of the PR to re-send its pull_request event";
   const repository = pullRequestRepository(url);
@@ -1312,7 +1488,7 @@ export function advanceIndependentReview(db: Database.Database, input: {
     // one cancelled, re-run them. Only the runs it cancelled itself, and only
     // while nothing else is red: a real failure is never re-run.
     const recorded = retriggerOnHead();
-    if (recorded?.record?.route === "rerun" && (recorded.record.phase === "cancelled" || recorded.record.phase === "failed")) {
+    if (recorded?.record?.route === "rerun" && recorded.record.cause !== "job_time_limit" && (recorded.record.phase === "cancelled" || recorded.record.phase === "failed")) {
       const record = recorded.record;
       const open = readPullRequestChecks(pr.statusCheckRollup).gating
         .filter((check) => check.shape === "unknown" || check.status?.toUpperCase() !== "COMPLETED" || check.conclusion?.toUpperCase() !== "SUCCESS");
@@ -1341,6 +1517,42 @@ export function advanceIndependentReview(db: Database.Database, input: {
         }
         setRetrigger(recorded.requestId, { ...record, phase: "done" }, recorded.at);
         return { kind: "waiting", reason: `Re-ran the cancelled GitHub Actions run(s) ${record.runIds.join(", ")} on ${head.slice(0, 12)}; waiting for their checks.` };
+      }
+    }
+
+    // A required check GitHub cancelled at its job time limit whose job log
+    // shows the test runner finished with zero failed tests is re-run once per
+    // head (Plan production-runs-clean-by-itself Action 1; Decision 0297 C1).
+    // A failed test, a missing or unreadable summary, any other red or running
+    // check, or a head that already spent its one re-trigger changes nothing:
+    // the required_checks_failed path below stands.
+    if (checks.state === "failed" && !recorded && repository) {
+      const open = readPullRequestChecks(pr.statusCheckRollup).gating
+        .filter((check) => check.shape === "unknown" || check.status?.toUpperCase() !== "COMPLETED" || check.conclusion?.toUpperCase() !== "SUCCESS");
+      // In this repo a cancelled shard always arrives with the required unit-1..unit-4 aggregators FAILED
+      // (`unit shards: cancelled`), so the evidence is read from the run's real job list and logs.
+      const evidence = timeLimitRerunEvidence({ open, repository, refusalKey: `${session.id}:${head}`, readRun: (args) => runCommand({ command: "gh", args, cwd: repoRoot, timeoutMs: 60_000 }) });
+      // Re-read the once-per-head record right before writing it: a record that appeared meanwhile spends the head.
+      if (evidence !== null && !authorityChanged() && retriggerOnHead() === null) {
+        const { runIds, summary } = evidence;
+        const record: ChecksRetrigger = { route: "rerun", runIds, phase: "requested", detail: null, summary, cause: "job_time_limit" };
+        // Recorded before the first mutating GitHub call: a crash after it never re-runs this head again.
+        setRetrigger(requestId, record);
+        let rerunDetail: string | null = null;
+        for (const id of runIds) {
+          const rerun = runCommand({ command: "gh", args: ["run", "rerun", id, "--failed", "--repo", repository], cwd: repoRoot, timeoutMs: 30_000 });
+          if (rerun.status !== 0) { rerunDetail = `gh run rerun ${id} failed: ${ghFailure(rerun)}`; break; }
+        }
+        if (rerunDetail === null) {
+          setRetrigger(requestId, { ...record, phase: "done" });
+          const receipt = `Re-ran the failed jobs of GitHub Actions run(s) ${runIds.join(", ")} on ${head.slice(0, 12)} once: GitHub cancelled the check at ${evidence.limit} and the job log's test runner summary read "${summary}".`;
+          // A worker recovery, never an operator escalation: journaled, with no escalation row.
+          appendJourneyLog(db, { actionKey, source: "escalation", kind: `${WORKER_RECOVERY_KIND_PREFIX}check_rerun:${head.slice(0, 12)}`, message: receipt, at });
+          input.log?.(receipt);
+          return { kind: "waiting", reason: `${receipt} Waiting for their checks.` };
+        }
+        // A failed re-run is spent: the record says so and the required_checks_failed path below stands.
+        setRetrigger(requestId, { ...record, phase: "failed", detail: rerunDetail });
       }
     }
 

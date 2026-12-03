@@ -52,7 +52,7 @@ export const RELAY_ROLES: ReadonlySet<string> = new Set(["rowan", "signal"]);
 export const RELAY_LIMITS = {
   attemptsPerRenewal: 2,
   renewalsPerDay: 6,
-  expiryDays: 30,
+  expiryDays: 90,
   deliveryWindowMs: 2 * 60 * 1000,
   /** After delivery, how long the relay waits for the Session's first reply so the model it actually runs is observed. */
   observationWindowMs: 60 * 1000,

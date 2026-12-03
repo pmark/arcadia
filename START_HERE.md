@@ -1,5 +1,49 @@
 # Arcadia: Start Here
 
+## First time here? Read this part first
+
+You do not need a terminal. You talk to your coding agent (Claude Code, Codex or
+OpenCode) in plain words, and it runs Arcadia's commands for you and shows you
+which ones. This page is long, so read only this part first and look the rest
+up when you need it.
+
+- **What to ask first.** "What matters now, what is blocked, and what should
+  happen next?" The **Now** screen at `/now` on the dashboard answers the same
+  question. To set Arcadia up from scratch, tell your agent to follow
+  [`INSTALL_WITH_A_CODING_AGENT.md`](INSTALL_WITH_A_CODING_AGENT.md). That file
+  is written for the agent, not for you.
+- **Adding a Project (including a client's).** Ask your agent to add it. For an
+  existing repository the agent uses `arcadia project import`, then
+  `arcadia project metadata` to link the repository, then
+  `arcadia project setup-context` to add Arcadia's context files (the full steps
+  are in Part 2 of `INSTALL_WITH_A_CODING_AGENT.md`). `arcadia project create` is
+  the interactive, question-by-question version for a brand-new Project, used in
+  `SETUP.md`. The repository must be under Git, because a Project's plans and
+  decisions are stored in it. Arcadia does not require a private or a public
+  repository. The visibility is set at GitHub. Everything in the repository is
+  as visible as the repository, so keep client work in a private repository as a
+  precaution, and keep pasted client text out of any public one.
+- **Stopping work.** See "To stop everything" under "Managed production: the
+  standing authorization". The always-available stop is production Off, by
+  command or on the Production page. It halts new work and does not kill a
+  session that is already running. When a START card is running, its receipt
+  also names a **STOP** button on the Actions page (`/actions`), which does the
+  same thing.
+- **Deploying a website.** The only walked-through path is the narrow Field Notes
+  blog in "Astro Field Notes staging demo", which builds a blog, not a client's
+  site. For any release or client delivery, the rules (demo, independent QA,
+  your approval, then release) are in
+  [`docs/operator-demo-and-release-contract.md`](docs/operator-demo-and-release-contract.md).
+  "Stable demo deployment" near the end of this page is about Arcadia's own
+  dashboard, not about releasing a Project.
+- **Images.** There is no plain-words "make me an image" path yet. See "Images
+  today" under "Automatic local services".
+- **Cost.** Arcadia has no per-Project spend view and no cost figure for
+  coding-agent work yet. See "What Arcadia shows about cost" under "Automatic
+  local services".
+- **Plans.** A Plan is the route a Project follows toward a Milestone: an ordered
+  list of Actions. Arcadia works one current Action of the active Plan at a time.
+
 For testing Arcadia as different kinds of people, read [behavioral testing with operator personas](docs/behavioral-testing.md). The [Scout continuation guide](docs/scout/CONTINUE.md) covers its first bounded Ask/To-do Hello World probe and current gates.
 
 ## The Roadmap in Workspace
@@ -1568,6 +1612,12 @@ posting its number and letter (`0141 A`). The default channel stays the only one
 that accepts requests. A category you leave unset, or a channel the bot
 cannot reach, falls back to the default channel, so nothing is lost.
 
+**Default setup.** With `DISCORD_CATEGORY_CHANNELS` unset there is no separate
+`review` channel: every message, Decisions included, goes to the one default
+channel (`DISCORD_CHANNEL_ID`), and you answer a Decision there. That channel is
+also the only one that accepts requests. Set `review=<channel id>` only if you
+want Decisions in their own channel.
+
 ## Managed production: the standing authorization
 
 For a concise orientation to the live records, readiness evidence and operator decision points, see the [autonomous production operator guide](docs/autonomous-production-operator-guide.md).
@@ -1694,7 +1744,8 @@ grant it lost.
 work already running. You can use the command above or the Production page. When a START card
 runs, its receipt also names a **STOP button** on the `/actions` page, which turns production Off
 in the same way. A session already running continues until it finishes or, where one applies,
-reaches its time limit.
+reaches its time limit. Arcadia ends a session itself after 120 minutes by default; see "A
+Session cannot hold the repository lease forever" for the limits and what is kept.
 
 **Saved configuration is not active permission.** When Off clears an active
 scope it also saves, in the same transaction, the exact reviewed configuration
@@ -3825,6 +3876,25 @@ For local image generation, start ComfyUI with `scripts/comfyui/start.sh` before
 using Arcadia Intelligence. It is loopback-only; Arcadia stores generated
 images as normal Artifacts. See `docs/intelligence/COMFYUI_IMAGE_EXECUTOR.md`.
 
+**Images today.** There is no plain-words path for you to request an image, and
+nothing puts a generated image into a Project's repository. Image generation is
+a capability that Arcadia's own code calls (`image.generate`, `image.edit`). The
+result is stored as an Intelligence job artifact attached to its job. The only
+command that requests an image is `arcadia intelligence smoke-image --prompt`,
+which runs a smoke job to test the local image backend, not an image for a
+Project. If you want an image for a Project, your coding agent may use its own
+tools to make one and commit the file; Arcadia does not route that request. The
+local ComfyUI backend must be running for Arcadia's own image jobs (`/admin/status`
+shows image readiness).
+
+**What Arcadia shows about cost.** It has no per-Project spend view and no cost
+figure for coding-agent work. The **Intelligence** screen (`/admin/intelligence`)
+shows current-day usage of Intelligence jobs, including a measured or estimated
+dollar figure for those jobs (and per job), plus your coding-agent limits where
+the provider reports them. A plan's Token Impact (None to Extra Large) is a
+relative rating only, not a dollar quote. Arcadia spends nothing without a
+recorded approval. Actual charges are on each provider's own billing page.
+
 If Arcadia is unavailable, ask Codex to **check or restart all Arcadia services**. The direct fallback is:
 
 ```sh
@@ -3860,6 +3930,10 @@ writes every managed LaunchAgent to start through `mise exec`; login-shell PATH
 state cannot select a different Node ABI.
 
 ## Stable demo deployment
+
+This section is about Arcadia's own dashboard, not about releasing a Project.
+To deploy or release a Project's website, see
+`docs/operator-demo-and-release-contract.md` and "Astro Field Notes staging demo".
 
 The live dashboard (port 3020) serves a production build of the primary checkout
 (`scripts/dashboard-serve.sh`). A restart serves the last build straight away. If
