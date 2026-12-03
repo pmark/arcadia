@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import type { CommandSuccess } from "../cli/response.js";
 import { validationError } from "../cli/errors.js";
 import { createSuccess } from "../cli/response.js";
+import { invocationRoot } from "../cli/invocation.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { openReadOnlyDatabase } from "../db/connection.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
@@ -71,7 +72,7 @@ export function runWorkMonitorCommand(options: {
       data: {
         snapshot,
         attentionLines: formatWorkingCopySafetyLines(snapshot),
-        runWindow: observeRunWindow(db, options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? process.cwd()))
+        runWindow: observeRunWindow(db, options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? invocationRoot()))
       }
     });
   } finally {
@@ -131,7 +132,7 @@ export function runWorkMergeCheckCommand(options: {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
   const db = openReadOnlyDatabase(workspacePath);
   try {
-    const deps = options.runWindowDeps ?? defaultRunWindowDeps(process.cwd());
+    const deps = options.runWindowDeps ?? defaultRunWindowDeps(invocationRoot());
     const runWindow = observeRunWindow(db, deps);
     const refusal = mergeFreezeRefusal(runWindow, {
       pr: options.pr,
@@ -156,7 +157,7 @@ export function runWorkMergeOverrideCommand(options: {
   runWindowDeps?: RunWindowDeps;
 }): CommandSuccess<{ override: MergeFreezeOverride }> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
-  const deps = options.runWindowDeps ?? defaultRunWindowDeps(process.cwd());
+  const deps = options.runWindowDeps ?? defaultRunWindowDeps(invocationRoot());
   const override = recordMergeOverride(deps.libraryDir(), options.card, options, deps.now());
   return createSuccess({ command: "work.merge-override", workspace: workspacePath, data: { override } });
 }
