@@ -169,6 +169,7 @@ describe("path options are wired to the invocation-aware resolver", () => {
       "go --source",
       "launch --repo",
       "list --repo",
+      "merge-check --repo",
       "metadata --repo-path",
       "plans --repo",
       "preview --dir",

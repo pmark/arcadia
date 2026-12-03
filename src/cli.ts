@@ -3921,15 +3921,16 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
     work
       .command("merge-check")
       .description("Read-only: refuse (exit 1) while an unheld START card waits on the pinned origin/main, or the window is unreadable; run immediately before any merge to main")
+      .option("--repo <path>", "Repository containing the target branch (defaults to the current directory)", resolveInvocationPath)
       .option("--pr <number>", "The PR about to merge; an operator override receipt naming it and a waiting card passes that card")
       .option("--own-card <id>", "A card that belongs to the merge being run (repeatable); it never freezes it", (value: string, previous: string[] = []) => [...previous, value])
       .option("--workspace <path>", "Workspace path", defaultWorkspace())
-  ).action((options: { workspace: string; pr?: string; ownCard?: string[]; json?: boolean }) =>
+  ).action((options: { workspace: string; repo?: string; pr?: string; ownCard?: string[]; json?: boolean }) =>
     runCliAction(
       "work.merge-check",
       options,
       () => {
-        const response = runWorkMergeCheckCommand({ workspace: options.workspace, pr: options.pr === undefined ? undefined : Number(options.pr), ownCardIds: options.ownCard });
+        const response = runWorkMergeCheckCommand({ workspace: options.workspace, repositoryPath: options.repo ? path.resolve(options.repo) : undefined, pr: options.pr === undefined ? undefined : Number(options.pr), ownCardIds: options.ownCard });
         if (response.data.refused) process.exitCode = 1;
         return response;
       },
