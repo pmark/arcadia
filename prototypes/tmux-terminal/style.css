@@ -68,7 +68,8 @@ button:disabled { opacity: 0.6; cursor: default; }
 .session-label h1 { overflow-wrap: anywhere; font-size: 1rem; }
 #terminal-status { color: var(--muted); font-size: 0.875rem; }
 .terminal-actions { display: flex; gap: 0.4rem; }
-#keyboard { color: var(--green); }
+#keyboard, #control { color: var(--green); }
+#control { margin-top: 0.45rem; }
 #terminal { min-width: 0; margin: 0.65rem; overflow: hidden; }
 @media (max-width: 34rem) {
   .terminal-header { grid-template-columns: minmax(0, 1fr) auto; }

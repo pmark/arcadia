@@ -11,6 +11,7 @@ const view = document.querySelector('#terminal');
 const status = document.querySelector('#terminal-status');
 const connection = document.querySelector('#connection');
 const keyboard = document.querySelector('#keyboard');
+const control = document.querySelector('#control');
 const token = location.hash.slice(1);
 if (location.hash) history.replaceState(null, '', location.pathname);
 
@@ -129,11 +130,15 @@ function connect() {
       return;
     }
     const message = JSON.parse(data);
-    if (message.type !== 'ready') return;
-    interactive = message.interactive;
-    keyboard.hidden = !interactive;
-    term.options.disableStdin = !interactive;
-    status.textContent = interactive ? 'Interactive · Connected' : 'Read-only · Connected';
+    if (message.type === 'ready') {
+      control.hidden = !message.controlAvailable;
+      control.disabled = false;
+      updateInput(message.interactive);
+    } else if (message.type === 'control') {
+      control.disabled = false;
+      updateInput(message.interactive);
+      if (message.busy) status.textContent = 'Read-only · Another browser has control';
+    }
   });
   opened.addEventListener('close', ({ reason }) => {
     if (socket !== opened) return;
@@ -145,9 +150,19 @@ function connect() {
   });
 }
 
+function updateInput(enabled) {
+  interactive = enabled;
+  keyboard.hidden = !enabled;
+  term.options.disableStdin = !enabled;
+  if (!enabled) term.blur();
+  control.textContent = enabled ? 'Release control' : 'Take control';
+  status.textContent = enabled ? 'Interactive · Connected' : 'Read-only · Connected';
+}
+
 function resetInput() {
   interactive = false;
   keyboard.hidden = true;
+  control.hidden = true;
   term.options.disableStdin = true;
   term.blur();
 }
@@ -161,6 +176,10 @@ connection.addEventListener('click', () => {
   }
 });
 keyboard.addEventListener('click', () => term.focus());
+control.addEventListener('click', () => {
+  control.disabled = true;
+  send({ type: 'control', enabled: !interactive });
+});
 document.querySelector('#back').addEventListener('click', () => {
   const opened = socket;
   socket = undefined;
