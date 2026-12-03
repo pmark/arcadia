@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Mission Log: Arcadia
@@ -4418,3 +4418,10 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-short-branch-same-path.test.ts is a new test file that imports shortBranch and samePath from ../src/git/worktrees.js (lines 50-52 and 399-401) and asserts shortBranch returns "claude/x" for "refs/heads/claude/x", "main" for "main", "refs/remotes/origin/main" for "refs/remotes/origin/main" (only a leading refs/heads/ is stripped), and null for null."; "The same test file asserts samePath returns true for "/a/b/../c" and "/a/c", and false for "/a/b" and "/a/c"."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-short-branch-same-path.test.ts, a new test file of at most 50 lines that imports only vitest and src/git/worktrees.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Advanced to the next eligible Action in the explicit queue order.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-short-branch-same-path-a24da9040917).
+
+## 2026-12-03 — Completed arcadia/pin-not-found-errors
+
+- **Did:** Completed Action arcadia/pin-not-found-errors from accepted evidence (Candidate 9702a4d587eadde9c1c3628a0d7fefbe73b71bcb).
+- **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-not-found-errors.test.ts is a new test file that imports workspaceNotFound, projectNotFound, milestoneNotFound, workItemNotFound and artifactNotFound from ../src/cli/errors.js (lines 78-80 and 88-102) and asserts each returned error's code, message, exitCode and details: workspaceNotFound("/w") gives "WORKSPACE_NOT_FOUND", "Workspace not found.", 3 and { workspace: "/w" }; projectNotFound("p1") gives "PROJECT_NOT_FOUND", "Project not found.", 3 and { projectId: "p1" }; milestoneNotFound("m1") gives "MILESTONE_NOT_FOUND", "Milestone not found.", 3 and { milestoneId: "m1" }."; "The same test file asserts workItemNotFound("w1") gives "WORK_ITEM_NOT_FOUND", "Action not found.", 3 and { workItemId: "w1" }, and artifactNotFound("a1") gives "ARTIFACT_NOT_FOUND", "Artifact not found.", 3 and { artifactId: "a1" }."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-not-found-errors.test.ts, a new test file of at most 50 lines that imports only vitest and src/cli/errors.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
+- **Next:** Advanced to the next eligible Action in the explicit queue order.
+- **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-not-found-errors-05b4921f5abe).
