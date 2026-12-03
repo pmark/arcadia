@@ -53,9 +53,11 @@ operator said unattended production "has not yet crossed the critical threshold
 of acceptance to support that vision", that a reduced version "is still
 acceptable, or possibly even better", and that the vision will change as real
 usage teaches us more. So the vision is a direction, not a claim about what
-works today. Until Relay exists, Relay and Workspace work ranks below
-Production engine work and must not slow it (operator, 2026-12-02). The vision
-grants no authority and changes no gate.
+works today. The operator's order of 2026-12-02 stands: Workspace and
+Relay (the operator interface, not the coordinator handoff relay) rank below
+Production engine work and must not slow it. That restates the existing
+production-first order and changes no current Plan ranking. The vision grants
+no authority and changes no gate.
 
 ## Measures
 

@@ -6,7 +6,7 @@
 
 The operator directed this on 2026-12-02, in his own words: "I want the vision document to make its way into the governed docs as the current thinking. The North Star should be in alignment with this broader vision. ... The fact is, today's vision will likely change significantly as we gather more information from actual usage. Unattended production has not yet crossed the critical threshold of acceptance to support that vision. Perhaps a reduced version is still acceptable, or possibly even better. But today we will log this as what we want for Arcadia, and it will be blended with its previous purposes as we move forward towards more actuality."
 
-The text comes from the operator's confirmed purpose statement (he answered "Yep, nailed it") and an eleven-question interview in which he answered every question, in a Signal session chat on 2026-12-02. It was drafted by Clara (Claudia Atlas identity). Facts about Arcadia today come from `README.md`, `PROJECT.md` and `NORTH_STAR.md`. Quotes are the operator's own words. A few items were not individually confirmed by him and stay marked as open under "Where we are honestly".
+The text comes from the operator's confirmed purpose statement (he answered "Yep, nailed it") and an eleven-question interview in which he answered every question, in a Signal session chat on 2026-12-02. It was drafted by Clara, Arcadia's technical-writing helper. Facts about Arcadia today come from `README.md`, `PROJECT.md` and `NORTH_STAR.md`. Quotes are the operator's own words. A few items were not individually confirmed by him and stay marked as open under "Where we are honestly".
 
 The working tagline below is Clara's primary choice. The operator has not chosen among the alternates.
 
@@ -15,7 +15,7 @@ The working tagline below is Clara's primary choice. The operator has not chosen
 - **Blended, not replaced.** Arcadia's earlier purposes stand: a local-first project operating system, deterministic scripts first, local and cheap models before frontier ones, checked-in records, approvals before anything consequential. This vision describes the experience those foundations are meant to deliver.
 - **The North Star target is unchanged.** `NORTH_STAR.md` still says production runs for long unattended stretches, and its four gates are untouched. Unattended production is the engine this vision runs on. It has not yet crossed the acceptance threshold that would support this vision, so the vision is a direction, not a claim about what works today.
 - **A reduced version may be enough, or better.** The operator said so directly. Nothing here commits Arcadia to every sentence below.
-- **Production comes first.** Relay and Workspace work ranks below Production engine work and must not slow it (operator, 2026-12-02).
+- **Production comes first.** The operator's order on 2026-12-02: "All Workspace/Relay concerns are lower priority than anything related to the Production engine work. Do not allow Production progress to be slowed by this." Here "Relay" means the operator interface described below, not the coordinator handoff relay, which is Production engine work. This restates the existing production-first order and changes no current Plan ranking.
 
 ---
 
@@ -54,7 +54,7 @@ Arcadia is becoming a way to turn ideas into real things. You talk to Relay, its
 
 Arcadia is becoming a way to turn ideas into real things. You talk to Relay, its one simple front door, about an idea, a problem, an outcome you want or research you need. You never manage context, sessions or tools. Arcadia works out what is behind the request and makes a first real version early, like following a wiki link to a page that does not exist yet and finding it there, ready to work on. Underneath is a software engineering tool that runs the practices of a good engineering team. From there it is a journey, with deliveries along the way.
 
-It behaves like a project partner. It may not know your context at first, but it learns, until it knows at least as much about the project as you do. It supports your ideas with enthusiasm and still brings good judgment, holding to the practices you agreed to work by. When it gets something wrong, and it will, it says so plainly and makes correcting it easy. Every decision it makes is visible straight away and kept in a log, so nothing is lost. And it is efficient: plain scripts wherever possible, otherwise the cheapest model that can do the job.
+It behaves like a project partner. It may not know your context at first, but it learns, until it knows at least as much about the project as you do. It supports your ideas with enthusiasm and still brings good judgment, holding to the practices you agreed to work by. When it gets something wrong, and it will, it says so plainly and makes correcting it easy. Every decision it makes is visible as soon as it is made and kept in a log, so nothing is lost. And it is efficient: plain scripts wherever possible, otherwise the cheapest model that can do the job.
 
 ### Half page
 
@@ -80,9 +80,9 @@ Arcadia is becoming a way for one person to turn what they care about into real 
 
 **What is underneath.** Arcadia is a software engineering tool. It captures the processes for running a good engineering team: clear plans, independent review, proof that work is really done, and an explicit yes before anything consequential happens. Relay makes all of that feel like a conversation.
 
-**How it behaves.** It learns. It may not know what you mean at first, but over time it becomes a project partner who knows at least as much about the project as you do: an enthusiastic supporter of your ideas who still brings good judgment and holds to the practices you agreed to work by. It owns its mistakes. They will happen, and when they do it says so plainly and makes correcting it easy. Every decision it makes is visible as soon as it is made and kept in a log, so nothing is lost. It is efficient: plain scripts wherever possible, otherwise the cheapest model that can do the job, and in a few years, mostly models running on your own machine.
+**How it behaves.** It learns. It may not know what you mean at first, but over time it becomes a project partner who knows at least as much about the project as you do: an enthusiastic supporter of your ideas who still brings good judgment and holds to the practices you agreed to work by. It owns its mistakes. They will happen, and when they do it says so plainly and makes correcting it easy. Every decision it makes is visible as soon as it is made and kept in a log, so nothing is lost. It is efficient: plain scripts wherever possible, otherwise the cheapest model that can do the job; the operator expects that in a few years it will mostly run on models on your own machine.
 
-**What it is not.** It is not a general-purpose chatbot, a pile of plans and metadata, a dashboard to watch, or another thing to babysit and re-check. It does not decide your purpose for you. And it is not a way around approval: deploying, publishing and spending still wait for your yes.
+**What it is not.** It is not a general-purpose chatbot, a pile of plans and metadata, a dashboard to watch, or another thing to babysit and re-check. It does not decide your purpose for you. And it is not a way around approval: deploying, publishing, spending and other consequential steps still wait for your yes.
 
 **Where it starts.** The first phase is installed on your own computer, not offered as a cloud service. For now, the engine that runs Arcadia's work unattended comes before Relay, and Relay is built so as not to slow it. How you will hear about results is a separate, configurable system, not Relay's job.
 
@@ -126,7 +126,7 @@ Imagine you want to make a game where a cat bounces on clouds. Usually you would
 - **Not a dashboard to watch.** You talk to it; you do not monitor it or manage its context, sessions or tools.
 - **Not another thing to babysit.** Re-checking its work, lost instructions and slowness are exactly what the operator does not want.
 - **Not a yes-machine.** An enthusiastic supporter, but one that "brings good judgment" (the operator) and holds to agreed practices.
-- **Not a way around approval.** Deploying, publishing and spending still need an explicit yes.
+- **Not a way around approval.** Deploying, publishing, spending and other consequential steps still need an explicit yes.
 - **Not a cloud service in the first phase.** The first phase is installed on a personal computer; the cloud comes later and is out of scope for now (the operator called it "obviously way out of scope for this conversation").
 - **Not a notification system.** How and when you hear about results is a separate, configurable system.
 
@@ -150,7 +150,6 @@ Imagine you want to make a game where a cat bounces on clouds. Usually you would
 **What is unproved or open.**
 
 - How the operator would know it has learned: not yet answered.
-- Production first, with Relay serving it: matches the operator's 2 December order that Relay work ranks below Production engine work and must not slow it.
 - Grouping permissions during onboarding: a suggestion only; it grants nothing.
 - "Show it to me right away" against "check with me first": only partly answered. Resolving it needs a Decision, not this document.
 - First phase on a personal computer; the cloud later, with no date.
