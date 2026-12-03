@@ -1,4 +1,8 @@
 import type Database from "better-sqlite3";
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { CommandSuccess } from "../cli/response.js";
 import { validationError } from "../cli/errors.js";
 import { createSuccess } from "../cli/response.js";
@@ -116,7 +120,7 @@ export interface WorkMergeCheckData {
   /** True only when mergeFreezeRefusal refused; the CLI exits non-zero exactly then. */
   refused: boolean;
   refusal: MergeFreezeRefusal | null;
-  runWindow: RunWindow;
+  runWindow: RunWindow | null;
 }
 
 /** Read-only: observes the run window and applies the pure merge-freeze check. Writes nothing and grants no authority. */
@@ -128,8 +132,24 @@ export function runWorkMergeCheckCommand(options: {
   ownCardIds?: string[];
   /** Test seam for the run-window sources. */
   runWindowDeps?: RunWindowDeps;
+  /** Test seam for the Arcadia source repository. */
+  arcadiaRepositoryPath?: string;
 }): CommandSuccess<WorkMergeCheckData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
+  if (!options.runWindowDeps) {
+    const commonDir = (directory: string): string => {
+      try {
+        return realpathSync(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim());
+      } catch {
+        throw validationError("Cannot determine the repository for the Arcadia merge-window check.", { directory });
+      }
+    };
+    const caller = invocationRoot();
+    const arcadia = options.arcadiaRepositoryPath ?? dirname(fileURLToPath(import.meta.url));
+    if (commonDir(caller) !== commonDir(arcadia)) {
+      return createSuccess({ command: "work.merge-check", workspace: workspacePath, data: { refused: false, refusal: null, runWindow: null } });
+    }
+  }
   const db = openReadOnlyDatabase(workspacePath);
   try {
     const deps = options.runWindowDeps ?? defaultRunWindowDeps(invocationRoot());
@@ -170,5 +190,6 @@ export function renderWorkMergeOverrideSuccess(response: CommandSuccess<{ overri
 export function renderWorkMergeCheckSuccess(response: CommandSuccess<WorkMergeCheckData>): string[] {
   const { refusal, runWindow } = response.data;
   if (refusal) return [`MERGE REFUSED (${refusal.code}): ${refusal.message}`];
+  if (!runWindow) return ["Arcadia’s run-window merge gate does not apply to this repository."];
   return ["No START card is waiting", ...runWindow.held.map((item) => `- ${item}.`)];
 }
