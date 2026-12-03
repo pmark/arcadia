@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWorkMergeCheckSuccess, renderWorkMonitorSuccess, runWorkMergeCheckCommand } from "../src/commands/workMonitor.js";
 import { withDatabase } from "../src/db/connection.js";
 import { activateProduction, fingerprintProductionScope, normalizeProductionScope } from "../src/production/policy.js";
@@ -26,6 +26,7 @@ beforeEach(() => {
   mkdirSync(library);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -69,7 +70,7 @@ describe("work monitor run window", () => {
     expect(window.reasons[0]).toMatchObject({ kind: "production_active", until: null });
     const text = formatRunWindowLines(window).join("\n");
     expect(text).toContain("Run window: OPEN");
-    expect(text).toContain("rehearsal-freeze-window.md");
+    expect(text).toContain("other repositories are not frozen");
     expect(text).not.toContain("Do not merge");
     expect(text).toContain("managed production is Active");
     expect(text).toContain("terminal production Off");
@@ -81,7 +82,7 @@ describe("work monitor run window", () => {
     expect(window.state).toBe("open");
     expect(window.reasons).toEqual([expect.objectContaining({ kind: "start_card_waiting", subject: "start-run-waiting", until: "2026-11-04T18:30:00.000Z" })]);
     const text = formatRunWindowLines(window).join("\n");
-    expect(text).toContain("Do not merge to main now");
+    expect(text).toContain("Do not merge to the pinned repository’s main now");
     expect(text).toContain("waiting START card refuse");
     expect(text).toContain("start-run-waiting");
     expect(text).toContain("until 2026-11-04T18:30:00.000Z");
@@ -291,6 +292,31 @@ describe("work monitor run window held START cards", () => {
       expect(unknown.state).toBe("unknown");
       expect(mergeFreezeRefusal(unknown)?.code).toBe("run_window_unknown");
       expect(mergeFreezeRefusal({ state: "open", reasons: [{ kind: "production_active", subject: "p", until: null, detail: "d" }], unknown: ["library unreadable"], held: [], observedAt: NOW.toISOString() })?.code).toBe("run_window_unknown");
+    });
+
+    it("uses the caller repository, not the launcher runtime, for a pinned START card", () => {
+      const makeRepo = (name: string): string => {
+        const repo = path.join(path.dirname(library), name);
+        mkdirSync(repo);
+        const git = (...args: string[]) => {
+          const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" } });
+          expect(result.status, result.stderr).toBe(0);
+          return result.stdout.trim();
+        };
+        git("init", "-q");
+        git("commit", "--allow-empty", "-qm", name);
+        git("update-ref", "refs/remotes/origin/main", "HEAD");
+        return repo;
+      };
+      const arcadiaRepo = makeRepo("arcadia");
+      const otherRepo = makeRepo("other");
+      const pin = spawnSync("git", ["rev-parse", "HEAD"], { cwd: arcadiaRepo, encoding: "utf8" }).stdout.trim();
+      card("start-run-cross-repo", { reviewedRevision: pin, expires_at: "2099-01-01T00:00:00Z" });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
+      vi.stubEnv("ARCADIA_INVOKED_FROM", otherRepo);
+      expect(runWorkMergeCheckCommand({ workspace }).data.refused).toBe(false);
+      vi.stubEnv("ARCADIA_INVOKED_FROM", arcadiaRepo);
+      expect(runWorkMergeCheckCommand({ workspace }).data.refusal?.code).toBe("start_card_waiting");
     });
 
     it("the command reports refusal vs clear, read-only, with the injected window source", () => {

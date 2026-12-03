@@ -210,7 +210,7 @@ merge it anyway, so asking spends attention and protects nothing.
   blocking finding, enable auto-merge pinned to that head instead of waiting
   for a nudge: `gh pr merge <PR> --auto --squash --match-head-commit <sha>`. It
   replaces the wait, not this gate: read new comments and reviews first, and
-  never enable it before that review. Immediately before
+  never enable it before that review. For a PR targeting Arcadia main, immediately before
   arming, run the freeze gate `arcadia work merge-check --pr <PR>` (see "Agent
   merge gate" in `rehearsal-freeze-window.md`): if it exits 1, do not arm. A
   card pinned and unpressed later does not stop an armed auto-merge, so when
@@ -277,7 +277,7 @@ These two Decisions are the whole authority; this section only makes them operab
    and "Changes agent authority: no", with no unresolved blocking finding (and no unresolved governed
    code-review verdict on that head).
 2. Every required check is green on that head, the merge state is CLEAN, `arcadia work merge-check
-   --pr <n>` exits 0, the merge is not inside a run window (Decision 0182 C), and the merge is pinned:
+   --pr <n>` exits 0, the merge is not inside an Arcadia run window when targeting Arcadia main (Decision 0182 C), and the merge is pinned:
    `gh pr merge <n> --squash --match-head-commit <sha>` (a merge method is required in a
    non-interactive session).
 3. The head has not changed since review, except receipted settle commits and a conflict-free base merge.

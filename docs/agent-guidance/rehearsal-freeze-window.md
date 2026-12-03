@@ -23,7 +23,7 @@ arcadia production status    # Active · … means the window is open
 treat the window as open. The orchestrator also announces opening and closing
 on the round's coordination Issue; read it, but trust `production status`.
 
-A START card waiting to be pressed also opens the window for merges: its
+An Arcadia START card waiting to be pressed opens the window for merges to Arcadia’s main only; it does not freeze another repository’s main. Its
 `startRun.reviewedRevision` pins origin/main, so a merge before the press makes
 the press refuse. `arcadia work monitor` prints `Run window: OPEN` (and
 `runWindow` in `--json`) while production is Active or a card that is not
@@ -39,7 +39,7 @@ signal only: it blocks nothing, and `UNKNOWN` means a source could not be read.
 
 ### Agent merge gate
 
-Every agent merge path to main calls the gate first and refuses with
+Every agent merge path to Arcadia main calls the gate first and refuses with
 `merge freeze: card <id> pinned to <sha>` while a per-run START or activation card is
 pinned and unpressed: the worker merge (`merge_freeze` refusal), the batch-merge card
 script, and the merge step the nightshift and arcadia-signal skills and Momentum
