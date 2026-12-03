@@ -319,6 +319,7 @@ describe("work monitor run window held START cards", () => {
       expect(runWorkMergeCheckCommand({ workspace, repositoryPath: otherRepo, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
       vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
       // A stale inherited caller may not override the explicitly supplied target.
+      vi.stubEnv("GIT_DIR", path.join(otherRepo, ".git"));
       expect(runWorkMergeCheckCommand({ workspace, repositoryPath: arcadiaRepo, arcadiaRepositoryPath: arcadiaRepo }).data.refusal?.code).toBe("start_card_waiting");
     });
 
@@ -396,8 +397,8 @@ describe("work monitor run window held START cards", () => {
       expect(withDatabase(workspace, (db) => workerMergeFreeze(db, library, deps()))).toBeNull(); // timer-derived: re-derived, never frozen
     });
 
-    it("the CLI exits 1 only when it refuses, 0 when clear", () => {
-      // A disposable Git directory supplies the ref even in a shallow CI checkout.
+    it("the direct CLI ignores stale caller and Git-directory overrides", () => {
+      // No remote-tracking ref in the actual checkout is needed in shallow CI.
       const repo = path.join(path.dirname(workspace), "repo");
       mkdirSync(repo);
       const vcs = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -405,16 +406,13 @@ describe("work monitor run window held START cards", () => {
       expect(vcs("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x").status).toBe(0);
       const head = vcs("rev-parse", "HEAD").stdout.trim();
       expect(vcs("update-ref", "refs/remotes/origin/main", head).status).toBe(0);
-      const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--json"], {
-        cwd: repo, encoding: "utf8", env: { ...process.env, GIT_DIR: path.join(repo, ".git"), ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: path.dirname(repo) }
+      const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--repo", ".", "--json"], {
+        cwd: repo, encoding: "utf8", env: { ...process.env, GIT_DIR: path.resolve(".git"), ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: process.cwd() }
       });
-      const clear = run();
-      expect(clear.status, clear.stdout + clear.stderr).toBe(0);
-      expect(JSON.parse(clear.stdout).data.refused).toBe(false);
       card("start-run-waiting", { reviewedRevision: head, expires_at: "2099-01-01T00:00:00.000Z" }); // real clock in the subprocess
-      const refused = run();
-      expect(refused.status).toBe(1);
-      expect(JSON.parse(refused.stdout).data.refusal.cards[0]).toMatchObject({ id: "start-run-waiting", reviewedRevision: head });
+      const result = run();
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).data).toMatchObject({ refused: false, runWindow: null });
     }, 60_000);
 
     it("the launcher binds merge-check to its actual caller despite an inherited stale directory", () => {

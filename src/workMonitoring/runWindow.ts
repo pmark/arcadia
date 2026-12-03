@@ -7,6 +7,7 @@ import { validationError } from "../cli/errors.js";
 import { DERIVED_CARD_ID_PREFIX } from "../operatorActions/startRunDerive.js";
 import { SUCCESSOR_MAIN_MOVED_RETRY_BOUND } from "../production/successorPress.js";
 import { readProductionPolicySafely } from "../production/policy.js";
+import { isolatedGitEnvironment } from "../git/isolatedGitEnvironment.js";
 
 /** A card the host timer derived: a merge to main retires it and the timer derives a fresh one, so it never freezes merges. */
 const isTimerDerived = (reason: { subject: string }): boolean => reason.subject.startsWith(DERIVED_CARD_ID_PREFIX);
@@ -82,7 +83,7 @@ export function defaultRunWindowDeps(repositoryPath: string = process.cwd(), env
       if (override) return override;
       try {
         const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-          cwd: repositoryPath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
+          cwd: repositoryPath, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
         }).trim();
         const candidate = path.join(path.dirname(common), "artifacts", "generated", "operator-scripts");
         if (existsSync(candidate)) return candidate;
@@ -104,7 +105,7 @@ export function defaultRunWindowDeps(repositoryPath: string = process.cwd(), env
     originMain: () => {
       try {
         const sha = execFileSync("git", ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], {
-          cwd: repositoryPath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
+          cwd: repositoryPath, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
         }).trim();
         return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
       } catch {
