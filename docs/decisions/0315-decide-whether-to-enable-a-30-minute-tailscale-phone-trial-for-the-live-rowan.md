@@ -4,7 +4,7 @@ type: decision
 id: "0315"
 slug: decide-whether-to-enable-a-30-minute-tailscale-phone-trial-for-the-live-rowan
 project: arcadia
-status: open
+status: approved
 question: Decide whether to enable a 30-minute Tailscale phone trial for the live Rowan and Signal tmux sessions
 gap_type: missing-decision
 gate_question: approval_boundary
@@ -19,6 +19,8 @@ options:
 confidence: high
 plan: track-8-standby-test-pins-20261129
 updated: 2026-12-03
+answer: Approve one 30-minute live trial
+decided: 2026-12-03
 ---
 
 # Decision 0315: Decide whether to enable a 30-minute Tailscale phone trial for the live Rowan and Signal tmux sessions
