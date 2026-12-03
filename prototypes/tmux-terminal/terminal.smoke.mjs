@@ -41,6 +41,7 @@ test('an attached browser cannot type and does not block native tmux input', { t
   try {
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', session, '/bin/sh');
     tmux('send-keys', '-t', target, "printf 'ARC_%s\\n' ATTACHED", 'Enter');
+    tmux('new-session', '-d', '-s', 'arcadia-unlisted', '/bin/sh');
     const portProbe = createServer().listen(0, '127.0.0.1');
     await once(portProbe, 'listening');
     const port = portProbe.address().port;
@@ -56,10 +57,17 @@ test('an attached browser cannot type and does not block native tmux input', { t
       once(server, 'exit').then(([code]) => { throw new Error(`Prototype exited ${code}`); }),
     ]);
     const address = new URL(startup.toString().trim().split(' ').at(-1));
+    const endpoint = new URL('/api/sessions', address);
+    assert.equal((await fetch(endpoint)).status, 401);
+    const headers = { Authorization: `Bearer ${address.hash.slice(1)}` };
+    const response = await fetch(endpoint, { headers });
+    assert.equal(response.status, 200);
+    const { sessions } = await response.json();
+    assert.deepEqual(sessions.map(({ name, interactive }) => ({ name, interactive })), [{ name: session, interactive: false }]);
     socket = new WebSocket(`ws://${address.host}/terminal`, { origin: address.origin });
     await once(socket, 'open');
     const attached = waitForOutput(socket, 'ARC_ATTACHED');
-    socket.send(JSON.stringify({ type: 'attach', token: address.hash.slice(1), cols: 80, rows: 24 }));
+    socket.send(JSON.stringify({ type: 'attach', token: address.hash.slice(1), session: sessions[0].key, cols: 80, rows: 24 }));
     await attached;
 
     socket.send(JSON.stringify({ type: 'input', data: 'echo BROWSER_INPUT_PROBE\r' }));
