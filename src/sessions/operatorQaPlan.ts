@@ -96,6 +96,8 @@ export const OPERATOR_QA_PLAN_MAX_CHARS = 60_000;
 const MAX_CRITERION_CHARS = 1_000;
 const MAX_LISTED_FILES = 200;
 const MAX_PATHS_PER_CRITERION = 5;
+// Quoted literals have no count cap of their own: every one is searched. The count is bounded by the criterion's
+// length, and a plan over OPERATOR_QA_PLAN_MAX_CHARS refuses explicitly rather than dropping a search.
 const MAX_LITERAL_CHARS = 200;
 const MAX_COMMAND_CHARS = 200;
 
@@ -261,12 +263,17 @@ function renderPlan(
       : present.length === 0 && SAME_FILE.test(criterion)
         ? earlierTestFile(judged.slice(0, index), pathExists)
         : [];
+    // A whole-line match is meaningful only for documents and governed data files, or when the criterion asks for a line.
+    // Code and test files hold a quoted text inside longer lines (`expect(x).toBe("...")`), so they get a substring search.
+    const asksWholeLine = WHOLE_LINE_WORDING.test(criterion);
+    const wholeLine = (target: string): boolean => asksWholeLine || isDocumentPath(target);
     const bytes = /newline|byte|whitespace|exactly|empty/i.test(criterion);
     const actions: string[] = [];
     for (const target of present) {
       const show = `git show ${facts.commitSha}:${shellWord(target)}`;
       actions.push(`inspect ${code(target)} with ${code(bytes ? `${show} | od -c` : show)}`);
-      for (const literal of literals) actions.push(`run ${code(`${show} | grep -Fxn -- ${shellQuote(literal)}`)}`);
+      const flags = wholeLine(target) ? "-Fxn" : "-Fn";
+      for (const literal of literals) actions.push(`run ${code(`${show} | grep ${flags} -- ${shellQuote(literal)}`)}`);
     }
     for (const target of dataFiles) {
       const show = `git show ${facts.commitSha}:${shellWord(target)}`;
@@ -283,8 +290,8 @@ function renderPlan(
     }
     const outputs = [
       ...((present.length > 0 || dataFiles.length > 0) ? [bytes ? `${code("od -c")} shows every byte (a newline as ${code("\\n")})` : "the file content is shown"] : []),
-      ...(literals.length > 0 ? [`${code("grep -Fxn")} prints each quoted text that is a whole line with its line number, and nothing when no line matches`] : []),
-      ...(dataFiles.length > 0 ? [`${code("grep -Fn")} prints each line of the file that contains a quoted value, with its line number, and nothing when no line contains it`] : []),
+      ...(literals.length > 0 && present.some((target) => wholeLine(target)) ? [`${code("grep -Fxn")} prints each quoted text that is a whole line with its line number, and nothing when no line matches`] : []),
+      ...((dataFiles.length > 0 || (literals.length > 0 && present.some((target) => !wholeLine(target)))) ? [`${code("grep -Fn")} prints each line of the file that contains a quoted value, with its line number, and nothing when no line contains it`] : []),
       ...(data.length > 0 && dataFiles.length === 0 ? [`the values the criterion words as test input (${data.map((value) => code(value)).join(", ")}) are not files and no test file is named to search for them, so this step does not search for them and what they assert stays unproven by this step`] : []),
       ...(present.length === 0 && dataFiles.length === 0 ? ["the diff shows what changed"] : [])
     ];
@@ -582,6 +589,9 @@ function inspectedPaths(
 /** Source code files, which a criterion names to be read, never as a stand-in sample. */
 const SOURCE_PATH = /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|sh|bash|zsh|pl|php|cs|cpp|c|h)$/i;
 
+/** Criterion wording that asks for a quoted text to be a whole line of the file. */
+const WHOLE_LINE_WORDING = /\b(?:whole|entire|full|own)[- ]line\b|\b(?:has|have|contains?|exactly|is|as)\s+(?:exactly\s+)?(?:the|a|one)?\s*line\b/i;
+
 /** Plain documents and Arcadia's governed data files: nothing to run. */
 function isDocumentPath(filePath: string): boolean {
   const lowered = filePath.toLowerCase();
@@ -643,7 +653,7 @@ function dataLiterals(criterion: string): string[] {
   for (const span of quotedSpans(criterion)) {
     if (span.data && usableLiteral(span.literal) && !found.includes(span.literal)) found.push(span.literal);
   }
-  return found.slice(0, MAX_PATHS_PER_CRITERION);
+  return found;
 }
 
 /** The test file a nearest earlier criterion names, when it exists at the candidate commit. */
@@ -655,14 +665,14 @@ function earlierTestFile(earlier: readonly { named: readonly string[] }[], pathE
   return [];
 }
 
-/** Quoted text in the criterion that is not test data: candidate whole lines to look for, read-only. */
+/** Quoted text in the criterion that is not test data: looked for in each named file (whole line or substring by target), read-only. */
 function criterionLiterals(criterion: string): string[] {
   const found: string[] = [];
   for (const span of quotedSpans(criterion)) {
     if (span.data || !usableLiteral(span.literal)) continue;
     if (!found.includes(span.literal)) found.push(span.literal);
   }
-  return found.slice(0, MAX_PATHS_PER_CRITERION);
+  return found;
 }
 
 /** Paths the criterion names: changed files by exact path, plus any slash path. */

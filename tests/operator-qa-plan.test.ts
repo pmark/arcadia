@@ -77,7 +77,7 @@ describe("Operator QA plan rendering", () => {
     }), facts({ changedFiles: [{ status: "M", path: "MARKER.md" }, { status: "A", path: "tests/marker.test.mjs" }] }));
     const steps = [...body.matchAll(/### Step (\d+) — Acceptance criterion (\d) of 3/g)].map((match) => [match[1], match[2]]);
     expect(steps).toEqual([["3", "1"], ["4", "2"], ["5", "3"]]);
-    expect(body).toContain(`- **Do:** inspect \`tests/marker.test.mjs\` with \`git show ${COMMIT}:tests/marker.test.mjs\`; then run \`git show ${COMMIT}:tests/marker.test.mjs | grep -Fxn -- 'node scripts/check-rehearsal.mjs'\`.`);
+    expect(body).toContain(`- **Do:** inspect \`tests/marker.test.mjs\` with \`git show ${COMMIT}:tests/marker.test.mjs\`; then run \`git show ${COMMIT}:tests/marker.test.mjs | grep -Fn -- 'node scripts/check-rehearsal.mjs'\`.`);
     // A backticked command in a criterion is never lifted into a run step.
     expect(body).toContain(`- **Do:** read the change with \`git diff ${BASE} ${COMMIT}\`.\n- **Expected:** the diff shows what changed. That is all this inspection shows: a diff never shows that a command passes. This plan runs no command taken from criterion text, and none of the Project's declared validation commands in Step 6 is the command this criterion names: Step 6's exit-zero result proves only that those declared commands pass, so this plan offers no direct proof that this criterion's command passes. Any other part of this criterion must show in this step's output. The criterion, exactly as worded: “\\\`pnpm test\\\` passes.”`);
     expect(body).toContain("Whether the named command passes is proven only by Step 6, the Project's declared validation: `echo $?` immediately after `node scripts/check-rehearsal.mjs` prints `0`. A named test file passing is shown only by a run, never by its source; the run this plan offers is Step 6, the Project's declared validation, exiting `0`. Any part of this criterion that is not a command or test file passing must show in this step's output. The criterion, exactly as worded: “tests/marker.test.mjs exists and passes");
@@ -185,8 +185,8 @@ describe("Operator QA plan rendering", () => {
       ]
     };
     const show = `git show ${COMMIT}:`;
-    const inspectBoth = `- **Do:** inspect \`tests/marker.test.mjs\` with \`${show}tests/marker.test.mjs\`; then run \`${show}tests/marker.test.mjs | grep -Fxn -- 'node scripts/check-rehearsal.mjs'\`; then inspect \`scripts/check-rehearsal.mjs\` with \`${show}scripts/check-rehearsal.mjs\`; then run \`${show}scripts/check-rehearsal.mjs | grep -Fxn -- 'node scripts/check-rehearsal.mjs'\`.`;
-    const bothScope = "the file content is shown; `grep -Fxn` prints each quoted text that is a whole line with its line number, and nothing when no line matches. That is all this inspection shows: that `tests/marker.test.mjs`, `scripts/check-rehearsal.mjs` exist at the candidate commit and what they contain. Showing a file's source never shows that a command passes.";
+    const inspectBoth = `- **Do:** inspect \`tests/marker.test.mjs\` with \`${show}tests/marker.test.mjs\`; then run \`${show}tests/marker.test.mjs | grep -Fn -- 'node scripts/check-rehearsal.mjs'\`; then inspect \`scripts/check-rehearsal.mjs\` with \`${show}scripts/check-rehearsal.mjs\`; then run \`${show}scripts/check-rehearsal.mjs | grep -Fn -- 'node scripts/check-rehearsal.mjs'\`.`;
+    const bothScope = "the file content is shown; `grep -Fn` prints each line of the file that contains a quoted value, with its line number, and nothing when no line contains it. That is all this inspection shows: that `tests/marker.test.mjs`, `scripts/check-rehearsal.mjs` exist at the candidate commit and what they contain. Showing a file's source never shows that a command passes.";
     const proven = "Whether the named command passes is proven only by Step 5, the Project's declared validation: `echo $?` immediately after `node scripts/check-rehearsal.mjs` prints `0`.";
     const expected: Record<string, string[]> = {
       "write-start-marker": [
@@ -752,5 +752,50 @@ describe("host preservation's plan facts", () => {
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Operator QA plan literal searches by target kind", () => {
+  const show = (file: string): string => `git show ${COMMIT}:${file}`;
+  const plan = (criteria: string[], changedFiles: OperatorQaPlanFacts["changedFiles"]): string =>
+    rendered(source({ acceptanceCriteria: criteria, validationCommands: [] }), facts({ changedFiles }));
+
+  it("searches a quoted literal as a substring in a test file, never as a whole line", () => {
+    const body = plan(["tests/t.test.ts is a new test file that checks the message \"Workspace not found.\"."], [{ status: "A", path: "tests/t.test.ts" }]);
+    expect(body).toContain(`\`${show("tests/t.test.ts")} | grep -Fn -- 'Workspace not found.'\``);
+    expect(body).not.toContain("grep -Fxn");
+    expect(body).toContain("`grep -Fn` prints each line of the file that contains a quoted value");
+    expect(body).not.toContain("is a whole line");
+  });
+
+  it("keeps the whole-line search for a document target", () => {
+    const body = plan(["NOTES.md mentions \"Workspace not found.\"."], [{ status: "M", path: "NOTES.md" }]);
+    expect(body).toContain(`\`${show("NOTES.md")} | grep -Fxn -- 'Workspace not found.'\``);
+    expect(body).toContain("`grep -Fxn` prints each quoted text that is a whole line");
+    expect(body).not.toContain("grep -Fn --");
+  });
+
+  it("keeps the whole-line search on a test file when the criterion asks for a whole line", () => {
+    const body = plan(["tests/t.test.ts has the line \"// pinned\"."], [{ status: "A", path: "tests/t.test.ts" }]);
+    expect(body).toContain(`\`${show("tests/t.test.ts")} | grep -Fxn -- '// pinned'\``);
+    const alt = plan(["tests/t.test.ts holds \"// pinned\" as a whole line."], [{ status: "A", path: "tests/t.test.ts" }]);
+    expect(alt).toContain("grep -Fxn -- '// pinned'");
+  });
+
+  it("names the right search for each target when a criterion names a document and a source file", () => {
+    const body = plan(["NOTES.md and src/a.ts mention \"alpha\"."], [{ status: "M", path: "NOTES.md" }, { status: "M", path: "src/a.ts" }]);
+    expect(body).toContain(`${show("NOTES.md")} | grep -Fxn -- 'alpha'`);
+    expect(body).toContain(`${show("src/a.ts")} | grep -Fn -- 'alpha'`);
+    expect(body).toContain("`grep -Fxn` prints each quoted text that is a whole line");
+    expect(body).toContain("`grep -Fn` prints each line of the file that contains a quoted value");
+  });
+
+  it("searches every quoted data value and every quoted literal, past the path cap of five", () => {
+    const values = Array.from({ length: 12 }, (_, index) => `v${index + 1}`);
+    const quoted = values.map((value) => `"${value}"`).join(", ");
+    const data = plan([`tests/t.test.ts asserts f returns ${quoted}.`], [{ status: "A", path: "tests/t.test.ts" }]);
+    for (const value of values) expect(data).toContain(`grep -Fn -- '${value}'`);
+    const literals = plan([`tests/t.test.ts is a new test file naming ${quoted}.`], [{ status: "A", path: "tests/t.test.ts" }]);
+    for (const value of values) expect(literals).toContain(`grep -Fn -- '${value}'`);
   });
 });
