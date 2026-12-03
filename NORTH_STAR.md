@@ -37,6 +37,26 @@ Every Plan in every Project goes faster as production runs longer without an
 operator-needed stop. The order of work toward that is in `docs/roadmap.md`,
 and how planning ranks and fills the two lanes is in `docs/planning-process.md`.
 
+## The larger vision this serves
+
+On 2026-12-02 the operator logged what he wants Arcadia to become, as current
+thinking: a project partner you simply talk to, through one friendly front door
+(Relay), that turns ideas, problems and outcomes into something real, early and
+continuously, and keeps improving it with you, first for him and later for
+friends, colleagues and children. The text is
+[`docs/strategy/arcadia-vision.md`](docs/strategy/arcadia-vision.md).
+
+This target stays as written, and the vision blends with it instead of
+replacing it. Long unattended stretches are the engine that vision runs on: a
+full queue of ideas helps no one if the engine behind it is not reliable. The
+operator said unattended production "has not yet crossed the critical threshold
+of acceptance to support that vision", that a reduced version "is still
+acceptable, or possibly even better", and that the vision will change as real
+usage teaches us more. So the vision is a direction, not a claim about what
+works today. Until Relay exists, Relay and Workspace work ranks below
+Production engine work and must not slow it (operator, 2026-12-02). The vision
+grants no authority and changes no gate.
+
 ## Measures
 
 Hours between operator-needed stops, read from the 8 AM report, and empty
@@ -48,7 +68,9 @@ The one-click whole-Plan goal was retired as superseded on 2026-11-18 ("what we
 have is better ... There's a big process of planning and design that creates a
 queue of work. Right now we're doing it a day at a time, and that seems good.").
 On 2026-11-19 the operator made long unattended stretches the target, with day
-and night lanes.
+and night lanes. On 2026-12-02 he logged a broader vision as current thinking
+and asked that this North Star stay in alignment with it (see "The larger
+vision this serves"); the target above did not change.
 
 ## The gates
 
