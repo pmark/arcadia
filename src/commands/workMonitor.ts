@@ -11,6 +11,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { openReadOnlyDatabase } from "../db/connection.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
 import { sharesRepository } from "../git/worktrees.js";
+import { isolatedGitEnvironment } from "../git/isolatedGitEnvironment.js";
 import { formatWorkingCopySafetyLines, scanProjectWorkingCopies } from "../workMonitoring/scanner.js";
 import { defaultRunWindowDeps, formatRunWindowLines, mergeFreezeRefusal, observeRunWindow, readMergeOverride, recordMergeOverride, type MergeFreezeOverride, type MergeFreezeRefusal, type RunWindow, type RunWindowDeps } from "../workMonitoring/runWindow.js";
 import type { WorkMonitorProject, WorkMonitorSnapshot } from "../workMonitoring/types.js";
@@ -141,7 +142,7 @@ export function runWorkMergeCheckCommand(options: {
   if (!options.runWindowDeps) {
     const commonDir = (directory: string): string => {
       try {
-        return realpathSync(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim());
+        return realpathSync(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: directory, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim());
       } catch {
         throw validationError("Cannot determine the repository for the Arcadia merge-window check.", { directory });
       }
@@ -151,6 +152,7 @@ export function runWorkMergeCheckCommand(options: {
     if (commonDir(caller) !== commonDir(arcadia)) {
       return createSuccess({ command: "work.merge-check", workspace: workspacePath, data: { refused: false, refusal: null, runWindow: null } });
     }
+    if (!sharesRepository(caller, arcadia)) throw validationError("The merge target is not a registered Arcadia worktree.", { directory: caller });
   }
   const db = openReadOnlyDatabase(workspacePath);
   try {

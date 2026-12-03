@@ -3921,7 +3921,7 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
     work
       .command("merge-check")
       .description("Read-only: refuse (exit 1) while an unheld START card waits on the pinned origin/main, or the window is unreadable; run immediately before any merge to main")
-      .option("--repo <path>", "Repository containing the target branch (defaults to the current directory)", resolveInvocationPath)
+      .option("--repo <path>", "Repository containing the target branch (defaults to the current directory)", (value: string) => path.resolve(value))
       .option("--pr <number>", "The PR about to merge; an operator override receipt naming it and a waiting card passes that card")
       .option("--own-card <id>", "A card that belongs to the merge being run (repeatable); it never freezes it", (value: string, previous: string[] = []) => [...previous, value])
       .option("--workspace <path>", "Workspace path", defaultWorkspace())
