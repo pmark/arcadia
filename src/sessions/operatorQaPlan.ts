@@ -589,8 +589,11 @@ function inspectedPaths(
 /** Source code files, which a criterion names to be read, never as a stand-in sample. */
 const SOURCE_PATH = /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|sh|bash|zsh|pl|php|cs|cpp|c|h)$/i;
 
-/** Criterion wording that asks for a quoted text to be a whole line of the file. */
-const WHOLE_LINE_WORDING = /\b(?:whole|entire|full|own)[- ]line\b|\b(?:has|have|contains?|exactly|is|as)\s+(?:exactly\s+)?(?:the|a|one)?\s*line\b/i;
+/**
+ * Criterion wording that asks for a quoted text to be a whole line of the file: "whole line" and its kin, or "the line"
+ * followed straight away by the quoted text. A bare "line" (line numbers, line breaks, "50 lines") asks for nothing.
+ */
+const WHOLE_LINE_WORDING = /\b(?:whole|entire|full|own)[- ]line\b|\b(?:has|have|contains?|exactly|is|as)\s+(?:exactly\s+)?(?:the|a|one)\s+line\s*:?\s*["“'`]/i;
 
 /** Plain documents and Arcadia's governed data files: nothing to run. */
 function isDocumentPath(filePath: string): boolean {

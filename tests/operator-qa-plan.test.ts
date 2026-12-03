@@ -782,6 +782,14 @@ describe("Operator QA plan literal searches by target kind", () => {
     expect(alt).toContain("grep -Fxn -- '// pinned'");
   });
 
+  it("does not read a bare mention of lines as a request for a whole-line search", () => {
+    for (const wording of ["contains line numbers", "has line breaks", "is a line count check", "is line-for-line identical"]) {
+      const body = plan([`tests/t.test.ts ${wording} and checks "Workspace not found.".`], [{ status: "A", path: "tests/t.test.ts" }]);
+      expect(body, wording).toContain(`${show("tests/t.test.ts")} | grep -Fn -- 'Workspace not found.'`);
+      expect(body, wording).not.toContain("grep -Fxn");
+    }
+  });
+
   it("names the right search for each target when a criterion names a document and a source file", () => {
     const body = plan(["NOTES.md and src/a.ts mention \"alpha\"."], [{ status: "M", path: "NOTES.md" }, { status: "M", path: "src/a.ts" }]);
     expect(body).toContain(`${show("NOTES.md")} | grep -Fxn -- 'alpha'`);
