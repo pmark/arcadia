@@ -314,12 +314,12 @@ describe("work monitor run window held START cards", () => {
       card("start-run-cross-repo", { reviewedRevision: pin, expires_at: "2099-01-01T00:00:00Z" });
       vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
       vi.stubEnv("ARCADIA_INVOKED_FROM", otherRepo);
-      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: otherRepo, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
       vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", path.join(library, "missing"));
-      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: otherRepo, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
       vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
-      vi.stubEnv("ARCADIA_INVOKED_FROM", arcadiaRepo);
-      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data.refusal?.code).toBe("start_card_waiting");
+      // A stale inherited caller may not override the explicitly supplied target.
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: arcadiaRepo, arcadiaRepositoryPath: arcadiaRepo }).data.refusal?.code).toBe("start_card_waiting");
     });
 
     it("the command reports refusal vs clear, read-only, with the injected window source", () => {
@@ -397,11 +397,16 @@ describe("work monitor run window held START cards", () => {
     });
 
     it("the CLI exits 1 only when it refuses, 0 when clear", () => {
-      // The CLI must use the actual Arcadia repository identity; only the card library is a fixture.
-      const repo = process.cwd();
-      const head = spawnSync("git", ["rev-parse", "refs/remotes/origin/main"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+      // A disposable Git directory supplies the ref even in a shallow CI checkout.
+      const repo = path.join(path.dirname(workspace), "repo");
+      mkdirSync(repo);
+      const vcs = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      expect(vcs("init", "-q").status).toBe(0);
+      expect(vcs("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x").status).toBe(0);
+      const head = vcs("rev-parse", "HEAD").stdout.trim();
+      expect(vcs("update-ref", "refs/remotes/origin/main", head).status).toBe(0);
       const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--json"], {
-        cwd: repo, encoding: "utf8", env: { ...process.env, ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: repo }
+        cwd: repo, encoding: "utf8", env: { ...process.env, GIT_DIR: path.join(repo, ".git"), ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: path.dirname(repo) }
       });
       const clear = run();
       expect(clear.status, clear.stdout + clear.stderr).toBe(0);
@@ -411,5 +416,17 @@ describe("work monitor run window held START cards", () => {
       expect(refused.status).toBe(1);
       expect(JSON.parse(refused.stdout).data.refusal.cards[0]).toMatchObject({ id: "start-run-waiting", reviewedRevision: head });
     }, 60_000);
+
+    it("the launcher binds merge-check to its actual caller despite an inherited stale directory", () => {
+      const caller = path.join(path.dirname(workspace), "caller");
+      const bin = path.join(path.dirname(workspace), "bin");
+      mkdirSync(caller); mkdirSync(bin);
+      writeFileSync(path.join(bin, "mise"), '#!/bin/sh\nprintf "%s\\n" "$ARCADIA_INVOKED_FROM" "$@"\n', { mode: 0o755 });
+      const result = spawnSync("sh", [path.resolve("scripts/arcadia"), "work", "merge-check", "--pr", "7"], {
+        cwd: caller, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARCADIA_REPO: process.cwd(), ARCADIA_INVOKED_FROM: library }
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim().split("\n")).toEqual([caller, "exec", "--", "pnpm", "arcadia", "work", "merge-check", "--pr", "7", "--repo", caller]);
+    });
   });
 });

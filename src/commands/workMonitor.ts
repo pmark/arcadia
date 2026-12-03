@@ -134,6 +134,8 @@ export function runWorkMergeCheckCommand(options: {
   runWindowDeps?: RunWindowDeps;
   /** Test seam for the Arcadia source repository. */
   arcadiaRepositoryPath?: string;
+  /** Explicit merge target repository, supplied by the launcher before it changes directory. */
+  repositoryPath?: string;
 }): CommandSuccess<WorkMergeCheckData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
   if (!options.runWindowDeps) {
@@ -144,7 +146,7 @@ export function runWorkMergeCheckCommand(options: {
         throw validationError("Cannot determine the repository for the Arcadia merge-window check.", { directory });
       }
     };
-    const caller = invocationRoot();
+    const caller = options.repositoryPath ?? process.cwd();
     const arcadia = options.arcadiaRepositoryPath ?? dirname(fileURLToPath(import.meta.url));
     if (commonDir(caller) !== commonDir(arcadia)) {
       return createSuccess({ command: "work.merge-check", workspace: workspacePath, data: { refused: false, refusal: null, runWindow: null } });
@@ -152,7 +154,7 @@ export function runWorkMergeCheckCommand(options: {
   }
   const db = openReadOnlyDatabase(workspacePath);
   try {
-    const deps = options.runWindowDeps ?? defaultRunWindowDeps(invocationRoot());
+    const deps = options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? process.cwd());
     const runWindow = observeRunWindow(db, deps);
     const refusal = mergeFreezeRefusal(runWindow, {
       pr: options.pr,

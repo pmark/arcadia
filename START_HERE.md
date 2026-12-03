@@ -2114,6 +2114,11 @@ pnpm arcadia work monitor
 pnpm arcadia work monitor --json
 ```
 
+A waiting Arcadia START card protects Arcadia's main branch; it does not hold
+merges in other repositories. Run `arcadia work merge-check --pr <number>`
+from the repository whose pull request you are checking. The launcher binds
+the check to that directory, even if an older caller directory was inherited.
+
 For a complete point-in-time inventory of unexpired Go handoff reservations,
 `arcadia work reservations --json` reads the configured workspace without
 recovering journals, migrating schema, testing worktree liveness or changing
