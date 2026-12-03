@@ -22,6 +22,7 @@ import type { CapsuleSources } from "../src/coordinator/capsule.js";
 import { COORDINATOR_ENV, currentCustodian, listGenerations, newestLaunching, seedCustodianGeneration } from "../src/coordinator/generations.js";
 import {
   RELAY_LAUNCH_DECISION_ID,
+  RELAY_LIMITS,
   claudeProjectSlug,
   readFirstUserMessage,
   readRelayDecision,
@@ -580,21 +581,23 @@ describe("the predecessor keeps custody; the ceiling pages once; Decision 0191's
     expect(pings[0]?.message).toMatch(/^🚨🚨🚨 CEILING: .*launch failed, reason failed: the predecessor still holds custody/);
   });
 
-  it("Decision 0191's 30-day expiry: before it the timer launches; after it the step pages decision_not_in_force and never errors", () => {
+  it("Decision 0191's expiry (RELAY_LIMITS.expiryDays): before it the timer launches; after it the step pages decision_not_in_force and never errors", () => {
     const stem = RELAY_LAUNCH_DECISION_ID as string;
     const onMain = `---\nid: "0191"\nslug: ${stem.slice(5)}\nstatus: approved\nanswer: "A. Yes, pinned: the relay launches successor coordinators without an operator step"\ndecided: 2026-11-07\n---\n`;
     const decision = (_repo: string, now: Date) => readRelayDecision(_repo, now, stem, () => onMain);
-    const before = harness({ tokens: 320_000, relayNow: "2026-12-06T12:00:00Z" });
+    // Derived from the constant, not a literal day count: the limit has changed before (30 to 90, Decision 0246 A, PR #3248).
+    const atDay = (days: number): string => new Date(Date.parse("2026-11-07T12:00:00Z") + days * 24 * 60 * 60 * 1000).toISOString();
+    const before = harness({ tokens: 320_000, relayNow: atDay(RELAY_LIMITS.expiryDays - 1) });
     before.host.decision = decision;
     expect(before.run().entries).toMatchObject([{ action: "launched" }]);
 
-    const after = harness({ tokens: 320_000, relayNow: "2026-12-08T12:00:00Z" });
+    const after = harness({ tokens: 320_000, relayNow: atDay(RELAY_LIMITS.expiryDays + 1) });
     after.host.decision = decision;
     const result = after.run();
     expect(result.failures).toEqual([]);
     expect(after.launches).toEqual([]);
     expect(result.entries).toMatchObject([{ action: "paged", outcome: "refused", reason: "decision_not_in_force" }]);
-    expect(after.pings()[0]?.message).toMatch(/relay refused, reason decision_not_in_force\..*\(decided 2026-11-07\) expired after 30 days\./);
+    expect(after.pings()[0]?.message).toMatch(new RegExp(`relay refused, reason decision_not_in_force\\..*\\(decided 2026-11-07\\) expired after ${RELAY_LIMITS.expiryDays} days\\.`));
     after.run();
     expect(after.pings()).toHaveLength(1);
   });
