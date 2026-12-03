@@ -13,6 +13,13 @@ import {
   type PredecessorStopTimerData,
   type PredecessorStopTimerDependencies
 } from "../coordinator/predecessorStopTimer.js";
+import {
+  acceptanceWatchFailures,
+  renderAcceptanceWatchLines,
+  runAcceptanceWatchStep,
+  type AcceptanceWatchData,
+  type AcceptanceWatchDependencies
+} from "../coordinator/acceptanceWatchdog.js";
 import { findSessionTranscript } from "../coordinator/sessionIdentity.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { ARMED_WAKE_SCHEMA, type IdleFrontRow } from "../production/idleFront.js";
@@ -641,6 +648,8 @@ export interface LivenessTimerData extends ProductionLivenessData {
   forcedLaunch?: ForcedLaunchData | null;
   /** The handed-off predecessor coordinator stop (#3029 fix A); null when it failed this run. */
   predecessorStop?: PredecessorStopTimerData | null;
+  /** The coordinator acceptance watchdog (#3237); null when it failed or did not run. */
+  acceptanceWatch?: AcceptanceWatchData | null;
   /** The morning overnight report and the night-silence page (Plan C Action 1); null when it failed or did not run. */
   overnight?: OvernightTimerData | null;
 }
@@ -655,7 +664,7 @@ export interface LivenessTimerData extends ProductionLivenessData {
  */
 export async function runProductionLivenessTimerCommand(
   options: LivenessTimerOptions,
-  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies } = {}
+  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; acceptanceWatch?: AcceptanceWatchDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies } = {}
 ): Promise<CommandSuccess<LivenessTimerData>> {
   // Refuse bad thresholds before either check runs, so a bad flag never half-runs the timer.
   parseIdleMinutes(options.idleMinutes);
@@ -710,6 +719,17 @@ export async function runProductionLivenessTimerCommand(
   } catch (error) {
     failures.push(`Predecessor stop: ${errorText(error)}`);
   }
+  // Read-only plus a page (#3237). A test that injects no watchdog seam never reaches real tmux through it.
+  let acceptanceWatch: AcceptanceWatchData | null = null;
+  if (dependencies.acceptanceWatch !== undefined || !process.env["VITEST"]) {
+    try {
+      acceptanceWatch = runAcceptanceWatchStep({ workspace: liveness?.workspace ?? options.workspace }, { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...dependencies.acceptanceWatch });
+      const problems = acceptanceWatchFailures(acceptanceWatch);
+      if (problems.length > 0) failures.push(`Acceptance watchdog: ${problems.join("; ")}`);
+    } catch (error) {
+      failures.push(`Acceptance watchdog: ${errorText(error)}`);
+    }
+  }
   // A test that injects no overnight seam never reaches GitHub or the outbox through it, as with the spend probe.
   let overnight: OvernightTimerData | null = null;
   if (dependencies.overnight !== undefined || !process.env["VITEST"]) {
@@ -742,6 +762,7 @@ export async function runProductionLivenessTimerCommand(
       && (budget === null || renderCoordinatorBudgetCheckLines(budget.data).length === 0)
       && (forcedLaunch === null || renderForcedLaunchLines(forcedLaunch).length === 0)
       && (predecessorStop === null || predecessorStop.results.length === 0)
+      && (acceptanceWatch === null || renderAcceptanceWatchLines(acceptanceWatch).length === 0)
       && (overnight === null || renderOvernightTimerLines(overnight).length === 0)) {
       throw livenessError instanceof Error ? livenessError : new Error(String(livenessError));
     }
@@ -751,6 +772,7 @@ export async function runProductionLivenessTimerCommand(
       ...(budget ? renderCoordinatorBudgetCheckLines(budget.data) : []),
       ...(forcedLaunch ? renderForcedLaunchLines(forcedLaunch) : []),
       ...(predecessorStop ? renderPredecessorStopTimerLines(predecessorStop) : []),
+      ...(acceptanceWatch ? renderAcceptanceWatchLines(acceptanceWatch) : []),
       ...(overnight ? renderOvernightTimerLines(overnight) : []),
       ...(successor ? renderSuccessorLines(successor.data) : [])
     ];
@@ -760,7 +782,7 @@ export async function runProductionLivenessTimerCommand(
   return createSuccess({
     command: "production.liveness-check",
     workspace: base.workspace,
-    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, forcedLaunch, predecessorStop, overnight, successor: successor?.data ?? null }
+    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, forcedLaunch, predecessorStop, acceptanceWatch, overnight, successor: successor?.data ?? null }
   });
 }
 
@@ -773,6 +795,7 @@ export function renderProductionLivenessTimerSuccess(response: CommandSuccess<Li
     ...(response.data.coordinatorBudget ? renderCoordinatorBudgetCheckLines(response.data.coordinatorBudget, stamp) : []),
     ...(response.data.forcedLaunch ? renderForcedLaunchLines(response.data.forcedLaunch, stamp) : []),
     ...(response.data.predecessorStop ? renderPredecessorStopTimerLines(response.data.predecessorStop, stamp) : []),
+    ...(response.data.acceptanceWatch ? renderAcceptanceWatchLines(response.data.acceptanceWatch, stamp) : []),
     ...(response.data.overnight ? renderOvernightTimerLines(response.data.overnight, stamp) : []),
     ...(response.data.successor ? renderSuccessorLines(response.data.successor, stamp) : [])
   ];
