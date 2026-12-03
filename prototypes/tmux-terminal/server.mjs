@@ -108,7 +108,9 @@ sockets.on('connection', (socket) => {
       clearTimeout(authTimeout);
       try {
         if (sessionIdentity(exactTarget) !== identity) throw new Error('Session replaced');
-        const flags = values.interactive ? [] : ['-f', 'read-only,ignore-size'];
+        // The bridge blocks input in viewer mode. A native read-only client
+        // can make Arcadia's own tmux commands fail when tmux selects it.
+        const flags = values.interactive ? [] : ['-f', 'ignore-size'];
         client = spawn('tmux', [...tmuxOptions, 'attach-session', ...flags, '-t', sessionId], {
           ...size, env, name: 'xterm-256color',
         });

@@ -12,4 +12,6 @@ Use Node.js 22, npm, and tmux 3.7. Install with `npm ci` in this directory. The 
 4. To test keyboard input, stop the viewer and restart it with `--interactive` on the same disposable session. Open the new pairing link, focus the terminal and run `echo FROM_BROWSER`. Verify the output in the browser and with `tmux -L arcadia-terminal-demo capture-pane -p -t '=arcadia-terminal-demo:'`.
 5. Stop the viewer with Ctrl+C. Clean up the session you created with `tmux -L arcadia-terminal-demo kill-session -t '=arcadia-terminal-demo'`.
 
+Run `npm test` to check that a read-only browser can see live output without interfering with native tmux input. The test starts and stops its own session.
+
 The listener binds to loopback. The printed pairing link grants access until the server stops and should stay private. By default the browser cannot send keystrokes, and its tmux client does not participate in window sizing. Interactive mode is loopback-only. To use an existing, separately authorized private HTTPS proxy, pass its exact origin with `--origin` in read-only mode. A proxy needs to forward `/` and support WebSocket upgrades at `/terminal`.
