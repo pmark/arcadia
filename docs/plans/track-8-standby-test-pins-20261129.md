@@ -7,7 +7,7 @@ status: active
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-12-02
+updated: 2026-12-03
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
@@ -91,11 +91,11 @@ actions:
     references: ["src/git/worktrees.ts", "tests/pin-short-branch-same-path.test.ts"]
   - id: pin-not-found-errors
     title: Pin the code, message, exit code and details of the five most-used not-found errors, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the code, message, exit code and details of the five most-used not-found errors, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-not-found-errors-2c3f3f3ab940; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-not-found-errors
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-not-found-errors
+current_action: pin-ask-evidence-placeholder
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
