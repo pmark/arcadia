@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runSessionTerminalInventoryCommand } from "./commands/sessionTerminalInventory.js";
 import { runSpendCheckCommand } from "./commands/spend.js";
 import { spendExitCode } from "./spend/spendCheck.js";
 import { runProviderUsageCommand } from "./commands/providerUsage.js";
@@ -2790,6 +2791,13 @@ the fingerprint hashes them, so any change between preview and apply is refused.
   });
 
   const session = program.command("session").description("Inspect thin coding-agent Session receipts");
+  addJsonOption(
+    session.command("terminal-inventory")
+      .description("List registered Arcadia tmux targets for the Sessions view. Reads no terminal output.")
+      .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((options: { workspace: string; json?: boolean }) =>
+    runCliAction("session.terminal-inventory", options, () => runSessionTerminalInventoryCommand(options), (response) => response.data.names)
+  );
   addJsonOption(
     session.command("show [id]")
       .description("Show one Session, process liveness, and exact reattach command")
