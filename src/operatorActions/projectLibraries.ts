@@ -3,6 +3,7 @@ import path from "node:path";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
+import { sharesRepository } from "../git/worktrees.js";
 
 /**
  * Every Project keeps its operator-action library at the same repository-relative
@@ -10,6 +11,11 @@ import { getProjectMetadata, listProjects } from "../db/repositories.js";
  * the registered Project's main checkout (its `repo_path`), never a worktree.
  */
 export const OPERATOR_LIBRARY_RELATIVE = "artifacts/generated/operator-scripts";
+
+/** A registered Arcadia worktree uses the Arcadia contract, not the adopter contract. */
+export function isArcadiaProjectLibrary(project: string, library: string, arcadiaLibrary: string): boolean {
+  return project === "arcadia" && sharesRepository(library, arcadiaLibrary);
+}
 
 /**
  * Separates the Project slug from the action id in a library key, as in

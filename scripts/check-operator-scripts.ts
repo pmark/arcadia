@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathS
 import path from "node:path";
 import { assertProjectLibraryEntry, OperatorScriptContractError, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { matchRetirement, parseRetirementManifest } from "../src/operatorActions/libraryRetirements.js";
-import { confinedProjectLibrary, discoverProjectOperatorLibraries } from "../src/operatorActions/projectLibraries.js";
+import { confinedProjectLibrary, discoverProjectOperatorLibraries, isArcadiaProjectLibrary } from "../src/operatorActions/projectLibraries.js";
 
 // Reads only library pairs and the tracked retirement manifest, plus (read-only) the Project registry to find each
 // registered Project's own library. Never executes an action.
@@ -37,7 +37,7 @@ interface LibraryResult { checked: number; failures: number; retired: string[]; 
  * entries that publish themselves to /actions by naming that Project (`project`); the rest are reported as
  * unpublished, because /actions never lists them. The retirement manifest applies to Arcadia's library only.
  */
-function checkLibrary(library: string, project: string | null): LibraryResult {
+function checkLibrary(library: string, project: string | null, arcadiaProject = false): LibraryResult {
   const result: LibraryResult = { checked: 0, failures: 0, retired: [], unpublished: [], staleExecutorPins: [] };
   // The START executor's fixture-only wait shortening is keyed to this marker; it may exist only in a test's fake library.
   if (existsSync(path.join(library, ".start-run-test-fixture"))) {
@@ -53,7 +53,7 @@ function checkLibrary(library: string, project: string | null): LibraryResult {
         let raw: unknown;
         try { raw = JSON.parse(descriptorBytes.toString("utf8")); } catch { raw = undefined; }
         if ((raw as { project?: unknown } | undefined)?.project !== project) { result.unpublished.push(id); continue; }
-        assertProjectLibraryEntry(raw, project);
+        if (!arcadiaProject) assertProjectLibraryEntry(raw, project);
       }
       const script = realpathSync(path.join(library, `${id}.sh`));
       if (path.dirname(script) !== library) throw new Error("Executable resolves outside the library.");
@@ -61,7 +61,7 @@ function checkLibrary(library: string, project: string | null): LibraryResult {
       accessSync(script, constants.X_OK);
       const scriptBytes = readFileSync(script);
       // Exact-hash pin only: any changed, renamed or new file falls through to full validation.
-      if (project === null && matchRetirement(retirements, id, descriptorBytes, scriptBytes)) { result.retired.push(id); continue; }
+      if ((project === null || arcadiaProject) && matchRetirement(retirements, id, descriptorBytes, scriptBytes)) { result.retired.push(id); continue; }
       // A launcher that execs a shared implementation inside the library (the rehearsal-chain set) is
       // judged together with that implementation, so its text checks (an undeclared settlement, a
       // bespoke Plan-amendment runner) cannot be hidden one file away.
@@ -119,7 +119,12 @@ if (projectOnly !== undefined) {
   // An explicit library argument checks that library alone; the default also checks every registered Project's.
   const discovery = args[0] === undefined ? discoverProjectOperatorLibraries(library) : { libraries: [], unavailable: null };
   const projects = discovery.libraries.map(({ project, path: projectLibrary }) => {
-    const result = checkLibrary(projectLibrary, project);
+    // The registered Arcadia Project points at its primary checkout; this
+    // checker may run from a different worktree of that same repository.
+    // Its published entries still receive the full Arcadia contract, not the
+    // more restrictive adopter-Project contract.
+    const arcadiaProject = isArcadiaProjectLibrary(project, projectLibrary, library);
+    const result = checkLibrary(projectLibrary, project, arcadiaProject);
     return { project, checked: result.checked, unpublished: result.unpublished.length, failures: result.failures };
   });
   const failures = own.failures + projects.reduce((sum, project) => sum + project.failures, 0);

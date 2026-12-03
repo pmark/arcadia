@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assertProjectLibraryEntry, OperatorScriptContractError, pinnedAskSettlementLauncher, planAmendmentLauncher, validateOperatorScriptContract, type OperatorScriptDescriptor } from "../src/operatorActions/libraryContract.js";
-import { discoverProjectOperatorLibraries, parseOperatorScriptKey } from "../src/operatorActions/projectLibraries.js";
+import { discoverProjectOperatorLibraries, isArcadiaProjectLibrary, parseOperatorScriptKey } from "../src/operatorActions/projectLibraries.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const roots: string[] = [];
@@ -74,6 +74,31 @@ describe("a Project library entry's Ask scope", () => {
 });
 
 describe("Project library discovery and checking", () => {
+  it("recognizes Arcadia's primary checkout from a linked worktree without exempting adopter libraries", () => {
+    const dir = temp("arcadia-library-worktree-");
+    const primary = path.join(dir, "primary");
+    const candidate = path.join(dir, "candidate");
+    const adopter = path.join(dir, "adopter");
+    mkdirSync(primary); mkdirSync(adopter);
+    const git = (cwd: string, ...args: string[]) => {
+      const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" } });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    git(primary, "init", "-q");
+    git(primary, "commit", "--allow-empty", "-qm", "fixture");
+    git(primary, "worktree", "add", "--detach", candidate);
+    git(adopter, "init", "-q");
+    const library = (repo: string) => {
+      const result = path.join(repo, "artifacts/generated/operator-scripts");
+      mkdirSync(result, { recursive: true });
+      return result;
+    };
+    const own = library(primary), linked = library(candidate), other = library(adopter);
+    expect(isArcadiaProjectLibrary("arcadia", own, linked)).toBe(true);
+    expect(isArcadiaProjectLibrary("adopter", own, linked)).toBe(false);
+    expect(isArcadiaProjectLibrary("arcadia", other, linked)).toBe(false);
+  });
+
   it("confines each Project to a library inside its own checkout and never lists Arcadia's twice", () => {
     const dir = temp("arcadia-discovery-");
     const arcadiaRepo = path.join(dir, "arcadia");
