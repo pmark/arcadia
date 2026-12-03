@@ -314,9 +314,12 @@ describe("work monitor run window held START cards", () => {
       card("start-run-cross-repo", { reviewedRevision: pin, expires_at: "2099-01-01T00:00:00Z" });
       vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
       vi.stubEnv("ARCADIA_INVOKED_FROM", otherRepo);
-      expect(runWorkMergeCheckCommand({ workspace }).data.refused).toBe(false);
+      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", path.join(library, "missing"));
+      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
       vi.stubEnv("ARCADIA_INVOKED_FROM", arcadiaRepo);
-      expect(runWorkMergeCheckCommand({ workspace }).data.refusal?.code).toBe("start_card_waiting");
+      expect(runWorkMergeCheckCommand({ workspace, arcadiaRepositoryPath: arcadiaRepo }).data.refusal?.code).toBe("start_card_waiting");
     });
 
     it("the command reports refusal vs clear, read-only, with the injected window source", () => {
@@ -394,15 +397,11 @@ describe("work monitor run window held START cards", () => {
     });
 
     it("the CLI exits 1 only when it refuses, 0 when clear", () => {
-      const repo = path.join(path.dirname(workspace), "repo");
-      mkdirSync(repo);
-      const vcs = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
-      vcs("init", "-q");
-      vcs("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x");
-      const head = vcs("rev-parse", "HEAD").stdout.trim();
-      vcs("update-ref", "refs/remotes/origin/main", head);
+      // The CLI must use the actual Arcadia repository identity; only the card library is a fixture.
+      const repo = process.cwd();
+      const head = spawnSync("git", ["rev-parse", "refs/remotes/origin/main"], { cwd: repo, encoding: "utf8" }).stdout.trim();
       const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--json"], {
-        cwd: repo, encoding: "utf8", env: { ...process.env, ARCADIA_OPERATOR_SCRIPT_LIBRARY: library }
+        cwd: repo, encoding: "utf8", env: { ...process.env, ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: repo }
       });
       const clear = run();
       expect(clear.status, clear.stdout + clear.stderr).toBe(0);
