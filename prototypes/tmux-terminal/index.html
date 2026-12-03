@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Arcadia Terminal</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/terminal.mjs"></script>
+</head>
+<body>
+  <header>
+    <h1>Arcadia Terminal</h1>
+    <p id="status" role="status">Opening session…</p>
+    <button type="button" id="connection" disabled>Disconnect</button>
+  </header>
+  <main id="terminal" aria-label="tmux terminal"></main>
+</body>
+</html>
