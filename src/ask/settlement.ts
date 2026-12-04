@@ -298,6 +298,7 @@ export function settleAgentAsk(db: Database.Database, input: {
   if (!project || !metadata?.repo_path) throw validationError("Agent Ask Project repository is not configured.");
   const controlRepoPath = path.resolve(metadata.repo_path);
   const repoRoot = projectCheckoutFor(controlRepoPath, input.cwd ?? process.cwd());
+  refuseSettlementStrandedInPrimary(controlRepoPath, repoRoot);
   // The Action claim this settling worktree holds, when it holds one. A
   // worktree `go` dispatched carries its Action's claim and its generation, and
   // that claim is what makes this settlement *this worktree's* settlement: a
@@ -3191,6 +3192,27 @@ function appendLog(before: string | null, projectSlug: string, normalized: Norma
  * already-archived source file is a silent no-op, not an error, so retried
  * or manually-cleaned-up settlements stay idempotent.
  */
+/**
+ * Refuses, before any write, a settlement whose target is the primary checkout
+ * while the command stands in a different linked worktree of the same
+ * repository. The target comes from the invoking-directory variable, which an
+ * inherited ARCADIA_INVOKED_FROM can point at the primary (#3229); settling
+ * there commits to the primary's checked-out branch and leaves it ahead of origin.
+ */
+function refuseSettlementStrandedInPrimary(controlRepoPath: string, repoRoot: string): void {
+  if (repoRoot !== controlRepoPath) return;
+  const standingTop = tryGit(process.cwd(), ["rev-parse", "--show-toplevel"])?.trim();
+  if (!standingTop || realpathSync(standingTop) === realpathSync(controlRepoPath)) return;
+  const standingCommon = tryGit(process.cwd(), ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim();
+  const primaryCommon = tryGit(controlRepoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim();
+  if (!standingCommon || !primaryCommon || realpathSync(standingCommon) !== realpathSync(primaryCommon)) return;
+  throw validationError(
+    `Agent Ask settlement would write to the primary checkout ${controlRepoPath}, but this command runs from the linked worktree ${standingTop}. ` +
+    "ARCADIA_INVOKED_FROM names the primary. Unset it, or run the settlement from the primary checkout with a clean main. Nothing was written.",
+    { repoRoot: controlRepoPath, cwd: standingTop }
+  );
+}
+
 /** Returns the archived source file's path relative to `repoRoot`, or null when
  * nothing was archived (no source, outside `.arcadia/asks/`, or already gone). */
 function archiveSettledAskFile(
