@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CapsuleSources } from "../src/coordinator/capsule.js";
 import { listGenerations, seedCustodianGeneration } from "../src/coordinator/generations.js";
+import { coordinatorPaths } from "../src/coordinator/paths.js";
 import { readFirstUserMessage, renderResumePrompt, renewCoordinator, type RelayDeps } from "../src/coordinator/relay.js";
 import { withDatabase } from "../src/db/connection.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -23,6 +24,9 @@ import { initWorkspace } from "../src/workspace/initWorkspace.js";
 const fixture = path.resolve(import.meta.dirname, "fixtures", "coordinator-relay", "fake-claude.mjs");
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+/** The handoffs directory the relay must name and create, spelled out independently of relay.ts. */
+const handoffsOf = (ws: string) => path.join(ws, "coordinators", "arcadia", "rowan", "handoffs");
 
 const sources: CapsuleSources = {
   plan: () => ({ activePlan: null, currentAction: null, mainSha: "abc" }),
@@ -95,7 +99,7 @@ describe("relay launch proof fixture: the exact-match prompt delivery (#2286 gat
     expect(call).toMatchObject({ role: "rowan", generation: "2", tokenSet: true });
     expect(call.args).toEqual(expect.arrayContaining(["--remote-control", "--session-id", "--name", "--model", "opus", "--effort", "high", "--permission-mode", "auto"]));
     const row = withDatabase(h.ws, (db) => listGenerations(db, "arcadia", "rowan")).find((candidate) => candidate.generation === 2)!;
-    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row.snapshotSha!, snapshotPath: row.snapshotPath! });
+    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row.snapshotSha!, snapshotPath: row.snapshotPath!, handoffsPath: handoffsOf(h.ws) });
     expect(call.args.at(-1)).toBe(prompt);
     // The transcript the check read is the file the stand-in wrote at the path the relay recorded.
     expect(readFirstUserMessage(row.transcriptPath!)).toBe(prompt.trim());
@@ -132,7 +136,7 @@ describe("relay launch proof: exact brief hash and the actual provider, model an
     expect(result.outcome).toBe("launched");
     if (result.outcome !== "launched") return;
     const row = withDatabase(h.ws, (db) => listGenerations(db, "arcadia", "rowan")).find((candidate) => candidate.generation === 2)!;
-    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row.snapshotSha!, snapshotPath: row.snapshotPath! });
+    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row.snapshotSha!, snapshotPath: row.snapshotPath!, handoffsPath: handoffsOf(h.ws) });
     expect(result.proof.briefSha).toBe(createHash("sha256").update(prompt.trim()).digest("hex"));
     expect(result.proof).toMatchObject({ transport: "tmux", delivered: true, deliveredSha: result.proof.briefSha, observed: { provider: "claude", model: "claude-opus-4-fixture", effort: "high" }, modelMatchesRequest: true, effortMatchesRequest: true });
     expect(result.warnings ?? []).toEqual([]);
@@ -170,5 +174,69 @@ describe("relay launch proof: exact brief hash and the actual provider, model an
     expect(h.launched).toEqual([]);
     expect(h.pings).toHaveLength(1);
     expect(withDatabase(h.ws, (db) => listGenerations(db, "arcadia", "rowan")).map((row) => [row.generation, row.status])).toEqual([[1, "custodian"]]);
+  });
+});
+
+describe("relay handoffs directory: a successor's first reads stay inside the allowed directories (keep-a-successors-first-reads-inside-the-allowed-directories)", () => {
+  // The resume prompt as it stood before this Action, with the same inputs; the new sentence is the only difference.
+  const legacyPrompt = (input: { snapshotSha: string; snapshotPath: string }) => [
+    "You are rowan generation 2 for arcadia.",
+    `Run \`arcadia coordinator subscribe --project arcadia --role rowan --from-snapshot ${input.snapshotSha}\` to list the inherited watchers (it starts none),`,
+    "start each listed watcher yourself in the background and register it with `arcadia coordinator subscribe --project arcadia --role rowan \"<command>\" --cursor <c>`,",
+    `then \`arcadia coordinator verify --project arcadia --role rowan --generation 2 --snapshot-sha ${input.snapshotSha}\`,`,
+    `then \`arcadia coordinator accept --project arcadia --role rowan --generation 2 --snapshot-sha ${input.snapshotSha}\`.`,
+    "accept is refused (predecessor_not_stood_down) until the predecessor records its own stand-down; wait and retry, and never record it for the predecessor.",
+    `Snapshot: ${input.snapshotPath} (sha ${input.snapshotSha}).`,
+    "Report verify's warnings in your first message and name the source of every approval you rely on."
+  ].join(" ");
+
+  it("renderResumePrompt names <workspace>/coordinators/<project>/<role>/handoffs under the workspace root, and the rest of the prompt is unchanged", () => {
+    const ws = "/Users/someone/Dev/workspaces/live";
+    const snapshotPath = path.join(ws, "coordinators", "arcadia", "rowan", "snapshots", "g2.json");
+    const handoffsPath = handoffsOf(ws);
+    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: "f".repeat(64), snapshotPath, handoffsPath });
+    const sentence = `Handoffs: ${handoffsPath} holds the handoff block, ledger, kit and checklist; read and keep handoff material only there, never in a folder outside the working directories.`;
+    expect(prompt).toContain(` ${sentence} `);
+    expect(handoffsPath).toBe(`${ws}/coordinators/arcadia/rowan/handoffs`);
+    const relative = path.relative(ws, handoffsPath);
+    expect(relative.startsWith("..") || path.isAbsolute(relative)).toBe(false);
+    expect(handoffsPath).not.toMatch(/Library|Application Support|Claude|side-session-notes/);
+    // Removing the one new sentence leaves exactly the prompt as it was.
+    expect(prompt.replace(` ${sentence}`, "")).toBe(legacyPrompt({ snapshotSha: "f".repeat(64), snapshotPath }));
+  });
+
+  it("a launched generation creates handoffs/ beside snapshots/, names it in the delivered prompt, and the brief hash still equals the delivered hash", () => {
+    const h = harness("exact", { model: "claude-opus-4-fixture", effort: "high" });
+    const handoffs = handoffsOf(h.ws);
+    expect(existsSync(handoffs)).toBe(false);
+    const result = h.renew();
+    expect(result.outcome).toBe("launched");
+    if (result.outcome !== "launched") return;
+    expect(statSync(handoffs).isDirectory()).toBe(true);
+    expect(readdirSync(handoffs)).toEqual([]);
+    expect(path.dirname(handoffs)).toBe(path.dirname(coordinatorPaths(h.ws, "arcadia", "rowan").snapshots));
+    expect(handoffs.startsWith(path.join(homedir(), "Library"))).toBe(false);
+    const row = withDatabase(h.ws, (db) => listGenerations(db, "arcadia", "rowan")).find((candidate) => candidate.generation === 2)!;
+    const prompt = renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row.snapshotSha!, snapshotPath: row.snapshotPath!, handoffsPath: handoffs });
+    expect(h.captured()[0].args.at(-1)).toBe(prompt);
+    expect(prompt).toContain(`Handoffs: ${handoffs} `);
+    expect(result.proof.delivered).toBe(true);
+    expect(result.proof.deliveredSha).toBe(result.proof.briefSha);
+    expect(result.proof.briefSha).toBe(createHash("sha256").update(prompt.trim()).digest("hex"));
+    expect(result.warnings ?? []).toEqual([]);
+  });
+
+  it("a launch never empties a handoffs directory that is already there", () => {
+    const h = harness("exact");
+    const handoffs = handoffsOf(h.ws);
+    mkdirSync(path.join(handoffs, "kit"), { recursive: true });
+    writeFileSync(path.join(handoffs, "ledger.md"), "# ledger\nrenewal 1\n");
+    writeFileSync(path.join(handoffs, "kit", "checklist.md"), "- [ ] verify\n");
+    const result = h.renew();
+    expect(result.outcome).toBe("launched");
+    expect(readdirSync(handoffs).sort()).toEqual(["kit", "ledger.md"]);
+    expect(readFileSync(path.join(handoffs, "ledger.md"), "utf8")).toBe("# ledger\nrenewal 1\n");
+    expect(readFileSync(path.join(handoffs, "kit", "checklist.md"), "utf8")).toBe("- [ ] verify\n");
+    if (result.outcome === "launched") expect(result.proof.deliveredSha).toBe(result.proof.briefSha);
   });
 });

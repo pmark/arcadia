@@ -21,6 +21,10 @@ import { git, LINE_A, Rehearsal } from "./helpers/rehearsalHarness.js";
 import { recordClearProbeEvidence } from "./helpers/sessionProbeEvidence.js";
 import { candidateCompletionAskIds, resumedSessionSupersededAskIds } from "../src/sessions/launch.js";
 import { runAgentAskDraftCommand, runAgentAskPreviewCommand } from "../src/commands/agentAsk.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * The production worker's review repair loop (src/production/reviewRepair.ts),

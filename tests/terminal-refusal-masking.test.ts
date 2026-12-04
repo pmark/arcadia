@@ -83,6 +83,12 @@ describe("defect 3: the launch skip names the truthful reason", () => {
     expect(reason).toContain("s1");
     expect(reason).toContain("gh pr merge 7");
   });
+  it("names an unproven terminal landing as its own hold, even when a Session was reconciled (#3264)", () => {
+    const reason = launchSkipReason({ reconciledCount: 1, refusal: { reason: "x", operatorMergeCommand: null }, sessionId: "s9", hold: true });
+    expect(reason).toContain("Terminal candidate landing is not yet proven");
+    expect(reason).toContain("s9");
+    expect(reason).not.toContain("just reconciled");
+  });
   it("keeps the reconciliation wording when a Session was reconciled", () => {
     expect(launchSkipReason({ reconciledCount: 1, refusal: null, sessionId: null })).toContain("just reconciled");
   });
@@ -99,7 +105,8 @@ describe("defect 4: a merged candidate closes its gated repair row", () => {
     expect(releaseMergedReviewRepairs(d, input(root, "MERGED"))).toBe(0); // cand is not on main yet
     run(root, ["merge", "-q", "--no-ff", "-m", "m", "cand"]);
     expect(releaseMergedReviewRepairs(d, input(root, "OPEN"))).toBe(0); // on base locally is not proof (fast-rehearsal shape)
-    expect(releaseMergedReviewRepairs(d, input(root, "MERGED"))).toBe(1);
+    // A row that read "not merged" is asked again only after the negative TTL (#3264), so the later read is a tick later.
+    expect(releaseMergedReviewRepairs(d, { ...input(root, "MERGED"), now: new Date(NOW.getTime() + 11 * 60_000) })).toBe(1);
     expect((d.prepare("SELECT outcome FROM production_review_repairs").get() as { outcome: string }).outcome).toBe("released");
   });
 });

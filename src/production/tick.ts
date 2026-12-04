@@ -204,6 +204,13 @@ export interface ManagedProductionTickProjectResult {
 /** Superseded terminal candidates already reported by this worker process (Issue #1158). */
 const reportedSupersededTerminalCandidates = new Set<string>();
 
+/** Consecutive held ticks per Project for an unproven terminal landing (#3264): in memory, reset the first tick the hold ends or changes. */
+const terminalHoldStreaks = new Map<string, { signature: string; count: number }>();
+/** The held-tick count at which one log line names a proof that is not answering (about a minute at the worker's cadence of a few seconds). */
+let terminalHoldWarnAfter = 20;
+/** Test seam: change the count at which the unproven-landing hold logs, and forget every streak. */
+export function setTerminalHoldWarnAfterForTests(count = 20): void { terminalHoldWarnAfter = count; terminalHoldStreaks.clear(); }
+
 /** Stale review repair stops already reported by this worker process (Issue #1929). */
 const reportedStaleRepairStops = new Set<string>();
 
@@ -243,8 +250,25 @@ function recoverTerminalHandoff(
       }
     }
   });
-  if (!candidates) return null;
-  const { baseBranch, pending } = candidates;
+  if (!candidates) { terminalHoldStreaks.delete(projectSlug); return null; }
+  const { baseBranch, pending, unproven } = candidates;
+  if (unproven.length === 0) terminalHoldStreaks.delete(projectSlug);
+  // #3264: a candidate whose landing is not yet proven is neither pending nor landed. tick.ts:2633 launches when recovery
+  // returns null, and the guards below would preserve, review or integrate it, so hold: a refused handoff with no
+  // refusal facts (nothing is escalated, parked or cleared) until the background proof answers.
+  if (unproven.length > 0) {
+    const reason = `The landing of ${unproven.map((s) => s.branch).join(", ")} on ${baseBranch} is being proven; terminal recovery waits for the answer.`;
+    // One log line after N consecutive held ticks on the same candidates, so a proof that never answers is visible; it does not un-hold or dispatch.
+    const signature = unproven.map((s) => s.id).join(",");
+    const streak = terminalHoldStreaks.get(projectSlug);
+    const count = streak && streak.signature === signature ? streak.count + 1 : 1;
+    terminalHoldStreaks.set(projectSlug, { signature, count });
+    if (count === terminalHoldWarnAfter) {
+      log?.(`Terminal candidate landing for ${projectSlug} (${unproven.map((s) => s.branch).join(", ")}) has stayed unproven for ${count} consecutive ticks; admission stays held until the background proof answers.`);
+    }
+    return { handoff: { preservation: { kind: "refused", reason }, integration: { kind: "refused", reason, operatorMergeCommand: null } },
+      sessionId: unproven[0].id, head: null, refusal: null, hold: true };
+  }
   if (pending.length === 0) return null;
 
   const session = pending[0];
@@ -427,6 +451,8 @@ interface TerminalHandoffRecovery {
   head: string | null;
   /** Set only when a terminal guard refused; null once every guard passed (integration may still refuse). */
   refusal: TerminalRefusalFacts | null;
+  /** True while a candidate's landing proof is pending (#3264): the launch is held and escalations are neither recorded nor cleared. */
+  hold?: boolean;
   /** The candidate whose guards all passed, and the review step's outcome this tick, when one ran. */
   session?: AgentSession;
   review?: ReviewStepOutcome;
@@ -1806,7 +1832,9 @@ function operatorGateRemedy(
  * only true when a Session was reconciled this tick; otherwise the wait is for
  * the candidate's own integration or operator merge (Issue #1632).
  */
-export function launchSkipReason(input: { reconciledCount: number; refusal: { reason: string; operatorMergeCommand: string | null } | null; sessionId: string | null }): string {
+export function launchSkipReason(input: { reconciledCount: number; refusal: { reason: string; operatorMergeCommand: string | null } | null; sessionId: string | null; hold?: boolean }): string {
+  // #3264: a terminal candidate whose landing proof has not answered holds admission under its own name, never as a one-tick deferral.
+  if (input.hold) return `Terminal candidate landing is not yet proven${input.sessionId ? ` (Session ${input.sessionId})` : ""}; holding admission until the proof answers.`;
   if (input.reconciledCount > 0 || !input.refusal) {
     return "Repository was just reconciled this tick; deferring admission one tick for its merge to land.";
   }
@@ -2311,6 +2339,7 @@ export function runManagedProductionTick(
     let handoffSessionId: string | null = null;
     let handoffHead: string | null = null;
     let terminalRefusal: TerminalRefusalFacts | null = null;
+    let terminalHold = false;
     // The review step's outcome for the recovered candidate, when one ran (the review repair loop's trigger).
     let handoffReview: ReviewStepOutcome | undefined;
     let handoffSession: AgentSession | undefined;
@@ -2601,6 +2630,7 @@ export function runManagedProductionTick(
         handoffSessionId = recovery?.sessionId ?? null;
         handoffHead = recovery?.head ?? null;
         terminalRefusal = recovery?.refusal ?? null;
+        terminalHold = recovery?.hold === true;
         handoffReview = recovery?.review;
         handoffSession = recovery?.session;
       }
@@ -2693,7 +2723,7 @@ export function runManagedProductionTick(
       // A refused terminal handoff of an out-of-scope pointer Action recurs
       // every tick and holds an Action-scoped run (Issue #1512): name it.
       const held = handoff !== null && reconciled.length === 0 ? outOfScopePointerHold(db, { repoRoot, projectSlug: project.slug, now, log }) : null;
-      launch = { attempted: false, outcome: "skipped", reason: held ?? launchSkipReason({ reconciledCount: reconciled.length, refusal, sessionId: handoffSessionId }), actionKey: null };
+      launch = { attempted: false, outcome: "skipped", reason: held ?? launchSkipReason({ reconciledCount: reconciled.length, refusal, sessionId: handoffSessionId, hold: terminalHold }), actionKey: null };
     }
     // Issue #2629 (Decision 0223 A): an Action parked on an Action-local repair_budget_exhausted hold records one
     // GitHub Issue naming its revival trigger. Outside every transaction callback; a failure only logs.
@@ -2728,7 +2758,7 @@ export function runManagedProductionTick(
           releaseStalePark(db, refusedKey, TERMINAL_CANDIDATE_ESCALATION);
         }
         clearProjectTerminalCandidateEscalations(db, project.slug, refusedKey);
-      } else {
+      } else if (!terminalHold) {
         clearProjectTerminalCandidateEscalations(db, project.slug, null);
       }
     } catch (error) {

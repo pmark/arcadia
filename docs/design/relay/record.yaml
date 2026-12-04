@@ -157,6 +157,20 @@ frame:
     - Copying DeepSeek's implementation, or integrating any OpenAI product.
   confirmed_ref: S022
 sources:
+  - id: S039
+    title: Operator confirmation of the Workspace and Relay experience
+    kind: operator
+    added: 2026-12-04
+    retention: repo
+    path: sources/S039-operator-confirms-workspace-experience.md
+    sha256: b09d6505cc81d2cb533d807b6f084cdd0b452aa94752cefa5b6143ad2c7f9b6c
+  - id: S040
+    title: Iris's confirmed Workspace and Relay experience outline
+    kind: agent
+    added: 2026-12-04
+    retention: repo
+    path: sources/S040-confirmed-workspace-experience.md
+    sha256: 876f147e237c449e8f421587e58708d20d393e584e3ea915134a2586a877fa12
   - id: S001
     title: Operator direction
     kind: operator

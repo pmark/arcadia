@@ -19,6 +19,10 @@ import { listProductionParks, NIGHT_BREAKER_REQUEST_PREFIX, recordProductionPark
 import { activateProduction, fingerprintProductionScope, normalizeProductionScope, readProductionPolicy } from "../src/production/policy.js";
 import { runManagedProductionTick } from "../src/production/tick.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * Plan one-stop-never-ends-the-card-20261126, Action wire-night-breaker-into-tick (#3047): the production tick evaluates

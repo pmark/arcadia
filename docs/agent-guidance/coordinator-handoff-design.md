@@ -794,7 +794,8 @@ fixture worktree and never touch production. P3 and P4 are read-only.
   and model as the outgoing coordinator. Limits:
   - at most two attempts per renewal and six renewals a day;
   - the ordinary interactive permission mode, never a bypass mode;
-  - it expires after 30 days.
+  - it expires after 90 days, counted from Decision 0191's decided date
+    (2026-11-07, so 2027-02-05).
 
   The same answer also accepts the rule changes listed in "Rules this design
   changes": the relay timer, the workspace capsule as the handoff file, the

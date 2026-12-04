@@ -7,6 +7,10 @@ import { openDatabase, writeTransaction } from "../src/db/connection.js";
 import { observeSessionActivity } from "../src/production/stallDetection.js";
 import { createId } from "../src/utils/id.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * Contract 20's deterministic fault matrix, process-health boundary: whether a

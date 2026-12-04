@@ -210,7 +210,12 @@ merge it anyway, so asking spends attention and protects nothing.
   blocking finding, enable auto-merge pinned to that head instead of waiting
   for a nudge: `gh pr merge <PR> --auto --squash --match-head-commit <sha>`. It
   replaces the wait, not this gate: read new comments and reviews first, and
-  never enable it before that review. Treat the pin as a check made when arming,
+  never enable it before that review. Immediately before
+  arming, run the freeze gate `arcadia work merge-check --pr <PR>` (see "Agent
+  merge gate" in `rehearsal-freeze-window.md`): if it exits 1, do not arm. A
+  card pinned and unpressed later does not stop an armed auto-merge, so when
+  `merge-check` starts refusing, run `gh pr merge <PR> --disable-auto` (or hold
+  the PR) and arm it again only after the gate passes. Treat the pin as a check made when arming,
   not as protection from a later push: GitHub does not disarm auto-merge when a
   new head is pushed, and it would merge that unreviewed head once checks pass.
   So before any push to an armed PR, run `gh pr merge <PR> --disable-auto`, and
