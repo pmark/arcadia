@@ -2,12 +2,6 @@
 
 **Locator:** `arcadia:docs/design/relay/`. **Method:** [arcadia-design](../../../.agents/skills/arcadia-design/SKILL.md). **Archive:** [record.yaml](record.yaml).
 
-## Confirmed experience, December 4, 2026
-
-The operator confirmed the [Workspace and Relay experience](sources/S037-confirmed-workspace-experience.md) and asked that it be built iteratively with each piece independently testable ([S036](sources/S036-operator-confirms-workspace-experience.md)). A person can bring an idea into Relay, try a first working result in Workspace, refine it in context, and inspect the exact blocker when needed. Sessions sits one step behind the work.
-
-Iris and Ellis propose the [delivery sequence](delivery-sequence.md). The next step is a phone-sized rehearsal with disposable data, followed by independent proofs for each increment. This checkpoint records product direction. Production work keeps its priority, and implementation, authority and promotion stay with their existing gates.
-
 ## Where it stands
 
 **The frame is confirmed (S022), and the operator approved the three Workspace layers with 1A and 2A (S029).** The

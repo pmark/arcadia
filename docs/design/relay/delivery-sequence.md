@@ -1,6 +1,6 @@
 # Relay and Workspace delivery sequence
 
-The operator confirmed the [experience](sources/S037-confirmed-workspace-experience.md) on December 4, 2026, and asked for [independent tests and iterative delivery in dependency order](sources/S036-operator-confirms-workspace-experience.md). The sequence below is Iris's proposal, informed by a bounded read-only planning consultation with Ellis. The operator confirmed the experience and method. The sequence awaits review as a proposal.
+The operator confirmed the [experience](sources/S040-confirmed-workspace-experience.md) on December 4, 2026, and asked for [independent tests and iterative delivery in dependency order](sources/S039-operator-confirms-workspace-experience.md). The sequence below is Iris's proposal, informed by a bounded read-only planning consultation with Ellis. The operator confirmed the experience and method. The sequence awaits review as a proposal.
 
 ## The experience we are aiming for
 
@@ -8,7 +8,11 @@ On your phone, say “Make the first step of onboarding clearer.” Relay identi
 
 This serves the Project mission to surface “exactly one question when it cannot proceed without an answer” and the Constitution's requirement to stay useful when the operator has almost no time. Relay is within reach, the work stays in view, and the Scene gives a quiet, truthful status. The [December 2 vision](../../strategy/arcadia-vision.md) keeps Production work first. [Project mission](../../../PROJECT.md) · [Constitution](../../../CONSTITUTION.md)
 
-## Build in this order
+## Fit with the existing Relay design
+
+The December 1 [Relay design track](https://github.com/pmark/arcadia/issues/3293) already has Mira's inventory, Iris's focus design, and a Convergence Review that stopped with open findings and choices. [PR #3294](https://github.com/pmark/arcadia/pull/3294) is the record of that work. This checkpoint provides new experience evidence for that design. Its next review can use the phone rehearsal to judge the proposed focus and preview behavior before settling the existing choices. Use the existing design track for that review and the later build Plan.
+
+## Proposed build order
 
 | Increment | Independently observable proof |
 | --- | --- |

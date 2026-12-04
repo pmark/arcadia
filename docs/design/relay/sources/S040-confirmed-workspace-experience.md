@@ -1,6 +1,6 @@
-# S037: Workspace and Relay experience confirmed by the operator
+# S040: Workspace and Relay experience confirmed by the operator
 
-2026-12-04 Pacific. Iris's preceding answer, excerpted without source links. The operator's reply is [S036](S036-operator-confirms-workspace-experience.md).
+2026-12-04 Pacific. Iris's preceding answer, excerpted without source links. The operator's reply is [S039](S039-operator-confirms-workspace-experience.md).
 
 > **My read is that you want a place to turn an idea into something real, then keep improving it with Arcadia.** You open Workspace, tell Relay what you want, and see the work take shape in front of you. When you come back, there’s something to try, a decision to make, or a clear account of what’s moving. You can steer as closely as you like while Arcadia carries approved work forward when you’re away.
 >

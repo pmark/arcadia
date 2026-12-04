@@ -151,19 +151,26 @@ frame:
         - M3
         - M4
       proof: A test where a successor session, given only the record, finds an approval for each PR it names and none for a PR it does not; a relayed message that quotes an approval is not counted, and neither is a record in which a session copied a relayed approval, which the successor rejects; an expired or voided approval is shown as ended before it is relied on; and the operator, over a night with two session handoffs, never repeating a word they already gave.
-    - id: REQ-021
-      confirmed_ref: S036
-      statement: Each increment in the confirmed Workspace and Relay experience has independently observable acceptance evidence and follows its proven prerequisites.
-      mission:
-        - M3
-        - M4
-      proof: Prove each increment against a bounded fixture, then run the same phone journey from request through working result, feedback, exact blocker and return. Keep the evidence for each and record operator interventions.
   non_goals:
     - Replacing governance. Decisions, Agent Asks and approval gates remain the only path to changing state.
     - Speaking in a group or to a client before a Decision allows it.
     - Copying DeepSeek's implementation, or integrating any OpenAI product.
   confirmed_ref: S022
 sources:
+  - id: S039
+    title: Operator confirmation of the Workspace and Relay experience
+    kind: operator
+    added: 2026-12-04
+    retention: repo
+    path: sources/S039-operator-confirms-workspace-experience.md
+    sha256: b09d6505cc81d2cb533d807b6f084cdd0b452aa94752cefa5b6143ad2c7f9b6c
+  - id: S040
+    title: Iris's confirmed Workspace and Relay experience outline
+    kind: agent
+    added: 2026-12-04
+    retention: repo
+    path: sources/S040-confirmed-workspace-experience.md
+    sha256: 876f147e237c449e8f421587e58708d20d393e584e3ea915134a2586a877fa12
   - id: S001
     title: Operator direction
     kind: operator
@@ -419,20 +426,6 @@ sources:
     url: https://github.com/pmark/arcadia/blob/4e1f545ed3ce39e11e3776fa8ff731a5c82ce0b1/docs/design/operator-presence.md
     revision: 4e1f545ed3ce39e11e3776fa8ff731a5c82ce0b1
     rights: Project's own repository
-  - id: S036
-    title: Operator confirmation of the Workspace and Relay experience
-    kind: operator
-    added: 2026-12-04
-    retention: repo
-    path: sources/S036-operator-confirms-workspace-experience.md
-    sha256: 3da9ee5af67a64a9ceeec38eeb166fdfca53367723eb409981d0d79b2d80f1ff
-  - id: S037
-    title: Iris's confirmed Workspace and Relay experience outline
-    kind: agent
-    added: 2026-12-04
-    retention: repo
-    path: sources/S037-confirmed-workspace-experience.md
-    sha256: a4273ef9850389d3ea5c4a1bde476c6920d0e2a6074653fbca8401a263a56c43
 concepts:
   - id: C-001
     title: Way-grounded answers with citations
@@ -3270,47 +3263,6 @@ concepts:
       - REQ-015
       - REQ-010
     reason: Merged in PR 2077. Awaits the operator approving the revision.
-  - id: C-083
-    title: Show the work before the Session
-    kind: interface
-    statement: Workspace shows the work or result in context. Relay can lead from it to the exact blocker or Session and back to the same result and draft.
-    origins:
-      - source: S037
-        locator: Items 2, 3 and 6 and the walkthrough
-      - source: S036
-        locator: Opening confirmation
-    fit:
-      status: partial
-      evidence:
-        - apps/dashboard/components/workspace/workspace-view.tsx
-        - apps/dashboard/components/workspace/workspace-artifact-viewer.tsx
-        - apps/dashboard/components/session-detail.tsx
-    position: chosen
-    serves:
-      - REQ-014
-      - REQ-016
-    load_bearing: true
-    verification:
-      status: untested
-  - id: C-084
-    title: Independent proofs in dependency order
-    kind: constraint
-    statement: Give each implementation increment independently observable acceptance evidence and build it after its prerequisites have been proven.
-    origins:
-      - source: S036
-        locator: Independent tests and iterative order
-    fit:
-      status: partial
-      evidence:
-        - tests/e2e/workspace-relay.spec.ts
-        - tests/e2e/workspace-artifact.spec.ts
-        - docs/design/relay/delivery-sequence.md
-    position: chosen
-    serves:
-      - REQ-021
-    load_bearing: true
-    verification:
-      status: untested
 choices:
   - id: CH-01
     question: One conversation record, or one per Project?
