@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Mission Log: Arcadia
@@ -4432,3 +4432,10 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-ask-evidence-placeholder.test.ts is a new test file that imports requiresManagedDocumentTransition and evidenceHasPlaceholder from ../src/ask/agentAsk.js (lines 336 and 424-426) and asserts requiresManagedDocumentTransition returns true for each of "outcome", "milestone", "plan", "decision", "action", "log", "project_update", "complete" and "split", and false for "proposal", "artifact" and "auto"."; "The same test file asserts evidenceHasPlaceholder returns true for [{ note: "ok" }, { note: "x <" + "REPLACE: fill>" }] and false for [], for [{ note: null }] and for [{ note: "REPLACE:" }]."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-ask-evidence-placeholder.test.ts, a new test file of at most 50 lines that imports only vitest and src/ask/agentAsk.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Advanced to the next eligible Action in the explicit queue order.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-ask-evidence-placeholder-adf1f93e7a27).
+
+## 2026-12-04 — Completed arcadia/pin-design-record-guards
+
+- **Did:** Completed Action arcadia/pin-design-record-guards from accepted evidence (Candidate 7a9faf5e56a6b5a179f314b589622f7f648949ec).
+- **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-design-record-guards.test.ts is a new test file that imports lexicalRefusal and isSelfReferential from ../src/design/record.js (lines 109-116 and 93-95) and asserts lexicalRefusal returns "contains a NUL byte" for "a\0b" (written with the \0 escape), "is an absolute path" for "/etc/passwd" and for "C:\\x" (a Windows drive path), and "escapes its directory with .." for "../x" and for "a/../../x"."; "The same test file asserts lexicalRefusal returns null for "a/b.md", "dir/../x" and ".", and that isSelfReferential returns true for an object whose property points back at itself and false for { x: shared, y: shared } (one object shared twice, not an ancestor) and for { a: { b: [1, 2] } }."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-design-record-guards.test.ts, a new test file of at most 50 lines that imports only vitest and src/design/record.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
+- **Next:** Advanced to the next eligible Action in the explicit queue order.
+- **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-design-record-guards-f4da7aef6a40).
