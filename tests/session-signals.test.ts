@@ -173,3 +173,33 @@ describe("classifier: non-pane signals", () => {
     expect(classifySession({ ...base, stalled: null, paneText: null }).state).toBe("unobservable");
   });
 });
+
+describe("#3237: Claude Code's outside-read dialog is a permission prompt", () => {
+  const OPTIONS = [
+    "Yes, and keep allowing any reads outside the working directories",
+    "No, and block reads outside the working directories from now on",
+    "No, and ask again next time",
+    "Yes, but ask again next time"
+  ];
+  const dialog = ["Allow this read outside the working directories?", ...OPTIONS.map((option, index) => `${index === 0 ? "❯" : " "} ${index + 1}. ${option}`)].join("\n");
+
+  it("classifies the exact dialog text, title and four options, as permission_prompt", () => {
+    expect(scanPane(dialog)).toEqual({ classes: ["permission_prompt"], matched: ["claude-outside-read-prompt"] });
+    expect(scanPane(pane("claude-outside-read-dialog")).classes).toEqual(["permission_prompt"]);
+    // Before #3237 the dialog matched nothing; the options alone (title above a short tail) still match through the first two.
+    expect(scanPane(OPTIONS.join("\n")).classes).toEqual(["permission_prompt"]);
+    expect(scanPane(OPTIONS.slice(2).join("\n")).classes).toEqual([]);
+  });
+
+  it("leaves the existing proceed and don't-ask-again cases classified as before", () => {
+    expect(scanPane(pane("claude-permission-prompt"))).toEqual({ classes: ["permission_prompt"], matched: ["claude-proceed-prompt", "claude-dont-ask-again"] });
+    expect(scanPane("Do you want to proceed?").matched).toEqual(["claude-proceed-prompt"]);
+    expect(scanPane("2. Yes, and don't ask again for git push commands").matched).toEqual(["claude-dont-ask-again"]);
+  });
+
+  it("does not match the same words scrolled above the 40-line tail", () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `⏺ Read(file${i}.ts)`).join("\n");
+    expect(scanPane(`${dialog}\n${lines(40)}`).classes).toEqual([]);
+    expect(scanPane(`${dialog}\n${lines(35)}`).classes).toEqual(["permission_prompt"]);
+  });
+});

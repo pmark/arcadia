@@ -122,8 +122,10 @@ async function main(): Promise<void> {
   const newCalls = tmuxCalls().slice(callsBefore);
   const call = lines(capturePath).slice(captured)[0];
   const row2 = launch.rows().find((row) => row.generation === 2);
-  const prompt = row2 ? relay.renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row2.snapshotSha, snapshotPath: row2.snapshotPath }) : "";
   const handoffsDirectory = path.join(paths.coordinatorPaths(launch.ws, "arcadia", "rowan").root, "handoffs");
+  // A head that names the handoffs directory (#3239) takes it as `handoffsPath`; an older head ignores the extra field,
+  // so the rebuilt prompt is the relay's exact prompt for either.
+  const prompt = row2 ? relay.renderResumePrompt({ project: "arcadia", role: "rowan", generation: 2, snapshotSha: row2.snapshotSha, snapshotPath: row2.snapshotPath, handoffsPath: handoffsDirectory }) : "";
   check("launch", [
     ["renew launched generation 2 on the first attempt", result.outcome === "launched" && result.generation === 2 && result.attempts === 1],
     ["the source's adapter called has-session, then new-session -s arcadia-coord-rowan-g2", newCalls.some((args) => args[0] === "has-session") && newCalls.some((args) => args[0] === "new-session" && args[args.indexOf("-s") + 1] === "arcadia-coord-rowan-g2")],

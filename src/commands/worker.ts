@@ -1510,6 +1510,8 @@ ${[...argv, "worker", "start", "--workspace", workspacePath]
     <key>SuccessfulExit</key>
     <false/>
   </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>${xmlEscape(logFile)}</string>
   <key>StandardErrorPath</key>

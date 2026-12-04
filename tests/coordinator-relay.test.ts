@@ -12,6 +12,7 @@ import type { LaunchSpendResult } from "../src/spend/spendGuard.js";
 import { COORDINATOR_ENV, listGenerations, seedCustodianGeneration } from "../src/coordinator/generations.js";
 import {
   RELAY_LAUNCH_DECISION_ID,
+  RELAY_LIMITS,
   claudeProjectSlug,
   readDecisionFromMain,
   readFirstUserMessage,
@@ -107,7 +108,7 @@ describe("coordinator relay launch (change 3)", () => {
     const read = (_repo: string, id: string) => onMain[id] ?? null;
     const at = new Date("2026-11-08T00:00:00Z");
     expect(readRelayDecision(repo, at, stem, read)).toMatchObject({ inForce: true });
-    expect(readRelayDecision(repo, new Date("2026-12-20T00:00:00Z"), stem, read).reason).toMatch(/expired/);
+    expect(readRelayDecision(repo, new Date("2027-02-20T00:00:00Z"), stem, read).reason).toMatch(/expired/);
     // A bare number is ambiguous (two Decisions are numbered 0191): refused before any read.
     expect(readRelayDecision(repo, at, "0191", () => onMain[stem]).reason).toMatch(/not a full <number>-<slug> file stem/);
     expect(readRelayDecision(repo, at, "0192-relay-c", read).inForce).toBe(false);
@@ -121,6 +122,62 @@ describe("coordinator relay launch (change 3)", () => {
     writeFileSync(path.join(repo, "docs", "decisions", "0193-relay.md"), onMain[stem]);
     expect(readRelayDecision(repo, at, "0193-relay").inForce).toBe(false);
     expect(readRelayDecision(repo, at, null, read).inForce).toBe(false);
+  });
+
+  describe("expiry: 90 days from Decision 0191's decided date (Decision 0246 A)", () => {
+    const stem = RELAY_LAUNCH_DECISION_ID as string;
+    const slug = stem.slice(5);
+    const file = (fields: { id?: string; slug?: string; status?: string; answer?: string; decided?: string }) =>
+      `---\nid: "${fields.id ?? "0191"}"\nslug: ${fields.slug ?? slug}\nstatus: ${fields.status ?? "approved"}\nanswer: "${fields.answer ?? "A. Yes, pinned"}"\n` +
+      `${fields.decided === undefined ? "decided: 2026-11-07" : fields.decided}\n---\n`;
+    const gate = (now: Date, text: string) => readRelayDecision("/unused", now, stem, () => text);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    it("is in force at exactly the decided date plus 90 days and refused one millisecond later", () => {
+      const decided = "2026-11-20";
+      const edge = Date.parse(decided) + 90 * DAY_MS;
+      const text = file({ decided: `decided: ${decided}` });
+      expect(gate(new Date(edge), text)).toEqual({ inForce: true, reason: `Decision ${stem} answer A, decided ${decided}.` });
+      expect(gate(new Date(edge + 1), text)).toEqual({ inForce: false, reason: `Decision ${stem} (decided ${decided}) expired after 90 days.` });
+    });
+
+    it("keeps today's refusals and reason texts for status, answer, decided date and id or slug", () => {
+      const at = new Date("2026-11-08T00:00:00Z");
+      expect(gate(at, file({ status: "proposed" })).reason).toBe(`Decision ${stem} is proposed, not approved.`);
+      expect(gate(at, file({ answer: "B. No" })).reason).toBe(`Decision ${stem} was answered "B. No", not A.`);
+      expect(gate(at, file({ decided: "decided: someday" })).reason).toBe(`Decision ${stem} has no readable decided date.`);
+      expect(gate(at, file({ decided: "" })).reason).toBe(`Decision ${stem} has no readable decided date.`);
+      expect(gate(at, file({ id: "0192" })).reason).toBe(`Decision ${stem} on main has id 0192 and slug ${slug}, not an exact match.`);
+      expect(gate(at, file({ slug: "some-other-slug" })).reason).toBe(`Decision ${stem} on main has id 0191 and slug some-other-slug, not an exact match.`);
+      for (const text of [file({ status: "proposed" }), file({ answer: "B. No" }), file({ decided: "" }), file({ id: "0192" })]) {
+        expect(gate(at, text).inForce).toBe(false);
+      }
+    });
+
+    it("keeps Decision 0191 (decided 2026-11-07) in force through 2027-02-05 and refuses it on 2027-02-06", () => {
+      // The count runs from Decision 0191's decided date (2026-11-07), not from a
+      // renewal date: Decision 0246 A renews 0191, but the relay reads only 0191's
+      // `decided:` line. 2026-11-07 + 90 days = 2027-02-05 (60 days past the old
+      // 2026-12-07 limit); 90 days from 2026-12-07 would need expiryDays 120.
+      const text = file({});
+      // At 30 days this was refused after 2026-12-07T00:00Z.
+      expect(gate(new Date("2026-12-08T00:00:00Z"), text).inForce).toBe(true);
+      expect(gate(new Date("2027-02-05T00:00:00Z"), text).inForce).toBe(true);
+      expect(gate(new Date("2027-02-06T00:00:00Z"), text)).toEqual({
+        inForce: false, reason: `Decision ${stem} (decided 2026-11-07) expired after 90 days.`
+      });
+    });
+
+    it("changes only expiryDays among the relay limits", () => {
+      expect(RELAY_LIMITS).toEqual({
+        attemptsPerRenewal: 2,
+        renewalsPerDay: 6,
+        expiryDays: 90,
+        deliveryWindowMs: 120_000,
+        observationWindowMs: 60_000,
+        retryPauseMs: 60_000
+      });
+    });
   });
 
   it("refuses before any claim or launch when the Decision is not in force", () => {

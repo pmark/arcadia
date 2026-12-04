@@ -43,6 +43,8 @@ export const PANE_SIGNAL_CATALOG: readonly PaneSignalPattern[] = [
   // Permission prompts: an interactive approval the Session cannot answer itself.
   { id: "claude-proceed-prompt", class: "permission_prompt", provider: "claude", pattern: /do you want to (?:proceed|make this edit|create|run)\b/i },
   { id: "claude-dont-ask-again", class: "permission_prompt", provider: "claude", pattern: /yes, and don'?t ask again/i },
+  // Auto mode's outside-read dialog (#3237): its title, or its first two options when the title is above a short tail.
+  { id: "claude-outside-read-prompt", class: "permission_prompt", provider: "claude", pattern: /allow this read outside the working directories\?|(?:keep allowing any|block) reads outside the working directories/i },
   { id: "codex-run-approval", class: "permission_prompt", provider: "codex", pattern: /would you like to run the following command\?/i },
   { id: "codex-approval-choice", class: "permission_prompt", provider: "codex", pattern: /yes, proceed \(y\)|no, and tell codex what to do differently/i },
   { id: "generic-allow-prompt", class: "permission_prompt", provider: "any", pattern: /\b(?:allow|approve) (?:this|the) (?:tool|command|action)\b.*\?|\(y\/n\)\s*$/im },

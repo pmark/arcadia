@@ -155,7 +155,7 @@ describe("Operator QA plan: quoted criterion text that is test data (Issue #2324
 
   it("lets a contains cue after returns win within one sentence, while a list after returns stays data", () => {
     const body = plan(["src/foo.ts exports f which returns \"bar\" and the file contains \"export const x\"."], [{ status: "M", path: "src/foo.ts" }]);
-    expect(body).toContain(`git show ${COMMIT}:src/foo.ts | grep -Fxn -- 'export const x'`);
+    expect(body).toContain(`git show ${COMMIT}:src/foo.ts | grep -Fn -- 'export const x'`);
     // "bar" is test input, but no test file is named, so the step says it does not search for it.
     expect(body).not.toContain("-- 'bar'");
     expect(body).toContain("the values the criterion words as test input (`bar`) are not files");

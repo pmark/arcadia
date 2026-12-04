@@ -7,7 +7,7 @@ status: complete
 milestone: Milestone 9 display fixes 20261128
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-11-29
+updated: 2026-12-02
 actions:
   - id: orientation-packet-due-today-wording
     title: Make the orientation packet say "due today" instead of "due 0d ago" or "due in 0d" for entries due within half a day, and keep every wording of one day or more unchanged.

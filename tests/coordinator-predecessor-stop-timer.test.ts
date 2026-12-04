@@ -12,6 +12,7 @@ import {
   recordStandDown,
   seedCustodianGeneration
 } from "../src/coordinator/generations.js";
+import { acquireRelayLock } from "../src/coordinator/lock.js";
 import { stopPredecessorAfterAccept, systemPaneIdentity, type PaneIdentity, type PredecessorStopDeps } from "../src/coordinator/predecessorStop.js";
 import {
   findPredecessorStopCandidates,
@@ -280,6 +281,64 @@ describe("#3029: the host timer stops a handed-off predecessor coordinator's tmu
     const clear = fakeDeps({ live: [G1] });
     expect(timer(ws, clear).results[0]).toMatchObject({ outcome: "stopped" });
     expect(clear.killed).toEqual([G1]);
+  });
+
+  it("#3034: the host timer refuses a non-tmux (bg) predecessor: deferred, no claude stop, no receipt, no page", () => {
+    const ws = fresh();
+    handedOffRelayPredecessor(ws);
+    withDatabase(ws, (db) => db.prepare("UPDATE coordinator_generations SET tmux_name = NULL, bg_stop_id = ? WHERE project = ? AND role = ? AND generation = 1").run("bg-id-7f3a", PROJECT, ROLE));
+    const fake = fakeDeps({ live: [G1, G2] });
+    const result = withDatabase(ws, (db) => stopPredecessorAfterAccept(db, { workspace: ws, project: PROJECT, role: ROLE, successor: 2, predecessor: 1, repoRoot: REPO, runner: "host-timer" }, fake.stopDeps));
+    expect(result).toMatchObject({ outcome: "deferred", method: "bg", command: null, receipt: null, pinged: false });
+    expect(result.detail).toMatch(/no exact-name tmux identity/);
+    expect(fake.claudeStop).not.toHaveBeenCalled();
+    expect(fake.probed).toEqual([]);
+    expect(fake.killed).toEqual([]);
+    expect(fake.ping).not.toHaveBeenCalled();
+    expect(existsSync(receiptFile(ws, 1))).toBe(false);
+  });
+
+  it("#3034: a successor launch in flight defers the stop without killing, paging or consulting the press interlock", () => {
+    const ws = fresh();
+    handedOffRelayPredecessor(ws);
+    withDatabase(ws, (db) => { claimNextGeneration(db, ws, { project: PROJECT, role: ROLE, provider: "claude", model: "opus", tier: "heavy", identity: "Claudia Lune", nativeSessionId: SESSION_3, sources, now: NOW }); });
+    const launching = fakeDeps({ live: [G1, G2] });
+    expect(timer(ws, launching).results[0]).toMatchObject({ outcome: "deferred", detail: expect.stringMatching(/launch of this role is in flight \(launching\)/) });
+    expect(launching.killed).toEqual([]);
+    expect(launching.ping).not.toHaveBeenCalled();
+    expect(launching.press).not.toHaveBeenCalled();
+    expect(receiptOf(ws, 1)).toMatchObject({ outcome: "deferred", runner: "host-timer" });
+  });
+
+  it("#3034: a held relay lock defers the candidate without probing or killing, and the next run retries", () => {
+    const ws = fresh();
+    handedOffRelayPredecessor(ws);
+    const clock = () => "Sat Nov 24 22:00:00 2026";
+    const holder = acquireRelayLock(coordinatorPaths(ws, PROJECT, ROLE).root, { pid: 4242, processStartTime: clock, waitMs: 0 });
+    const fake = fakeDeps({ live: [G1, G2] });
+    const data = runPredecessorStopTimer(ws, { stopDeps: () => fake.stopDeps, repoRoot: () => REPO, lock: { pid: 5151, processStartTime: clock, waitMs: 0 } });
+    expect(data.results).toHaveLength(1);
+    expect(data.results[0]).toMatchObject({ outcome: "deferred", method: null, command: null, receipt: null, pinged: false, toleranceExpired: false, detail: expect.stringMatching(/relay lock is held.*next timer run retries/) });
+    expect(fake.probed).toEqual([]);
+    expect(fake.killed).toEqual([]);
+    expect(existsSync(receiptFile(ws, 1))).toBe(false);
+    // Once the holder releases, the same candidate is stopped.
+    rmSync(holder.file);
+    const retry = fakeDeps({ live: [G1, G2] });
+    expect(timer(ws, retry).results[0]).toMatchObject({ outcome: "stopped" });
+    expect(retry.killed).toEqual([G1]);
+  });
+
+  it("#3034: a step that throws is reported as error (nothing confirmed, no receipt) and does not stop the run", () => {
+    const ws = fresh();
+    handedOffRelayPredecessor(ws);
+    const result = runPredecessorStopTimer(ws, { stopDeps: () => { throw new Error("tmux exploded"); }, repoRoot: () => REPO });
+    expect(result.candidates).toBe(1);
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0]).toMatchObject({ outcome: "error", method: null, command: null, receipt: null, pinged: false, pingError: null, toleranceExpired: false, detail: expect.stringMatching(/predecessor stop raised an error \(tmux exploded\); nothing is confirmed stopped/) });
+    expect(existsSync(receiptFile(ws, 1))).toBe(false);
+    // The lock was released: a later run is not blocked by the failed one.
+    expect(timer(ws, fakeDeps({ live: [G1, G2] })).results[0]).toMatchObject({ outcome: "stopped" });
   });
 
   it("a page that cannot be queued never loses the receipt", () => {
