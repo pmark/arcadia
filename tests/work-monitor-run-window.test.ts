@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWorkMergeCheckSuccess, renderWorkMonitorSuccess, runWorkMergeCheckCommand } from "../src/commands/workMonitor.js";
 import { withDatabase } from "../src/db/connection.js";
 import { activateProduction, fingerprintProductionScope, normalizeProductionScope } from "../src/production/policy.js";
@@ -26,6 +26,7 @@ beforeEach(() => {
   mkdirSync(library);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -69,7 +70,7 @@ describe("work monitor run window", () => {
     expect(window.reasons[0]).toMatchObject({ kind: "production_active", until: null });
     const text = formatRunWindowLines(window).join("\n");
     expect(text).toContain("Run window: OPEN");
-    expect(text).toContain("rehearsal-freeze-window.md");
+    expect(text).toContain("other repositories are not frozen");
     expect(text).not.toContain("Do not merge");
     expect(text).toContain("managed production is Active");
     expect(text).toContain("terminal production Off");
@@ -81,7 +82,7 @@ describe("work monitor run window", () => {
     expect(window.state).toBe("open");
     expect(window.reasons).toEqual([expect.objectContaining({ kind: "start_card_waiting", subject: "start-run-waiting", until: "2026-11-04T18:30:00.000Z" })]);
     const text = formatRunWindowLines(window).join("\n");
-    expect(text).toContain("Do not merge to main now");
+    expect(text).toContain("Do not merge to the pinned repository’s main now");
     expect(text).toContain("waiting START card refuse");
     expect(text).toContain("start-run-waiting");
     expect(text).toContain("until 2026-11-04T18:30:00.000Z");
@@ -293,6 +294,35 @@ describe("work monitor run window held START cards", () => {
       expect(mergeFreezeRefusal({ state: "open", reasons: [{ kind: "production_active", subject: "p", until: null, detail: "d" }], unknown: ["library unreadable"], held: [], observedAt: NOW.toISOString() })?.code).toBe("run_window_unknown");
     });
 
+    it("uses the caller repository, not the launcher runtime, for a pinned START card", () => {
+      const makeRepo = (name: string): string => {
+        const repo = path.join(path.dirname(library), name);
+        mkdirSync(repo);
+        const git = (...args: string[]) => {
+          const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" } });
+          expect(result.status, result.stderr).toBe(0);
+          return result.stdout.trim();
+        };
+        git("init", "-q");
+        git("commit", "--allow-empty", "-qm", name);
+        git("update-ref", "refs/remotes/origin/main", "HEAD");
+        return repo;
+      };
+      const arcadiaRepo = makeRepo("arcadia");
+      const otherRepo = makeRepo("other");
+      const pin = spawnSync("git", ["rev-parse", "HEAD"], { cwd: arcadiaRepo, encoding: "utf8" }).stdout.trim();
+      card("start-run-cross-repo", { reviewedRevision: pin, expires_at: "2099-01-01T00:00:00Z" });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
+      vi.stubEnv("ARCADIA_INVOKED_FROM", otherRepo);
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: otherRepo, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", path.join(library, "missing"));
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: otherRepo, arcadiaRepositoryPath: arcadiaRepo }).data).toMatchObject({ refused: false, runWindow: null });
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", library);
+      // A stale inherited caller may not override the explicitly supplied target.
+      vi.stubEnv("GIT_DIR", path.join(otherRepo, ".git"));
+      expect(runWorkMergeCheckCommand({ workspace, repositoryPath: arcadiaRepo, arcadiaRepositoryPath: arcadiaRepo }).data.refusal?.code).toBe("start_card_waiting");
+    });
+
     it("the command reports refusal vs clear, read-only, with the injected window source", () => {
       const before = readdirSync(library).sort();
       const clear = runWorkMergeCheckCommand({ workspace, runWindowDeps: deps() });
@@ -367,24 +397,34 @@ describe("work monitor run window held START cards", () => {
       expect(withDatabase(workspace, (db) => workerMergeFreeze(db, library, deps()))).toBeNull(); // timer-derived: re-derived, never frozen
     });
 
-    it("the CLI exits 1 only when it refuses, 0 when clear", () => {
+    it("the direct CLI ignores stale caller and Git-directory overrides", () => {
+      // No remote-tracking ref in the actual checkout is needed in shallow CI.
       const repo = path.join(path.dirname(workspace), "repo");
       mkdirSync(repo);
       const vcs = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
-      vcs("init", "-q");
-      vcs("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+      expect(vcs("init", "-q").status).toBe(0);
+      expect(vcs("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x").status).toBe(0);
       const head = vcs("rev-parse", "HEAD").stdout.trim();
-      vcs("update-ref", "refs/remotes/origin/main", head);
-      const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--json"], {
-        cwd: repo, encoding: "utf8", env: { ...process.env, ARCADIA_OPERATOR_SCRIPT_LIBRARY: library }
+      expect(vcs("update-ref", "refs/remotes/origin/main", head).status).toBe(0);
+      const run = () => spawnSync(process.execPath, ["--import", pathToFileURL(path.resolve("node_modules/tsx/dist/esm/index.mjs")).href, path.resolve("src/cli.ts"), "work", "merge-check", "--workspace", workspace, "--repo", ".", "--json"], {
+        cwd: repo, encoding: "utf8", env: { ...process.env, GIT_DIR: path.resolve(".git"), ARCADIA_OPERATOR_SCRIPT_LIBRARY: library, ARCADIA_INVOKED_FROM: process.cwd() }
       });
-      const clear = run();
-      expect(clear.status, clear.stdout + clear.stderr).toBe(0);
-      expect(JSON.parse(clear.stdout).data.refused).toBe(false);
       card("start-run-waiting", { reviewedRevision: head, expires_at: "2099-01-01T00:00:00.000Z" }); // real clock in the subprocess
-      const refused = run();
-      expect(refused.status).toBe(1);
-      expect(JSON.parse(refused.stdout).data.refusal.cards[0]).toMatchObject({ id: "start-run-waiting", reviewedRevision: head });
+      const result = run();
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).data).toMatchObject({ refused: false, runWindow: null });
     }, 60_000);
+
+    it("the launcher binds merge-check to its actual caller despite an inherited stale directory", () => {
+      const caller = path.join(path.dirname(workspace), "caller");
+      const bin = path.join(path.dirname(workspace), "bin");
+      mkdirSync(caller); mkdirSync(bin);
+      writeFileSync(path.join(bin, "mise"), '#!/bin/sh\nprintf "%s\\n" "$ARCADIA_INVOKED_FROM" "$@"\n', { mode: 0o755 });
+      const result = spawnSync("sh", [path.resolve("scripts/arcadia"), "work", "merge-check", "--pr", "7"], {
+        cwd: caller, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARCADIA_REPO: process.cwd(), ARCADIA_INVOKED_FROM: library }
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim().split("\n")).toEqual([caller, "exec", "--", "pnpm", "arcadia", "work", "merge-check", "--pr", "7", "--repo", caller]);
+    });
   });
 });

@@ -7,6 +7,7 @@ import { validationError } from "../cli/errors.js";
 import { DERIVED_CARD_ID_PREFIX } from "../operatorActions/startRunDerive.js";
 import { SUCCESSOR_MAIN_MOVED_RETRY_BOUND } from "../production/successorPress.js";
 import { readProductionPolicySafely } from "../production/policy.js";
+import { isolatedGitEnvironment } from "../git/isolatedGitEnvironment.js";
 
 /** A card the host timer derived: a merge to main retires it and the timer derives a fresh one, so it never freezes merges. */
 const isTimerDerived = (reason: { subject: string }): boolean => reason.subject.startsWith(DERIVED_CARD_ID_PREFIX);
@@ -82,7 +83,7 @@ export function defaultRunWindowDeps(repositoryPath: string = process.cwd(), env
       if (override) return override;
       try {
         const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-          cwd: repositoryPath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
+          cwd: repositoryPath, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
         }).trim();
         const candidate = path.join(path.dirname(common), "artifacts", "generated", "operator-scripts");
         if (existsSync(candidate)) return candidate;
@@ -104,7 +105,7 @@ export function defaultRunWindowDeps(repositoryPath: string = process.cwd(), env
     originMain: () => {
       try {
         const sha = execFileSync("git", ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], {
-          cwd: repositoryPath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
+          cwd: repositoryPath, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000
         }).trim();
         return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
       } catch {
@@ -234,10 +235,10 @@ export function formatRunWindowLines(window: RunWindow): string[] {
   if (window.state === "unknown") return [`Run window: UNKNOWN (${window.unknown.join("; ")}).`, ...window.held];
   const cardWaiting = window.reasons.some((reason) => reason.kind === "start_card_waiting" && !isTimerDerived(reason));
   const lines = [cardWaiting
-    ? "Run window: OPEN. Do not merge to main now: it will make the waiting START card refuse."
+    ? "Run window: OPEN. Do not merge to the pinned repository’s main now: it will make the waiting START card refuse."
     : window.reasons.some(isTimerDerived)
       ? `Run window: OPEN. A timer-derived START card waits; a merge to main voids nothing: the timer retires it and derives a fresh one (at most ${SUCCESSOR_MAIN_MOVED_RETRY_BOUND} in a row, then one ping).`
-      : "Run window: OPEN. A live run is in progress: follow docs/agent-guidance/rehearsal-freeze-window.md before merging."];
+      : "Run window: OPEN. A live Arcadia run is in progress: protect Arcadia main and shared host state; other repositories are not frozen by this run."];
   for (const reason of window.reasons) {
     lines.push(`- ${reason.detail}${reason.until ? ` (until ${reason.until})` : ""}.`);
   }

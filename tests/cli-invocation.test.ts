@@ -141,7 +141,9 @@ describe("path options are wired to the invocation-aware resolver", () => {
         const name = `${command.name()} ${option.long}`;
         found.push(name);
         expect(option.parseArg, `${name} has no path coercion`).toBeTypeOf("function");
-        expect(option.parseArg!(".", undefined), `${name} resolved against the wrong directory`).toBe(stood);
+        // The merge gate intentionally ignores inherited caller state: the launcher
+        // supplies its actual caller as an absolute path before changing directory.
+        expect(option.parseArg!(".", undefined), `${name} resolved against the wrong directory`).toBe(name === "merge-check --repo" ? process.cwd() : stood);
       }
     }
 
@@ -169,6 +171,7 @@ describe("path options are wired to the invocation-aware resolver", () => {
       "go --source",
       "launch --repo",
       "list --repo",
+      "merge-check --repo",
       "metadata --repo-path",
       "plans --repo",
       "preview --dir",

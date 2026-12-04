@@ -29,7 +29,11 @@ set -eu
 # Where the operator actually stood. Captured before anything below moves.
 # Already-set values win, so a caller that has resolved this itself -- another
 # wrapper, a test -- is never second-guessed.
-ARCADIA_INVOKED_FROM="${ARCADIA_INVOKED_FROM:-$(pwd -P)}"
+arcadia_actual_caller="$(pwd -P)"
+ARCADIA_INVOKED_FROM="${ARCADIA_INVOKED_FROM:-$arcadia_actual_caller}"
+# Work-window checks must reflect the shell that will run the subsequent merge,
+# even when an enclosing process exported an old caller directory.
+if [ "${1:-}" = work ]; then ARCADIA_INVOKED_FROM="$arcadia_actual_caller"; fi
 export ARCADIA_INVOKED_FROM
 
 arcadia_repository="${ARCADIA_REPO:-$HOME/Dev/MR/Arcadia/arcadia}"
@@ -70,4 +74,7 @@ if ! command -v mise >/dev/null 2>&1; then
 fi
 
 cd "$runtime"
+if [ "${1:-}" = work ] && [ "${2:-}" = merge-check ]; then
+  exec mise exec -- pnpm arcadia "$@" --repo "$arcadia_actual_caller"
+fi
 exec mise exec -- pnpm arcadia "$@"

@@ -1,11 +1,17 @@
 import type Database from "better-sqlite3";
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { CommandSuccess } from "../cli/response.js";
 import { validationError } from "../cli/errors.js";
 import { createSuccess } from "../cli/response.js";
+import { invocationRoot } from "../cli/invocation.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { openReadOnlyDatabase } from "../db/connection.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
 import { sharesRepository } from "../git/worktrees.js";
+import { isolatedGitEnvironment } from "../git/isolatedGitEnvironment.js";
 import { formatWorkingCopySafetyLines, scanProjectWorkingCopies } from "../workMonitoring/scanner.js";
 import { defaultRunWindowDeps, formatRunWindowLines, mergeFreezeRefusal, observeRunWindow, readMergeOverride, recordMergeOverride, type MergeFreezeOverride, type MergeFreezeRefusal, type RunWindow, type RunWindowDeps } from "../workMonitoring/runWindow.js";
 import type { WorkMonitorProject, WorkMonitorSnapshot } from "../workMonitoring/types.js";
@@ -71,7 +77,7 @@ export function runWorkMonitorCommand(options: {
       data: {
         snapshot,
         attentionLines: formatWorkingCopySafetyLines(snapshot),
-        runWindow: observeRunWindow(db, options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? process.cwd()))
+        runWindow: observeRunWindow(db, options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? invocationRoot()))
       }
     });
   } finally {
@@ -115,7 +121,7 @@ export interface WorkMergeCheckData {
   /** True only when mergeFreezeRefusal refused; the CLI exits non-zero exactly then. */
   refused: boolean;
   refusal: MergeFreezeRefusal | null;
-  runWindow: RunWindow;
+  runWindow: RunWindow | null;
 }
 
 /** Read-only: observes the run window and applies the pure merge-freeze check. Writes nothing and grants no authority. */
@@ -127,11 +133,30 @@ export function runWorkMergeCheckCommand(options: {
   ownCardIds?: string[];
   /** Test seam for the run-window sources. */
   runWindowDeps?: RunWindowDeps;
+  /** Test seam for the Arcadia source repository. */
+  arcadiaRepositoryPath?: string;
+  /** Explicit merge target repository, supplied by the launcher before it changes directory. */
+  repositoryPath?: string;
 }): CommandSuccess<WorkMergeCheckData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
+  if (!options.runWindowDeps) {
+    const commonDir = (directory: string): string => {
+      try {
+        return realpathSync(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: directory, env: isolatedGitEnvironment(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim());
+      } catch {
+        throw validationError("Cannot determine the repository for the Arcadia merge-window check.", { directory });
+      }
+    };
+    const caller = options.repositoryPath ?? process.cwd();
+    const arcadia = options.arcadiaRepositoryPath ?? dirname(fileURLToPath(import.meta.url));
+    if (commonDir(caller) !== commonDir(arcadia)) {
+      return createSuccess({ command: "work.merge-check", workspace: workspacePath, data: { refused: false, refusal: null, runWindow: null } });
+    }
+    if (!sharesRepository(caller, arcadia)) throw validationError("The merge target is not a registered Arcadia worktree.", { directory: caller });
+  }
   const db = openReadOnlyDatabase(workspacePath);
   try {
-    const deps = options.runWindowDeps ?? defaultRunWindowDeps(process.cwd());
+    const deps = options.runWindowDeps ?? defaultRunWindowDeps(options.repositoryPath ?? process.cwd());
     const runWindow = observeRunWindow(db, deps);
     const refusal = mergeFreezeRefusal(runWindow, {
       pr: options.pr,
@@ -156,7 +181,7 @@ export function runWorkMergeOverrideCommand(options: {
   runWindowDeps?: RunWindowDeps;
 }): CommandSuccess<{ override: MergeFreezeOverride }> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
-  const deps = options.runWindowDeps ?? defaultRunWindowDeps(process.cwd());
+  const deps = options.runWindowDeps ?? defaultRunWindowDeps(invocationRoot());
   const override = recordMergeOverride(deps.libraryDir(), options.card, options, deps.now());
   return createSuccess({ command: "work.merge-override", workspace: workspacePath, data: { override } });
 }
@@ -169,5 +194,6 @@ export function renderWorkMergeOverrideSuccess(response: CommandSuccess<{ overri
 export function renderWorkMergeCheckSuccess(response: CommandSuccess<WorkMergeCheckData>): string[] {
   const { refusal, runWindow } = response.data;
   if (refusal) return [`MERGE REFUSED (${refusal.code}): ${refusal.message}`];
+  if (!runWindow) return ["Arcadia’s run-window merge gate does not apply to this repository."];
   return ["No START card is waiting", ...runWindow.held.map((item) => `- ${item}.`)];
 }
