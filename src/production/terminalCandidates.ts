@@ -397,12 +397,14 @@ export function listPendingTerminalCandidates(
     if (exit.outcome !== "accepted_completion" && !latestCandidateSettlementCommit(db, session, repoRoot)) continue;
     const landed = landedOnBase(session.branch);
     if (landed === "yes") continue;
-    // An unproven landing is neither pending nor landed (#3264): callers hold until the proof answers.
-    if (landed === "unproven") { unproven.push(session); continue; }
+    // Issue #3299: a candidate developed for a superseded input is dropped before an unproven landing can hold the launch,
+    // so it never waits on the asynchronous landing proof. The check is the same for every landing answer.
     if (developedForSupersededInput(db, session, action)) {
       options.onSuperseded?.(session, action);
       continue;
     }
+    // An unproven landing is neither pending nor landed (#3264): callers hold until the proof answers.
+    if (landed === "unproven") { unproven.push(session); continue; }
     pending.push(session);
   }
   // #3136 review round 2: a stopped Action whose park has ended (its candidate moved or its worktree was cleaned) is

@@ -7,7 +7,7 @@ import { runDocsSyncCommand } from "../src/commands/docs.js";
 import { withDatabase, withReadOnlyDatabase } from "../src/db/connection.js";
 import { discoverDocs } from "../src/docs/discover.js";
 import type { PlanActionDoc } from "../src/docs/types.js";
-import { pendingTerminalCandidateFor } from "../src/production/terminalCandidates.js";
+import { pendingTerminalCandidateFor, resetTerminalProofsForTests } from "../src/production/terminalCandidates.js";
 import { developmentLineageRemedy } from "../src/production/tick.js";
 import { allocateSessionRoleAttempt, latestRoleAttempt, recordSessionRoleAttemptTerminal } from "../src/sessions/enrollment.js";
 import { canReleaseSupersededActionClaim, getActiveActionClaim, releaseSupersededActionClaim, type AgentSession } from "../src/sessions/index.js";
@@ -239,6 +239,23 @@ describe("the worker tick dispatches the amended Action past run 1's unmerged ca
     expect(results.some((r) => r.launch?.outcome === "launched")).toBe(false);
     const reported = rehearsal.log.filter((line) => line.includes(`Terminal candidate of Session ${run1.id}`) && line.includes("superseded input"));
     expect(reported).toHaveLength(1);
+  });
+
+  it("drops run 1's superseded candidate before its unanswered landing proof can hold the launch (Issue #3299)", () => {
+    const { rehearsal, run1 } = afterRun1();
+    amend(rehearsal);
+    // The shipped background proof: queued and not answered within the tick (production never answers inside one tick, #3264).
+    resetTerminalProofsForTests({ run: () => new Promise<never>(() => {}) });
+    try {
+      const check = withDatabase(rehearsal.workspace, (db) => pendingTerminalCandidateFor(db, rehearsal.repo, rehearsal.projectSlug, "write-marker-a"));
+      expect(check.kind).toBe("none");
+      rehearsal.activate("run-2-grant");
+      const launched = rehearsal.tickUntil((r) => r.launch?.outcome === "launched", 3).at(-1)!;
+      expect(launched.launch).toMatchObject({ outcome: "launched", actionKey: rehearsal.actionA });
+      expect(rehearsal.log.join("\n")).not.toContain(`Terminal candidate landing is not yet proven (Session ${run1.id})`);
+    } finally {
+      useSyncTerminalProofs();
+    }
   });
 
   it("releases run 1's claim and skips its handoff only for a finished, clean, preserved candidate of a superseded input", () => {
