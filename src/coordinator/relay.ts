@@ -52,7 +52,7 @@ export const RELAY_ROLES: ReadonlySet<string> = new Set(["rowan", "signal"]);
 export const RELAY_LIMITS = {
   attemptsPerRenewal: 2,
   renewalsPerDay: 6,
-  expiryDays: 30,
+  expiryDays: 90,
   deliveryWindowMs: 2 * 60 * 1000,
   /** After delivery, how long the relay waits for the Session's first reply so the model it actually runs is observed. */
   observationWindowMs: 60 * 1000,
@@ -110,8 +110,17 @@ export type RenewResult =
   | { outcome: "refused"; reason: RelayRefusal; detail: string }
   | { outcome: "failed"; attempts: number; failures: string[]; pinged: boolean; warnings?: string[] };
 
+/**
+ * The coordinator's handoffs directory, `<workspace>/coordinators/<project>/<role>/handoffs`, beside `snapshots/`
+ * (coordinator-handoff-design.md, "Where handoff material lives"). It is inside the workspace, so a successor's first
+ * reads stay inside the allowed directories and never stop at a read-outside-the-working-directories dialog.
+ */
+function coordinatorHandoffsDirectory(workspace: string, project: string, role: string): string {
+  return path.join(coordinatorPaths(workspace, project, role).root, "handoffs");
+}
+
 /** The fixed resume prompt (design step 3). It holds no approval, quote or free-form state. */
-export function renderResumePrompt(input: { project: string; role: string; generation: number; snapshotSha: string; snapshotPath: string }): string {
+export function renderResumePrompt(input: { project: string; role: string; generation: number; snapshotSha: string; snapshotPath: string; handoffsPath: string }): string {
   const scope = `--project ${input.project} --role ${input.role}`;
   return [
     `You are ${input.role} generation ${input.generation} for ${input.project}.`,
@@ -121,6 +130,7 @@ export function renderResumePrompt(input: { project: string; role: string; gener
     `then \`arcadia coordinator accept ${scope} --generation ${input.generation} --snapshot-sha ${input.snapshotSha}\`.`,
     "accept is refused (predecessor_not_stood_down) until the predecessor records its own stand-down; wait and retry, and never record it for the predecessor.",
     `Snapshot: ${input.snapshotPath} (sha ${input.snapshotSha}).`,
+    `Handoffs: ${input.handoffsPath} holds the handoff block, ledger, kit and checklist; read and keep handoff material only there, never in a folder outside the working directories.`,
     "Report verify's warnings in your first message and name the source of every approval you rely on."
   ].join(" ");
 }
@@ -299,8 +309,15 @@ export function renewCoordinator(db: Database.Database, workspace: string, input
     const worktree = path.join(repoRoot, ".claude", "worktrees", `coord-${input.role}-g${claim.generation}`);
     const transcript = path.join(deps.claudeProjectsDirectory, claudeProjectSlug(worktree), `${sessionId}.jsonl`);
     recordTranscriptPath(db, input.project, input.role, claim.generation, transcript, deps.now(), name);
-    const prompt = renderResumePrompt({ project: input.project, role: input.role, generation: claim.generation, snapshotSha: claim.snapshotSha, snapshotPath: claim.snapshotPath });
+    const handoffs = coordinatorHandoffsDirectory(workspace, input.project, input.role);
+    const prompt = renderResumePrompt({ project: input.project, role: input.role, generation: claim.generation, snapshotSha: claim.snapshotSha, snapshotPath: claim.snapshotPath, handoffsPath: handoffs });
     warnings.push(...(claim.warnings ?? []));
+    // The prompt names handoffs/, so it exists before the successor starts. A recursive mkdir never empties a present one.
+    try {
+      mkdirSync(handoffs, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      warnings.push(`The handoffs directory ${handoffs} could not be created (${error instanceof Error ? error.message.slice(0, 120) : String(error).slice(0, 120)}).`);
+    }
     // The proof records what the Session shows (its transcript), never the requested values; it is written beside the generation.
     const launched = (attempts: number): RenewResult => {
       const proof = buildLaunchProof({

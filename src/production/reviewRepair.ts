@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { appendReviewRepairJourneyLog } from "./journeyLog.js";
-import { isAncestor, refExists, tryGit } from "../git/worktrees.js";
+import { isAncestor, localBranchesMergedInto, tryGit } from "../git/worktrees.js";
 import { agentChangedPaths, candidateChangeGate, SETTLEMENT_RECORD_PATH } from "./candidateChangeGate.js";
 export { candidateChangeGate, REPAIR_GATED_PATHS, testWeakeningGates } from "./candidateChangeGate.js";
 import { runHostCommand, type QaPrReviewDependencies } from "../qa/prReview.js";
@@ -1074,6 +1074,16 @@ export function releaseStalePendingRepair(db: Database.Database, input: { sessio
   return released;
 }
 
+/** Slow `gh pr view` merge proofs one tick may make (#3264); the rest wait, oldest-checked first, for a later tick. */
+export const MAX_MERGE_PROOFS_PER_TICK = 1;
+/** One proof's bound; a hung `gh` must not hold the tick for the 30 s it used to. */
+export const MERGE_PROOF_TIMEOUT_MS = 5_000;
+/** A row whose PR did not read MERGED is not asked again for this long. */
+export const MERGE_PROOF_NEGATIVE_TTL_MS = 10 * 60_000;
+/** In-memory, never persisted: (database file, repository, project) -> request id -> when it was last asked and until when "not merged" stands. Time is the tick's own `now`; pruned to live rows each call. */
+const mergeProofState = new Map<string, Map<string, { askedAt: number; notMergedUntil: number }>>();
+const MERGE_PROOF_SCOPES_MAX = 64;
+
 /**
  * A gated repair row never launched a repair; once its candidate branch is on
  * the base (merged by an operator or CI), it no longer stands and is released
@@ -1083,21 +1093,45 @@ export function releaseMergedReviewRepairs(db: Database.Database, input: { repoR
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'production_review_repairs'").get() === undefined) return 0;
   const rows = db.prepare("SELECT request_id, action_key, failed_branch, failed_head, pull_request_url FROM production_review_repairs WHERE outcome = 'gated' AND repair_session_id IS NULL")
     .all().filter((row) => !input.projectSlug || (row as { action_key: string }).action_key.startsWith(`${input.projectSlug}/`)) as Array<{ request_id: string; action_key: string; failed_branch: string; failed_head: string; pull_request_url: string | null }>;
+  if (rows.length === 0) return 0;
+  // One Git call answers "is this branch on the base" for every row (it was two per
+  // row, ~84 s for 9 local branches). A row not on the base costs nothing more (#3264).
+  let onBase: Set<string> | null = null;
+  try { onBase = localBranchesMergedInto(input.repoRoot, input.baseBranch); } catch { /* not provable this tick */ }
+  if (onBase === null) return 0;
+  // A branch tip on the base is only a cheap filter, not proof (a candidate with no
+  // commits of its own is "on" the base); the PR must read MERGED. That `gh` call is
+  // the slow one, so a tick makes at most MAX_MERGE_PROOFS_PER_TICK of them (each bounded
+  // by MERGE_PROOF_TIMEOUT_MS), the row asked longest ago first, and a row that read "not
+  // merged" is skipped for MERGE_PROOF_NEGATIVE_TTL_MS, so a PR that never merges neither
+  // costs a call every tick nor starves the rest.
+  const nowMs = input.now.getTime();
+  // The worker opens a fresh database handle every tick, so the state is keyed by what outlives it: the database file and the repository.
+  const scope = `${db.name}\0${input.repoRoot}\0${input.projectSlug ?? ""}`;
+  let asked = mergeProofState.get(scope);
+  if (!asked) {
+    asked = new Map();
+    mergeProofState.set(scope, asked);
+    if (mergeProofState.size > MERGE_PROOF_SCOPES_MAX) mergeProofState.delete(mergeProofState.keys().next().value as string);
+  }
+  const live = new Set(rows.map((row) => row.request_id));
+  for (const id of asked.keys()) if (!live.has(id)) asked.delete(id);
+  const onBaseRows = rows.filter((row) => onBase.has(`refs/heads/${row.failed_branch}`))
+    .sort((a, b) => (asked.get(a.request_id)?.askedAt ?? 0) - (asked.get(b.request_id)?.askedAt ?? 0));
   let released = 0;
-  for (const row of rows) {
+  let proofs = 0;
+  for (const row of onBaseRows) {
     let merged = false;
-    try {
-      merged = refExists(input.repoRoot, `refs/heads/${row.failed_branch}`) && isAncestor(input.repoRoot, `refs/heads/${row.failed_branch}`, input.baseBranch);
-      // A branch tip on the base is only a cheap filter, not proof (a candidate
-      // with no commits of its own is "on" the base); the PR must read MERGED.
-      if (merged) {
-        merged = false;
-        if (row.pull_request_url) {
-          const viewed = (input.runCommand ?? runHostCommand)({ command: "gh", args: ["pr", "view", row.pull_request_url, "--json", "state"], cwd: input.repoRoot, timeoutMs: 30_000 });
-          if (viewed.status === 0) merged = String((JSON.parse(viewed.stdout) as { state?: unknown }).state ?? "").toUpperCase() === "MERGED";
-        }
-      }
-    } catch { /* not provable this tick */ }
+    const known = asked.get(row.request_id);
+    if (row.pull_request_url && proofs < MAX_MERGE_PROOFS_PER_TICK && !(known && known.notMergedUntil > nowMs)) {
+      proofs += 1;
+      asked.set(row.request_id, { askedAt: nowMs, notMergedUntil: 0 });
+      try {
+        const viewed = (input.runCommand ?? runHostCommand)({ command: "gh", args: ["pr", "view", row.pull_request_url, "--json", "state"], cwd: input.repoRoot, timeoutMs: MERGE_PROOF_TIMEOUT_MS });
+        if (viewed.status === 0) merged = String((JSON.parse(viewed.stdout) as { state?: unknown }).state ?? "").toUpperCase() === "MERGED";
+        if (viewed.status === 0 && !merged) asked.set(row.request_id, { askedAt: nowMs, notMergedUntil: nowMs + MERGE_PROOF_NEGATIVE_TTL_MS });
+      } catch { /* not provable this tick */ }
+    }
     if (!merged) continue;
     const at = input.now.toISOString();
     const changed = db.prepare(`UPDATE production_review_repairs SET outcome = 'released', reason = ?, closed_at = COALESCE(closed_at, ?), updated_at = ?

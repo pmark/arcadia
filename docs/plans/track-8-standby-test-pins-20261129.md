@@ -3,19 +3,19 @@ arcadia: v1
 type: plan
 slug: track-8-standby-test-pins-20261129
 project: arcadia
-status: draft
+status: active
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-11-29
+updated: 2026-12-04
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-instant-window-9b06b1e1ed51; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-instant-window
     clarification: clarified
     confidence: high
@@ -31,11 +31,11 @@ actions:
     references: ["src/timeline/schema.ts", "tests/pin-timeline-instant-window.test.ts"]
   - id: pin-timeline-key-and-sha
     title: Pin how the timeline splits an Action key into project and action and shortens a commit id, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how the timeline splits an Action key into project and action and shortens a commit id, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-key-and-sha-53f6199cef64; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-key-and-sha
     clarification: clarified
     confidence: high
@@ -51,11 +51,11 @@ actions:
     references: ["src/timeline/collectors/context.ts", "tests/pin-timeline-key-and-sha.test.ts"]
   - id: pin-timeline-claim-builders
     title: Pin the actor claims the timeline builds for the operator, the managed worker and a provider id, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the actor claims the timeline builds for the operator, the managed worker and a provider id, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-timeline-claim-builders-67109995c150; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-timeline-claim-builders
     clarification: clarified
     confidence: high
@@ -71,11 +71,11 @@ actions:
     references: ["src/timeline/identity.ts", "tests/pin-timeline-claim-builders.test.ts"]
   - id: pin-short-branch-same-path
     title: Pin how a worktree branch name is shortened and how two repository paths are compared, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how a worktree branch name is shortened and how two repository paths are compared, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-short-branch-same-path-a24da9040917; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-short-branch-same-path
     clarification: clarified
     confidence: high
@@ -91,11 +91,11 @@ actions:
     references: ["src/git/worktrees.ts", "tests/pin-short-branch-same-path.test.ts"]
   - id: pin-not-found-errors
     title: Pin the code, message, exit code and details of the five most-used not-found errors, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the code, message, exit code and details of the five most-used not-found errors, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-not-found-errors-2c3f3f3ab940; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-not-found-errors
     clarification: clarified
     confidence: high
@@ -111,11 +111,11 @@ actions:
     references: ["src/cli/errors.ts", "tests/pin-not-found-errors.test.ts"]
   - id: pin-ask-evidence-placeholder
     title: Pin which Agent Ask intents require a managed document transition and how an evidence placeholder is detected, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which Agent Ask intents require a managed document transition and how an evidence placeholder is detected, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-ask-evidence-placeholder-adf1f93e7a27; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-ask-evidence-placeholder
     clarification: clarified
     confidence: high
@@ -131,11 +131,11 @@ actions:
     references: ["src/ask/agentAsk.ts", "tests/pin-ask-evidence-placeholder.test.ts"]
   - id: pin-design-record-guards
     title: Pin which paths and documents the design record loader refuses before reading, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which paths and documents the design record loader refuses before reading, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-design-record-guards-f4da7aef6a40; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-design-record-guards
     clarification: clarified
     confidence: high
@@ -151,11 +151,11 @@ actions:
     references: ["src/design/record.ts", "tests/pin-design-record-guards.test.ts"]
   - id: pin-duplicate-worker-remedy
     title: Pin the remedy text for two launchd agents serving one workspace, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the remedy text for two launchd agents serving one workspace, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-duplicate-worker-remedy-0db27997c174; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-duplicate-worker-remedy
     clarification: clarified
     confidence: high
@@ -251,6 +251,9 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
+current_action: pin-model-rule-describe
+recommended_model: heavy
+recommended_reasoning_effort: high
 ---
 
 # Track 8 standby test pins 20261129
