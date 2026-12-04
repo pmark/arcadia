@@ -122,6 +122,36 @@ describe("orientation packet composition", () => {
     expect(body).not.toContain("Clean the house (");
   });
 
+  it("says due today for an entry due within half a day, never 0d ago or due in 0d", () => {
+    const hour = 60 * 60 * 1000;
+    const overdue = entry({ title: "Pay rent", priority: "high", entryType: "time_bound", dueAt: new Date(now.getTime() - 7 * hour).toISOString() });
+    const upcoming = entry({ title: "Send form", priority: "high", entryType: "time_bound", dueAt: new Date(now.getTime() + 6 * hour).toISOString() });
+    const { body } = composePacket([overdue, upcoming], now);
+    expect(body).toContain("- Pay rent (due today)");
+    expect(body).not.toContain("0d ago");
+    expect(body).toContain("- Send form — due today");
+    expect(body).not.toContain("due in 0d");
+  });
+
+  it("keeps the wording of entries due one day or more away unchanged", () => {
+    const hour = 60 * 60 * 1000;
+    const dueAt = (offsetHours: number) => new Date(now.getTime() + offsetHours * hour).toISOString();
+    const { body } = composePacket(
+      [
+        entry({ title: "Renew passport", priority: "high", entryType: "time_bound", dueAt: dueAt(48) }),
+        entry({ title: "File taxes", priority: "high", entryType: "time_bound", dueAt: dueAt(-48) }),
+        entry({ title: "Book", priority: "high", entryType: "time_bound", dueAt: dueAt(-36) }),
+        entry({ title: "Book soon", priority: "high", entryType: "time_bound", dueAt: dueAt(25) })
+      ],
+      now
+    );
+    const lines = body.split("\n");
+    expect(lines).toContain("- Renew passport — due in 2d");
+    expect(lines).toContain("- File taxes (due 2d ago)");
+    expect(lines).toContain("- Book (due 1d ago)");
+    expect(lines).toContain("- Book soon — due in 1d");
+  });
+
   it("returns an entry snapshot with stale flags for provenance", () => {
     const fresh = entry({ title: "fresh" });
     const stale = entry({

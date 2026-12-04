@@ -80,6 +80,10 @@ import { PRESERVATION_RECHECK_CAP_MS } from "../src/sessions/transportHeartbeat.
 import { preservationTransportReady, processPreservationRequests, refreshPreservationHeartbeat } from "../src/sessions/preservationTransport.js";
 import { probeWorkerCapability } from "../src/production/sessionCapability.js";
 import { resolvePacketLifecycle } from "../src/sessions/packetLifecycle.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 const roots: string[] = [];
 

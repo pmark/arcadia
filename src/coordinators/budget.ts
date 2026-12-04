@@ -26,14 +26,47 @@
  *   The title is `thread_name` in `~/.codex/session_index.jsonl`.
  */
 
+import { PANE_SIGNAL_CATALOG } from "../production/sessionSignals.js";
+
 export const COORDINATOR_BUDGET_SCHEMA = "arcadia-coordinator-budget-v1" as const;
 
-/** The design's starting values, to be recalibrated after ten recorded renewals. */
-export const BUDGET_THRESHOLDS = { prepare: 50, due: 60, forced: 75 } as const;
-export type ThresholdLevel = keyof typeof BUDGET_THRESHOLDS;
-export const THRESHOLD_LEVELS: readonly ThresholdLevel[] = ["prepare", "due", "forced"];
+/**
+ * Decision 0284 A's lines, in input tokens counted as the relay counts
+ * occupancy (input + cache_creation + cache_read of the last main-chain turn):
+ * prepare 200k, due 260k, forced 320k, and the 400k ceiling no session works
+ * above. They replace Decision 0191 A's 50/60/75% of the window and do not
+ * depend on the window's size.
+ */
+export const BUDGET_TOKEN_LINES = { prepare: 200_000, due: 260_000, forced: 320_000, ceiling: 400_000 } as const;
+/**
+ * A window too small for a token line to be reachable keeps the smaller of the
+ * percent line and the token line (Decision 0284's rationale, Playbook section
+ * 7). Prepare, due and forced keep Decision 0191 A's 50/60/75%, so a window
+ * under 400k pages exactly as before; the ceiling, which had no percent line,
+ * takes 90%, above forced and short of the window's own limit. Every token line
+ * stands for windows of 444,445 tokens and more.
+ */
+export const BUDGET_WINDOW_PERCENT_CAPS = { prepare: 50, due: 60, forced: 75, ceiling: 90 } as const;
+export type ThresholdLevel = keyof typeof BUDGET_TOKEN_LINES;
+/** Lowest first. */
+export const THRESHOLD_LEVELS: readonly ThresholdLevel[] = ["prepare", "due", "forced", "ceiling"];
 export type BudgetLevel = "ok" | ThresholdLevel | "unmeasured";
 export type PageLevel = ThresholdLevel | "unmeasured";
+
+/** The token count at which `level` starts for a session with this window: the token line, or the percent line when that is smaller. */
+export function budgetLine(level: ThresholdLevel, window: number): number {
+  return Math.min(BUDGET_TOKEN_LINES[level], Math.floor((window * BUDGET_WINDOW_PERCENT_CAPS[level]) / 100));
+}
+
+const TOKENS = (value: number) => value.toLocaleString("en-US");
+
+/** "the 260,000-token due line", or, when the window lowers it, "the 120,000-token due line (60% of its 200,000-token window)". */
+export function budgetLineLabel(level: ThresholdLevel, window: number): string {
+  const line = budgetLine(level, window);
+  const name = level === "ceiling" ? "ceiling" : `${level} line`;
+  const lowered = line < BUDGET_TOKEN_LINES[level] ? ` (${BUDGET_WINDOW_PERCENT_CAPS[level]}% of its ${TOKENS(window)}-token window)` : "";
+  return `the ${TOKENS(line)}-token ${name}${lowered}`;
+}
 
 /**
  * Just after a compaction a Codex rollout has no token count yet. That gap
@@ -109,7 +142,19 @@ export type Occupancy =
       /** The timestamp of the line the tokens came from. */
       at: string | null;
     }
-  | { kind: "unmeasured"; reason: string };
+  | { kind: "unmeasured"; reason: string }
+  /** The session's own last reply says its context no longer fits: forced, whatever the last usage read (#3077). */
+  | { kind: "limit"; reason: string };
+
+/** The existing context-exhaustion wording (`sessionSignals.ts`), matched only against the session's own API-error reply. */
+const CONTEXT_LIMIT_PATTERNS = PANE_SIGNAL_CATALOG.filter((entry) => entry.class === "context_exhaustion").map((entry) => entry.pattern);
+
+function replyText(message: Record<string, unknown> | null): string {
+  const content = message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part) => text(record(part)?.text) ?? "").join(" ");
+}
 
 export interface SessionRead {
   agent: CoordinatorAgent;
@@ -175,12 +220,14 @@ export function readClaudeTranscript(
   let maxPreTokens = 0;
   const turnIds = new Set<string>();
   let anonymousTurns = 0;
+  /** The last main-chain context-limit reply with no real turn or compaction after it. */
+  let contextLimit: { said: string; at: string | null } | null = null;
 
   for (const line of content.split("\n")) {
     if (line === "") continue;
     const isTitle = line.includes("\"custom-title\"");
     const isBoundary = line.includes("\"compact_boundary\"");
-    const isAssistant = line.includes("\"assistant\"") && line.includes("\"usage\"");
+    const isAssistant = line.includes("\"assistant\"") && (line.includes("\"usage\"") || line.includes("\"isApiErrorMessage\""));
     if (!isTitle && !isBoundary && !isAssistant) continue;
     const entry = parse(line);
     if (!entry) continue;
@@ -196,12 +243,18 @@ export function readClaudeTranscript(
       postTokens = count(meta?.postTokens);
       episodeStart = text(entry.timestamp) ?? episodeStart;
       usage = null;
+      contextLimit = null;
       turnIds.clear();
       anonymousTurns = 0;
       continue;
     }
     if (entry.type !== "assistant") continue;
     const message = record(entry.message);
+    if (entry.isApiErrorMessage === true) {
+      const said = replyText(message).trim();
+      if (CONTEXT_LIMIT_PATTERNS.some((pattern) => pattern.test(said))) contextLimit = { said: said.slice(0, 120), at: text(entry.timestamp) };
+      continue;
+    }
     const lineModel = text(message?.model);
     const lineUsage = record(message?.usage);
     if (!lineUsage || lineModel === "<synthetic>") continue;
@@ -210,6 +263,7 @@ export function readClaudeTranscript(
     const read = count(lineUsage.cache_read_input_tokens);
     if (input === null && created === null && read === null) continue;
     model = lineModel ?? model;
+    contextLimit = null;
     usage = { tokens: (input ?? 0) + (created ?? 0) + (read ?? 0), at: text(entry.timestamp) };
     anyUsage = true;
     const id = text(message?.id);
@@ -217,6 +271,9 @@ export function readClaudeTranscript(
   }
 
   const base = { agent: "claude" as const, sessionId, title, model, episodeStart, turns: turnIds.size + anonymousTurns, noUsageYet: !anyUsage };
+  if (contextLimit) {
+    return { ...base, occupancy: { kind: "limit", reason: `its last reply${contextLimit.at ? ` (${contextLimit.at})` : ""} is "${contextLimit.said}"` } };
+  }
   const tokens = usage ?? (postTokens !== null ? { tokens: postTokens, at: episodeStart } : null);
   const tokensSource = usage ? "transcript usage" : "transcript compact_boundary.postTokens";
   if (!tokens) return { ...base, occupancy: { kind: "unmeasured", reason: "no main-chain assistant usage in the transcript yet" } };
@@ -283,15 +340,16 @@ export function readCodexRollout(content: string, title: string | null = null): 
 
 export function levelOf(occupancy: Occupancy): BudgetLevel {
   if (occupancy.kind === "unmeasured") return "unmeasured";
-  if (occupancy.percent >= BUDGET_THRESHOLDS.forced) return "forced";
-  if (occupancy.percent >= BUDGET_THRESHOLDS.due) return "due";
-  if (occupancy.percent >= BUDGET_THRESHOLDS.prepare) return "prepare";
+  if (occupancy.kind === "limit") return "forced";
+  for (const level of [...THRESHOLD_LEVELS].reverse()) {
+    if (occupancy.tokens >= budgetLine(level, occupancy.window)) return level;
+  }
   return "ok";
 }
 
-/** True when the coordinator should start its handoff now: due, forced, or unreadable (design: unmeasured is due at once). */
+/** True when the coordinator should start its handoff now: due, forced, past the ceiling, or unreadable (design: unmeasured is due at once). */
 export function handoffDue(level: BudgetLevel): boolean {
-  return level === "due" || level === "forced" || level === "unmeasured";
+  return level === "due" || level === "forced" || level === "ceiling" || level === "unmeasured";
 }
 
 export interface PagedRecord {
@@ -338,6 +396,7 @@ export function decidePage(
   const paged: Partial<Record<PageLevel, PagedRecord>> =
     previous && previous.episodeStart === read.episodeStart ? { ...previous.paged } : {};
   const level = levelOf(read.occupancy);
+  if (read.occupancy.kind === "limit") return { page: paged.forced ? null : "forced", paged };
   if (read.occupancy.kind === "measured") {
     if (level === "ok" || level === "unmeasured") return { page: null, paged };
     return { page: paged[level] ? null : level, paged };
@@ -359,8 +418,8 @@ export function markPaged(
 ): Partial<Record<PageLevel, PagedRecord>> {
   const next = { ...paged, [page]: record };
   if (page !== "unmeasured") {
-    for (const threshold of THRESHOLD_LEVELS) {
-      if (BUDGET_THRESHOLDS[threshold] <= BUDGET_THRESHOLDS[page] && !next[threshold]) next[threshold] = record;
+    for (const threshold of THRESHOLD_LEVELS.slice(0, THRESHOLD_LEVELS.indexOf(page) + 1)) {
+      if (!next[threshold]) next[threshold] = record;
     }
   }
   return next;
@@ -391,6 +450,9 @@ export function budgetPingMessage(read: SessionRead & { sessionId: string }, pag
   const key = budgetEpisodeKey(read.agent, read.sessionId, page);
   const tail = ` It sees this on its next turn through \`arcadia coordinator budget\`. Nothing was started (${key}).`;
   const occupancy = read.occupancy;
+  if (occupancy.kind === "limit") {
+    return fitBudgetPing(`👆👆👆 HANDOFF OVERDUE: ${name} hit its context limit — start its successor now: ${SUCCESSOR}.`, ` Forced because ${occupancy.reason}.`, tail);
+  }
   if (occupancy.kind === "unmeasured" || page === "unmeasured") {
     const reason = occupancy.kind === "unmeasured" ? occupancy.reason : "unreadable";
     return fitBudgetPing(
@@ -399,15 +461,16 @@ export function budgetPingMessage(read: SessionRead & { sessionId: string }, pag
       tail
     );
   }
-  const percent = Math.floor(occupancy.percent);
-  const detail = ` ${occupancy.tokens.toLocaleString("en-US")} of ${occupancy.window.toLocaleString("en-US")} tokens (${occupancy.tokensSource}; window ${occupancy.windowSource}).`;
+  const at = `${name} at ${TOKENS(occupancy.tokens)} tokens, past ${budgetLineLabel(page, occupancy.window)}`;
+  const detail = ` ${TOKENS(occupancy.tokens)} of ${TOKENS(occupancy.window)} tokens, ${Math.floor(occupancy.percent)}% (${occupancy.tokensSource}; window ${occupancy.windowSource}).`;
   switch (page) {
     case "prepare":
-      return fitBudgetPing(`👆 HANDOFF PREPARE: ${name} at ${percent}% context — it brings its handoff notes up to date now; the handoff is due at ${BUDGET_THRESHOLDS.due}%.`, detail, tail);
+      return fitBudgetPing(`👆 HANDOFF PREPARE: ${at} — it brings its handoff notes up to date now; the handoff is due at ${TOKENS(budgetLine("due", occupancy.window))} tokens.`, detail, tail);
     case "due":
-      return fitBudgetPing(`👆👆 HANDOFF DUE: ${name} at ${percent}% context — start its successor: ${SUCCESSOR}.`, detail, tail);
+      return fitBudgetPing(`👆👆 HANDOFF DUE: ${at} — start its successor: ${SUCCESSOR}.`, detail, tail);
     case "forced":
-      return fitBudgetPing(`👆👆👆 HANDOFF OVERDUE: ${name} at ${percent}% context, past the ${BUDGET_THRESHOLDS.forced}% forced line — start its successor now: ${SUCCESSOR}.`, detail, tail);
+    case "ceiling":
+      return fitBudgetPing(`👆👆👆 HANDOFF OVERDUE: ${at} — start its successor now: ${SUCCESSOR}.`, detail, tail);
   }
 }
 
@@ -430,16 +493,19 @@ export interface CoordinatorBudgetMarker {
   pings: Partial<Record<PageLevel, PagedRecord>>;
 }
 
-export function nextStepFor(level: BudgetLevel): string {
+/** `window` is the session's measured window, which can lower the due line; without one the token line is named. */
+export function nextStepFor(level: BudgetLevel, window: number | null = null): string {
   switch (level) {
     case "ok":
       return "Nothing to do.";
     case "prepare":
-      return `Bring your handoff notes up to date now; the handoff is due at ${BUDGET_THRESHOLDS.due}%.`;
+      return `Bring your handoff notes up to date now; the handoff is due at ${TOKENS(window === null ? BUDGET_TOKEN_LINES.due : budgetLine("due", window))} tokens.`;
     case "due":
       return "Start your handoff at the next safe point: write the paste-ready successor prompt with the arcadia-handoff skill and give it to the operator.";
     case "forced":
       return "Stop new work and hand off now: write the paste-ready successor prompt with the arcadia-handoff skill and give it to the operator.";
+    case "ceiling":
+      return "You are past the session ceiling: stop new work and hand off now: write the paste-ready successor prompt with the arcadia-handoff skill and give it to the operator.";
     case "unmeasured":
       return "Your context could not be measured, so treat the handoff as due: write the paste-ready successor prompt with the arcadia-handoff skill.";
   }

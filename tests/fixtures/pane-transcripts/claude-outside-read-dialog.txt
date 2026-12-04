@@ -1,0 +1,15 @@
+⏺ I'll read the handoff ledger first.
+
+⏺ Read(/Users/pmark/Library/Application Support/Claude/side-session-notes/668384f1/ledger.md)
+
+╭──────────────────────────────────────────────────────────────────────────────────────────╮
+│ Read file                                                                                │
+│                                                                                          │
+│   Read(/Users/pmark/Library/Application Support/Claude/side-session-notes/668384f1/ledger.md) │
+│                                                                                          │
+│ Allow this read outside the working directories?                                         │
+│ ❯ 1. Yes, and keep allowing any reads outside the working directories                    │
+│   2. No, and block reads outside the working directories from now on                     │
+│   3. No, and ask again next time                                                         │
+│   4. Yes, but ask again next time                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────╯

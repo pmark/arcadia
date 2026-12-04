@@ -9,16 +9,18 @@ const MAX_ANSWER_CHARS = 120;
 /** The one-line degradation the packet shows when the to-do data cannot be built. */
 export function operatorTodoUnavailableLine(reason: string): string {
   const flat = reason.replace(/\s+/g, " ").trim() || "unknown error";
-  return `to-do unavailable: ${flat.length > MAX_REASON_CHARS ? `${flat.slice(0, MAX_REASON_CHARS - 1)}…` : flat}`;
+  return `to-do unavailable: ${clip(flat, MAX_REASON_CHARS)}`;
 }
 
 function isEscalation(item: TodoItem): boolean {
   return String(item.kind).startsWith("escalation:");
 }
 
+/** Flattens whitespace and clips to `max` Unicode code points, ellipsis included, so an emoji is never split. */
 function clip(text: string, max: number = MAX_TITLE_CHARS): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  const points = Array.from(flat);
+  return points.length > max ? `${points.slice(0, max - 1).join("")}…` : flat;
 }
 
 /**

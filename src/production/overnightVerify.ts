@@ -12,7 +12,9 @@ import type { BatchFileEntry } from "../decisions/batchMerge.js";
  * release sha recorded at the run's first admission, not by the code running now.
  *
  * Pure apart from the injected readers: it opens no database, calls no model,
- * sends nothing and grants nothing. The caller owns delivery.
+ * sends nothing and grants nothing. The caller owns delivery:
+ * src/commands/productionOvernight.ts (`production overnight-report` and the
+ * liveness timer's morning and night-silence steps).
  */
 
 /** Hours Active with no merge and no park before the liveness timer pages (uncalibrated; the operator may change it). */
@@ -96,9 +98,22 @@ export interface OvernightInput {
   firstAdmissionReleaseSha: string | null;
   merges: MergedPr[];
   parks: ParkRecord[];
-  idle: IdleSpan[];
+  /** Idle spans over the night; null when not recorded (said so, never zero). */
+  idle: IdleSpan[] | null;
   /** Tokens burned over the night; null when not recorded (said so, never zero). */
   tokenBurn: number | null;
+  /** Where the release sha came from, when it is not an admission record; printed beside it. */
+  releaseNote?: string;
+  /** The named night and the seven-night tally; omitted by callers that report no window. */
+  window?: NightTally;
+}
+
+/** One report's window: the night's worker-merge count and the empty nights among the last seven. */
+export interface NightTally {
+  night: string;
+  workerMerges: number;
+  /** The nights counted, oldest first, ending with `night`. */
+  nights: Array<{ night: string; workerMerges: number }>;
 }
 
 export type MergeVerdict = "verified" | "mismatch" | "unverifiable";
@@ -146,11 +161,21 @@ export function renderOvernightReport(input: OvernightInput, merges: VerifiedMer
   const age = input.heartbeatAt === null ? "unreadable" : formatAge(input.now - input.heartbeatAt);
   const lines = [
     `Heartbeat age: ${age}. Host death is detected only at 8 AM, by this report.`,
-    "",
-    `Release pinned at first admission: ${input.firstAdmissionReleaseSha ?? "none recorded"}`,
+    ""
+  ];
+  if (input.window) {
+    const empty = input.window.nights.filter((n) => n.workerMerges === 0).map((n) => n.night);
+    lines.push(
+      `Night of ${input.window.night} (9 PM to 8 AM Pacific): ${input.window.workerMerges} worker merge${input.window.workerMerges === 1 ? "" : "s"}.`,
+      `Nights with no worker merge in the last ${input.window.nights.length}: ${empty.length}${empty.length ? ` (${empty.join(", ")})` : ""}.`,
+      ""
+    );
+  }
+  lines.push(
+    `Release pinned at first admission: ${input.firstAdmissionReleaseSha ?? "none recorded"}${input.releaseNote ? ` (${input.releaseNote})` : ""}`,
     "",
     `Merges (${merges.length}):`
-  ];
+  );
   if (merges.length === 0) lines.push("- none");
   for (const m of merges) {
     lines.push(`- #${m.pr.number} ${m.verdict.toUpperCase()} head ${m.headSha?.slice(0, 12) ?? "unread"}, checks ${m.checkSummary}, classes ${m.classes ? m.classes.join(",") || "none" : "unknown"}, merged ${m.pr.mergedAt}`);
@@ -162,9 +187,11 @@ export function renderOvernightReport(input: OvernightInput, merges: VerifiedMer
     lines.push(`- ${park.actionKey}: ${park.reason}`);
     park.options.forEach((option, i) => lines.push(`  ${LETTERS[i] ?? String(i + 1)}) ${option}`));
   }
-  const idleTotal = input.idle.reduce((sum, s) => sum + s.hours, 0);
-  lines.push("", `Idle: ${idleTotal} h`);
-  for (const span of input.idle) lines.push(`- ${span.hours} h: ${span.cause}`);
+  if (input.idle === null) lines.push("", "Idle: not recorded");
+  else {
+    lines.push("", `Idle: ${input.idle.reduce((sum, s) => sum + s.hours, 0)} h`);
+    for (const span of input.idle) lines.push(`- ${span.hours} h: ${span.cause}`);
+  }
   lines.push("", `Token burn: ${input.tokenBurn === null ? "not recorded" : input.tokenBurn.toLocaleString("en-US")}`);
   return lines.join("\n");
 }

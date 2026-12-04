@@ -20,6 +20,10 @@ import { ensureReviewRepairTable } from "../src/sessions/reviewRepair.js";
 import { requirementIdentity } from "../src/sessions/roleLineage.js";
 import { Rehearsal } from "./helpers/rehearsalHarness.js";
 import { schedulingFixture } from "./schedulingFixture.js";
+import { useSyncTerminalProofs } from "./helpers/syncTerminalProofs.js";
+
+// The landing proof runs in the background in production (#3264); a single-threaded fixture answers it at once.
+useSyncTerminalProofs();
 
 /**
  * Issue #1929: a review repair escalation binds only the Action input its

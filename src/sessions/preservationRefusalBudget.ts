@@ -142,7 +142,7 @@ function recordPreservationTimeout(
           "This candidate will not be retried automatically; an operator must resolve the lock before retrying.",
         {
           ...error.details, retryable: false, identicalIndexLockLimitReached: true, identicalRefusalLimitReached: true, attempts,
-          remedy: `Confirm no Git process is still running in the candidate worktree, then inspect and remove ${String(lockPath ?? "the candidate's index.lock")} yourself ` +
+          remedy: `Host repair, not an operator decision: the worker already clears a stale, unheld lock itself, so this one is live or could not be proven stale. On the host, confirm no Git process is still running in the candidate worktree, then inspect and remove ${String(lockPath ?? "the candidate's index.lock")} ` +
             "(the preservation commit is already durable on the branch) and rerun the same launcher unchanged. A successful preservation clears this count."
         }
       );

@@ -160,7 +160,8 @@ function effortSuffix(entry: OrientationEntry): string {
 function formatUrgentLine(entry: OrientationEntry, now: Date): string {
   const remaining = daysUntilDue(entry, now);
   if (remaining !== undefined && remaining <= 0) {
-    return `${entry.title} (due ${remaining === 0 ? "today" : `${Math.abs(Math.round(remaining))}d ago`})${effortSuffix(entry)}`;
+    const daysAgo = Math.abs(Math.round(remaining));
+    return `${entry.title} (due ${daysAgo === 0 ? "today" : `${daysAgo}d ago`})${effortSuffix(entry)}`;
   }
   return `${entry.title} (critical)${effortSuffix(entry)}`;
 }
@@ -168,7 +169,7 @@ function formatUrgentLine(entry: OrientationEntry, now: Date): string {
 function formatApproachingLine(entry: OrientationEntry, now: Date): string {
   const remaining = daysUntilDue(entry, now);
   const days = remaining !== undefined ? Math.round(remaining) : undefined;
-  return `${entry.title} — due in ${days}d${effortSuffix(entry)}`;
+  return `${entry.title} — due ${days === 0 ? "today" : `in ${days}d`}${effortSuffix(entry)}`;
 }
 
 function groupByArea(entries: OrientationEntry[]): Array<[string, OrientationEntry]> {

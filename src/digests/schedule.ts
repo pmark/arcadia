@@ -1,3 +1,4 @@
+import { localDateStamp } from "../utils/time.js";
 import { DIGEST_PERIODS, type DigestPeriod, type DigestWindow } from "./types.js";
 
 /**
@@ -43,8 +44,8 @@ export function dueDigestWindows(now: Date): DigestWindow[] {
 
 /** Human-readable label for a completed window, for delivery headers. */
 export function describeWindow(window: DigestWindow): string {
-  const start = window.start.slice(0, 10);
-  const endInclusive = new Date(new Date(window.end).getTime() - 1).toISOString().slice(0, 10);
+  const start = localDateStamp(new Date(window.start));
+  const endInclusive = localDateStamp(new Date(new Date(window.end).getTime() - 1));
   if (window.period === "day") return start;
   return `${start} to ${endInclusive}`;
 }

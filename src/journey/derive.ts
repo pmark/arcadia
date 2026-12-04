@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { attemptWasReviewerUnavailable, MAX_VERDICT_ATTEMPTS } from "../sessions/roleLineage.js";
 import { MAX_REVIEW_REPAIR_ROUNDS } from "../sessions/reviewRepair.js";
+import { WORKER_RECOVERY_KIND_PREFIX } from "../production/journeyLog.js";
 import { classifyObstacle } from "./classify.js";
 import {
   JOURNEY_SCHEMA,
@@ -259,7 +260,7 @@ export function deriveJourney(db: Database.Database, actionKey: string, now: Dat
       const source = "action_journey_log";
       if (row.source === "escalation") {
         // Waiting escalations are never obstacles; a repair stop is told by its review_repair entry.
-        if (WAITING_ESCALATIONS.has(row.kind) || REVIEW_REPAIR_ESCALATION_KINDS.has(row.kind)) continue;
+        if (row.kind.startsWith(WORKER_RECOVERY_KIND_PREFIX) || WAITING_ESCALATIONS.has(row.kind) || REVIEW_REPAIR_ESCALATION_KINDS.has(row.kind)) continue;
         if (escalation && escalation.kind === row.kind && escalation.message === row.message && (escalation.remedy ?? null) === row.remedy) continue;
         events.push(obstacle(row.at, true, row.kind.replaceAll("_", " "), row.message, null, source));
       } else if (row.source === "launch_refusal") {

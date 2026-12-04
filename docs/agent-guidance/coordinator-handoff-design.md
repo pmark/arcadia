@@ -271,6 +271,26 @@ such as a Decision answer or a card receipt. They never appear as chat words
 carried across. The successor's first message names the source of every
 approval it relies on.
 
+#### Where handoff material lives
+
+A coordinator's handoff block, ledger, kit and checklist live in
+`<workspace>/coordinators/<project>/<role>/handoffs/`, beside `snapshots/`. For
+the live workspace that is
+`/Users/pmark/Dev/MR/Arcadia/workspaces/martianrover/coordinators/<project>/<role>/handoffs/`.
+That path is inside the user's `permissions.additionalDirectories`, so a
+successor's first reads must all be inside that set. Do not keep handoff
+material in Claude Desktop's side-session-notes folder or any other path
+outside it. If a read outside the set is unavoidable, the predecessor copies
+the file into `handoffs/` first. An unanswered "Allow this read outside the
+working directories?" dialog stalls an unattended session. Nothing may answer
+it on a session's behalf, and no permission or settings change is the remedy.
+
+**Proposed, not built.** No code does this today: the relay launch prompt does
+not yet name the directory and `coordinator renew` does not create it. The
+proposed Action `keep-a-successors-first-reads-inside-the-allowed-directories`
+would make the launch prompt name `handoffs/`. Until it ships, the predecessor
+names the directory in its handoff by hand.
+
 ### (c) Launching the successor and transferring custody
 
 1. **Claim, atomically.** The relay takes a single-writer lock: an exclusive
@@ -774,7 +794,8 @@ fixture worktree and never touch production. P3 and P4 are read-only.
   and model as the outgoing coordinator. Limits:
   - at most two attempts per renewal and six renewals a day;
   - the ordinary interactive permission mode, never a bypass mode;
-  - it expires after 30 days.
+  - it expires after 90 days, counted from Decision 0191's decided date
+    (2026-11-07, so 2027-02-05).
 
   The same answer also accepts the rule changes listed in "Rules this design
   changes": the relay timer, the workspace capsule as the handoff file, the

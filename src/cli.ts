@@ -141,6 +141,7 @@ import {
 } from "./production/momentumWatch.js";
 import { DUTY_READY_FLOOR_DEFAULT } from "./production/dutyAlarms.js";
 import { renderProductionIdleFrontSuccess, runProductionIdleFrontCommand } from "./commands/productionIdleFront.js";
+import { renderProductionOvernightReportSuccess, runProductionOvernightReportCommand } from "./commands/productionOvernight.js";
 import { renderCoordinatorBudgetSuccess, runCoordinatorBudgetCommand } from "./commands/coordinatorBudget.js";
 import {
   renderBackBurnerArchiveSuccess,
@@ -1830,7 +1831,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
   addJsonOption(
     production
       .command("liveness-check")
-      .description("One timer run: page once when the worker stops making progress while production is Active, and once when it recovers; then the momentum alarm: page once when the critical path idles past the threshold or no Momentum Keeper heartbeat is live while a run window is open, and once when each clears; then stop a handed-off predecessor coordinator's tmux after its successor accepted, only by its exact recorded name and pane session id (#3029). Restarts and starts nothing")
+      .description("One timer run: page once when the worker stops making progress while production is Active, and once when it recovers; then the momentum alarm: page once when the critical path idles past the threshold or no Momentum Keeper heartbeat is live while a run window is open, and once when each clears; then stop a handed-off predecessor coordinator's tmux after its successor accepted, only by its exact recorded name and pane session id (#3029); then queue the morning overnight report once per night and page once per night period when production is Active with no merge and no park for 3 hours. Restarts and starts nothing")
       .option("--workspace <path>", "Workspace path", defaultWorkspace())
       .option("--stale-seconds <seconds>", `Silence that counts as stuck, outside a code review (default ${LIVENESS_DEFAULT_STALE_SECONDS})`)
       .option("--idle-minutes <minutes>", `Critical-path idle that pages while a run window is open (default ${MOMENTUM_DEFAULT_IDLE_MINUTES})`)
@@ -1841,6 +1842,16 @@ the fingerprint hashes them, so any change between preview and apply is refused.
       .option("--dashboard-url <url>", "Dashboard base for the /production link (default ARCADIA_DASHBOARD_URL)")
   ).action((options: { workspace: string; staleSeconds?: string; idleMinutes?: string; keeperGraceMinutes?: string; readyFloor?: string; dutyOffAlarm?: boolean; successorPress?: boolean; dashboardUrl?: string; json?: boolean }) =>
     runCliAction("production.liveness-check", options, () => runProductionLivenessTimerCommand(options), renderProductionLivenessTimerSuccess)
+  );
+  addJsonOption(
+    production
+      .command("overnight-report")
+      .description("Read-only: one night's report (9 PM to 8 AM Pacific), first line heartbeat age; each worker merge, counted by the worker's merge receipt and never by branch name, is re-read from GitHub; states the night's worker-merge count and the empty nights among the last seven. Pings nobody, writes nothing")
+      .option("--workspace <path>", "Workspace path", defaultWorkspace())
+      .option("--night <date>", "The night starting 9 PM Pacific on this date, YYYY-MM-DD (default: the last night that has ended)")
+      .option("--release <sha>", "The go-broker release whose classifier re-classifies each diff (default: the running worker's release)")
+  ).action((options: { workspace: string; night?: string; release?: string; json?: boolean }) =>
+    runCliAction("production.overnight-report", options, () => runProductionOvernightReportCommand(options), renderProductionOvernightReportSuccess)
   );
   addJsonOption(
     production
@@ -1898,7 +1909,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
   addJsonOption(
     coordinator
       .command("budget")
-      .description("Read-only: each live coordinator's context occupancy from its own transcript, its level (prepare 50%, due 60%, forced 75%, or unmeasured) and the pages the liveness timer already sent. Run it at each wake; writes, pings and starts nothing")
+      .description("Read-only: each live coordinator's context occupancy from its own transcript, its level (Decision 0284 A in input tokens: prepare 200k, due 260k, forced 320k, ceiling 400k, each lowered to 50/60/75/90% of a window too small for it; or unmeasured) and the pages the liveness timer already sent. Run it at each wake; writes, pings and starts nothing")
       .option("--workspace <path>", "Workspace path", defaultWorkspace())
       .option("--session <id>", "This session's id (default CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID)")
   ).action((options: { workspace: string; session?: string; json?: boolean }) =>

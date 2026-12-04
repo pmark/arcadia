@@ -107,6 +107,24 @@ describe("operator to-do lines in the morning packet", () => {
     expect(operatorTodoUnavailableLine("boom\n  stack")).toBe("to-do unavailable: boom stack");
   });
 
+  it("clips an unavailable reason by code points so an emoji is never split", () => {
+    const line = operatorTodoUnavailableLine("x".repeat(118) + "🚦 tail");
+    expect(line).toBe("to-do unavailable: " + "x".repeat(118) + "\u{1F6A6}…");
+    expect(() => encodeURIComponent(line)).not.toThrow();
+  });
+
+  it("clips a long ASCII unavailable reason to 120 code points", () => {
+    expect(operatorTodoUnavailableLine("x".repeat(300))).toBe("to-do unavailable: " + "x".repeat(119) + "…");
+  });
+
+  it("clips titles and answers by code points so an emoji is never split", () => {
+    const titled = formatOperatorTodoLines(todo([item(1, { title: "x".repeat(78) + "🚦 tail" })]));
+    expect(titled[1]).toBe("x".repeat(78) + "🚦… → arcadia decision approve 1");
+
+    const answered = formatOperatorTodoLines(todo([item(1, { answer: "y".repeat(118) + "🚦 tail" })]));
+    expect(answered[1].split(" → ")[1]).toBe("y".repeat(118) + "🚦…");
+  });
+
   it("keeps a partial read visible", () => {
     const lines = formatOperatorTodoLines(todo([item(1)], { unavailable: ["x"] }));
     expect(lines).toContain("partial: 1 source(s) unreadable");
