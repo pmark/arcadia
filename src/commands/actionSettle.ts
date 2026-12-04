@@ -26,7 +26,7 @@ import { runAgentAskPreviewCommand, runAgentAskSettleCommand } from "./agentAsk.
  * is derivable, so this command derives them: it reads the current Action's
  * declared criteria, binds the candidate revision, marks each criterion met
  * (completion refuses anything else anyway), previews, and — unless `--dry-run`
- * — settles with operator authority. It composes the existing preview and
+ * — settles with operator authority. A dry run registers no Agent Ask. It composes the existing preview and
  * settle routines rather than reimplementing settlement, so it cannot drift
  * from the canonical writer.
  */
@@ -65,7 +65,8 @@ export interface ActionSettlePlan {
   candidateRevision: string;
   criteria: ActionSettleEvidence[];
   proposalRequestId: string;
-  previewFingerprint: string;
+  /** The settlement preview's fingerprint; null on a dry run, which computes none (Issue #3320). */
+  previewFingerprint: string | null;
   effects: string[];
 }
 
@@ -205,12 +206,35 @@ export function runActionSettleCommand(options: ActionSettleOptions): CommandSuc
   const proposalRequestId = `complete-${target.projectSlug}-${target.actionId}-${contentHash}`.slice(0, 120);
   const request = askDocument.replace("request_id: PLACEHOLDER", `request_id: ${proposalRequestId}`);
 
+  const settlementRequestId = `settle-${proposalRequestId}`.slice(0, 120);
+  const planBase = {
+    projectSlug: target.projectSlug,
+    actionId: target.actionId,
+    actionTitle: target.actionTitle,
+    repoRoot: target.repoRoot,
+    candidateRevision,
+    criteria: evidence,
+    proposalRequestId
+  };
+
+  // A dry run registers nothing. Both the proposal and the settlement preview
+  // that yields the fingerprint are written to the Agent Ask registry, and a
+  // pending proposal gates the next START preflight (Issue #3320), so the dry
+  // run reports the deterministic request id it would use and stops here.
+  if (options.dryRun) {
+    const dryPlan: ActionSettlePlan = { ...planBase, previewFingerprint: null, effects: [] };
+    return createSuccess({
+      command: "action.settle",
+      workspace: workspacePath,
+      data: { applied: false, plan: dryPlan, nextActionKey: null, receiptId: null }
+    });
+  }
+
   // Three composed steps, each idempotent: (1) create the proposal, (2) preview
   // the settlement to obtain the fingerprint apply must echo, (3) apply. The
   // settlement's own preview fingerprint — not the proposal's — is what apply
-  // checks, so a dry run stops after step 2 and reports exactly that.
+  // checks.
   runAgentAskPreviewCommand({ workspace: workspacePath, request, requestId: proposalRequestId });
-  const settlementRequestId = `settle-${proposalRequestId}`.slice(0, 120);
   const settlementPreview = runAgentAskSettleCommand({
     workspace: workspacePath,
     proposal: proposalRequestId,
@@ -220,31 +244,17 @@ export function runActionSettleCommand(options: ActionSettleOptions): CommandSuc
   });
 
   const plan: ActionSettlePlan = {
-    projectSlug: target.projectSlug,
-    actionId: target.actionId,
-    actionTitle: target.actionTitle,
-    repoRoot: target.repoRoot,
-    candidateRevision,
-    criteria: evidence,
-    proposalRequestId,
+    ...planBase,
     previewFingerprint: settlementPreview.data.receipt.previewFingerprint,
     effects: settlementPreview.data.receipt.effects
   };
-
-  if (options.dryRun) {
-    return createSuccess({
-      command: "action.settle",
-      workspace: workspacePath,
-      data: { applied: false, plan, nextActionKey: null, receiptId: null }
-    });
-  }
 
   const settle = runAgentAskSettleCommand({
     workspace: workspacePath,
     proposal: proposalRequestId,
     requestId: settlementRequestId,
     disposition: "accepted",
-    preview: plan.previewFingerprint,
+    preview: settlementPreview.data.receipt.previewFingerprint,
     apply: true,
     operator: true,
     cwd
@@ -271,7 +281,9 @@ export function renderActionSettleSuccess(response: CommandSuccess<ActionSettleD
     `Action: ${plan.actionTitle}`,
     `Candidate revision: ${plan.candidateRevision.slice(0, 12)} (repo HEAD ${plan.repoRoot})`,
     `Acceptance criteria: ${plan.criteria.length}, all marked met`,
-    `Preview fingerprint: ${plan.previewFingerprint}`
+    applied
+      ? `Preview fingerprint: ${plan.previewFingerprint}`
+      : "Preview fingerprint: not computed (a dry run registers no Agent Ask)"
   ];
   if (applied) {
     lines.push(`Next action: ${nextActionKey ?? "none — Plan may be complete"}`);

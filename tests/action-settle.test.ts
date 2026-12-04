@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runActionSettleCommand } from "../src/commands/actionSettle.js";
-import { withDatabase } from "../src/db/connection.js";
+import { withDatabase, withReadOnlyDatabase } from "../src/db/connection.js";
+import { listUnsettledAgentAskProposals } from "../src/ask/settlement.js";
 import { arrangeActionOrder } from "../src/dispatch/order.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { discoverDocs } from "../src/docs/discover.js";
@@ -25,7 +26,9 @@ describe("arcadia action settle", () => {
     expect(result.data.plan.candidateRevision).toBe(head);
     expect(result.data.plan.criteria.map((c) => c.criterion)).toEqual(["First proof exists."]);
     expect(result.data.plan.criteria.every((c) => c.status === "met")).toBe(true);
-    expect(result.data.plan.previewFingerprint).toMatch(/^[0-9a-f]{16,}$/);
+    // A dry run computes no settlement fingerprint: that needs a registered proposal (Issue #3320).
+    expect(result.data.plan.previewFingerprint).toBeNull();
+    expect(result.data.plan.proposalRequestId).toMatch(/^complete-demo-first-[0-9a-f]{12}$/);
     // Dry run changes no managed document.
     expect(readFileSync(path.join(repo, "docs/plans/demo-plan.md"), "utf8")).toContain("id: first");
     expect(readFileSync(path.join(repo, "docs/plans/demo-plan.md"), "utf8")).not.toContain("status: done");
@@ -48,6 +51,16 @@ describe("arcadia action settle", () => {
     });
     const log = readFileSync(path.join(repo, "MISSION_LOG.md"), "utf8");
     expect(log).toContain("Completed demo/first");
+  });
+
+  it("registers no Agent Ask under --dry-run, so no pending completion gates START (Issue #3320)", () => {
+    const { workspace } = fixture();
+    const before = agentAskRegistry(workspace);
+    const result = runActionSettleCommand({ workspace, dryRun: true });
+    expect(result.data.applied).toBe(false);
+    expect(agentAskRegistry(workspace)).toEqual(before);
+    expect(before.proposals).toBe(0);
+    expect(withReadOnlyDatabase(workspace, (db) => listUnsettledAgentAskProposals(db))).toEqual([]);
   });
 
   it("works after a --dry-run of identical content (replays the same proposal)", () => {
@@ -102,6 +115,14 @@ describe("arcadia action settle", () => {
     expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()).toBe(head);
   });
 });
+
+/** Row counts of the Agent Ask registry tables; a dry run must leave every count unchanged. */
+function agentAskRegistry(workspace: string): { proposals: number; settlements: number } {
+  return withReadOnlyDatabase(workspace, (db) => {
+    const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    return { proposals: count("agent_ask_proposals"), settlements: count("agent_ask_settlements") };
+  });
+}
 
 function fixture(options: { noPointer?: boolean } = {}): { workspace: string; repo: string; head: string } {
   const root = mkdtempSync(path.join(tmpdir(), "arcadia-action-settle-"));
