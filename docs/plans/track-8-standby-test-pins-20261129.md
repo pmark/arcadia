@@ -7,7 +7,7 @@ status: active
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-12-03
+updated: 2026-12-04
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
@@ -131,11 +131,11 @@ actions:
     references: ["src/ask/agentAsk.ts", "tests/pin-ask-evidence-placeholder.test.ts"]
   - id: pin-design-record-guards
     title: Pin which paths and documents the design record loader refuses before reading, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which paths and documents the design record loader refuses before reading, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-design-record-guards-f4da7aef6a40; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-design-record-guards
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-design-record-guards
+current_action: pin-duplicate-worker-remedy
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
