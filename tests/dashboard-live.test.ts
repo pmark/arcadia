@@ -42,7 +42,7 @@ function fixture() {
   mkdirSync(dashboard, { recursive: true });
   writeFileSync(path.join(dashboard, "next-env.d.ts"), "original\n");
   writeFileSync(path.join(repo, "README.md"), "x\n");
-  writeFileSync(path.join(repo, ".gitignore"), "apps/dashboard/.live/\nnext-calls\nbounced\nnext.js\nfreeze.sh\nbounce.sh\n");
+  writeFileSync(path.join(repo, ".gitignore"), "apps/dashboard/.live/\nnext-calls\nnode-options\nbounced\nnext.js\nfreeze.sh\nbounce.sh\n");
   git(repo, "init", "-q");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "first");
@@ -52,6 +52,7 @@ function fixture() {
 const fs = require("fs"), path = require("path"), http = require("http");
 const [cmd, ...rest] = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, cmd + " " + (process.env.ARCADIA_DASHBOARD_DIST ?? "-") + "\\n");
+fs.appendFileSync(${JSON.stringify(path.join(repo, "node-options"))}, cmd + "=" + (process.env.NODE_OPTIONS ?? "") + "\\n");
 if (cmd === "build") {
   fs.writeFileSync("next-env.d.ts", "rewritten\\n");
   if (process.env.TEST_FAIL_BUILD) process.exit(1);
@@ -101,6 +102,7 @@ if (cmd === "build") {
     calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []),
     current: () => (existsSync(path.join(live, "current")) ? readFileSync(path.join(live, "current"), "utf8").trim() : null),
     head: () => git(repo, "rev-parse", "HEAD"),
+    nodeOptions: () => (existsSync(path.join(repo, "node-options")) ? readFileSync(path.join(repo, "node-options"), "utf8").trim().split("\n") : []),
     // The collision cases use the occupied port as it is; every other build retries on a fresh OS-assigned port after EADDRINUSE.
     buildOnce: (over: Record<string, string> = {}) => spawnSync(path.join(scripts, "dashboard-build.sh"), { env: { ...env, ...over }, encoding: "utf8" }),
     build: (over: Record<string, string> = {}) => {
@@ -209,6 +211,45 @@ describe("live dashboard build", () => {
     expect(f.calls().slice(2)).toEqual(["build .live/b", "start .live/b"]);
     expect(f.current()).toBe(`b ${f.head()}`);
     f.clean();
+  });
+
+  // Issue #3214: next build ran out of Node's default heap; only the build child gets the larger one.
+  describe("build heap", () => {
+    const run = (over: Record<string, string>) => {
+      const f = fixture();
+      succeeded(f.build({ NODE_OPTIONS: "", ...over }));
+      return f;
+    };
+
+    it("gives the build, and only the build, an 8192 MB heap by default", () => {
+      const f = run({});
+      expect(f.nodeOptions().filter(line => line.startsWith("build="))).toEqual(["build=--max-old-space-size=8192"]);
+      expect(f.nodeOptions().filter(line => line.startsWith("start="))).toEqual(["start="]);
+    });
+
+    it("lets ARCADIA_DASHBOARD_BUILD_HEAP_MB change it, and logs the heap", () => {
+      const f = fixture();
+      const result = f.build({ NODE_OPTIONS: "", ARCADIA_DASHBOARD_BUILD_HEAP_MB: "6144" });
+      succeeded(result);
+      expect(f.nodeOptions()[0]).toBe("build=--max-old-space-size=6144");
+      expect(result.stdout).toMatch(/Building .* with a 6144 MB heap\./);
+    });
+
+    it("keeps a heap flag the caller already set, with no second flag", () => {
+      const f = run({ NODE_OPTIONS: "--max-old-space-size=3000", ARCADIA_DASHBOARD_BUILD_HEAP_MB: "6144" });
+      expect(f.nodeOptions()[0]).toBe("build=--max-old-space-size=3000");
+    });
+
+    it("falls back to the default when the override is not digits", () => {
+      const f = run({ ARCADIA_DASHBOARD_BUILD_HEAP_MB: "lots" });
+      expect(f.nodeOptions()[0]).toBe("build=--max-old-space-size=8192");
+    });
+
+    it("keeps an unrelated NODE_OPTIONS value beside the heap flag", () => {
+      const f = run({ NODE_OPTIONS: "--no-warnings" });
+      expect(f.nodeOptions()[0]).toBe("build=--no-warnings --max-old-space-size=8192");
+      expect(f.nodeOptions().find(line => line.startsWith("start="))).toBe("start=--no-warnings");
+    });
   });
 
   // Issue #2284: stopping the check server without waiting for it left its port answering, so the next build refused it.
