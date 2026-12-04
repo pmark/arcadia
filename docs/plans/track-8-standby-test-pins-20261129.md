@@ -151,11 +151,11 @@ actions:
     references: ["src/design/record.ts", "tests/pin-design-record-guards.test.ts"]
   - id: pin-duplicate-worker-remedy
     title: Pin the remedy text for two launchd agents serving one workspace, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the remedy text for two launchd agents serving one workspace, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-duplicate-worker-remedy-0db27997c174; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-duplicate-worker-remedy
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-duplicate-worker-remedy
+current_action: pin-model-rule-describe
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
