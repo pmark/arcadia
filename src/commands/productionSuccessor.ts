@@ -111,6 +111,22 @@ export function blockingHolds(library: string, files: string[], now: Date): stri
   return files.filter((name) => name.endsWith(".held.json")).map((name) => name.slice(0, -".held.json".length)).filter(pressable).map((id) => `START card ${id} is held`);
 }
 
+/**
+ * The host's load1 as P2 reads it (`scripts/start-run.sh` `read_load1`): the first field of `sysctl -n vm.loadavg`, which prints
+ * "{ 1.23 1.45 1.67 }" on macOS. Null when the output is not a plain number, so the step fails closed (Issue #3328).
+ */
+export function parseHostLoad1(output: string): number | null {
+  const first = output.replace(/[{}]/g, "").trim().split(/\s+/)[0] ?? "";
+  return /^[0-9]+(\.[0-9]+)?$/.test(first) ? Number(first) : null;
+}
+export function readHostLoad1(): number | null {
+  try {
+    return parseHostLoad1(execFileSync("/usr/sbin/sysctl", ["-n", "vm.loadavg"], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return null;
+  }
+}
+
 /** The real ports, over one workspace, repository and card library. Derivation is read once per run and shared by `batch` and `derive`. */
 export function realSuccessorPorts(options: ProductionSuccessorOptions, now: Date, queuePing: (input: LivenessPingInput) => { id: string }, pins: StartRunPinsDeps = realStartRunPinsDeps): SuccessorPorts {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
@@ -144,6 +160,7 @@ export function realSuccessorPorts(options: ProductionSuccessorOptions, now: Dat
     },
     mainChecks: () => readMainChecks(repository),
     holds: () => blockingHolds(library, pins.listFiles(library) ?? [], now),
+    hostLoad1: readHostLoad1,
     clearance: (press) => parseFailedBatchClearance(readOrNull(failedBatchClearancePath(library, press))),
     // The derive command reads a failed press's recorded clearance itself, so the argument is the step's own bookkeeping.
     derive: () => {

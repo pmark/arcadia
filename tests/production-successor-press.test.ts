@@ -10,7 +10,7 @@ import { ROWAN_OFF_REQUEST, standingGrantStatus, STANDING_SLUG, type DayGrantPre
 import { DERIVED_CARD_LIFETIME_MS, deriveStartCard, verifyDerivedCard, type DeriveInput, type DerivePlanAction, type FailedBatchClearance } from "../src/operatorActions/startRunDerive.js";
 import { delegatedPressMarker } from "../src/operatorActions/startRunDelegation.js";
 import { buildReplayReceipt, checkReplayReceipt, replayCardIdentity, replayReceiptPath } from "../src/operatorActions/startRunReplayReceipt.js";
-import { blockingHolds, realSuccessorPorts } from "../src/commands/productionSuccessor.js";
+import { blockingHolds, parseHostLoad1, realSuccessorPorts } from "../src/commands/productionSuccessor.js";
 import { activateProduction, findTransitionReceipt, fingerprintProductionScope, normalizeProductionScope, readProductionPolicy } from "../src/production/policy.js";
 import { SUCCESSOR_MAIN_MOVED_RETRY_BOUND, SUCCESSOR_PREFLIGHT_TIMEOUT_MS, SUCCESSOR_REPLAY_TIMEOUT_MS, emptySuccessorState, runSuccessorPressStep, successorOffSlug, type SuccessorPorts, type SuccessorProduction, type SuccessorState } from "../src/production/successorPress.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -52,6 +52,8 @@ interface World {
   /** origin main: derivations pin it, and `originMain` reads it at the failing check. */
   main: string;
   onMint?: () => void;
+  /** Host load1 the step reads (Issue #3328); null is a read that fails. */
+  load1: number | null;
   ports: SuccessorPorts;
 }
 
@@ -62,7 +64,7 @@ function world(options: { actions?: number; library?: string } = {}): World {
   mkdirSync(path.join(library, "reviewed"), { recursive: true });
   const w: World = {
     library, now: T0, production: { desiredState: "inactive", liveAdmissions: 0, scopeComplete: false, revision: 90 }, batch: null, checks: { green: true, detail: "green" }, holds: [], grantOpen: true,
-    actions: ids(options.actions ?? 14), done: new Set(), clearances: new Map(), pressRefusal: null, replayNoLaunch: false, pings: [], offs: [], minted: [], pressLog: [], main: MAIN, ports: undefined as never
+    actions: ids(options.actions ?? 14), done: new Set(), clearances: new Map(), pressRefusal: null, replayNoLaunch: false, pings: [], offs: [], minted: [], pressLog: [], main: MAIN, load1: 1.25, ports: undefined as never
   };
   const deriveFor = (clearance: FailedBatchClearance | null) => {
     const planActions: DerivePlanAction[] = w.actions.map((id) => ({ id, status: w.done.has(id) ? "done" : "open", dependsOn: [], criteriaErrors: [] }));
@@ -85,6 +87,7 @@ function world(options: { actions?: number; library?: string } = {}): World {
     originMain: () => w.main,
     mainChecks: () => w.checks,
     holds: () => w.holds,
+    hostLoad1: () => w.load1,
     clearance: (press) => w.clearances.get(press) ?? null,
     derive: deriveFor,
     mint: (card) => {
@@ -215,6 +218,94 @@ describe("successor press: when it presses", () => {
     const w = world({ actions: 3 });
     w.batch = { press: "x/y", kind: "clean-batch" };
     expect(step(w, emptySuccessorState()).outcome).toMatchObject({ kind: "pressed" });
+  });
+});
+
+describe("successor press: the host must be quiet before it mints and presses (Issue #3328)", () => {
+  // The margin under P2's refusal (load1 over 8): above it the step skips without minting, pressing or counting a refusal.
+  const HIGH = 6.5;
+
+  it("skips HOST_NOT_QUIET before minting when load1 is above the margin: no card, no press, no ping, nothing ended", () => {
+    const w = world({ actions: 3 });
+    w.load1 = HIGH;
+    const state = emptySuccessorState();
+    const result = step(w, state);
+    expect(result.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect((result.outcome as { detail: string }).detail).toContain("load1 6.5");
+    expect(w.minted).toEqual([]);
+    expect(w.pressLog).toEqual([]);
+    expect(w.pings).toEqual([]);
+    expect(cardsInLibrary(w.library)).toEqual([]);
+    expect(result.state.ended).toBeNull();
+    expect(result.state.pressed).toEqual([]);
+  });
+
+  it("does not count the skip toward the re-press budget: repeated skips never end the step, and a quiet later tick presses", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    let state = emptySuccessorState();
+    for (let tick = 0; tick < 3; tick += 1) {
+      w.load1 = HIGH;
+      const skipped = step(w, state);
+      expect(skipped.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+      state = skipped.state;
+      w.now += 5 * MINUTE;
+    }
+    expect(state.ended).toBeNull();
+    w.load1 = 1.25;
+    expect(step(w, state).outcome).toMatchObject({ kind: "pressed" });
+    expect(w.pressLog).toHaveLength(1);
+  });
+
+  it("presses exactly as before when load1 is at or below the margin", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    w.load1 = 6;
+    expect(step(w, emptySuccessorState()).outcome).toMatchObject({ kind: "pressed" });
+    expect(w.pressLog).toHaveLength(1);
+  });
+
+  it("reads load1 the way P2 does: the first field of `sysctl -n vm.loadavg`, and null for anything else", () => {
+    expect(parseHostLoad1("{ 1.23 1.45 1.67 }\n")).toBe(1.23);
+    expect(parseHostLoad1("{ 8.11 7.00 6.00 }")).toBe(8.11);
+    expect(parseHostLoad1("{ 0 0 0 }")).toBe(0);
+    expect(parseHostLoad1("sysctl: unknown oid")).toBeNull();
+    expect(parseHostLoad1("")).toBeNull();
+  });
+
+  it("skips HOST_NOT_QUIET when load1 cannot be read, fail closed and still uncounted", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    w.load1 = null;
+    const result = step(w, emptySuccessorState());
+    expect(result.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect(w.minted).toEqual([]);
+    expect(result.state.ended).toBeNull();
+  });
+
+  it("skips before the press when load1 rises after the step's own replay, retiring the minted card and pressing nothing", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    const replay = w.ports.replay.bind(w.ports);
+    w.ports.replay = (card) => { const check = replay(card); w.load1 = HIGH; return check; };
+    const result = step(w, emptySuccessorState());
+    expect(w.minted).toHaveLength(1);
+    expect(result.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect(w.pressLog).toEqual([]);
+    expect(w.pings).toEqual([]);
+    expect(cardsInLibrary(w.library)).toEqual([]);
+    expect(result.state.ended).toBeNull();
+  });
+
+  it("skips before the press when load1 rises during the card's preflight, the read right before the press", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    const preflight = w.ports.preflight.bind(w.ports);
+    w.ports.preflight = (card) => { const check = preflight(card); w.load1 = HIGH; return check; };
+    const result = step(w, emptySuccessorState());
+    expect(result.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect(w.pressLog).toEqual([]);
+    expect(cardsInLibrary(w.library)).toEqual([]);
   });
 });
 

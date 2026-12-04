@@ -25,7 +25,14 @@ export const SUCCESSOR_PREFLIGHT_TIMEOUT_MS = 10 * 60_000;
 
 /** Why the step pressed nothing and stays quiet: recorded on the run, never pinged. */
 export type SuccessorSkip =
-  | "GRANT_NOT_OPEN" | "PRODUCTION_NOT_OFF" | "BATCH_NOT_CLEAN" | "MAIN_CHECKS_NOT_GREEN" | "CARD_HELD" | "NOTHING_READY" | "STEP_ENDED" | "ALREADY_PRESSED" | "MAIN_MOVED";
+  | "GRANT_NOT_OPEN" | "PRODUCTION_NOT_OFF" | "BATCH_NOT_CLEAN" | "MAIN_CHECKS_NOT_GREEN" | "CARD_HELD" | "HOST_NOT_QUIET" | "NOTHING_READY" | "STEP_ENDED" | "ALREADY_PRESSED" | "MAIN_MOVED";
+/**
+ * The host-load margin of the step (Issue #3328): above it the step skips `HOST_NOT_QUIET` before it mints, after its own replay and
+ * right before it presses. It sits under P2's own refusal (the card's quiet-host sample refuses above load1 8), so a press the step
+ * makes is one the card will not refuse for load. It is a skip, never a refusal: it does not end the grant or count toward
+ * Decision 0173's re-press budget, and P2's threshold is unchanged.
+ */
+export const HOST_QUIET_MARGIN_LOAD1 = 6;
 
 export interface SuccessorEnd { code: string; message: string; at: string; press: string | null; pingId: string | null }
 export interface SuccessorState {
@@ -60,6 +67,8 @@ export interface SuccessorPorts {
   mainChecks(): { green: boolean; detail: string };
   /** Governed START card holds that are not yet consumed. */
   holds(): string[];
+  /** The host's load1 now (Issue #3328), or null when it cannot be read. Never throws. */
+  hostLoad1(): number | null;
   /** The recorded cause, pre-mortem pointer and merged fix for a failed press, or null. */
   clearance(press: string): FailedBatchClearance | null;
   derive(clearance: FailedBatchClearance | null): DeriveResult;
@@ -93,6 +102,13 @@ const QUIET_DERIVATIONS = new Set(["NO_READY_ACTIONS", "OPERATOR_ITEM_FIRST", "P
 const pinnedRevision = (card: DerivedCard): string | null => {
   const pins = (card.descriptor as { startRun?: { reviewedRevision?: unknown } }).startRun;
   return typeof pins?.reviewedRevision === "string" ? pins.reviewedRevision : null;
+};
+
+/** The evidence the skip names when the host is not quiet enough to press, or null when it is (Issue #3328). */
+const hostNotQuiet = (ports: SuccessorPorts): string | null => {
+  const load = ports.hostLoad1();
+  if (load === null || !Number.isFinite(load)) return "host not quiet: load1 could not be read";
+  return load > HOST_QUIET_MARGIN_LOAD1 ? `host not quiet: load1 ${load} (above ${HOST_QUIET_MARGIN_LOAD1}; P2 refuses above 8)` : null;
 };
 
 const refusalPing = (code: string, message: string, grant: string): string =>
@@ -183,14 +199,27 @@ export function runSuccessorPressStep(ports: SuccessorPorts, prior: SuccessorSta
   if (card.actions.length === 0 || card.actions.length > DERIVED_CARD_MAX_ACTIONS) return refuse("CARD_INVALID", `the derived card pins ${card.actions.length} Actions, outside 1 to ${DERIVED_CARD_MAX_ACTIONS}`, batch?.press ?? null);
   if (state.pressed.some((entry) => entry.card === card.id)) return skip("ALREADY_PRESSED", `card ${card.id} was already pressed`, offIssued);
 
+  // Issue #3328: a busy host refuses the card's own quiet-host sample, so the step reads load before it mints and skips instead.
+  // A skip retires nothing it minted and is not a refusal: the next tick derives and checks a fresh card.
+  const quietSkip = (when: string): SuccessorResult | null => {
+    const notQuiet = hostNotQuiet(ports);
+    return notQuiet === null ? null : skip("HOST_NOT_QUIET", `${notQuiet} ${when}; retrying on a later tick`, offIssued);
+  };
+  const beforeMint = quietSkip("before the card is minted");
+  if (beforeMint) return beforeMint;
+
   // Mint, check and press in this one run: a failed check retires the card, so the library never holds an unpressed one past
   // its lifetime.
   ports.mint(card);
   const replay = ports.replay(card);
   if (!replay.ok) return refuse(replay.code ?? "REPLAY_REQUIRED", replay.detail, batch?.press ?? null, card);
+  const afterReplay = quietSkip("after the replay");
+  if (afterReplay) { ports.retire(card.id); return afterReplay; }
   ports.recordPrePress(card, failed ? clearance!.premortem : `replays/${card.id}.json`);
   const preflight = ports.preflight(card.id);
   if (!preflight.ok) return refuse(preflight.code, preflight.message, batch?.press ?? null, card);
+  const beforePress = quietSkip("before the press");
+  if (beforePress) { ports.retire(card.id); return beforePress; }
   const pressed = ports.press(card.id);
   if (!pressed.ok) return refuse(pressed.code, pressed.message, batch?.press ?? null, card);
   state = { ...state, pressed: [...state.pressed, { card: card.id, runId: pressed.runId, at: ports.now.toISOString() }], mainMoved: { count: 0, last: state.mainMoved?.last ?? null } };
