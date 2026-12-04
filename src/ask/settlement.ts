@@ -3178,26 +3178,13 @@ function appendLog(before: string | null, projectSlug: string, normalized: Norma
 }
 
 /**
- * Archive a terminally settled Ask's source `.arcadia/asks/` file into
- * `.arcadia/asks/archive/`, in the same commit as the settlement effects
- * themselves. Filing is disposable input, not governance state — the
- * decision this file requested is already fully recorded by the mutations
- * above (or, for a rejection, by the settlement receipt alone) — so nothing
- * here is a judgment call, and it fires for both `accepted` and `rejected`.
- *
- * Only acts when `sourcePath` resolves to a direct child of this Project
- * repository's own `.arcadia/asks/` directory, so an Ask previewed from
- * somewhere else entirely (e.g. a recovered file inspected from `/tmp`, per
- * the isolate-agent-asks recovery flow) is never touched. A missing or
- * already-archived source file is a silent no-op, not an error, so retried
- * or manually-cleaned-up settlements stay idempotent.
- */
-/**
  * Refuses, before any write, a settlement whose target is the primary checkout
  * while the command stands in a different linked worktree of the same
  * repository. The target comes from the invoking-directory variable, which an
  * inherited ARCADIA_INVOKED_FROM can point at the primary (#3229); settling
  * there commits to the primary's checked-out branch and leaves it ahead of origin.
+ * Under the installed launcher the CLI starts in the runtime checkout, so this
+ * guard does not fire there; that path is a known limit of this partial fix.
  */
 function refuseSettlementStrandedInPrimary(controlRepoPath: string, repoRoot: string): void {
   if (repoRoot !== controlRepoPath) return;
@@ -3213,6 +3200,21 @@ function refuseSettlementStrandedInPrimary(controlRepoPath: string, repoRoot: st
   );
 }
 
+/**
+ * Archive a terminally settled Ask's source `.arcadia/asks/` file into
+ * `.arcadia/asks/archive/`, in the same commit as the settlement effects
+ * themselves. Filing is disposable input, not governance state — the
+ * decision this file requested is already fully recorded by the mutations
+ * above (or, for a rejection, by the settlement receipt alone) — so nothing
+ * here is a judgment call, and it fires for both `accepted` and `rejected`.
+ *
+ * Only acts when `sourcePath` resolves to a direct child of this Project
+ * repository's own `.arcadia/asks/` directory, so an Ask previewed from
+ * somewhere else entirely (e.g. a recovered file inspected from `/tmp`, per
+ * the isolate-agent-asks recovery flow) is never touched. A missing or
+ * already-archived source file is a silent no-op, not an error, so retried
+ * or manually-cleaned-up settlements stay idempotent.
+ */
 /** Returns the archived source file's path relative to `repoRoot`, or null when
  * nothing was archived (no source, outside `.arcadia/asks/`, or already gone). */
 function archiveSettledAskFile(

@@ -143,9 +143,11 @@ git push origin main   # settlement commits locally and never pushes
 `--request-id`, `--disposition`, and one of `--top/--before/--after` are all
 required. A draft-Plan or log Ask places nothing in the queue and can settle
 inside the worktree, so it ships with that PR. Settle writes to the checkout
-its invoking directory resolves: an inherited `ARCADIA_INVOKED_FROM` naming the
-primary sends a worktree's settle to the primary, so settle then refuses before
-writing (#3229). Unset that variable or settle from the primary checkout.
+its invoking directory resolves. An inherited `ARCADIA_INVOKED_FROM` naming the
+primary can send a worktree's settle to the primary. Under `pnpm arcadia` or a
+direct run, settle refuses before writing (#3229). Via the `arcadia` launcher
+it does not refuse, so until the launcher is fixed, run the settle from the
+worktree with `ARCADIA_INVOKED_FROM="$PWD"`, or settle from the primary checkout.
 
 `complete` and `decision` (and other non-queue-placing) intents settle inside
 your own **candidate worktree** instead — no `--top/--before/--after`, no
