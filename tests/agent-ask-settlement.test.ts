@@ -3498,3 +3498,30 @@ it("refuses a criteria-repair instruction change while other old criteria remain
     .toThrow("Criteria repair must preserve each Action's next_action and title.");
   expect(readFileSync(planPath, "utf8")).toBe(before);
 });
+
+describe("Agent Ask settlement from a linked worktree (#3229)", () => {
+  it("refuses before writing when the command stands in a linked worktree but ARCADIA_INVOKED_FROM names the primary", () => {
+    const { workspace, repo } = fixture();
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+    const candidate = path.join(path.dirname(repo), "candidate-stale-invoked-from");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "claude/candidate-stale-invoked-from", candidate], { cwd: repo });
+    const draft = runAgentAskDraftCommand({
+      workspace, dir: candidate, request: askForIntent("ask-stale-invoked-from", "log", "Record a stale-directory settlement")
+    });
+    const proposal = draft.data.preview!.proposal.id;
+    // A coordinator session exports the primary checkout as ARCADIA_INVOKED_FROM,
+    // and the operator now stands in the candidate worktree running the command.
+    vi.stubEnv("ARCADIA_INVOKED_FROM", repo);
+    vi.spyOn(process, "cwd").mockReturnValue(candidate);
+    try {
+      expect(() => runAgentAskSettleCommand({
+        workspace, proposal, requestId: "settle-stale-invoked-from", disposition: "accepted"
+      })).toThrow(/linked worktree/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // Nothing was written to the primary: its HEAD and tree are untouched.
+    expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()).toBe(head);
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" })).toBe("");
+  });
+});
