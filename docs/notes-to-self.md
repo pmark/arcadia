@@ -277,12 +277,15 @@ close event; do not relabel worker restart as literal browser proof.
 
 ## Accept a draft Plan before activating it
 
-keys: editor, draft Plan, acceptance, activation, --activate, responsibility, target_ref
+keys: editor, draft Plan, acceptance, activation, --activate, responsibility, target_ref, track registration, ls tail sort, track-10, duplicate plan, -2 slug, agent-ask draft, settle rejected, pending Ask, 0301
 
 Untargeted `intent: plan` creation accepts an **inactive draft**; it cannot activate that Plan in the same settlement.
 Then draft a separate `intent: plan` Ask with `target_ref: plan/<slug>` and no Action amendments.
 Preview activation with `--activate --action <id> --model <model> --effort <level> --top`; omit `--responsibility`, which makes activation refuse as an amendment.
 Apply only with operator authority and that exact preview fingerprint; preserve unfinished work in the previous Plan.
+
+Before registering a track, check main: `ls docs/plans | tail` sorts `track-10` before `track-4` and hides Tracks 10 to 12 (settled in `6bfd51106`), so use `git ls-tree --name-only origin/main docs/plans/ | rg <slug>`. An Ask for an existing slug is not refused; its settle preview says `Created draft Plan <slug>-2`, a duplicate (`uniquePlanSlug`), and a used `request_id` with changed content is refused (the draft file is already written: delete it).
+Withdraw your own preview with `arcadia agent-ask settle --proposal <id> --disposition rejected --request-id <id> --apply --preview <sha>`: no Project or queue change, only the archived Ask, shipped in a PR. The adapter sends that settle ping to the `log` category channel within about a minute (observed, not guaranteed). From a worktree set `ARCADIA_INVOKED_FROM="$PWD"` or `agent-ask draft` refuses the shared checkout (#3337).
 
 ## Check the operational queue after settlement commits
 
@@ -394,9 +397,3 @@ The full pre-press gate, supervision cadence and operator-communication rules ar
 keys: rowan-off, deactivate, request-id, DAY_ENDED_BY_OPERATOR, rg -r, replace, malformed request id, MALFORMED_REQUEST_ID
 
 `rg -r` is `--replace`, not recursive: a command that fed it a pattern printed it as `^.-`, and that text was pasted as the Off request id (`.-plan3-pins-13-15-complete-20261115`). The day-grant check accepts only `rowan-off-<slug>` (`ROWAN_OFF_REQUEST`), so the day ended with `DAY_ENDED_BY_OPERATOR`. Rowan runs `arcadia production deactivate --rowan-off <slug>`, which composes the id; `--request-id` now refuses an id that does not start with a letter or digit (`MALFORMED_REQUEST_ID`). Never type the id by hand (2026-11-15).
-
-## Registering a track: check main for the plan first (ls | tail hides track-10, a preview of an existing plan gets a -2 slug)
-
-keys: track registration, docs/plans, ls tail sort, track-10, duplicate plan, -2 slug, agent-ask draft, agent-ask preview, agent-ask settle rejected, pending Ask, 0301
-
-`ls docs/plans | tail -6` sorts `track-10` before `track-4`, so it hid Tracks 10 to 12 (registered inactive drafts, settled in `6bfd51106`) and led to a second preview of the same Track 10. Before registering a plan check `git ls-tree --name-only origin/main docs/plans/ | rg <slug>` and `git log origin/main --oneline -S<slug> -- docs`. A plan-intent Ask whose slug already exists is not refused: the settle preview says `Created draft Plan <slug>-2`, a duplicate. A used `request_id` with changed content is refused (`already used with different content`), and `agent-ask draft` has already written the `.arcadia/asks/` file by then: delete it. The preview leaves a pending proposal that gates the next preflight (`arcadia agent-ask pending`); clear your own with `arcadia agent-ask settle --proposal <id> --disposition rejected --request-id <id> --apply --preview <sha>`, which the preview reports as creating no Project or queue change and only archives the Ask file in the candidate commit (ship it in a PR). The settle ping is sent by the Discord adapter within about a minute: a plain rejection goes to the `log` category channel (`categorizeAgentAsk`), already `sent` by the time you can read `arcadia agent-ask notifications` (2026-12-04, Rowan g32, #3339). From a worktree use `ARCADIA_INVOKED_FROM="$PWD"`, or the launcher refuses `agent-ask draft` as the shared checkout (#3337).
