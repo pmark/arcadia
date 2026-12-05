@@ -191,11 +191,11 @@ actions:
     references: ["src/sessions/modelRule.ts", "tests/pin-model-rule-describe.test.ts"]
   - id: pin-codex-validation-required-message
     title: Pin the refusal text for a Codex build packet whose Project declares no validation command, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin the refusal text for a Codex build packet whose Project declares no validation command, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-codex-validation-required-message-22a0a4ea1a4b; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-codex-validation-required-message
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-codex-validation-required-message
+current_action: pin-experiment-guard-operations
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
