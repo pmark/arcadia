@@ -8,8 +8,8 @@ goal: Turn stated outcomes into clarified, routed, executable work without the o
 outcome: The operator states a desired outcome; Arcadia clarifies it, routes it to the right Project, drives coding agents, and reports back — asking for a decision only when one is genuinely needed.
 milestone: Track 8 standby test pins 20261129
 active_plan: track-8-standby-test-pins-20261129
-updated: 2026-12-04
-current_action: pin-model-rule-describe
+updated: 2026-12-05
+current_action: pin-codex-validation-required-message
 ---
 
 # Arcadia
