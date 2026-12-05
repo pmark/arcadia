@@ -1,0 +1,88 @@
+candidates: 1272 {'decision': 315, 'plan': 98, 'action': 858, 'design': 1}
+
+## 'the relay design' content ['relay'] kind ['design'] any-match 1 full 1 => CONFIRM
+  cov=1.00 exactid=0 live=12 design relay [proposed] relay design brief
+
+## 'the relay launch decision' content ['relay', 'launch'] kind ['decision'] any-match 18 full 3 => QUESTION(3 full matches; shows top 3)
+  cov=1.00 exactid=0 live=10 decision 0246 [approved] Decision 0191 (relay launches of successor coordinator sessions) expir
+  cov=1.00 exactid=0 live=10 decision 0191 [approved] May Arcadia's deterministic relay launch successor coordinator session
+  cov=1.00 exactid=0 live=10 decision 0244 [approved] When the relay has launched a successor Rowan and the outgoing Rowan n
+  cov=0.50 exactid=0 live=10 decision 0011 [deferred] Should arcadia go queue the coding-agent session it prepares for super
+  cov=0.50 exactid=0 live=10 decision 0093 [approved] Authorize the original manager chat01a117ea-af9f-7f73-b54c-05989760383
+
+## 'the one about expiry' content ['expiry'] kind [] any-match 14 full 14 => QUESTION(14 full matches; shows top 3)
+  cov=1.00 exactid=0 live=3 action card-veto-verb [open] Implement a veto verb with an expiry default on the decision card so a
+  cov=1.00 exactid=0 live=3 action clear-consumed-cards-from-the-workspace-feed [open] The Workspace feed shows only items the operator can still act on: ope
+  cov=1.00 exactid=0 live=3 action lengthen-the-relay-launch-expiry-to-90-days [open] The relay launch standing order of Decision 0191 stays in force 90 day
+  cov=1.00 exactid=0 live=0 action add-action-scoped-worktree-claim [done] agent_worktree_reservations gains a second, independent uniqueness con
+  cov=1.00 exactid=0 live=0 action keep-action-claim-while-candidate-unmerged [done] An Action claim does not expire while its candidate is still unmerged,
+
+## 'the relay fix' content ['relay'] kind ['action'] any-match 27 full 27 => QUESTION(27 full matches; shows top 3)
+  cov=1.00 exactid=0 live=13 action assign-supervisors-and-relay [open] Resolve a supervisor for every agent deterministically, give each role
+  cov=1.00 exactid=0 live=13 action close-coordinator-relay-gates-6-9-10-11 [open] Priority 2: close coordinator relay gates 6, 9, 10 and 11 and the STAR
+  cov=1.00 exactid=0 live=13 action host-signal-and-flynn-under-the-relay [open] Register Signal and Flynn as relay roles hosted in tmux, so each survi
+  cov=1.00 exactid=0 live=13 action keep-a-successors-first-reads-inside-the-allowed-directories [open] The relay launch prompt names the coordinator's handoffs directory und
+  cov=1.00 exactid=0 live=13 action launch-helpers-from-the-timer [open] Add arcadia helper request, list and stop: Rowan writes a request row 
+
+## 'Decision 0191' content ['0191'] kind ['decision'] any-match 4 full 2 => QUESTION(2 full matches; shows top 3)
+  cov=1.00 exactid=1 live=10 decision 0191 [approved] Authorize one START card worker Claude usage diagnostic 2026-11-07 f94
+  cov=1.00 exactid=1 live=10 decision 0191 [approved] May Arcadia's deterministic relay launch successor coordinator session
+  cov=1.00 exactid=0 live=10 decision 0246 [approved] Decision 0191 (relay launches of successor coordinator sessions) expir
+  cov=1.00 exactid=0 live=10 decision 0284 [approved] The 400k session ceiling: record your finding and replace Decision 019
+
+## 'the checkout fix' content ['checkout'] kind ['action'] any-match 9 full 9 => QUESTION(9 full matches; shows top 3)
+  cov=1.00 exactid=0 live=13 action harden-keeper-start-stale-lock-and-checkout-workspace [open] Make arcadia keeper start in src/commands/keeper.ts claim a stale lock
+  cov=1.00 exactid=0 live=13 action ignore-worker-claude-usage-request-in-gitignore [open] Ignore the worker Claude usage request and its completed sidecars in t
+  cov=1.00 exactid=0 live=13 action log-checkout-revision-at-bot-startup [open] Add the source checkout's git revision to the Discord bot's startup 'a
+  cov=1.00 exactid=0 live=13 action run-production-in-its-own-clone [open] Production works in a workspace-owned clone: the policy's repository p
+  cov=1.00 exactid=0 live=13 action settle-from-candidate-and-publish [open] Implement settlement that runs in the candidate worktree and publishes
+
+## 'the release blocker' content ['release', 'blocker'] kind [] any-match 48 full 0 => QUESTION(partial only; never confirms)
+  cov=0.50 exactid=0 live=3 action amend-action-consumes-block-scalar-and-literal-ids [open] Make amendAction consume a block-scalar next_action and write instruct
+  cov=0.50 exactid=0 live=3 action blocker-reset-script [open] Write an operator script and descriptor that resets an environment_wal
+  cov=0.50 exactid=0 live=3 action build-operator-presence-proof [open] Build the operator presence proof the answered Decision selects, so a 
+  cov=0.50 exactid=0 live=3 action fix-identity-block-fail-soft [open] The Identity block fails soft and is printed everywhere it should be: 
+  cov=0.50 exactid=0 live=3 action govern-release-and-delivery [open] Add release management from QA-passed Candidate to verified client del
+
+## 'that design' content [] kind ['design'] any-match 0 full 0 => UNRESOLVED
+
+## 'the relay plan' content ['relay'] kind ['plan'] any-match 1 full 1 => CONFIRM
+  cov=1.00 exactid=0 live=12 plan relay-use-drives-planned-work-that-production-performs [draft] relay use drives planned work that production performs
+
+## 'the cheaper model for reviews' content ['cheaper', 'model', 'reviews'] kind [] any-match 144 full 0 => QUESTION(partial only; never confirms)
+  cov=0.67 exactid=0 live=3 action build-agents-page [open] Add the dashboard /agents page that renders the agents overview read m
+  cov=0.67 exactid=0 live=3 action fix-reviewer-verdict-name-echo [open] The code reviewer's verdict parser accepts the prompt's 'Name: descrip
+  cov=0.67 exactid=0 live=3 action launch-production-builds-on-the-plan-model-rule [open] A production build Session launches on the model and effort that Decis
+  cov=0.67 exactid=0 live=3 action review-packet-for-local-commits [open] Add a read-only arcadia qa packet that prints the deterministic, self-
+  cov=0.67 exactid=0 live=3 action select-model-for-delegated-task [open] Build the deterministic just-in-time model and effort selector for a r
+
+## 'what needs me' content ['what', 'needs', 'me'] kind [] any-match 67 full 1 => CONFIRM
+  cov=1.00 exactid=0 live=0 decision 0216 [approved] Record the operator’s one-time approval to publish Clara’s What needs 
+  cov=0.67 exactid=0 live=3 action carry-answer-affordance-into-now [open] Give the Now brief what it needs to be acted on
+  cov=0.33 exactid=0 live=3 action ask-do-for-me-operator-tasks [open] Make an Ask for something only the operator can do land in the Yours p
+  cov=0.33 exactid=0 live=3 action build-attention-source-projection [open] Normalize local and GitHub work that genuinely needs the operator
+  cov=0.33 exactid=0 live=3 action close-coordinator-relay-gates-6-9-10-11 [open] Priority 2: close coordinator relay gates 6, 9, 10 and 11 and the STAR
+
+## 'production status' content ['production', 'status'] kind [] any-match 188 full 4 => QUESTION(4 full matches; shows top 3)
+  cov=1.00 exactid=0 live=0 action fix-pending-completion-gate [done] Surface a pending-Ask operator gate once in production status and reco
+  cov=1.00 exactid=0 live=0 action launch-failure-keeps-cause [done] Make a Session launch failure keep its underlying cause in the red-ale
+  cov=1.00 exactid=0 live=0 action refresh-decision-0130-status-and-1559-fake [done] Implement the two stale-text corrections from Issue #1585: record Deci
+  cov=1.00 exactid=0 live=0 decision 0091 [approved] Decide the narrow governed correction allowing the direct seven-file r
+  cov=0.50 exactid=0 live=3 action admit-ready-set-across-repositories [open] Replace current_action as a settlement-advanced pointer with ready-set
+
+## 'the review queue' content ['review', 'queue'] kind [] any-match 169 full 4 => QUESTION(4 full matches; shows top 3)
+  cov=1.00 exactid=0 live=3 action expose-bootstrap-production-controls [open] Expose the production switch, priority, capacity and review stops on t
+  cov=1.00 exactid=0 live=0 action derive-start-card-from-main [done] Add one pure function and a read-only command `arcadia start-run deriv
+  cov=1.00 exactid=0 live=0 action pin-work-classification-queue [done] Pin that work classifications route to the requires_review, blocked or
+  cov=1.00 exactid=0 live=0 decision 0034 [approved] The QA queue records three verdicts that produce no visible change and
+  cov=0.50 exactid=0 live=3 action add-review-reconcile-command [open] Close already-answered decisions from the command line
+
+RESTRICTED to [('0246', 'decision-0191-relay-launches-of-successo'), ('0244', 'when-the-relay-has-launched-a-successor-'), ('0191', 'may-arcadia-s-deterministic-relay-launch')]
+## 'the one about expiry' full 1 => CONFIRM [('0246', 1.0)]
+## 'the launcher one' full 3 => QUESTION(3 full matches; shows top 3) [('0246', 1.0), ('0191', 1.0), ('0244', 1.0)]
+## 'the first one' full 0 => UNRESOLVED []
+'the relay design' existing scoreReference best: [(0.96, 'design', 'relay'), (0.33, 'decision', '0012'), (0.33, 'decision', '0006')] n>=0.55: 1
+'the relay launch decision' existing scoreReference best: [(0.96, 'design', 'relay'), (0.5, 'action', 'settle-relay-probes-and-launch-decision'), (0.4, 'action', 'launch-helpers-from-the-timer')] n>=0.55: 1
+'the one about expiry' existing scoreReference best: [(0.38, 'action', 'make-the-now-card-answerable'), (0.33, 'decision', '0012'), (0.29, 'plan', 'one-stop-never-ends-the-card-20261126')] n>=0.55: 0
+'the relay fix' existing scoreReference best: [(0.96, 'design', 'relay'), (0.33, 'decision', '0012'), (0.33, 'action', 'point-handoff-skills-at-the-relay')] n>=0.55: 1
+'Decision 0191' existing scoreReference best: [(0.9, 'decision', '0284'), (0.9, 'decision', '0246'), (0.9, 'action', 'lengthen-the-relay-launch-expiry-to-90-days')] n>=0.55: 3

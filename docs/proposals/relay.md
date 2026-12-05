@@ -103,6 +103,10 @@ and cost for supervisors, and whether the 27B can stay loaded beside coding agen
 
 ## The proposed first slice
 
+**See also (proposed 2026-12-01):** [focus and context](../design/relay/workspace-focus-and-context.md) applies items 2 and 3
+to record references: read-only `IntakeAction` kinds inside Ask, bounded slots scored by coverage, and the menu. It adds
+no second router, and Ask's other routing classes are unchanged.
+
 **Revised for Workspace.** This supersedes anything below that conflicts:
 
 - **Answers are typed data, not formatted text.** Ask returns the kind of answer, its facts and freshness, its options and a
