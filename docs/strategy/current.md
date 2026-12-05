@@ -328,6 +328,16 @@ The operator answered Signal g14's Gauntlet close picker with "N30A N31A N32A" (
 - **How each merges.** This record is his merge. Each engine PR then merges only under its own gates: an exact-head independent review (a separate Session, at most three rounds), green required checks, a clean merge with `arcadia work merge-check --pr <n>` run immediately before it, and production Off. All four engine PRs touch authority-classified paths (`production_policy` for `src/production/` and `operator_authority` for `src/commands/actionsettle.ts` and `src/commands/agentask.ts`, both in `src/decisions/batchMerge.ts`), so each is presented to him as his merge. He said he would type "merge all" for this record; whether that word also merges the four fixes is his to say when he merges it, and until he does no agent merges them under Decisions 0060, 0080 or 0230. The builder lists each touched path in its PR body. Signal is told before any merge. None of this grants a START, spend or credentials. A source merge changes nothing live until the worker's go-broker install, which is its own gate.
 - **No builder starts before this record merges.** Rowan launches the four helpers only after it has merged and the labels are on. N32A: card `...20261203e` stays held and is not re-pinned; every merge here moves main, so a later card is re-pinned and re-minted fresh.
 - **Not admitted:** every other held engine PR. **When the admission closes:** every row has merged or been dropped, and Rowan or Signal notes that on each cause Issue and here.
+- **Closed (Fri 2026-12-04, Rowan g32).** Every row merged, each with an exact-head independent-review PASS, green CI and a clean merge-check, on the operator's "33A" (Signal g14's session `c3cbd142-aaaa-4868-b3f3-31d517b8d8f5`, uuid `26f4f35a-4c03-46ea-8985-6a6f6114abd7`, 2026-12-04T22:20:55.701Z) and, for the last row, "34A" (uuid `b8627e9e-78ce-4eaf-a1cc-2e43463fb415`, 2026-12-05T00:55:01.859Z; Rowan g32 read both at the source):
+
+  | Cause | PR | Merged at | Note |
+  |---|---|---|---|
+  | #3299 | #3333 | `6b2338015` | The superseded-input test now runs before the landing proof. No live `production-replay` was run against the preserved candidate. |
+  | #3328 | #3334 | `f2d682edf` | A non-counted `HOST_NOT_QUIET` skip when load1 is above 6. P2's threshold and Decision 0173's counting are unchanged. |
+  | #3320 | #3335 | `0cfe63e16` | `--dry-run` registers no Agent Ask. It no longer surfaces refusals that only the preview or settlement steps raise. |
+  | #3229 | #3336 | `aec3f3cad` | **Partial fix.** It refuses a worktree settlement that would write to the primary under `pnpm arcadia` and direct runs. The installed `arcadia` launcher (`scripts/arcadia`) is not covered; that gap is Issue #3337 and has no admission. #3229 stays open (`Refs`). |
+
+  None of the four is live until a go-broker release install, which is the operator's gate. The cause Issues carry the same note (#3299, #3328 and #3320 closed by their PRs; #3229 open).
 
 ## Admission (Fri 2026-12-04): #3319, scoping the run-window merge gate to Arcadia's own repository (cause #3317)
 
