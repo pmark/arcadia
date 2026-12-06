@@ -110,3 +110,10 @@ test-results/
 
 # Arcadia templates should remain committed
 !templates/
+
+# Worker Claude usage diagnostic request slot (Issue #1763): runtime metadata
+# the diagnostic writes into the checkout, not source. The request file and the
+# completed sidecars an earlier version retained beside it are ignored by exact
+# name so a successful diagnostic never dirties the checkout or blocks settlement.
+/.arcadia/worker-claude-usage.request
+/.arcadia/worker-claude-usage.request.completed-*

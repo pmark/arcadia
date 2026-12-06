@@ -72,7 +72,8 @@ function fixture() {
       HOME: path.join(root, "home"),
       ...extraEnv
     };
-    delete env.ARCADIA_WORKSPACE;
+    // Issue #1686: a restart names its workspace; a scratch directory, never the operator's live one.
+    if (!("ARCADIA_WORKSPACE" in extraEnv)) env.ARCADIA_WORKSPACE = root;
     for (const name of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) if (!(name in extraEnv)) delete env[name];
     if (!("ARCADIA_ALLOW_NONMAIN_CHECKOUT" in extraEnv)) delete env.ARCADIA_ALLOW_NONMAIN_CHECKOUT;
     return spawnSync("bash", [script, action], { encoding: "utf8", cwd: path.dirname(path.dirname(script)), env });
