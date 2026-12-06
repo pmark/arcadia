@@ -251,8 +251,17 @@ export function mergesCleanly(cwd: string, branch: string, newBase: string): boo
   });
 }
 
+/**
+ * Whether the branch has a remote copy: a configured upstream, or -- for a
+ * branch pushed without `-u` -- a same-named `refs/remotes/origin/<branch>`
+ * that already contains the local tip. A same-named origin ref that the local
+ * branch has moved past is not a copy of the local work, so it does not count.
+ */
 export function hasUpstream(cwd: string, branch: string): boolean {
-  return tryGit(cwd, ["rev-parse", "--verify", `${branch}@{upstream}`]) !== null;
+  if (tryGit(cwd, ["rev-parse", "--verify", `${branch}@{upstream}`]) !== null) return true;
+  const name = branch.replace(/^refs\/heads\//, "");
+  const remoteTip = tryGit(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}^{commit}`]);
+  return remoteTip !== null && isAncestor(cwd, `refs/heads/${name}`, `refs/remotes/origin/${name}`);
 }
 
 /** The branch's upstream in `remote/branch` form, or null when none is configured. */

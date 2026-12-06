@@ -257,9 +257,16 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
     : resolveComparisonBase(repoRoot, baseBranch);
 
   const prMerges = options.noGithub ? null : mergedPullRequests(repoRoot);
-  const prMergeCommits = new Map<string, PrMergeRecord>(
-    (prMerges ?? []).map((entry) => [entry.headBranch, { sha: entry.mergeCommitSha, headRefOid: entry.headRefOid, number: entry.number }])
-  );
+  // A head branch can carry several merged PRs (re-opened work, a follow-up PR
+  // from the same branch). Keep every record: which one covers the branch's
+  // current tip is decided per branch in evaluateMerge, never by result order.
+  const prMergeCommits = new Map<string, PrMergeRecord[]>();
+  for (const entry of prMerges ?? []) {
+    const record: PrMergeRecord = { sha: entry.mergeCommitSha, headRefOid: entry.headRefOid, number: entry.number };
+    const existing = prMergeCommits.get(entry.headBranch);
+    if (existing) existing.push(record);
+    else prMergeCommits.set(entry.headBranch, [record]);
+  }
   const readLiveCwds = options.liveProcessCwds ?? liveProcessCwds;
   const liveCwds = readLiveCwds();
 
@@ -452,7 +459,7 @@ function assessWorktree(input: {
   comparisonBase: ComparisonBase;
   controlWorktree: string;
   here: string;
-  prMergeCommits: Map<string, PrMergeRecord>;
+  prMergeCommits: Map<string, PrMergeRecord[]>;
   protections: Map<string, WorktreeProtection>;
   liveCwds: Set<string> | null;
   now: Date;
@@ -628,7 +635,7 @@ function handoffServed(protection: WorktreeProtection, input: {
   path: string;
   branch: string | null;
   compareRef: string;
-  prMergeCommits: Map<string, PrMergeRecord>;
+  prMergeCommits: Map<string, PrMergeRecord[]>;
 }): boolean {
   if (protection.kind !== "handoff-reservation") return false;
   if (input.branch === null) return false;
@@ -666,7 +673,7 @@ export function evaluateMerge(input: {
   cwd: string;
   branch: string;
   compareRef: string;
-  prMergeCommits: Map<string, PrMergeRecord>;
+  prMergeCommits: Map<string, PrMergeRecord[]>;
   /**
    * The exact commit to check for merged content, when a caller already
    * pinned one under a write interlock rather than trusting a name that could
@@ -703,8 +710,13 @@ export function evaluateMerge(input: {
   // when `headRefOid` was never fetched into this object store — `git
   // merge-base` cannot resolve it and returns false, exactly the "unmerged"
   // answer a record this repository cannot verify must get.
-  const pr = prMergeCommits.get(branch);
-  if (pr && isAncestor(cwd, revision, pr.headRefOid) && isAncestor(cwd, pr.sha, compareRef)) {
+  // Several merged PRs can share this head branch; any one whose recorded head
+  // covers the tip and whose merge commit landed is proof. Lowest PR number
+  // first keeps the reported proof deterministic.
+  const pr = [...(prMergeCommits.get(branch) ?? [])]
+    .sort((a, b) => a.number - b.number)
+    .find((candidate) => isAncestor(cwd, revision, candidate.headRefOid) && isAncestor(cwd, candidate.sha, compareRef));
+  if (pr) {
     return {
       merged: true,
       proof: "pull-request",
@@ -724,7 +736,7 @@ function assessBranches(input: {
   comparisonBase: ComparisonBase;
   claimedByWorktree: Set<string>;
   includeOwn?: boolean;
-  prMergeCommits: Map<string, PrMergeRecord>;
+  prMergeCommits: Map<string, PrMergeRecord[]>;
 }): TidyBranch[] {
   const { repoRoot, comparisonBase, claimedByWorktree, includeOwn, prMergeCommits } = input;
   const compareRef = comparisonBase.ref;
