@@ -36,6 +36,12 @@ describe("read-only press-path probe route", () => {
     expect(body.reason).toMatch(/loopback/i);
     expect(body.reason).toContain("127.0.0.1:3020");
   });
+  it("is never cached by a proxy (#2679)", async () => {
+    const { response } = await get({ origin: "http://arcadia-1.example.ts.net:3020", host: "arcadia-1.example.ts.net:3020" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const refused = await get({ host: "127.0.0.1:3020" });
+    expect(refused.response.headers.get("cache-control")).toBe("no-store");
+  });
   it("refuses a request without Origin", async () => {
     const { body } = await get({ host: "arcadia-1.example.ts.net:3020" });
     expect(body).toMatchObject({ accepted: false });

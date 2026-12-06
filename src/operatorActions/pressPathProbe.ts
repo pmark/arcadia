@@ -18,7 +18,10 @@ export interface PressPathProbeResult {
 
 export type PressPathFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export async function probePressPath(options: { url: string; fetch?: PressPathFetch }): Promise<PressPathProbeResult> {
+/** A hung server must not stall scripts/press-path-probe.sh (Issue 2679). */
+export const PRESS_PATH_PROBE_TIMEOUT_MS = 10_000;
+
+export async function probePressPath(options: { url: string; fetch?: PressPathFetch; timeoutMs?: number }): Promise<PressPathProbeResult> {
   const unreachable = (detail: string): PressPathProbeResult => ({ outcome: "unreachable", host: null, detail });
   let origin: string;
   try {
@@ -26,8 +29,23 @@ export async function probePressPath(options: { url: string; fetch?: PressPathFe
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return unreachable(`${options.url} is not an http(s) URL.`);
     origin = parsed.origin;
   } catch { return unreachable(`${options.url} is not a valid URL.`); }
+  const timeoutMs = options.timeoutMs ?? PRESS_PATH_PROBE_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await (options.fetch ?? globalThis.fetch)(options.url, { method: "GET", headers: { origin } });
+    // The race covers a fetch that ignores the abort signal; the signal stops one that honors it.
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error(`Timed out after ${timeoutMs}ms with no press-path answer.`)); }, timeoutMs);
+    });
+    // `redirect: "manual"`: an `accepted: true` body reached after a redirect would describe another host than the one named.
+    const response = await Promise.race([
+      (options.fetch ?? globalThis.fetch)(options.url, { method: "GET", headers: { origin }, redirect: "manual", signal: controller.signal }),
+      timedOut
+    ]);
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      const location = response.headers.get("location");
+      return unreachable(`${options.url} redirected (HTTP ${response.status}${location ? ` to ${location}` : ""}); probe the final press-path URL directly.`);
+    }
     let body: { accepted?: unknown; host?: unknown; reason?: unknown };
     try { body = await response.json() as typeof body; } catch { return unreachable(`HTTP ${response.status} without a press-path answer.`); }
     if (!response.ok || typeof body.accepted !== "boolean") return unreachable(`HTTP ${response.status} without a press-path answer.`);
@@ -36,6 +54,8 @@ export async function probePressPath(options: { url: string; fetch?: PressPathFe
     return { outcome: "refuse", host, detail: typeof body.reason === "string" ? body.reason : null };
   } catch (error) {
     return unreachable(error instanceof Error ? error.message : String(error));
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

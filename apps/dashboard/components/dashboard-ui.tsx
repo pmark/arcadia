@@ -491,7 +491,15 @@ type ReviewOutcome =
   | { kind: "option"; option: string }
   | { kind: "execute" };
 
-function outcomeLabel(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance: boolean): string {
+/** The resolved intent of a build-packet approval; it is approved without executing (the Session is launched separately). */
+const BUILD_PACKET_REVIEW_INTENT = "CodexBuildPacketApproval";
+
+/** True for a build-packet Decision: the only approval the dashboard may send for it is packet-only (`noExecute`). */
+export function isPacketOnlyApproval(item: Pick<DashboardReviewItem, "resolvedIntent">): boolean {
+  return item.resolvedIntent === BUILD_PACKET_REVIEW_INTENT;
+}
+
+function outcomeLabel(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance: boolean, isPacket = false): string {
   if (outcome.kind === "execute") {
     return isAcceptance ? "Accept Plan" : isPlanning ? "Approve & Run" : "Approve & Execute";
   }
@@ -501,7 +509,7 @@ function outcomeLabel(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance:
   }
 
   if (outcome.action === "approve") {
-    return isAcceptance ? "Accept Plan" : isPlanning ? "Approve & Run" : "Approve";
+    return isPacket ? "Approve packet only" : isAcceptance ? "Accept Plan" : isPlanning ? "Approve & Run" : "Approve";
   }
 
   if (outcome.action === "reassess") {
@@ -515,7 +523,7 @@ function outcomeLabel(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance:
   return outcome.action === "reject" ? (isAcceptance ? "Send back" : "Reject") : "Defer";
 }
 
-function consequenceFor(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance: boolean): string {
+function consequenceFor(outcome: ReviewOutcome, isPlanning: boolean, isAcceptance: boolean, isPacket = false): string {
   if (outcome.kind === "execute") {
     return isAcceptance
       ? "Marks the plan Artifact accepted and promotes it toward build. No coding-agent Run starts by itself."
@@ -527,6 +535,9 @@ function consequenceFor(outcome: ReviewOutcome, isPlanning: boolean, isAcceptanc
   }
 
   if (outcome.action === "approve") {
+    if (isPacket) {
+      return "Approves this build packet only. No Run starts; the guarded Session is launched separately under its own approval.";
+    }
     return isAcceptance
       ? "Marks the plan Artifact accepted and promotes it toward build. No coding-agent Run starts by itself."
       : isPlanning
@@ -649,6 +660,7 @@ export function ReviewCard({
   const isPlanning = item.resolvedIntent === "CodexPlanningRunApproval" || item.resolvedIntent === "CodexPlanningRetryApproval";
   const isAcceptance = item.resolvedIntent === "CodexPlanningArtifactAcceptance";
   const isClarification = item.resolvedIntent === "ActionClarification";
+  const isPacket = isPacketOnlyApproval(item);
   const canReassess = Boolean(onReassess) && canReassessPlanQuestion(item);
   const canFlagAgent = Boolean(onFlagAgent) && canReassessPlanQuestion(item);
   const extraOptions = item.options.filter((option) => !primaryActions.includes(option as (typeof primaryActions)[number]));
@@ -813,7 +825,7 @@ export function ReviewCard({
             View Validation
           </a>
         ) : null}
-        {!isClarification && onApproveAndExecute ? (
+        {!isClarification && !isPacket && onApproveAndExecute ? (
           <button
             type="button"
             onClick={() => startConfirm({ kind: "execute" })}
@@ -847,7 +859,7 @@ export function ReviewCard({
         {primaryActions.filter((action) =>
           isClarification
             ? action === "reject" || action === "defer"
-            : action !== "approve" || !onApproveAndExecute
+            : action !== "approve" || isPacket || !onApproveAndExecute
         ).map((action) => {
           const pending = pendingAction === action;
           const disabled = Boolean(pendingAction);
@@ -859,7 +871,7 @@ export function ReviewCard({
               disabled={!onAction || disabled}
               className={`min-h-10 rounded-md border px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${reviewActionClass(action)}`}
             >
-              {pending ? "Working..." : outcomeLabel({ kind: "action", action }, isPlanning, isAcceptance)}
+              {pending ? "Working..." : outcomeLabel({ kind: "action", action }, isPlanning, isAcceptance, isPacket)}
             </button>
           );
         })}
@@ -882,7 +894,7 @@ export function ReviewCard({
         <div className="mt-3 rounded-md border border-steel/30 bg-steel/5 p-3">
           <p className="text-sm leading-5 text-ink">
             <span className="font-semibold">This will: </span>
-            {consequenceFor(confirming, isPlanning, isAcceptance)}
+            {consequenceFor(confirming, isPlanning, isAcceptance, isPacket)}
           </p>
           {confirming.kind === "action" && confirming.action === "defer" ? (
             <div className="mt-3">
@@ -925,7 +937,7 @@ export function ReviewCard({
               disabled={confirmDisabled}
               className="min-h-10 rounded-md border border-moss/30 bg-moss/10 px-3 text-sm font-semibold text-moss transition hover:border-moss disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {pendingAction ? "Working..." : `Confirm: ${outcomeLabel(confirming, isPlanning, isAcceptance)}`}
+              {pendingAction ? "Working..." : `Confirm: ${outcomeLabel(confirming, isPlanning, isAcceptance, isPacket)}`}
             </button>
             <button
               type="button"

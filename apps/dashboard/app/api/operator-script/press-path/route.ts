@@ -25,5 +25,6 @@ export async function GET(request: Request) {
     else if (looksLoopback(host)) reason = `The Host the server saw (${host}) is a loopback address; the Tailnet serve must preserve the Host header.`;
     else reason = `The Origin (${origin}) and the Host the server saw (${host}) do not agree, or the Origin is not a plain http(s) origin.`;
   }
-  return NextResponse.json({ accepted, host, origin, reason });
+  // An explicit no-store keeps a downstream proxy from serving a stale accept for a path that has since changed.
+  return NextResponse.json({ accepted, host, origin, reason }, { headers: { "Cache-Control": "no-store" } });
 }
