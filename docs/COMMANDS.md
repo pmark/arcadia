@@ -1879,7 +1879,7 @@ paging twice. A failure in either check never stops the other; the run exits
 non-zero after both, carrying any page the other queued.
 
 The same timer run also stops a coordinator predecessor whose custody has moved (#3029,
-#3033), a step separate from the two alarms above. `coordinator accept` runs
+#3033), a step separate from the momentum alarms above. `coordinator accept` runs
 its own stop inside the incoming coordinator's agent sandbox, where tmux can
 answer unknown, so it can kill nothing and nothing retries it once custody has
 moved. The timer runs outside any sandbox. Once a minute it finds each current
@@ -2051,8 +2051,11 @@ A re-run after a terminal outcome reports the receipt (`reused: true`), runs
 nothing and pings nothing. Still open: a live proof with a real tmux pane or
 `claude` session; desktop predecessors are never stopped automatically; nothing in
 the relay writes `bg_stop_id` yet (the relay launches in tmux); and a `deferred` or
-`failed` stop has no command that re-runs it on its own. It waits for a later
-accept or a manual stop by the identity in its receipt.
+`failed` stop of a `bg`, desktop or unrecorded predecessor has no command that
+re-runs it on its own (it waits for a later accept or a manual stop by the
+identity in its receipt). Only the exact-name tmux method is retried: the host
+liveness timer re-runs it every minute (see `production liveness-check`) until a
+terminal receipt exists.
 
 ## Check A Design Record Or Field Guide
 
