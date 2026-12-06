@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Mission Log: Arcadia
@@ -4460,3 +4460,17 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-codex-validation-required-message.test.ts is a new test file that imports codexValidationCommandsRequiredMessage from ../src/projects/setup.js (lines 15-20) and asserts codexValidationCommandsRequiredMessage("arcadia") returns exactly "Codex cannot prepare a build packet for this project until it declares at least one validation command. Run: arcadia project metadata arcadia --validation-command <command>"."; "The same test file asserts the message for "proj_42" ends with "Run: arcadia project metadata proj_42 --validation-command <command>" and contains "proj_42" exactly once."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-codex-validation-required-message.test.ts, a new test file of at most 50 lines that imports only vitest and src/projects/setup.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Advanced to the next eligible Action in the explicit queue order.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-codex-validation-required-message-22a0a4ea1a4b).
+
+## 2026-12-06 — Completed arcadia/pin-experiment-guard-operations
+
+- **Did:** Completed Action arcadia/pin-experiment-guard-operations from accepted evidence (Candidate ce892edb428fec4c210f84a0a9d66f4842965ace).
+- **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-experiment-guard-operations.test.ts is a new test file that imports isGuardedOperation from ../src/workspace/experimentGuard.js (lines 605-607) and asserts isGuardedOperation returns true for "services.restart", "services.stop" and "discord-bot.start"."; "The same test file asserts isGuardedOperation returns false for "services.status", "not-an-operation" and ""."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-experiment-guard-operations.test.ts, a new test file of at most 50 lines that imports only vitest and src/workspace/experimentGuard.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
+- **Next:** Advanced to the next eligible Action in the explicit queue order.
+- **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-experiment-guard-operations-da088df73fcc).
+
+## 2026-12-06 — Completed arcadia/pin-digest-report-empty
+
+- **Did:** Completed Action arcadia/pin-digest-report-empty from accepted evidence (Candidate f25a978c9a536e3a8396bf42ac5831ad6224fd55).
+- **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-digest-report-empty.test.ts is a new test file that imports reportIsEmpty and needsYouUnavailable from ../src/digests/report.js (lines 375-377 and 268-270) and asserts reportIsEmpty returns true for a report with totals.events 0, needsYou.items [] and risks [], and false when exactly one of them differs: totals.events 1, needsYou.items [1], or risks [{ text: "r" }] (the report objects are cast, since only those three fields are read)."; "The same test file asserts needsYouUnavailable("  disk \n  full ") equals { items: [], unavailable: "disk full", listLink: null } and needsYouUnavailable("   ").unavailable is "unknown error"."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-digest-report-empty.test.ts, a new test file of at most 50 lines that imports only vitest and src/digests/report.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
+- **Next:** Plan complete; every Action is done.
+- **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-digest-report-empty-3015a3de84f8).

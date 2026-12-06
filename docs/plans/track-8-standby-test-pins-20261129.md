@@ -3,11 +3,11 @@ arcadia: v1
 type: plan
 slug: track-8-standby-test-pins-20261129
 project: arcadia
-status: active
+status: complete
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-12-05
+updated: 2026-12-06
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
@@ -211,11 +211,11 @@ actions:
     references: ["src/projects/setup.ts", "tests/pin-codex-validation-required-message.test.ts"]
   - id: pin-experiment-guard-operations
     title: Pin which host operations the experiment-workspace guard names as guarded, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which host operations the experiment-workspace guard names as guarded, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-experiment-guard-operations-da088df73fcc; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-experiment-guard-operations
     clarification: clarified
     confidence: high
@@ -231,11 +231,11 @@ actions:
     references: ["src/workspace/experimentGuard.ts", "tests/pin-experiment-guard-operations.test.ts"]
   - id: pin-digest-report-empty
     title: Pin when a digest report counts as empty and how an unavailable Needs-you section is built, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin when a digest report counts as empty and how an unavailable Needs-you section is built, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-digest-report-empty-3015a3de84f8; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-digest-report-empty
     clarification: clarified
     confidence: high
@@ -251,7 +251,6 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-experiment-guard-operations
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
