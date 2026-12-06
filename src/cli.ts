@@ -1390,7 +1390,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
     .option("--workspace <path>", "Workspace path", defaultWorkspace())
   ).action((message: string[], options: { workspace: string; kind?: string; channel?: string; link?: string; todo?: string; agent?: string; json?: boolean }, command: Command) =>
     runCliAction("ping.send", options, () => {
-      refuseLikelyMissingPingSubcommand(message, (command.parent?.parent as { rawArgs?: string[] } | null | undefined)?.rawArgs ?? []); // rawArgs is set by parse() but not typed
+      refuseLikelyMissingPingSubcommand(message, (command.parent?.parent as { rawArgs?: string[] } | null | undefined)?.rawArgs ?? [], options); // rawArgs is set by parse() but not typed
       return runPingSendCommand({ ...options, message: message.join(" "), env: process.env });
     }, renderPingSendSuccess)
   );
@@ -6112,12 +6112,26 @@ function collectRepeatable(value: string, previous: string[]): string[] {
  * Commander consumes both words, so the root's raw argv is read for them.
  */
 const LIKELY_MISSING_PING_SUBCOMMANDS = ["list", "ls", "status", "show", "get", "cat", "view", "read"];
-function refuseLikelyMissingPingSubcommand(message: string[], rawArgs: string[]): void {
+function refuseLikelyMissingPingSubcommand(
+  message: string[],
+  rawArgs: string[],
+  options: { kind?: string; channel?: string; link?: string; todo?: string; agent?: string } = {}
+): void {
   const afterPing = rawArgs[rawArgs.indexOf("ping", 2) + 1];
   if (afterPing === "send" || afterPing === "--") return;
   const word = message[0];
   if (word === undefined || !LIKELY_MISSING_PING_SUBCOMMANDS.includes(word.toLowerCase())) return;
-  throw usageError(`"${word}" is not an arcadia ping subcommand (send, pending, sent). To ping the message itself, run: arcadia ping send ${JSON.stringify(message.join(" "))}`);
+  const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`; // POSIX single quotes: no $ or backtick expansion
+  // Carry the options the user typed (kind defaults to fyi, so only a non-default one was typed) into the suggested command.
+  const carried = [
+    options.channel ? `--channel ${quote(options.channel)}` : "",
+    options.kind && options.kind !== "fyi" ? `--kind ${quote(options.kind)}` : "",
+    options.link ? `--link ${quote(options.link)}` : "",
+    options.todo ? `--todo ${quote(options.todo)}` : "",
+    options.agent ? `--agent ${quote(options.agent)}` : ""
+  ].filter(Boolean);
+  const suggested = ["arcadia ping send", ...carried, "--", quote(message.join(" "))].join(" ");
+  throw usageError(`"${word}" is not an arcadia ping subcommand (send, pending, sent). To ping the message itself, run: ${suggested}`);
 }
 
 function addJsonOption(command: Command): Command {

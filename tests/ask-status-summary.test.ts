@@ -19,12 +19,18 @@ describe("status Ask answer", () => {
     const { summary } = response.data.result;
     expect(response.data.status).not.toBeNull();
     expect(summary).not.toBe("Status shown.");
-    expect(summary).toMatch(/^Arcadia status as of \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z: 0 active projects, 0 running Actions, 0 queued Actions, 0 requiring review, \d+ recent artifacts\.$/);
+    expect(summary).toMatch(/^Arcadia status as of [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M P[SD]T: 0 active projects, 0 running Actions, 0 queued Actions, 0 requiring review, \d+ recent artifacts\.$/);
   });
 
   it("states each count the status holds", () => {
     const status = { activeProjectCount: 3, runningWorkCount: 2, queuedWorkCount: 5, requiresReviewCount: 1, recentArtifactCount: 4 } as Parameters<typeof statusAnswerSummary>[0];
     expect(statusAnswerSummary(status, new Date("2026-12-06T09:10:11.999Z")))
-      .toBe("Arcadia status as of 2026-12-06T09:10:11Z: 3 active projects, 2 running Actions, 5 queued Actions, 1 requiring review, 4 recent artifacts.");
+      .toBe("Arcadia status as of Dec 6, 1:10 AM PST: 3 active projects, 2 running Actions, 5 queued Actions, 1 requiring review, 4 recent artifacts.");
+  });
+
+  it("shows Pacific time, with daylight time in summer, never UTC", () => {
+    const status = { activeProjectCount: 0, runningWorkCount: 0, queuedWorkCount: 0, requiresReviewCount: 0, recentArtifactCount: 0 } as Parameters<typeof statusAnswerSummary>[0];
+    expect(statusAnswerSummary(status, new Date("2026-07-06T09:10:11Z"))).toContain("as of Jul 6, 2:10 AM PDT:");
+    expect(statusAnswerSummary(status, new Date("2026-12-06T09:10:11Z"))).not.toMatch(/Z:|UTC/);
   });
 });

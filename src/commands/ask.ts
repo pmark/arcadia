@@ -2014,7 +2014,11 @@ export function statusAnswerSummary(status: StatusCommandData, readAt: Date = ne
     `${status.requiresReviewCount} requiring review`,
     `${status.recentArtifactCount} recent artifacts`
   ].join(", ");
-  return `Arcadia status as of ${readAt.toISOString().slice(0, 19)}Z: ${counts}.`;
+  // Operator-facing times are Pacific (the repo's convention), e.g. "Dec 6, 10:55 AM PST".
+  const when = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
+  }).format(readAt);
+  return `Arcadia status as of ${when}: ${counts}.`;
 }
 
 function stewardshipJson(stewardship: GoalStewardshipResult): string {

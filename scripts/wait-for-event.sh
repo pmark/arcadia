@@ -47,7 +47,7 @@ fail_streak=0 # consecutive failed reads; any good read resets it (#2274: a watc
 read_failed() {
   fail_streak=$((fail_streak + 1))
   [ -n "$failed_once" ] || { failed_once=1; echo "wait-for-event: a $kind read failed; retrying until TIMEOUT" >&2; }
-  if [ $((fail_streak % 10)) -eq 0 ]; then echo "wait-for-event: $fail_streak consecutive $kind reads failed (is gh or arcadia reachable from this shell, e.g. not sandboxed?); still retrying until TIMEOUT" >&2; fi
+  if [ $((fail_streak % 10)) -eq 0 ]; then echo "wait-for-event: $fail_streak consecutive $kind reads failed (no usable answer; check that gh and arcadia can run from this shell, e.g. not sandboxed); still retrying until TIMEOUT" >&2; fi
 }
 read_ok() { # stderr only: a recovery line after a throttled failure note, so that note is not left standing
   if [ "$fail_streak" -ge 10 ]; then echo "wait-for-event: $kind reads recovered after $fail_streak consecutive failures" >&2; fi

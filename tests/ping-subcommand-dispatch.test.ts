@@ -59,6 +59,15 @@ describe("ping subcommand dispatch", () => {
     expect(queuedMessages(ws)).toEqual([]);
   });
 
+  it("keeps the options the user typed in the suggested command, shell-quoted", async () => {
+    const ws = workspace();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await runPing(ws, ["show", "$HOME's", "pr", "--kind", "look", "--link", "https://x.example/a", "--channel", "ops"]);
+    const written = stderr.mock.calls.map((call) => String(call[0])).join("");
+    expect(written).toContain("arcadia ping send --channel 'ops' --kind 'look' --link 'https://x.example/a' -- 'show $HOME'\\''s pr'");
+    expect(queuedMessages(ws)).toEqual([]);
+  });
+
   it("refuses a longer message that starts with a read verb, and a read verb with options after the message", async () => {
     const ws = workspace();
     await runPing(ws, ["list", "foo"]);
