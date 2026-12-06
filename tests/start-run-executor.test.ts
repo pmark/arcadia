@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -600,6 +600,58 @@ describe("start-run executor: P1 repo refusals consume nothing", () => {
     const result = b.run("preflight");
     expect(result.receipt).toMatchObject({ outcome: "refused", phase: "P1", allowanceConsumed: false });
     expect(result.receipt!.reason).toMatch(/not martianrover/);
+  });
+});
+
+// Issue #3262: a stale zero-byte <primary>/.git/index.lock is invisible to `git status`, yet P3's `git merge --ff-only` needs
+// it and the card burned there. P1 now refuses, read-only, before anything is consumed; the executor never removes the lock.
+describe("start-run executor: a git index lock in the primary checkout refuses before anything is consumed (#3262)", () => {
+  const lockOf = (b: Box) => path.join(b.repo, ".git", "index.lock");
+  const hasLsof = spawnSync("lsof", ["-v"], { encoding: "utf8" }).error === undefined;
+  it.each<[string, "preflight" | "run"]>([["a preflight", "preflight"], ["a press", "run"]])("refuses %s on a zero-byte lock that git status does not show, and leaves it in place", (_label, mode) => {
+    const b = box();
+    writeFileSync(lockOf(b), "");
+    expect(b.status()).toBe("");
+    const headBefore = b.head();
+    const result = b.run(mode);
+    expectRefusedClean(b, result, "P1", /git index lock .*\.git\/index\.lock \(0 bytes, \d+s old\)/, headBefore);
+    expect(result.receipt!.reason).toMatch(hasLsof ? /no process holds it open, so it is stale.*rm .*\.git\/index\.lock/ : /lsof is unavailable/);
+    expect(result.receipt!.reason).toMatch(/nothing was consumed/);
+    expect(existsSync(lockOf(b))).toBe(true);
+    expect(readFileSync(lockOf(b), "utf8")).toBe("");
+  });
+  it("refuses a non-empty lock the same way and reports its size", () => {
+    const b = box();
+    writeFileSync(lockOf(b), "partial index write");
+    const headBefore = b.head();
+    expectRefusedClean(b, b.run("preflight"), "P1", /index\.lock \(19 bytes, \d+s old\)/, headBefore);
+    expect(existsSync(lockOf(b))).toBe(true);
+  });
+  it("refuses a lock that is not a regular file and does not touch it", () => {
+    const b = box();
+    mkdirSync(lockOf(b));
+    const headBefore = b.head();
+    expectRefusedClean(b, b.run("preflight"), "P1", /index\.lock is not a regular file \(directory\)/, headBefore);
+    expect(existsSync(lockOf(b))).toBe(true);
+  });
+  it.skipIf(!hasLsof)("refuses a lock held open by a running process and names the holder, not 'stale'", () => {
+    const b = box();
+    writeFileSync(lockOf(b), "");
+    const holder = spawn("sh", ["-c", `exec 3>>"${lockOf(b)}"; exec sleep 60`], { stdio: "ignore" });
+    try {
+      for (let i = 0; i < 50 && spawnSync("lsof", ["-t", "--", lockOf(b)], { encoding: "utf8" }).stdout.trim() === ""; i += 1) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      const headBefore = b.head();
+      const result = b.run("preflight");
+      expectRefusedClean(b, result, "P1", new RegExp(`held open by pid ${holder.pid}`), headBefore);
+      expect(result.receipt!.reason).not.toMatch(/so it is stale/);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  });
+  it("passes P1 when the checkout has no index lock (the lock path is the only difference)", () => {
+    const b = box();
+    const result = b.run("preflight");
+    expect(result.receipt!.reason ?? "").not.toMatch(/index lock/);
   });
 });
 
