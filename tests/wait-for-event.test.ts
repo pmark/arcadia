@@ -101,6 +101,46 @@ describe("wait-for-event.sh", () => {
     expect(r.stdout.trim()).toBe("TIMEOUT waiting on pr 1 9");
   });
 
+  describe("failed-read diagnostics (#2274)", () => {
+    // A `gh` that fails its first <failures> calls (counted in a file), then answers `pr view` like the table.
+    const flaky = (failures: number): string => {
+      const dir = temp();
+      const counter = join(dir, "calls");
+      writeFileSync(counter, "0");
+      writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash\nn=$(( $(cat "${counter}") + 1 )); echo $n >"${counter}"\n[ "$n" -le ${failures} ] && exit 1\necho "MERGED abc123"\n`);
+      chmodSync(join(dir, "gh"), 0o755);
+      return dir;
+    };
+    const lines = (stderr: string, text: string) => stderr.split("\n").filter((l) => l.includes(text));
+
+    it("prints a throttled stderr line every 10th consecutive failed read and a recovery line, leaving stdout and the exit alone", () => {
+      const r = runSync(["pr", "o/r", "7"], envFor(flaky(25), { WAIT_TIMEOUT: "30" }));
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe("PR 7 MERGED abc123\n");
+      expect(lines(r.stderr, "a pr read failed; retrying until TIMEOUT")).toHaveLength(1);
+      expect(lines(r.stderr, "consecutive pr reads failed")).toHaveLength(2);
+      expect(r.stderr).toContain("20 consecutive pr reads failed");
+      expect(lines(r.stderr, "reads recovered after 25 consecutive failures")).toHaveLength(1);
+    });
+
+    it("stays at the single first-failure line for a short outage, with no recovery line", () => {
+      const r = runSync(["pr", "o/r", "7"], envFor(flaky(3), { WAIT_TIMEOUT: "30" }));
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe("PR 7 MERGED abc123\n");
+      expect(lines(r.stderr, "wait-for-event:")).toHaveLength(1); // only the first-failure note; the WATCHING line is unprefixed
+      expect(r.stderr).not.toContain("consecutive");
+      expect(r.stderr).not.toContain("recovered");
+    });
+
+    it("keeps TIMEOUT on stdout with exit 3 while a read never succeeds", () => {
+      const r = runSync(["pr", "o/r", "7"], envFor(flaky(1_000_000), { WAIT_TIMEOUT: "2", WAIT_INTERVAL: "0.01" }));
+      expect(r.status).toBe(3);
+      expect(r.stdout).toBe("TIMEOUT waiting on pr 7\n");
+      expect(r.stderr).toContain("consecutive pr reads failed");
+      expect(r.stderr).not.toContain("recovered");
+    });
+  });
+
   it("press: ignores preflights and earlier presses, then reports the next pressed run", async () => {
     const lib = temp();
     const receipt = (run: string, body: object) => {

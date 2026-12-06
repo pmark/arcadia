@@ -33,7 +33,8 @@
 # read. After WAIT_TIMEOUT seconds (default 21600, 6 hours) it prints TIMEOUT and
 # exits 3, so silence never looks like success. Once its baseline is taken it
 # prints one "WATCHING ..." line to stderr, and it notes its first failed read
-# there too. A bounded watch the operator asked for (2026-11-06); it decides and
+# there too, then every 10th consecutive failed read and the recovery (stderr only).
+# A bounded watch the operator asked for (2026-11-06); it decides and
 # changes nothing.
 set -u
 usage() { sed -n '2,/^[^#]/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2; } # the whole leading comment block
@@ -42,7 +43,16 @@ interval=${WAIT_INTERVAL:-60}
 deadline=$(( $(date +%s) + ${WAIT_TIMEOUT:-21600} ))
 timeout_check() { if [ "$(date +%s)" -ge "$deadline" ]; then echo "TIMEOUT waiting on $kind $*"; exit 3; fi; }
 failed_once=""
-read_failed() { [ -n "$failed_once" ] || { failed_once=1; echo "wait-for-event: a $kind read failed; retrying until TIMEOUT" >&2; }; }
+fail_streak=0 # consecutive failed reads; any good read resets it (#2274: a watcher that can never succeed must not look like a quiet one)
+read_failed() {
+  fail_streak=$((fail_streak + 1))
+  [ -n "$failed_once" ] || { failed_once=1; echo "wait-for-event: a $kind read failed; retrying until TIMEOUT" >&2; }
+  if [ $((fail_streak % 10)) -eq 0 ]; then echo "wait-for-event: $fail_streak consecutive $kind reads failed (is gh or arcadia reachable from this shell, e.g. not sandboxed?); still retrying until TIMEOUT" >&2; fi
+}
+read_ok() { # stderr only: a recovery line after a throttled failure note, so that note is not left standing
+  if [ "$fail_streak" -ge 10 ]; then echo "wait-for-event: $kind reads recovered after $fail_streak consecutive failures" >&2; fi
+  fail_streak=0
+}
 
 production_snapshot() { # "<state> rev <n>", then ";<project/action> <kind>" per escalation, sorted; $1=edges leads with "scope=<sorted,joined|null>;"
   arcadia production status --json 2>/dev/null | node -e '
@@ -148,6 +158,7 @@ case $kind in
     while :; do
       for n in "$@"; do
         s=$(gh pr view "$n" --repo "$repo" --json state,mergeCommit --jq '.state+" "+(.mergeCommit.oid // "")' 2>/dev/null) || { read_failed; continue; }
+        read_ok
         case $s in MERGED*|CLOSED*) echo "PR $n ${s% }"; exit 0 ;; esac
       done
       timeout_check "$@"; sleep "$interval"
@@ -174,6 +185,7 @@ case $kind in
         { gh pr view "$n" --repo "$repo" --json state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,mergeCommit >"$tmp/view" 2>/dev/null &&
           gh api --paginate "repos/$repo/issues/$n/comments" --jq '.[] | {body, html_url}' >"$tmp/comments" 2>/dev/null &&
           out=$(ready_event "$n" "$tmp/view" "$tmp/comments"); } || { read_failed; continue; }
+        read_ok
         [ -n "$out" ] && { echo "$out"; exit 0; }
       done
       timeout_check "$@"; sleep "$interval"
@@ -183,11 +195,13 @@ case $kind in
     before=""
     if [ -n "$edges" ]; then # quieter: only a class change, a new escalation or a scope change exits; each other update replaces the baseline
       until before=$(production_snapshot edges) && [ -n "$(state_class "${before#*;}")" ]; do read_failed; timeout_check; sleep "$interval"; done
+      read_ok
       echo "WATCHING production ${before#*;}" >&2
       while :; do
         sleep "$interval"
         now=$(production_snapshot edges) || { read_failed; timeout_check; continue; }
         [ -n "$(state_class "${now#*;}")" ] || { read_failed; timeout_check; continue; } # no class: keep the last known one
+        read_ok
         b=${before#*;} n=${now#*;}
         [ "$(state_class "$b")" != "$(state_class "$n")" ] && { echo "PRODUCTION ${n%%;*} (was ${b%%;*})"; exit 0; }
         added=$(new_escalation "${b#"${b%%;*}"}" "${n#"${n%%;*}"}") # the escalations alone: a state or revision change is not one
@@ -198,10 +212,12 @@ case $kind in
       done
     fi
     until before=$(production_snapshot); do read_failed; timeout_check; sleep "$interval"; done
+    read_ok
     echo "WATCHING production ${before%%;*}" >&2
     while :; do
       sleep "$interval"
       now=$(production_snapshot) || { read_failed; timeout_check; continue; }
+      read_ok
       [ "${now%%;*}" != "${before%%;*}" ] && { echo "PRODUCTION ${now%%;*} (was ${before%%;*})"; exit 0; }
       added=$(new_escalation "$before" "$now")
       [ -n "$added" ] && { echo "PRODUCTION ${now%%;*} ESCALATION $added"; exit 0; }

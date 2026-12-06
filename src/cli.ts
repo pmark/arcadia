@@ -1390,7 +1390,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
     .option("--workspace <path>", "Workspace path", defaultWorkspace())
   ).action((message: string[], options: { workspace: string; kind?: string; channel?: string; link?: string; todo?: string; agent?: string; json?: boolean }, command: Command) =>
     runCliAction("ping.send", options, () => {
-      refuseLikelyMissingPingSubcommand(message, command.parent?.args ?? []);
+      refuseLikelyMissingPingSubcommand(message, (command.parent?.parent as { rawArgs?: string[] } | null | undefined)?.rawArgs ?? []); // rawArgs is set by parse() but not typed
       return runPingSendCommand({ ...options, message: message.join(" "), env: process.env });
     }, renderPingSendSuccess)
   );
@@ -6105,15 +6105,19 @@ function collectRepeatable(value: string, previous: string[]): string[] {
 
 /**
  * `ping` defaults to `send`, so `arcadia ping list` would queue a real operator
- * ping reading "list" (issue #2570). A lone likely-but-missing subcommand word
- * with no `send` on the command line is refused; `ping send list` still sends.
+ * ping reading "list" (issue #2570), and `arcadia ping show <id>` one reading
+ * "show <id>" (issue #2592). A message whose first word is a likely-but-missing
+ * read subcommand, of any length, is refused unless the word right after `ping`
+ * is an explicit `send` or `--`; `ping send show me` and `ping -- show me` still send.
+ * Commander consumes both words, so the root's raw argv is read for them.
  */
-const LIKELY_MISSING_PING_SUBCOMMANDS = ["list", "ls", "status", "show"];
-function refuseLikelyMissingPingSubcommand(message: string[], pingArgs: string[]): void {
-  if (message.length !== 1 || pingArgs.includes("send")) return;
+const LIKELY_MISSING_PING_SUBCOMMANDS = ["list", "ls", "status", "show", "get", "cat", "view", "read"];
+function refuseLikelyMissingPingSubcommand(message: string[], rawArgs: string[]): void {
+  const afterPing = rawArgs[rawArgs.indexOf("ping", 2) + 1];
+  if (afterPing === "send" || afterPing === "--") return;
   const word = message[0];
-  if (!LIKELY_MISSING_PING_SUBCOMMANDS.includes(word.toLowerCase())) return;
-  throw usageError(`"${word}" is not an arcadia ping subcommand (send, pending, sent). To ping the word itself, run: arcadia ping send ${word}`);
+  if (word === undefined || !LIKELY_MISSING_PING_SUBCOMMANDS.includes(word.toLowerCase())) return;
+  throw usageError(`"${word}" is not an arcadia ping subcommand (send, pending, sent). To ping the message itself, run: arcadia ping send ${JSON.stringify(message.join(" "))}`);
 }
 
 function addJsonOption(command: Command): Command {
