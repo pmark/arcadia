@@ -4,7 +4,7 @@ type: decision
 id: "0319"
 slug: authorize-one-start-card-worker-claude-usage-diagnostic-2026-12-06-a86fe9eb
 project: arcadia
-status: open
+status: approved
 question: Authorize one START card worker Claude usage diagnostic 2026-12-06 a86fe9eb
 gap_type: missing-decision
 gate_question: resists_reversal
@@ -19,6 +19,8 @@ options:
 confidence: high
 plan: track-8-standby-test-pins-20261129
 updated: 2026-12-06
+answer: Authorize one worker Claude usage diagnostic c23280b85ed1778be2528c2028252a9865e2b26bd881d9cd7992dc1b802ac4d8
+decided: 2026-12-06
 ---
 
 # Decision 0319: Authorize one START card worker Claude usage diagnostic 2026-12-06 a86fe9eb
