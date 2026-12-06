@@ -1347,6 +1347,22 @@ function outOfScopePointerHold(
 }
 
 /**
+ * Issues #2941 and #2891, Decision 0282 (answer A): a batch fails on an escalation that is still open, never on one resolved in
+ * the run. An escalation row on an in-scope Action that is already done (merged) is resolved: the Action completing is its
+ * resolution, and the row is only awaiting the tick's prune, which can come a moment after the scope-complete event is written
+ * (a row recorded while production was Off and not yet pruned reads the same way). `escalated`, which
+ * `readDayGrantEvidence` hands to `isFailedBatch`, counts only rows on in-scope Actions that are NOT done; `escalatedResolved`
+ * keeps the rows on done Actions as evidence beside it, so the history of the night stays readable. The scope-complete event
+ * is written only when every in-scope Action is done, so `escalated` is 0 there today; the split keeps it a true count of
+ * unresolved escalations if that precondition is ever loosened. Pure, so the rule is tested without a database.
+ */
+export function countScopeEscalations(rowActionKeys: readonly string[], scopeKeys: readonly string[], doneKeys: ReadonlySet<string>): { escalated: number; escalatedResolved: number } {
+  const inScope = rowActionKeys.filter((key) => scopeKeys.includes(key));
+  const resolved = inScope.filter((key) => doneKeys.has(key)).length;
+  return { escalated: inScope.length - resolved, escalatedResolved: resolved };
+}
+
+/**
  * The end of an Action-scoped run: every in-scope Action of this Project is
  * done and the pointer has moved out of scope, so the worker will never
  * launch again under this policy. One attention ping per policy revision (an
@@ -1378,15 +1394,18 @@ function announceScopeComplete(
       "SELECT 1 FROM events WHERE event_type = 'managed_production.scope_complete' AND json_extract(payload_json, '$.projectSlug') = ? AND json_extract(payload_json, '$.policyRevision') = ? LIMIT 1"
     ).get(input.projectSlug, revision);
     if (already) return;
-    const escalated = (db.prepare("SELECT action_key FROM production_operator_escalations").all() as Array<{ action_key: string }>)
-      .filter((row) => scopeKeys.includes(row.action_key)).length;
+    const { escalated, escalatedResolved } = countScopeEscalations(
+      (db.prepare("SELECT action_key FROM production_operator_escalations").all() as Array<{ action_key: string }>).map((row) => row.action_key),
+      scopeKeys,
+      done
+    );
     const message = boundedPingMessage(
       `Production scope complete for ${input.projectSlug}: ${scopeKeys.length} merged, ${escalated} escalated. Nothing left in scope; turn production Off when ready.`
     );
     recordEvent(db, {
       eventType: "managed_production.scope_complete",
       projectId: null,
-      payload: { projectSlug: input.projectSlug, policyRevision: revision, merged: scopeKeys.length, escalated },
+      payload: { projectSlug: input.projectSlug, policyRevision: revision, merged: scopeKeys.length, escalated, escalatedResolved },
       at: input.now.toISOString()
     });
     input.log(message);
