@@ -3,7 +3,7 @@
   "fingerprints": {
     "continuation": "87be05e14fc693ace1ac1668f9432d427b23233811ba1b30d58b4d2e8eac4ffe",
     "agent-asks": "e321345d3a373048ad8b9f08b9d30d715c67b39780d64187dc5f2ea93e129229",
-    "operator-actions": "acd448c42208987e633967345e5edc910992c86ef6ac423b6366f10c88929483",
+    "operator-actions": "328727b21be02d9446c5fd4eb4278f3b6f97d8df1c1b94ccbc13fe90ad82bba3",
     "proposals": "2b781df466a30191591790e5029f8107dc9d6e18cc1f1cf264a90cf3d092ac62",
     "principles": "119a74f7aaaa14380943f2a965a3a8f60e71fa01f67483c801bc3be5f9ea0894",
     "pull-requests": "44e1106a85003010c7201a22a68f3bbeffe4b5e08ae6484fac80e750032b9a1f",
@@ -31,7 +31,7 @@
     "process-critic": "b8f75307eb548a87c8adffe1396418b90fe4f0b961fd8df978e1bd5a4442d3b8",
     "relay-mode": "3448d7cf69abd62380f35a39c93c85fa3f91fe062da3e7c87874e27415695885",
     "relay-driven-operations": "85c873d8d5a9df40b2103dd5a950d5be5722801723247ced3bb8d634e0d7abcc",
-    "coordinator-handoff": "8aa9b15f779901d805d3efdcb3f99967790691a940c66820b7042c521f3393d6",
+    "coordinator-handoff": "afeb1d0f5fa1a9d28b2d8166221445d61f573aa9eb2aafb8ed4e0df0fb903818",
     "helper-launch": "abef58573ecc8d3812e38880a91b884585889f5c70e708dfc20c98eb299d89a0",
     "signal": "1f1b13c75b07467029c44d74ddabc49eec2c905c7fe76b1c905486710027813a",
     "production-24x7": "043ba90d227702fa783e9efae9418a32a479b9b5fcbbe39c963a0b3600843f82",

@@ -1878,6 +1878,28 @@ restarts both episodes, and the ping outbox's episode key stops a retry from
 paging twice. A failure in either check never stops the other; the run exits
 non-zero after both, carrying any page the other queued.
 
+The same timer run also stops a coordinator predecessor whose custody has moved (#3029,
+#3033), a step separate from the momentum alarms above. `coordinator accept` runs
+its own stop inside the incoming coordinator's agent sandbox, where tmux can
+answer unknown, so it can kill nothing and nothing retries it once custody has
+moved. The timer runs outside any sandbox. Once a minute it finds each current
+custodian's immediate predecessor generation that has yielded custody (status
+`handed_off`), has its stand-down
+recorded for that custodian, was relay-launched under exactly
+`arcadia-coord-<role>-g<N>`, has a recorded session id and has no terminal stop
+receipt. For each it runs the stop from "Predecessor stop after accept" as
+runner `host-timer`, with the same interlocks, settled probe, pane-identity
+check and `predecessor-stop-g<N>.json` receipt (a `failed` receipt becomes
+`stopped`, keeping the earlier one as `supersedes`). A terminal receipt ends
+candidacy, so later runs probe and kill nothing. Only that exact tmux case is a
+target: never a bg, desktop or unrecorded predecessor, an older generation or
+the successor. A deferral, including a held relay lock, is not paged; the next
+minute retries. START's no-competing-Session check tolerates the live
+predecessor only until its stop receipt becomes terminal, and for at most 30
+minutes after the accept (see `coordinator relay-sessions`). If a run still
+leaves it unconfirmed stopped past that window, START holds it and the operator
+is paged once for that generation; stop it by hand.
+
 `production keeper-heartbeat` is the keeper's side: it writes
 `<workspace>/.arcadia/armed-wakes/momentum-keeper.json`
 (`arcadia-armed-wake-v1`, role `momentum-keeper`, `armedUntil` = now plus
@@ -1940,7 +1962,16 @@ pnpm arcadia coordinator relay-sessions --project <slug> [--workspace <path>] [-
 Read-only. Lists the exact tmux names of registered, relay-launched, current
 coordinator custodians that `scripts/start-run.sh`'s no-competing-Session check
 tolerates, with a reason for each name it holds back (a handoff in flight, not
-relay-launched). It starts, stops and records nothing and grants no authority.
+relay-launched). Besides custodians it tolerates one more name per role: a
+current custodian's immediate predecessor generation that has yielded custody
+with its stand-down recorded, recorded under exactly `arcadia-coord-<role>-g<N>` and its
+own session id, whose stop receipt is absent or not terminal (`failed`,
+`deferred`), and only within 30 minutes of the custodian's recorded accept. That
+tolerance lasts until the host liveness timer stops it (see `production
+liveness-check`); a terminal receipt, an unreadable receipt, an expired window or
+an unreadable accept time holds it, and a live session under that name is then a
+competing Session to stop by hand. It starts, stops and records nothing and
+grants no authority.
 See `docs/agent-guidance/coordinator-handoff-design.md`, "START and the relay's
 tmux sessions". A live session is tolerated only if it also runs the row's
 recorded `--session-id`, which START checks itself.
@@ -2020,8 +2051,11 @@ A re-run after a terminal outcome reports the receipt (`reused: true`), runs
 nothing and pings nothing. Still open: a live proof with a real tmux pane or
 `claude` session; desktop predecessors are never stopped automatically; nothing in
 the relay writes `bg_stop_id` yet (the relay launches in tmux); and a `deferred` or
-`failed` stop has no command that re-runs it on its own. It waits for a later
-accept or a manual stop by the identity in its receipt.
+`failed` stop of a `bg`, desktop or unrecorded predecessor has no command that
+re-runs it on its own (it waits for a later accept or a manual stop by the
+identity in its receipt). Only the exact-name tmux method is retried: the host
+liveness timer re-runs it every minute (see `production liveness-check`) until a
+terminal receipt exists.
 
 ## Check A Design Record Or Field Guide
 

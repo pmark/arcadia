@@ -291,7 +291,7 @@ pinned descriptor, so per-card review is small.
   (restart-arcadia-services) rewrites that same worker label back to a
   source-run worker and so unbinds it; the next START card binds it again.
 - **After activation, assert capacity freshness.** Once the press has activated
-  the Plan, run `arcadia capacity --json` and confirm the Claude reading's
+  the Plan, run `arcadia production capacity --json` and confirm the Claude reading's
   observed time is newer than the press time. The worker refreshes Claude usage
   before every admission (`preAdmission` in src/commands/worker.ts), so an older
   reading means that refresh did not land. If it is not newer, do not rerun the
