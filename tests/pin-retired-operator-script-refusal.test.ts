@@ -5,11 +5,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Issue #1262, second item: a hash-pinned retired operator-script entry is hidden from the
- * listing, but legacyRetirements.json states "/runs runtime validation is unchanged, so these
- * entries still refuse to load or run". apps/dashboard/app/api/operator-script/retired-entries.test.ts
- * covers the listing; this file pins that loadDescriptor and POST still refuse the entry, so
- * retirement can never make an unrunnable legacy entry launchable.
+ * Issue #1262, second item. legacyRetirements.json states that retirement changes only the
+ * listing: "/runs runtime validation is unchanged, so these entries still refuse to load or
+ * run". The refusal comes from the unchanged contract validation in loadDescriptor, which
+ * never consults the retirement manifest, so these tests pin exactly that: a hash-pinned
+ * retired entry (a legacy descriptor that fails the current contract) is hidden from GET,
+ * yet loadDescriptor and POST still refuse it (409 INVALID_OPERATOR_CONTRACT), and its script
+ * never runs. If retirement ever skipped validation, the entry would become launchable and
+ * these tests would fail. The retired-entry listing itself is covered by
+ * apps/dashboard/app/api/operator-script/retired-entries.test.ts.
  */
 
 const roots: string[] = [];
@@ -53,36 +57,44 @@ const post = (route: { POST: (request: Request) => Promise<Response> }) =>
     body: JSON.stringify({ id: "legacy-entry" })
   }));
 
+/** Polls until the marker appears or the bounded deadline passes; true when the script ran. */
+async function scriptRan(marker: string, deadlineMs = 750): Promise<boolean> {
+  const deadline = Date.now() + deadlineMs;
+  while (Date.now() < deadline) {
+    if (existsSync(marker)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return existsSync(marker);
+}
+
 describe("a hash-pinned retired operator-script entry still refuses to load or run (#1262)", () => {
-  it("is listed as retired: GET skips it silently, so retirement hides it without validating it", async () => {
+  it("is hidden from the listing: GET skips the pinned entry silently", async () => {
     const { route, error } = await fixture(true);
     const body = await (await route.GET()).json() as { scripts: unknown[] };
     expect(body.scripts).toEqual([]);
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("loadDescriptor rejects the retired entry", async () => {
+  it("loadDescriptor still rejects the retired entry on the unchanged contract validation", async () => {
     const { route } = await fixture(true);
-    await expect(route.loadDescriptor("legacy-entry")).rejects.toThrow();
+    await expect(route.loadDescriptor("legacy-entry")).rejects.toMatchObject({ reason: "INVALID_OPERATOR_CONTRACT" });
   });
 
-  it("POST refuses to launch the retired entry and never runs its script", async () => {
+  it("POST refuses the retired entry with the 409 contract refusal and never runs its script", async () => {
     const { route, marker, dir } = await fixture(true);
     const response = await post(route);
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).not.toBe(202);
-    expect(await response.json()).not.toMatchObject({ status: "running" });
-    // The script never ran and no run record or state was created for it.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(existsSync(marker)).toBe(false);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "INVALID_OPERATOR_CONTRACT" });
+    // The refusal precedes the spawn, so no script run, run record or state exists.
+    expect(await scriptRan(marker)).toBe(false);
     expect(existsSync(path.join(dir, "runs"))).toBe(false);
   });
 
-  it("refuses the same entry identically when it is not retired, so retirement grants nothing", async () => {
+  it("POST refuses the same entry with the same 409 when it is not retired, so retirement neither adds nor lifts the refusal", async () => {
     const { route, marker } = await fixture(false);
     const response = await post(route);
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(existsSync(marker)).toBe(false);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "INVALID_OPERATOR_CONTRACT" });
+    expect(await scriptRan(marker)).toBe(false);
   });
 });

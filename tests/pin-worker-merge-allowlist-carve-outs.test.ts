@@ -7,6 +7,11 @@ import { isWorkerMergeSafePath, WORKER_MERGE_EXCLUDED_DOCUMENTS } from "../src/p
  * without the operator. tests/worker-merge.test.ts covers the agent-guidance index
  * targets and a sample of carve-outs; this file pins every carve-out of the allowlist
  * as a table, so widening the allowlist (dropping a carve-out) fails a test.
+ *
+ * Some rows repeat ones in tests/worker-merge.test.ts on purpose: this file is the single
+ * complete carve-out table, so it can be read and extended without cross-referencing. What it
+ * adds there: relay-driven-operations.md, the other six governance names, nesting depth, the
+ * setup* variants, in-set case spellings and the exact excluded-document set.
  */
 
 describe("worker-merge allowlist carve-outs (#1987, #1990)", () => {
