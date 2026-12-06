@@ -497,6 +497,35 @@ describe("go broker agent setup", () => {
     expect(readFileSync(profile, "utf8")).toContain("Retired by `arcadia go-broker install`");
   });
 
+  it("treats sandbox_mode as legacy only at the top level, never inside another table or comment (Issue #1095)", () => {
+    const fixture = createFixture();
+    const options = setupOptions(fixture, []);
+    const paths = resolveAgentSetupPaths(fixture.home);
+    const scoped = [
+      "# sandbox_mode = \"workspace-write\" is retired",
+      'model = "gpt-test"',
+      "",
+      "[profiles.review]",
+      'sandbox_mode = "read-only"',
+      "",
+      "[profiles.build]",
+      'model = "other" # sandbox_mode = "danger-full-access"',
+      ""
+    ].join("\n");
+    write(paths.codexConfig, scoped);
+
+    const result = configureGoBrokerAgents(options);
+    expect(result.status.checks.noLegacyCodexSandbox).toBe(true);
+    expect(result.status.ready).toBe(true);
+    // The table-scoped value is the operator's own and is never stripped.
+    expect(readFileSync(paths.codexConfig, "utf8")).toMatch(/\[profiles\.review\]\nsandbox_mode = "read-only"/);
+    expect(inspectGoBrokerAgentSetup(options).checks.noLegacyCodexSandbox).toBe(true);
+
+    // A top-level key is still legacy.
+    write(paths.codexConfig, `sandbox_mode = "workspace-write"\n${scoped}`);
+    expect(inspectGoBrokerAgentSetup(options).checks.noLegacyCodexSandbox).toBe(false);
+  });
+
   it.each([
     ['sandbox_mode = "workspace-write"', ":workspace"],
     ['sandbox_mode = "read-only"', ":read-only"],
