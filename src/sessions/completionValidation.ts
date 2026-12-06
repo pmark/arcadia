@@ -301,11 +301,21 @@ function assertNoSymlinkBelow(source: string, relative: string): void {
 /** pnpm's own module-resolution metadata: the only dotfiles bridged (a tool cache such as `.vite-temp` stays private to the run). */
 const PNPM_METADATA_ENTRIES = new Set([".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"]);
 
-/** Bounds on glob expansion: a dependency root is a Project's own tree, but never walk without limit. */
+/**
+ * Bounds on glob expansion: a dependency root is a Project's own tree, but never walk without limit. The member cap
+ * counts every directory a pattern matches (in sorted order) before the `package.json` filter, so a `**` pattern over
+ * a tree with more than 500 matching directories silently loses the members past the 500th: a bounded, documented
+ * loss, no worse than skipping every glob member as before. Prefer `dir/*` patterns for large trees.
+ */
 const MAX_GLOB_DEPTH = 6;
 const MAX_GLOB_MEMBERS = 500;
 
-/** A pnpm workspace glob as a matcher: `*` stays within one path segment, `**` crosses segments. The pattern's characters are limited to `[A-Za-z0-9._/*-]`. */
+/**
+ * A pnpm workspace glob as a matcher: `*` stays within one path segment, `**` crosses segments. The pattern's
+ * characters are limited to `[A-Za-z0-9._/*-]`. In this matcher (used for `!` exclusions) `**` matches one or more
+ * segments, whereas expansion of an include walks `**` as zero or more, so `!**\/test/**` does not exclude a top-level
+ * `test/x`; write that exclusion as `!test/**` as well.
+ */
 function memberGlobRegExp(pattern: string): RegExp {
   const source = pattern.split("/").map((segment) => segment === "**" ? "(?:[^/]+/)*[^/]+" : segment.replace(/\./g, "\\.").replace(/\*/g, "[^/]*")).join("/");
   return new RegExp(`^${source}$`);

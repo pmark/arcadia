@@ -162,13 +162,18 @@ if [[ "$ACTION" == "status" ]]; then
   STATUS_OUTPUT="$("$IMPL" status "$REPO")" || STATUS_CODE=$?
   # The workspace the worker serves: ARCADIA_WORKSPACE, else the one Arcadia itself resolves (Issue #1686: never the
   # implementation's built-in default path, which does not exist on this host). None resolved means no lock note.
+  # Resolving starts the CLI cold, so it happens only when a stopped worker needs the note, once, within a bounded wait.
   # shellcheck source=lib/configured-workspace.sh
   source "$REPO/scripts/lib/configured-workspace.sh"
-  STATUS_WORKSPACE="${ARCADIA_WORKSPACE:-$(configured_workspace "$REPO")}"
+  STATUS_WORKSPACE="${ARCADIA_WORKSPACE:-}"
+  STATUS_WORKSPACE_RESOLVED="${ARCADIA_WORKSPACE:+1}"
   if [[ -n "$STATUS_OUTPUT" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       printf '%s\n' "$line"
-      if [[ "$line" == "worker: stopped" ]]; then worker_lock_holder_note "$REPO" "$STATUS_WORKSPACE" || true; fi
+      if [[ "$line" == "worker: stopped" ]]; then
+        if [[ -z "$STATUS_WORKSPACE_RESOLVED" ]]; then STATUS_WORKSPACE="$(configured_workspace "$REPO")"; STATUS_WORKSPACE_RESOLVED=1; fi
+        worker_lock_holder_note "$REPO" "$STATUS_WORKSPACE" || true
+      fi
     done <<<"$STATUS_OUTPUT"
   fi
   exit "$STATUS_CODE"

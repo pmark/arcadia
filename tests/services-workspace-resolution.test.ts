@@ -27,25 +27,25 @@ function stub(file: string, body: string): void {
 }
 
 /** A bin directory whose `pnpm` prints `output` (and exits `status`) for any call, recording its arguments. */
-function fakeArcadia(root: string, output: string, status = 0) {
+function fakeArcadia(root: string, output: string, status = 0, hangSeconds = 0) {
   const bin = path.join(root, "bin");
   mkdirSync(bin, { recursive: true });
   const calls = path.join(root, "pnpm.calls");
   const canned = path.join(root, "pnpm.out");
   writeFileSync(canned, output);
-  stub(path.join(bin, "pnpm"), `echo "$*" >> "${calls}"\ncat "${canned}"\nexit ${status}`);
+  stub(path.join(bin, "pnpm"), `echo "$*" >> "${calls}"\n${hangSeconds ? `sleep ${hangSeconds}\n` : ""}cat "${canned}"\nexit ${status}`);
   stub(path.join(bin, "uname"), "echo Darwin");
   return { bin, calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : "") };
 }
 
-function resolveWith(output: string, status = 0): { stdout: string; status: number | null; calls: string } {
+function resolveWith(output: string, status = 0, extraEnv: Record<string, string> = {}, hangSeconds = 0): { stdout: string; stderr: string; status: number | null; calls: string } {
   const root = scratch();
-  const fake = fakeArcadia(root, output, status);
+  const fake = fakeArcadia(root, output, status, hangSeconds);
   const result = spawnSync("bash", ["-c", `source "${lib}"; configured_workspace "${root}"`], {
     encoding: "utf8",
-    env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root }
+    env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root, TMPDIR: root, ...extraEnv }
   });
-  return { stdout: result.stdout, status: result.status, calls: fake.calls() };
+  return { stdout: result.stdout, stderr: result.stderr, status: result.status, calls: fake.calls() };
 }
 
 describe("configured_workspace (Issue #1686)", () => {
@@ -56,7 +56,7 @@ describe("configured_workspace (Issue #1686)", () => {
     const fake = fakeArcadia(root, JSON.stringify({ ok: true, data: { source: "user config", workspacePath: workspace } }, null, 2));
     const result = spawnSync("bash", ["-c", `source "${lib}"; configured_workspace "${root}"`], {
       encoding: "utf8",
-      env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root }
+      env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root, TMPDIR: root }
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`${workspace}\n`);
@@ -75,19 +75,47 @@ describe("configured_workspace (Issue #1686)", () => {
       expect(result.stdout).toBe("");
     }
   });
+
+  it("never prints the path of a refusal (ARCADIA_REQUIRE_INLINE_WORKSPACE=1), even when that directory exists", () => {
+    const declined = scratch();
+    const payload = JSON.stringify({
+      ok: true,
+      command: "workspace.resolve",
+      data: {
+        source: "user config", workspacePath: null, detail: "inline workspace required", inlineWorkspaceRequired: true,
+        refused: { code: "INLINE_WORKSPACE_REQUIRED", workspacePath: declined, source: "user config", remedy: "pass --workspace" }
+      }
+    }, null, 2);
+    const result = resolveWith(payload);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    // A null data.workspacePath ahead of a later string path still resolves nothing.
+    const reordered = resolveWith(`{"data": {"workspacePath": null, "other": {"workspacePath": "${declined}"}}}`);
+    expect(reordered.stdout).toBe("");
+  });
+
+  it("gives up after the bounded wait, says so on stderr, prints nothing and exits 0", () => {
+    const real = scratch();
+    const started = Date.now();
+    const result = resolveWith(JSON.stringify({ data: { workspacePath: real } }), 0, { ARCADIA_WORKSPACE_RESOLVE_TIMEOUT: "1" }, 20);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("did not answer within 1s");
+  });
 });
 
 describe("services.sh without ARCADIA_WORKSPACE (Issue #1686)", () => {
-  function run(action: "restart" | "status", env: Record<string, string>, workspaceJson: string) {
+  function run(action: "restart" | "status", env: Record<string, string>, workspaceJson: string, workerLine = "worker: stopped") {
     const root = scratch();
     const fake = fakeArcadia(root, workspaceJson);
     const calls = path.join(root, "impl.calls");
     const impl = path.join(root, "impl.sh");
     // The default the real implementation declares is a path that does not exist; a stub that reports it must not steer status.
-    stub(impl, `echo "$1" >> "${calls}"\nif [[ "$1" == "status" ]]; then echo "worker: stopped"; fi\nexit 0`);
-    const clean: NodeJS.ProcessEnv = { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root, ARCADIA_RESTART_SCRIPT: impl, ARCADIA_ALLOW_NONMAIN_CHECKOUT: "test", ARCADIA_DASHBOARD_WARM: "0", ...env };
+    stub(impl, `echo "$1" >> "${calls}"\nif [[ "$1" == "status" ]]; then echo "${workerLine}"; fi\nexit 0`);
+    const clean: NodeJS.ProcessEnv = { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: root, TMPDIR: root, ARCADIA_RESTART_SCRIPT: impl, ARCADIA_ALLOW_NONMAIN_CHECKOUT: "test", ARCADIA_DASHBOARD_WARM: "0", ...env };
     const result = spawnSync("bash", [path.join(scripts, "services.sh"), action], { encoding: "utf8", env: clean });
-    return { result, implCalls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [], root };
+    return { result, implCalls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [], root, resolverCalls: fake.calls() };
   }
 
   it("refuses restart, never reaches the implementation, and hints at the workspace Arcadia resolves", () => {
@@ -118,5 +146,15 @@ describe("services.sh without ARCADIA_WORKSPACE (Issue #1686)", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("worker: stopped");
     expect(implCalls).toEqual(["status"]);
+  });
+
+  it("starts the cold resolver only when a stopped worker needs the lock note, and once", () => {
+    const running = run("status", {}, JSON.stringify({ data: { workspacePath: scratch() } }), "worker: running (pid 7)");
+    expect(running.result.status).toBe(0);
+    expect(running.resolverCalls).toBe("");
+    const stopped = run("status", {}, JSON.stringify({ data: { workspacePath: scratch() } }));
+    expect(stopped.resolverCalls).toBe("-s arcadia workspace resolve --json\n");
+    const explicit = run("status", { ARCADIA_WORKSPACE: scratch() }, "");
+    expect(explicit.resolverCalls).toBe("");
   });
 });
