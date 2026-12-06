@@ -887,7 +887,7 @@ function renderIssuesForOperator(label: string, issues: PlanningArtifactValidati
  * a recorded selection that is unreadable or no longer reproducible yields null.
  */
 function packetBoundArguments(workspace: string, invocation: CodexInvocation): string[] | null {
-  let selection: { bindingId?: string | null; effort?: string | null } | null = null;
+  let selection: { bindingId?: string | null; effort?: string | null } | null;
   try {
     const metadata = JSON.parse(readFileSync(path.join(workspace, path.dirname(invocation.prompt_path), "metadata.json"), "utf8")) as {
       providerSelection?: { bindingId?: string | null; effort?: string | null } | null;
@@ -897,7 +897,7 @@ function packetBoundArguments(workspace: string, invocation: CodexInvocation): s
     // Packets Arcadia prepares always write metadata.json; one without it records no selection to reproduce.
     selection = null;
   }
-  let adapters: ProviderAdapterRegistry | null = null;
+  let adapters: ProviderAdapterRegistry | null;
   try {
     adapters = JSON.parse(readFileSync(getWorkspacePaths(workspace).providerAdapters, "utf8")) as ProviderAdapterRegistry;
   } catch {
