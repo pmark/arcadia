@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { validatePlanningArtifact } from "../src/stewardship/artifactValidator.js";
+import {
+  extractPlanningPromotionFields,
+  validatePlanningArtifact
+} from "../src/stewardship/artifactValidator.js";
 import {
   completePlanningArtifact,
   completePlanningPacket,
@@ -264,5 +267,47 @@ describe("approval contradiction is judged per sentence (Issue #1277)", () => {
     "Implementation requires approval via a separate approved goal (no approval is needed to run this plan)."
   ])("passes a realistic planner phrasing: %s", (line) => {
     expect(failureCodes(line)).not.toContain("approval_boundary_contradiction");
+  });
+});
+
+describe("follow-up goal must begin with a concrete verb (Issue #1897)", () => {
+  const withGoal = (goal: string): string =>
+    completePlanningArtifact.replace(
+      /(## Smallest Useful Follow-up Codex Goal\n)[^\n]*/,
+      `$1${goal}`
+    );
+  const validate = (goal: string) =>
+    validatePlanningArtifact({ packetText: completePlanningPacket, artifactText: withGoal(goal) });
+
+  it("fixture precondition: the complete artifact passes with a concrete goal", () => {
+    expect(validate("Implement the deterministic validator and its fixture tests only.").passed).toBe(true);
+  });
+
+  it("fails a goal that the promotion gate would refuse for lacking a concrete verb", () => {
+    const goal = "After separate approval, add a deterministic validator and fixture tests only.";
+    const result = validate(goal);
+    expect(result.passed).toBe(false);
+    const failure = result.failures.find((entry) => entry.code === "follow_up_goal_not_concrete");
+    expect(failure?.evidence).toEqual([goal]);
+    // The promotion extractor still returns the same field, so the two agree on what is refused.
+    expect(extractPlanningPromotionFields(withGoal(goal))?.smallestFollowUpGoal).toBe(goal);
+  });
+
+  it.each(["Add", "build", "Create", "define", "Deliver", "implement", "integrate", "migrate", "replace", "ship", "write"])(
+    "accepts a goal that begins with %s",
+    (verb) => {
+      const codes = validate(`${verb} the deterministic validator and fixture tests only.`).failures.map((entry) => entry.code);
+      expect(codes).not.toContain("follow_up_goal_not_concrete");
+    }
+  );
+
+  it("does not add the failure when the follow-up goal is absent (missing goal keeps its own code)", () => {
+    const result = validatePlanningArtifact({
+      packetText: completePlanningPacket,
+      artifactText: completePlanningArtifact.replace(/## Smallest Useful Follow-up Codex Goal[\s\S]*$/, "")
+    });
+    const codes = result.failures.map((entry) => entry.code);
+    expect(codes).toContain("missing_smallest_follow_up_goal");
+    expect(codes).not.toContain("follow_up_goal_not_concrete");
   });
 });
