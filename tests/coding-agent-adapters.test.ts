@@ -68,6 +68,8 @@ describe("coding-agent CLI adapters", () => {
     expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print --model sonnet --effort medium" })).toEqual(["--model", "sonnet", "--effort", "medium"]);
     expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print --model opus --effort medium" })).toBeNull();
     expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print" })).toBeNull();
+    // A recorded effort the registry no longer maps must not silently run on the model alone.
+    expect(packetBoundConfigurationArgs({ selection: { bindingId: "claude-sonnet", effort: "e4_rigorous" }, adapters, preparedCommand: "claude --print --model sonnet" })).toBeNull();
     expect(packetBoundConfigurationArgs({ selection: { bindingId: "gone", effort: "e2_standard" }, adapters, preparedCommand: "claude --print" })).toBeNull();
     expect(packetBoundConfigurationArgs({ selection, adapters: null, preparedCommand: "claude --print" })).toBeNull();
   });

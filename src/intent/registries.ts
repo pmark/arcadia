@@ -72,8 +72,16 @@ export function loadPhase3Registries(workspace: string): Phase3Registries {
     intents: readRegistry<IntentRegistry>(registryPath(workspace, "intent-registry.json")),
     templates: readRegistry<TemplateRegistry>(registryPath(workspace, "template-registry.json")),
     codingAgents: readRegistry<CodingAgentProfileRegistry>(registryPath(workspace, "coding-agent-profiles.json")),
-    providerAdapters: readRegistry<ProviderAdapterRegistry>(registryPath(workspace, "provider-adapters.json"))
+    providerAdapters: loadProviderAdapterRegistry(workspace)
   };
+}
+
+/**
+ * The provider adapter registry exactly as packet preparation resolves it: the
+ * workspace copy when present, otherwise the bundled default.
+ */
+export function loadProviderAdapterRegistry(workspace: string): ProviderAdapterRegistry {
+  return readRegistry<ProviderAdapterRegistry>(registryPath(workspace, "provider-adapters.json"));
 }
 
 export function validatePhase3Registries(registries: Phase3Registries): void {

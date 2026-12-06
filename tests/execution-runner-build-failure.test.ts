@@ -302,6 +302,30 @@ describe("legacy build evidence", () => {
     expect(prepared).toBe([process.execPath, ...executed].map((arg) => (/^[A-Za-z0-9_./:=@+-]+$/.test(arg) ? arg : JSON.stringify(arg))).join(" "));
   });
 
+  it("resolves the adapter registry like packet preparation, falling back to the bundled default (Issue #1909)", () => {
+    const f = fixture();
+    expect(f.planned.data.buildInvocation!.command).toContain("--model");
+    // A workspace without its own copy had the packet prepared from the bundled default.
+    rmSync(getWorkspacePaths(f.workspace).providerAdapters);
+    withDatabase(f.workspace, (db) => updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." }));
+    const result = runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    expect(result.data.run.status).toBe("requires_review");
+    const executed = JSON.parse(readFileSync(`${f.inputPath}.argv.json`, "utf8")) as string[];
+    expect(executed).toEqual(expect.arrayContaining(["--model", "sonnet", "--effort", "medium"]));
+  });
+
+  it("refuses before the provider when the registry no longer maps the recorded effort (Issue #1909)", () => {
+    const f = fixture();
+    const adaptersPath = getWorkspacePaths(f.workspace).providerAdapters;
+    const registry = JSON.parse(readFileSync(adaptersPath, "utf8")) as { bindings: Array<{ effortArgs: Record<string, string[]> }> };
+    for (const binding of registry.bindings) binding.effortArgs = {};
+    writeFileSync(adaptersPath, JSON.stringify(registry));
+    withDatabase(f.workspace, (db) => updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." }));
+    const result = runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    expect(result.data.run.status).toBe("failed");
+    expect(() => readFileSync(f.inputPath)).toThrow();
+  });
+
   it("refuses before the provider when the prepared command cannot be reproduced from the profile (Issue #1909)", () => {
     const f = fixture();
     withDatabase(f.workspace, (db) => {

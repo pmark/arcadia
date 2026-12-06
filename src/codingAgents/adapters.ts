@@ -73,7 +73,10 @@ export function packetBoundConfigurationArgs(input: {
   if (!bindingId) return [];
   const binding = input.adapters?.bindings.find((candidate) => candidate.id === bindingId);
   if (!binding) return null;
-  const effortArgs = binding.effortArgs[input.selection?.effort as keyof typeof binding.effortArgs] ?? [];
+  const effort = input.selection?.effort;
+  // A recorded effort must still map to arguments: dropping them would run on the model alone.
+  const effortArgs = effort ? binding.effortArgs[effort as keyof typeof binding.effortArgs] : [];
+  if (!effortArgs) return null;
   const args = [...binding.modelArgs, ...effortArgs];
   const tokens = displayCommandTokens(input.preparedCommand);
   const reproduced = args.length === 0 || tokens.some((_, start) =>

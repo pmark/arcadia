@@ -749,6 +749,7 @@ function renderAcceptanceCriteria(input: {
       `- Keep the plan aligned with ${project}${projectGoal}.`,
       "- Preserve implementation intent by framing implementation as a future phase, not work authorized by this packet.",
       "- Include ordered phases, concrete expected artifacts, repository impact assessment, approval needs, validation strategy, risks/open questions, a recommended next action, and the smallest useful follow-up Codex implementation goal.",
+      "- Begin the smallest useful follow-up Codex goal with a concrete implementation verb (add, build, create, define, deliver, implement, integrate, migrate, replace, ship or write); a goal that begins any other way fails validation and cannot be promoted to an Action.",
       "- Put the complete plan in your final message, using these exact section headings: Ordered Phases, Concrete Expected Artifacts, Repository Impact Assessment, Approval Needs, Validation Strategy, Risks / Open Questions, Recommended Next Action, Smallest Useful Follow-up Codex Goal. Do not leave it only in a plan file; the final message is what gets validated.",
       "- Do not describe validation as having run (or as not having run) beyond stating the validation strategy; this is a planning-only packet.",
       "- Do not require tests, lint, deployment, credentials, publishing, spending, production access, or outbound actions unless files are changed while preparing the plan."
@@ -909,7 +910,7 @@ function renderSmallestFollowUpGoal(input: {
   const project = input.projectContext?.project.name ?? input.workItem.project_name ?? "the selected project";
   const subject = canonicalFollowUpSubject(input.resolved, input.workItem.title, expectedArtifact);
   if (input.agentProfile.purpose === "planning") {
-    return `After this plan is reviewed, open the smallest useful Codex implementation goal: implement the first repository-only slice of ${subject} for ${project}, with no credentials, publishing, deployment, spending, production access, or outbound actions.`;
+    return `Implement the first repository-only slice of ${subject} for ${project} once this plan is reviewed, with no credentials, publishing, deployment, spending, production access, or outbound actions.`;
   }
 
   return `If this build packet is approved, implement the smallest repository-only slice of ${subject} for ${project} and stop before any gated external action.`;

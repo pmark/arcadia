@@ -43,7 +43,7 @@ import type {
   WorkItemSummary
 } from "../domain/types.js";
 import type { ProviderAdapterRegistry } from "../codingAgents/providerAdapters.js";
-import type { CodingAgentProfile } from "../intent/registries.js";
+import { loadProviderAdapterRegistry, type CodingAgentProfile } from "../intent/registries.js";
 import { writeMissionLogMarkdown, buildMissionLogRelativePath } from "../markdown/missionLog.js";
 import { renderRunSummary, writePublicationPacket, writeSpecificationArtifact } from "../markdown/executionArtifacts.js";
 import { writeStatusReport } from "../markdown/statusReport.js";
@@ -899,7 +899,8 @@ function packetBoundArguments(workspace: string, invocation: CodexInvocation): s
   }
   let adapters: ProviderAdapterRegistry | null;
   try {
-    adapters = JSON.parse(readFileSync(getWorkspacePaths(workspace).providerAdapters, "utf8")) as ProviderAdapterRegistry;
+    // Resolved as packet preparation resolves it, including the bundled-default fallback.
+    adapters = loadProviderAdapterRegistry(workspace);
   } catch {
     adapters = null;
   }
