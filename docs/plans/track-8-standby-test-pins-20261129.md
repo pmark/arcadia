@@ -7,7 +7,7 @@ status: active
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-12-05
+updated: 2026-12-06
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.
@@ -211,11 +211,11 @@ actions:
     references: ["src/projects/setup.ts", "tests/pin-codex-validation-required-message.test.ts"]
   - id: pin-experiment-guard-operations
     title: Pin which host operations the experiment-workspace guard names as guarded, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which host operations the experiment-workspace guard names as guarded, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-experiment-guard-operations-da088df73fcc; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-experiment-guard-operations
     clarification: clarified
     confidence: high
@@ -251,7 +251,7 @@ actions:
     references: ["src/digests/report.ts", "tests/pin-digest-report-empty.test.ts"]
 questions: []
 decisions: []
-current_action: pin-experiment-guard-operations
+current_action: pin-digest-report-empty
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
