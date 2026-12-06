@@ -160,8 +160,11 @@ if [[ "$ACTION" == "status" ]]; then
   source "$REPO/scripts/lib/worker-lock-holder.sh"
   STATUS_CODE=0
   STATUS_OUTPUT="$("$IMPL" status "$REPO")" || STATUS_CODE=$?
-  # The workspace the implementation's worker serves: ARCADIA_WORKSPACE, else the default it declares (one source).
-  STATUS_WORKSPACE="${ARCADIA_WORKSPACE:-$(sed -n 's/^ARCADIA_WORKSPACE_DEFAULT="\(.*\)"$/\1/p' "$IMPL" 2>/dev/null | head -n 1)}"
+  # The workspace the worker serves: ARCADIA_WORKSPACE, else the one Arcadia itself resolves (Issue #1686: never the
+  # implementation's built-in default path, which does not exist on this host). None resolved means no lock note.
+  # shellcheck source=lib/configured-workspace.sh
+  source "$REPO/scripts/lib/configured-workspace.sh"
+  STATUS_WORKSPACE="${ARCADIA_WORKSPACE:-$(configured_workspace "$REPO")}"
   if [[ -n "$STATUS_OUTPUT" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       printf '%s\n' "$line"
@@ -172,6 +175,23 @@ if [[ "$ACTION" == "status" ]]; then
 fi
 if [[ "$ACTION" != "restart" ]]; then
   exec "$IMPL" "$ACTION" "$REPO"
+fi
+
+# Issue #1686: the implementation falls back to a built-in default workspace path that does not exist on this host
+# when ARCADIA_WORKSPACE is unset. A restart must name the workspace it serves, never guess one, so refuse here
+# (the implementation is hash-pinned, so the guard lives in this adapter). The hint is Arcadia's own resolution and is
+# only a hint: the operator still sets ARCADIA_WORKSPACE inline.
+if [[ -z "${ARCADIA_WORKSPACE:-}" ]]; then
+  # shellcheck source=lib/configured-workspace.sh
+  source "$REPO/scripts/lib/configured-workspace.sh"
+  RESOLVED_WORKSPACE="$(configured_workspace "$REPO")"
+  echo "Refused: ARCADIA_WORKSPACE is not set; services.restart will not guess which workspace the worker and Intelligence serve." >&2
+  if [[ -n "$RESOLVED_WORKSPACE" ]]; then
+    echo "Arcadia resolves its configured workspace to $RESOLVED_WORKSPACE; if that is the live one, run: ARCADIA_WORKSPACE=$RESOLVED_WORKSPACE scripts/services.sh restart" >&2
+  else
+    echo "Run: ARCADIA_WORKSPACE=<live workspace> scripts/services.sh restart (arcadia workspace resolve shows what Arcadia would use)." >&2
+  fi
+  exit 3
 fi
 
 # A failed restart rolls every service back. The implementation's readiness

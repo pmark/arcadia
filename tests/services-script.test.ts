@@ -56,6 +56,8 @@ function runRestart(impl: string, attempts: string, extraEnv: Record<string, str
       ARCADIA_DASHBOARD_WARM: "0",
       // Issue #2632: these tests run the real services.sh, which may sit in a linked worktree.
       ARCADIA_ALLOW_NONMAIN_CHECKOUT: "services-script test runs the real script from any checkout",
+      // Issue #1686: a restart names its workspace; never inherit the operator's live one into a stubbed run.
+      ARCADIA_WORKSPACE: tempDir("arcadia-services-workspace-"),
       ...extraEnv
     }
   });

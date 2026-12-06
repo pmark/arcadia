@@ -301,17 +301,74 @@ function assertNoSymlinkBelow(source: string, relative: string): void {
 /** pnpm's own module-resolution metadata: the only dotfiles bridged (a tool cache such as `.vite-temp` stays private to the run). */
 const PNPM_METADATA_ENTRIES = new Set([".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"]);
 
-/** Workspace member directories (relative, "" for the root) from `pnpm-workspace.yaml`'s plain `- path` entries. */
+/** Bounds on glob expansion: a dependency root is a Project's own tree, but never walk without limit. */
+const MAX_GLOB_DEPTH = 6;
+const MAX_GLOB_MEMBERS = 500;
+
+/** A pnpm workspace glob as a matcher: `*` stays within one path segment, `**` crosses segments. The pattern's characters are limited to `[A-Za-z0-9._/*-]`. */
+function memberGlobRegExp(pattern: string): RegExp {
+  const source = pattern.split("/").map((segment) => segment === "**" ? "(?:[^/]+/)*[^/]+" : segment.replace(/\./g, "\\.").replace(/\*/g, "[^/]*")).join("/");
+  return new RegExp(`^${source}$`);
+}
+
+/** Directories (relative, posix) below `root` that match a glob pattern. Never enters `node_modules`, dot directories or symlinks. */
+function expandMemberGlob(root: string, pattern: string): string[] {
+  const segments = pattern.split("/").filter((segment) => segment && segment !== ".");
+  const found: string[] = [];
+  const children = (relative: string): string[] => {
+    try {
+      return readdirSync(path.join(root, relative), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
+        .map((entry) => entry.name).sort();
+    } catch { return []; }
+  };
+  const join = (relative: string, name: string) => (relative ? `${relative}/${name}` : name);
+  const walk = (relative: string, index: number, depth: number): void => {
+    if (found.length >= MAX_GLOB_MEMBERS || depth > MAX_GLOB_DEPTH) return;
+    const segment = segments[index];
+    if (segment === undefined) { if (relative) found.push(relative); return; }
+    if (segment === "**") {
+      walk(relative, index + 1, depth);
+      for (const name of children(relative)) walk(join(relative, name), index, depth + 1);
+    } else if (segment.includes("*")) {
+      const matcher = memberGlobRegExp(segment);
+      for (const name of children(relative)) if (matcher.test(name)) walk(join(relative, name), index + 1, depth + 1);
+    } else if (!segment.startsWith(".") && segment !== "node_modules") {
+      walk(join(relative, segment), index + 1, depth + 1);
+    }
+  };
+  walk("", 0, 0);
+  return found;
+}
+
+/**
+ * Workspace member directories (relative, "" for the root) from
+ * `pnpm-workspace.yaml`'s plain `- path` entries, glob entries (`apps/*`,
+ * `libs/**`) expanded against the installed tree, and `!pattern` exclusions.
+ * As in pnpm, a glob member counts only when it holds a `package.json`. A
+ * parent-directory segment is never accepted.
+ */
 function workspaceMembers(root: string): string[] {
   const members = [""];
+  const excluded: RegExp[] = [];
+  const add = (member: string) => { if (!members.includes(member)) members.push(member); };
   try {
     const section = readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8").match(/^packages:\n((?:[ \t]+-.*\n?)*)/m);
+    const included: string[] = [];
     for (const line of section?.[1].split("\n") ?? []) {
-      const member = /^\s*-\s*["']?([A-Za-z0-9._/-]+?)["']?\s*$/.exec(line)?.[1];
-      if (member && !member.includes("*") && !member.split("/").includes("..")) members.push(member);
+      const entry = /^\s*-\s*["']?(!?[A-Za-z0-9._/*-]+?)["']?\s*$/.exec(line)?.[1];
+      if (!entry) continue;
+      const negated = entry.startsWith("!");
+      const member = (negated ? entry.slice(1) : entry).replace(/^\.\//, "").replace(/\/+$/, "");
+      if (!member || member.split("/").includes("..")) continue;
+      if (negated) excluded.push(memberGlobRegExp(member)); else included.push(member);
+    }
+    for (const member of included) {
+      if (!member.includes("*")) { add(member); continue; }
+      for (const expanded of expandMemberGlob(root, member)) if (existsSync(path.join(root, expanded, "package.json"))) add(expanded);
     }
   } catch { /* no workspace file: the root alone */ }
-  return members;
+  return members.filter((member) => !member || !excluded.some((pattern) => pattern.test(member)));
 }
 
 /**
