@@ -49,6 +49,54 @@ describe("ping subcommand dispatch", () => {
     expect(queuedMessages(ws)).toEqual([]);
   });
 
+  // #2592: `arcadia ping show <id>` queued a real operator ping reading "show <id>".
+  it.each(["show", "get", "list", "ls", "status", "cat", "view", "read", "Show"])("refuses %s with arguments as a likely mistyped read subcommand, queueing nothing", async (word) => {
+    const ws = workspace();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await runPing(ws, [word, "ping_3822bb24ecc2469a98"]);
+    expect(process.exitCode).toBe(2);
+    expect(String(stderr.mock.calls.map((call) => call[0]).join(""))).toContain("send, pending, sent");
+    expect(queuedMessages(ws)).toEqual([]);
+  });
+
+  it("keeps the options the user typed in the suggested command, shell-quoted", async () => {
+    const ws = workspace();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await runPing(ws, ["show", "$HOME's", "pr", "--kind", "look", "--link", "https://x.example/a", "--channel", "ops"]);
+    const written = stderr.mock.calls.map((call) => String(call[0])).join("");
+    expect(written).toContain("arcadia ping send --channel 'ops' --kind 'look' --link 'https://x.example/a' -- 'show $HOME'\\''s pr'");
+    expect(queuedMessages(ws)).toEqual([]);
+  });
+
+  it("refuses a longer message that starts with a read verb, and a read verb with options after the message", async () => {
+    const ws = workspace();
+    await runPing(ws, ["list", "foo"]);
+    await runPing(ws, ["show", "me", "the", "status", "--kind", "look"]);
+    expect(process.exitCode).toBe(2);
+    expect(queuedMessages(ws)).toEqual([]);
+  });
+
+  it("still sends a read-verb message when send is explicit, including after --", async () => {
+    const ws = workspace();
+    await runPing(ws, ["send", "show", "the", "status"]);
+    await runPing(ws, ["send", "--", "show", "me"]);
+    expect(queuedMessages(ws)).toEqual(["show the status", "show me"]);
+  });
+
+  it("sends a read-verb message after a bare -- (the documented escape)", async () => {
+    const ws = workspace();
+    vi.stubEnv("ARCADIA_WORKSPACE", ws); // after -- everything is message text, so the workspace cannot follow it
+    await buildProgram().parseAsync(["node", "arcadia", "ping", "--", "show", "me"]);
+    expect(queuedMessages(ws)).toEqual(["show me"]);
+  });
+
+  it("does not treat the word send inside the message as an explicit send", async () => {
+    const ws = workspace();
+    await runPing(ws, ["show", "the", "send", "button"]);
+    expect(process.exitCode).toBe(2);
+    expect(queuedMessages(ws)).toEqual([]);
+  });
+
   it("still sends an explicit send with a lone word", async () => {
     const ws = workspace();
     await runPing(ws, ["send", "list"]);

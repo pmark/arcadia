@@ -787,7 +787,7 @@ function runAskCommandAfterCapture(
         resolvedIntent: resolved,
         result: {
           status: "acted",
-          summary: "Status shown."
+          summary: statusAnswerSummary(status.data)
         },
         workItem: null,
         plan: null,
@@ -1999,6 +1999,26 @@ export function resolvedIntentFromIntake(intake: IntakeResult, approvedFromRevie
     slots: intake.extractedFields,
     codexPurpose: null
   };
+}
+
+/**
+ * The answer a status Ask shows: the compact counts (the same five the Discord status
+ * formatter prints) and when they were read, so the reply is never only "Status shown."
+ * (#2343). The full status stays under `data.status`; this status was read just now.
+ */
+export function statusAnswerSummary(status: StatusCommandData, readAt: Date = new Date()): string {
+  const counts = [
+    `${status.activeProjectCount} active projects`,
+    `${status.runningWorkCount} running Actions`,
+    `${status.queuedWorkCount} queued Actions`,
+    `${status.requiresReviewCount} requiring review`,
+    `${status.recentArtifactCount} recent artifacts`
+  ].join(", ");
+  // Operator-facing times are Pacific (the repo's convention), e.g. "Dec 6, 10:55 AM PST".
+  const when = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
+  }).format(readAt);
+  return `Arcadia status as of ${when}: ${counts}.`;
 }
 
 function stewardshipJson(stewardship: GoalStewardshipResult): string {
