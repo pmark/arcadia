@@ -397,14 +397,26 @@ names the directory in its handoff by hand.
    guarded coordinator and ping commands. The predecessor can still act through
    the unguarded commands above, and through direct `gh` or `git`.
 6. **Stand-down of N.**
-   - **tmux-hosted predecessor.** The relay stops its pane only when the
-     predecessor is idle: its transcript shows the turn ended, no hold is open,
-     and no subagent or background task is running (every `Agent` or
-     background `Bash` call in its transcript has a recorded completion).
-     Otherwise it waits. The test reads a transcript that is written
-     asynchronously, so it can lag. Lag only makes it wait or ping, never kill
-     early.
-     At 60 minutes it pings once instead of killing.
+   - **tmux-hosted predecessor.** As built (`src/coordinator/predecessorStop.ts`,
+     gate 10), the stop does not test whether the predecessor is idle: the
+     stand-down record gates `accept`, and custody has already moved when the
+     stop runs. The relay stops a relay-launched predecessor by exact recorded
+     identity: its tmux name is exactly `arcadia-coord-<role>-g<N>`, and the
+     live pane runs its recorded `--session-id`, confirmed by two absent probes
+     in a row. It defers while a START press is running or unreadable, a launch
+     of the role is in flight or the repository is unresolved. `accept` makes the
+     first attempt inside the incoming coordinator's sandbox, where tmux can
+     answer unknown and kill nothing. The host liveness timer, outside any
+     sandbox, therefore retries each minute as runner `host-timer` until a
+     terminal receipt exists (#3029, #3033; docs/COMMANDS.md, "Predecessor stop
+     after accept" and `production liveness-check`). START tolerates the live
+     predecessor until that receipt is terminal, for at most 30 minutes after
+     the accept; past that the operator is paged once for the generation.
+     The earlier text of this step (stop only when idle: transcript shows the
+     ended its last response, no open hold, no running subagent; wait, then ping at 60
+     minutes) was never built. The in-flight-work risk is accepted, not
+     mitigated: custody has moved and the stand-down record is the predecessor's
+     own statement that it yields.
    - **Desktop predecessor** (only during migration). The relay cannot stop it,
      and the step 5 fence does not cover it: the relay did not launch it, so it
      carries no coordinator identity. Its stand-down rests on a ping and on the
@@ -561,9 +573,11 @@ Deferred, each with its revival trigger:
 - **A crash leaves a half-recorded claim.** The snapshot is written before the
   `launching` row, and the next lock holder marks a row without a matching
   snapshot `failed` (`claim_incomplete`), so it cannot block later ticks.
-- **The stand-down kills in-flight work.** The pane is stopped only when the
-  predecessor is idle, with no open hold and no running subagent or
-  background task. Otherwise the relay pings instead.
+- **The stand-down kills in-flight work.** The relay does not test whether the
+  predecessor is idle (see step 6): the pane is stopped by exact recorded
+  identity once custody has moved and the predecessor's own stand-down is
+  recorded. The mitigation is the order: the predecessor stands down, and only
+  then can `accept` succeed and the stop run.
 - **Occupancy is misread after a model switch or `/fast`.** The window comes
   from the registry for the model on the *latest* usage line. A mismatch reads
   as `unmeasured`, never as a guess.
@@ -616,7 +630,8 @@ tolerance below, treat it as unapproved.
 START on any live tmux session, because a competing Session must never run. A
 relay-launched coordinator is a tmux session, so that check alone would refuse
 every START while one runs. The check now tolerates a live session only when
-both hold:
+both hold (for a custodian; the one exception for a predecessor
+follows the list):
 
 1. its **exact name** is one `arcadia coordinator relay-sessions --project
    <slug>` returns: the tmux name of a registered, relay-launched (token-holding)
@@ -638,10 +653,23 @@ as the launcher's `tmuxQueryEnv` does, so the check reads the socket the relay
 launched on. The process table is read with `ps`; if that fails, the session is
 refused.
 
+One more name is tolerated for each role (#3029, #3033): the current
+custodian's immediate predecessor, so START does not refuse in the minutes
+between `accept` and the stop. It must have yielded custody with its stand-down
+recorded, recorded under exactly `arcadia-coord-<role>-g<N>` and its own session
+id (never the custodian's), with no terminal stop receipt (an absent, `failed` or
+`deferred` receipt is non-terminal; an unreadable one is held), and within 30
+minutes of the custodian's recorded accept. The same pane-identity check applies.
+The host liveness timer then stops it (docs/COMMANDS.md, `production
+liveness-check`). Past the window, or with a terminal receipt, an unreadable
+receipt or an unreadable accept time, it is held like any other session; the
+timer pages the operator once for that generation and the stop is by hand.
+
 Still refused: any other session, a prefix lookalike, a hand-started session the
 registry does not name, a successor still launching or a predecessor during
-that handoff, a handed-off or failed generation's leftover pane, a desktop
-coordinator, and an unreadable registry. The receipt records
+that handoff, a leftover pane of an older generation other than the one
+immediate predecessor tolerated above, a failed generation's leftover pane, a
+desktop coordinator, and an unreadable registry. The receipt records
 `relayCoordinatorSessions`: the sessions actually tolerated (live, matched and
 process-checked), not the registry's list. The executor change alters the pinned
 `executorSha256` of future START cards (P0 refuses a card whose pin differs:
