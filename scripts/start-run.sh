@@ -327,9 +327,36 @@ try{
 ' "$SIGN_IN_RECEIPT" "$PIN" "$BOUND_HANDLER")" || refuse "sign-in and credential-expiry gate: ${out#REFUSED: }"
   rec signInReceipt "$out"
 }
+# Issue #3262: a leftover (often zero-byte) <gitdir>/index.lock is invisible to `git status` (exit 0, clean) yet makes P3's
+# `git merge --ff-only` fail with "Unable to create index.lock", after the allowance is consumed. This check is read-only:
+# an lstat and a bounded holder probe (`lsof -t`), never a removal; the executor does not clear a lock in the primary
+# checkout. A lock held open by a running git command is refused too (run again when it finishes). It runs in P1 and again,
+# just before the allowance is consumed, in P3 (both through check_checkout_clean_on_main).
+check_no_index_lock() {
+  local lock facts kind size age holders="" holder_state=none
+  lock="$(git_repo rev-parse --git-path index.lock)" || refuse "the Arcadia checkout's git index lock path could not be read"
+  [[ "$lock" == /* ]] || lock="$ARCADIA_REPO/$lock"
+  [[ -e "$lock" || -L "$lock" ]] || return 0
+  facts="$(node -e 'const fs=require("fs");try{const s=fs.lstatSync(process.argv[1]);const k=s.isFile()?"file":s.isDirectory()?"directory":s.isSymbolicLink()?"symlink":"other";process.stdout.write(k+" "+s.size+" "+Math.max(0,Math.floor((Date.now()-s.mtimeMs)/1000)))}catch{process.stdout.write("gone 0 0")}' "$lock")" || facts="other 0 0"
+  read -r kind size age <<<"$facts"
+  [[ "$kind" != gone ]] || return 0  # released between the test and the stat: nothing to refuse on
+  [[ "$kind" == file ]] || refuse "the Arcadia checkout's git index lock $lock is not a regular file ($kind); the executor does not touch it. Check what it is and remove it by hand, then run again; nothing was consumed"
+  if command -v lsof >/dev/null 2>&1; then
+    holders="$(timeout 5 lsof -t -- "$lock" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' || true)"
+    [[ -z "$holders" ]] || holder_state=held
+  else
+    holder_state=unknown
+  fi
+  case "$holder_state" in
+    held) refuse "the Arcadia checkout's git index lock $lock ($size bytes, ${age}s old) is held open by pid $holders: a git command is running in the checkout. Wait for it to finish and run again; nothing was consumed" ;;
+    unknown) refuse "the Arcadia checkout's git index lock $lock ($size bytes, ${age}s old) exists and lsof is unavailable to tell whether a process holds it. P3's fast-forward would fail on it and burn the card. Check for a running git command, remove the lock by hand if there is none, then run again; nothing was consumed" ;;
+    *) refuse "the Arcadia checkout's git index lock $lock ($size bytes, ${age}s old) exists and no process holds it open, so it is stale: P3's fast-forward would fail on it and burn the card, and git status does not show it. Remedy: confirm no git command is running in the checkout (ps; lsof), record the lock's size and age, remove it by hand (rm $lock), then run the preflight again. The executor never removes it; nothing was consumed" ;;
+  esac
+}
 check_checkout_clean_on_main() {  # REF:L191, ADOPT:L74-75
   [[ "$(git_repo branch --show-current)" == main ]] || refuse "the Arcadia checkout must be on main"
   [[ -z "$(git_repo status --porcelain=v1 --untracked-files=all)" ]] || refuse "the Arcadia checkout must be clean (uncommitted or untracked files present)"
+  check_no_index_lock
 }
 check_origin_is_pin() {  # REF:L195-L196
   local remote_line
