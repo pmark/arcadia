@@ -31,6 +31,7 @@ import { loadPhase3Registries, validatePhase3Registries } from "../intent/regist
 import type { ResolvedIntent } from "../intent/resolver.js";
 import { resolveWorkItemPolicyIdentity, selectPolicyPermittedProfileName, selectPolicyPermittedProfileNames } from "../production/policy.js";
 import {
+  CONCRETE_FOLLOW_UP_VERB as CONCRETE_VERB,
   extractPlanningPromotionFields,
   validatePlanningArtifact,
   type PlanningPromotionFields
@@ -41,7 +42,6 @@ import { slugify } from "../utils/slug.js";
 
 const PROJECT_PREPARE_MARKER = "Explicit project idea supplied to arcadia project prepare.";
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
-const CONCRETE_VERB = /^(?:add|build|create|define|deliver|implement|integrate|migrate|replace|ship|write)\b/i;
 
 export interface ProjectIdeaPromotionPreparation {
   decisionId: string;

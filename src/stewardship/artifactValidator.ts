@@ -46,6 +46,14 @@ interface MarkdownSection {
   content: string;
 }
 
+/**
+ * The verbs a promotion-ready smallest follow-up goal may begin with. Owned
+ * here so validation and the promotion gate in `src/projects/planningPromotion.ts`
+ * apply one rule (Issue #1897): validation must not offer acceptance of a goal
+ * the promotion gate will refuse.
+ */
+export const CONCRETE_FOLLOW_UP_VERB = /^(?:add|build|create|define|deliver|implement|integrate|migrate|replace|ship|write)\b/i;
+
 const APPROVAL_BOUNDARY_KEYWORDS: Array<{ keyword: string; pattern: RegExp }> = [
   { keyword: "publishing", pattern: /\b(?:publish|publishing|publication|post|posting)\b/i },
   { keyword: "deployment", pattern: /\b(?:deploy|deployment|production release)\b/i },
@@ -156,6 +164,13 @@ export function validatePlanningArtifact(input: {
       "failure",
       "Planning artifact must include the smallest useful follow-up Codex goal required by the packet.",
       []
+    ));
+  } else if (followUpGoal && !CONCRETE_FOLLOW_UP_VERB.test(followUpGoal)) {
+    failures.push(issue(
+      "follow_up_goal_not_concrete",
+      "failure",
+      "Smallest follow-up Codex goal must begin with a concrete implementation verb (add, build, create, define, deliver, implement, integrate, migrate, replace, ship or write) so it can be promoted to an Action.",
+      [followUpGoal]
     ));
   } else if (followUpGoal && overbroadFollowUpGoal(followUpGoal)) {
     warnings.push(issue(

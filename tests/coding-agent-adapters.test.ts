@@ -6,8 +6,10 @@ import {
   buildCodingAgentCommand,
   codingAgentExecutionError,
   finalMessageFromExecution,
-  isUninvokedFinalMessage
+  isUninvokedFinalMessage,
+  packetBoundConfigurationArgs
 } from "../src/codingAgents/adapters.js";
+import type { ProviderAdapterRegistry } from "../src/codingAgents/providerAdapters.js";
 import type { CodingAgentProfile } from "../src/intent/registries.js";
 
 const roots: string[] = [];
@@ -28,6 +30,48 @@ describe("coding-agent CLI adapters", () => {
     expect(codex.args).toEqual(expect.arrayContaining(["--cd", root, "--output-last-message", finalPath, "-"]));
     expect(claude.args).toEqual(["--print", "--output-format", "json"]);
     expect(claude.displayCommand).toBe("claude --print --output-format json");
+  });
+
+  it("re-derives packet-bound model and effort arguments and verifies them against the prepared command (Issue #1909)", () => {
+    const root = createRoot();
+    const finalPath = path.join(root, "final with space.md");
+    const adapters = {
+      version: 1,
+      mappingId: "map",
+      providers: [],
+      bindings: [{
+        id: "codex-terra",
+        modelArgs: ["--model", "gpt-5.6-terra"],
+        effortArgs: { e2_standard: ["--config", "model_reasoning_effort=\"medium\""] }
+      }]
+    } as unknown as ProviderAdapterRegistry;
+    const bound = ["--model", "gpt-5.6-terra", "--config", "model_reasoning_effort=\"medium\""];
+    const selection = { bindingId: "codex-terra", effort: "e2_standard" };
+    const codexProfile = profile({ provider: "codex-cli", command: "codex", args: ["exec", "--json"] });
+    const prepared = buildCodingAgentCommand(codexProfile, root, finalPath, bound).displayCommand;
+
+    expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: prepared })).toEqual(bound);
+    // The profile may drift after preparation; the bound arguments are still found.
+    expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: `other-binary ${bound.map((arg) => JSON.stringify(arg)).join(" ")}` })).toEqual(bound);
+    // No recorded binding binds nothing.
+    expect(packetBoundConfigurationArgs({ selection: null, adapters, preparedCommand: "codex exec" })).toEqual([]);
+  });
+
+  it("refuses a packet binding that is missing from the registry or absent from the prepared command (Issue #1909)", () => {
+    const adapters = {
+      version: 1,
+      mappingId: "map",
+      providers: [],
+      bindings: [{ id: "claude-sonnet", modelArgs: ["--model", "sonnet"], effortArgs: { e2_standard: ["--effort", "medium"] } }]
+    } as unknown as ProviderAdapterRegistry;
+    const selection = { bindingId: "claude-sonnet", effort: "e2_standard" };
+    expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print --model sonnet --effort medium" })).toEqual(["--model", "sonnet", "--effort", "medium"]);
+    expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print --model opus --effort medium" })).toBeNull();
+    expect(packetBoundConfigurationArgs({ selection, adapters, preparedCommand: "claude --print" })).toBeNull();
+    // A recorded effort the registry no longer maps must not silently run on the model alone.
+    expect(packetBoundConfigurationArgs({ selection: { bindingId: "claude-sonnet", effort: "e4_rigorous" }, adapters, preparedCommand: "claude --print --model sonnet" })).toBeNull();
+    expect(packetBoundConfigurationArgs({ selection: { bindingId: "gone", effort: "e2_standard" }, adapters, preparedCommand: "claude --print" })).toBeNull();
+    expect(packetBoundConfigurationArgs({ selection, adapters: null, preparedCommand: "claude --print" })).toBeNull();
   });
 
   it("applies provider-adapter model and effort arguments to the exact invocation", () => {

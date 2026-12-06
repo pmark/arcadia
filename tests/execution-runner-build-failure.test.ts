@@ -256,7 +256,7 @@ describe("legacy build evidence", () => {
     mkdirSync(repository, { recursive: true });
     const inputPath = path.join(root, "child-input.txt");
     const agentPath = path.join(root, "fake-build.cjs");
-    writeFileSync(agentPath, `const fs = require("node:fs"); let input = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", x => input += x); process.stdin.on("end", () => { fs.writeFileSync(${JSON.stringify(inputPath)}, input); ${changed ? `fs.writeFileSync(${JSON.stringify(path.join(repository, "changed.txt"))}, "changed");` : ""} process.stdout.write(${JSON.stringify(changed ? "Tests passed; implementation complete." : "Blocked: no implementation was performed.")}); });`);
+    writeFileSync(agentPath, `const fs = require("node:fs"); let input = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", x => input += x); process.stdin.on("end", () => { fs.writeFileSync(${JSON.stringify(inputPath)}, input); fs.writeFileSync(${JSON.stringify(inputPath + ".argv.json")}, JSON.stringify(process.argv.slice(1))); ${changed ? `fs.writeFileSync(${JSON.stringify(path.join(repository, "changed.txt"))}, "changed");` : ""} process.stdout.write(${JSON.stringify(changed ? "Tests passed; implementation complete." : "Blocked: no implementation was performed.")}); });`);
     const paths = getWorkspacePaths(workspace);
     const registry = JSON.parse(readFileSync(paths.codingAgentProfiles, "utf8")) as { profiles: Array<Record<string, unknown>> };
     const profile = registry.profiles.find((candidate) => candidate.name === "claude_build")!;
@@ -289,6 +289,53 @@ describe("legacy build evidence", () => {
       expect(work.next_action).toContain("protected validation");
       expect(db.prepare("SELECT COUNT(*) AS count FROM artifacts WHERE artifact_type = 'build_execution_context' AND work_item_id = ?").get(f.workId)).toEqual({ count: 1 });
     });
+  });
+
+  it("executes the packet-bound model and effort arguments recorded at preparation (Issue #1909)", () => {
+    const f = fixture();
+    const prepared = f.planned.data.buildInvocation!.command;
+    // The prepared command binds a model and effort from the provider mapping.
+    expect(prepared).toContain("--model");
+    withDatabase(f.workspace, (db) => updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." }));
+    runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    const executed = JSON.parse(readFileSync(`${f.inputPath}.argv.json`, "utf8")) as string[];
+    expect(prepared).toBe([process.execPath, ...executed].map((arg) => (/^[A-Za-z0-9_./:=@+-]+$/.test(arg) ? arg : JSON.stringify(arg))).join(" "));
+  });
+
+  it("resolves the adapter registry like packet preparation, falling back to the bundled default (Issue #1909)", () => {
+    const f = fixture();
+    expect(f.planned.data.buildInvocation!.command).toContain("--model");
+    // A workspace without its own copy had the packet prepared from the bundled default.
+    rmSync(getWorkspacePaths(f.workspace).providerAdapters);
+    withDatabase(f.workspace, (db) => updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." }));
+    const result = runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    expect(result.data.run.status).toBe("requires_review");
+    const executed = JSON.parse(readFileSync(`${f.inputPath}.argv.json`, "utf8")) as string[];
+    expect(executed).toEqual(expect.arrayContaining(["--model", "sonnet", "--effort", "medium"]));
+  });
+
+  it("refuses before the provider when the registry no longer maps the recorded effort (Issue #1909)", () => {
+    const f = fixture();
+    const adaptersPath = getWorkspacePaths(f.workspace).providerAdapters;
+    const registry = JSON.parse(readFileSync(adaptersPath, "utf8")) as { bindings: Array<{ effortArgs: Record<string, string[]> }> };
+    for (const binding of registry.bindings) binding.effortArgs = {};
+    writeFileSync(adaptersPath, JSON.stringify(registry));
+    withDatabase(f.workspace, (db) => updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." }));
+    const result = runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    expect(result.data.run.status).toBe("failed");
+    expect(() => readFileSync(f.inputPath)).toThrow();
+  });
+
+  it("refuses before the provider when the prepared command cannot be reproduced from the profile (Issue #1909)", () => {
+    const f = fixture();
+    withDatabase(f.workspace, (db) => {
+      updateReviewItemStatus(db, f.planned.data.buildApproval!.id, { status: "approved", decisionNote: "Fixture approval." });
+      db.prepare("UPDATE codex_invocations SET command = ? WHERE id = ?").run("some-other-binary --model nope", f.planned.data.buildInvocation!.id);
+    });
+    const result = runWorkRunCommand({ workspace: f.workspace, workId: f.workId, plan: f.planned.data.plan.id, allowCodexBuild: true, agentProfile: "claude_build" });
+    expect(result.data.run.status).toBe("failed");
+    expect(result.data.run.steps[0].error).toContain("cannot be reproduced");
+    expect(() => readFileSync(f.inputPath)).toThrow();
   });
 
   it("does not complete a no-op normal exit", () => {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderAskSuccess, runAskCommand } from "../src/commands/ask.js";
 import { runInitCommand } from "../src/commands/init.js";
+import { CONCRETE_FOLLOW_UP_VERB } from "../src/stewardship/artifactValidator.js";
 import { runCodexAssociateCommand, runCodexListCommand } from "../src/commands/codex.js";
 import { runProjectSetupContextCommand } from "../src/commands/project.js";
 import {
@@ -369,6 +370,12 @@ describe("arcadia ask command", () => {
     expect(prompt).toContain("## Expected Artifact");
     expect(prompt).toContain("## Repository Impact Assessment");
     expect(prompt).toContain("## Smallest Useful Follow-up Codex Goal");
+    // The validator rejects a follow-up goal without a concrete verb (Issue #1897), so the packet states
+    // the rule and its own example goal must satisfy it.
+    expect(prompt).toContain("Begin the smallest useful follow-up Codex goal with a concrete implementation verb");
+    const exampleGoal = /## Smallest Useful Follow-up Codex Goal\n([^\n]+)/.exec(prompt)?.[1] ?? "";
+    expect(exampleGoal).toMatch(CONCRETE_FOLLOW_UP_VERB);
+    expect(exampleGoal).toMatch(/^Implement\b/);
     expect(prompt).toContain("## Execution Instruction");
     expect(prompt).toContain("Plan only. Do not make implementation changes.");
     expect(prompt).toContain("None required for planning-only packet creation.");

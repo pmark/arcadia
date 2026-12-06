@@ -904,7 +904,10 @@ function hasNativeUnattendedProfile(content: string, expectedRoots: string[]): b
 }
 
 function hasLegacyCodexSandbox(content: string): boolean {
-  return codexTomlSyntax(content).some((line) => /^\s*sandbox_mode\s*=/.test(line) || /^\s*\[sandbox_workspace_write\]\s*$/.test(line));
+  // Only the top-level key is the retired setting that install strips. A `sandbox_mode` inside another
+  // table (for example `[profiles.x]`) is that table's own valid setting and is never removed (Issue #1095).
+  return hasTopLevelTomlKey(content, "sandbox_mode") ||
+    codexTomlSyntax(content).some((line) => /^\s*\[sandbox_workspace_write\]\s*$/.test(line));
 }
 
 function listCodexProfileConfigs(codexDirectory: string): string[] {

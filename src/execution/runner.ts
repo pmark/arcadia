@@ -5,6 +5,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   buildCodingAgentCommand,
+  packetBoundConfigurationArgs,
   codingAgentLabel,
   codingAgentExecutionError,
   finalMessageFromExecution,
@@ -41,7 +42,8 @@ import type {
   ExecutionRunSummary,
   WorkItemSummary
 } from "../domain/types.js";
-import type { CodingAgentProfile } from "../intent/registries.js";
+import type { ProviderAdapterRegistry } from "../codingAgents/providerAdapters.js";
+import { loadProviderAdapterRegistry, type CodingAgentProfile } from "../intent/registries.js";
 import { writeMissionLogMarkdown, buildMissionLogRelativePath } from "../markdown/missionLog.js";
 import { renderRunSummary, writePublicationPacket, writeSpecificationArtifact } from "../markdown/executionArtifacts.js";
 import { writeStatusReport } from "../markdown/statusReport.js";
@@ -369,7 +371,16 @@ function executeCodexStep(
     };
   }
   const executionScope = projectRepositoryPath ?? invocation.workspace_scope;
-  const preparedCommand = buildCodingAgentCommand(profile, executionScope, finalMessagePath);
+  // The packet binds model and effort arguments at preparation time; reproduce
+  // them or refuse before any provider process starts (Issue #1909).
+  const configurationArgs = packetBoundArguments(workspace, invocation);
+  if (!configurationArgs) {
+    throw new Error(
+      `The model and effort arguments bound to packet ${invocation.id} cannot be reproduced from the current ` +
+      "provider adapter registry; refusing before the provider starts. Regenerate the packet."
+    );
+  }
+  const preparedCommand = buildCodingAgentCommand(profile, executionScope, finalMessagePath, configurationArgs);
   const args = preparedCommand.args;
   const command = preparedCommand.displayCommand;
 
@@ -868,6 +879,32 @@ function renderIssuesForOperator(label: string, issues: PlanningArtifactValidati
     `${label}:`,
     ...issues.map((issue) => `- ${issue.code}: ${issue.message}`)
   ].join("\n");
+}
+
+/**
+ * Reproduce the model and effort arguments a packet bound at preparation
+ * (Issue #1909). A packet without a recorded provider selection binds nothing;
+ * a recorded selection that is unreadable or no longer reproducible yields null.
+ */
+function packetBoundArguments(workspace: string, invocation: CodexInvocation): string[] | null {
+  let selection: { bindingId?: string | null; effort?: string | null } | null;
+  try {
+    const metadata = JSON.parse(readFileSync(path.join(workspace, path.dirname(invocation.prompt_path), "metadata.json"), "utf8")) as {
+      providerSelection?: { bindingId?: string | null; effort?: string | null } | null;
+    };
+    selection = metadata.providerSelection ?? null;
+  } catch {
+    // Packets Arcadia prepares always write metadata.json; one without it records no selection to reproduce.
+    selection = null;
+  }
+  let adapters: ProviderAdapterRegistry | null;
+  try {
+    // Resolved as packet preparation resolves it, including the bundled-default fallback.
+    adapters = loadProviderAdapterRegistry(workspace);
+  } catch {
+    adapters = null;
+  }
+  return packetBoundConfigurationArgs({ selection, adapters, preparedCommand: invocation.command });
 }
 
 function selectExecutionProfile(options: ExecutePlanOptions, purpose: CodexInvocationPurpose): CodingAgentProfile {

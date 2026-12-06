@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CodingAgentProfile } from "../intent/registries.js";
+import type { ProviderAdapterRegistry } from "./providerAdapters.js";
 
 export interface CodingAgentInvocationCommand {
   args: string[];
@@ -39,6 +40,49 @@ export function buildCodingAgentCommand(
     args,
     displayCommand: [profile.command, ...args].map(renderCommandArgument).join(" ")
   };
+}
+
+/** Split a rendered display command back into its arguments (inverse of `renderCommandArgument`). */
+function displayCommandTokens(command: string): string[] {
+  return [...command.matchAll(/"(?:[^"\\]|\\.)*"|\S+/g)].map((match) => {
+    const token = match[0];
+    if (!token.startsWith('"')) return token;
+    try {
+      const parsed: unknown = JSON.parse(token);
+      return typeof parsed === "string" ? parsed : token;
+    } catch {
+      return token;
+    }
+  });
+}
+
+/**
+ * The model and effort arguments a packet bound at preparation, re-derived
+ * from the packet's recorded provider selection and the adapter registry, and
+ * verified against the prepared command so that what executes is exactly what
+ * was prepared (Issue #1909). Returns `[]` when the packet recorded no
+ * binding, and null when the recorded binding cannot be reproduced, in which
+ * case the caller must refuse before any provider process starts.
+ */
+export function packetBoundConfigurationArgs(input: {
+  selection: { bindingId?: string | null; effort?: string | null } | null | undefined;
+  adapters: ProviderAdapterRegistry | null | undefined;
+  preparedCommand: string;
+}): string[] | null {
+  const bindingId = input.selection?.bindingId;
+  if (!bindingId) return [];
+  const binding = input.adapters?.bindings.find((candidate) => candidate.id === bindingId);
+  if (!binding) return null;
+  const effort = input.selection?.effort;
+  // A recorded effort must still map to arguments: dropping them would run on the model alone.
+  const effortArgs = effort ? binding.effortArgs[effort as keyof typeof binding.effortArgs] : [];
+  if (!effortArgs) return null;
+  const args = [...binding.modelArgs, ...effortArgs];
+  const tokens = displayCommandTokens(input.preparedCommand);
+  const reproduced = args.length === 0 || tokens.some((_, start) =>
+    args.every((arg, offset) => tokens[start + offset] === arg)
+  );
+  return reproduced ? args : null;
 }
 
 export function finalMessageFromExecution(input: {
