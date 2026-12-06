@@ -243,6 +243,11 @@ export function renderRepairFindings(row: Pick<ReviewRepairRow, "findings_json" 
 /** Bound on the CI output a repair brief carries. */
 const MAX_BRIEF_CI_CHARS = 8_000;
 
+/** A literal fence marker in CI text (any case or spacing) gets a zero-width space after its keyword, so the text cannot close or reopen the fence. */
+function defangFenceMarkers(line: string): string {
+  return line.replace(/\b(BEGIN|END)(\s+)(UNTRUSTED\s+CI\s+OUTPUT)/gi, "$1​$2$3");
+}
+
 /**
  * CI output in a repair brief, fenced as verbatim untrusted data: test names
  * and assertion values are whatever the failing code printed, so nothing in
@@ -251,7 +256,8 @@ const MAX_BRIEF_CI_CHARS = 8_000;
 function fenceUntrustedCiOutput(lines: string[]): string[] {
   const kept: string[] = [];
   let size = 0;
-  for (const line of lines) {
+  for (const rawLine of lines) {
+    const line = defangFenceMarkers(rawLine);
     if (size + line.length > MAX_BRIEF_CI_CHARS) { kept.push("  … (further CI output omitted)"); break; }
     kept.push(line);
     size += line.length + 1;

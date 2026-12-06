@@ -1104,6 +1104,15 @@ describe("reviewer variance classification", () => {
     expect(multi).toContain("0 residual risks dismissed");
   });
 
+  it("strips ANSI escapes and control characters from the reviewer summary before logging it (#1021)", () => {
+    const clean = { reasons: [] as string[], findings: [] as QaPrModelVerdict["findings"] };
+    const summary = "Looks \u001b[31mfine\u001b[0m\u0000 to me.\u0007 Second\u007f.";
+    const reason = classifyReviewerVariance({ verdict: "needs-follow-up", model: { ...RUN6_NOT_CHECKED_VERDICT, summary }, deterministic: clean })!;
+    expect(reason).toContain('reviewer summary: "Looks fine to me."');
+    // eslint-disable-next-line no-control-regex
+    expect(reason).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+  });
+
   it("classifies from the gate's own reasons: pending or failed checks, stale evidence, an unavailable reviewer and a conflicted PR are never variance", () => {
     const clean = { reasons: [] as string[], findings: [] as QaPrModelVerdict["findings"] };
     const model = RUN6_NOT_CHECKED_VERDICT;

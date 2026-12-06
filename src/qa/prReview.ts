@@ -977,7 +977,7 @@ function deterministicReviewerUnavailability(input: {
 }): string | null {
   if (!input.sandboxProof.passed) return `Reviewer sandbox preflight failed: ${input.sandboxProof.output || input.sandboxProof.error || "no output"}`;
   if (input.reviewRun.status !== 0) {
-    return `The reviewer process exited with status ${String(input.reviewRun.status)}: ${input.reviewRun.error ?? (input.reviewRun.stderr.trim() || "no output")}`;
+    return `The reviewer process exited with status ${String(input.reviewRun.status)}: ${input.reviewRun.error ?? (input.reviewRun.stderr.trim() || lastReviewerEventError(input.reviewRun.stdout) || "no output")}`;
   }
   if (input.modelError !== null) return `The reviewer produced no valid structured verdict: ${input.modelError}`;
   const stale = input.deterministicFindings.find((finding) => finding.title === "QA evidence is stale");
@@ -1765,9 +1765,39 @@ export function classifyReviewerVariance(input: {
 const VARIANCE_EXCLUDED_CRITERIA: ReadonlySet<string> = new Set(["correctness", "security-and-authority", "approval-boundaries"]);
 const VARIANCE_SUMMARY_MAX_CHARS = 160;
 
+/** Untrusted text without ANSI escape sequences or C0/C1 control characters (each remaining control becomes a space), so it cannot drive a terminal or log viewer. */
+function stripControlCharacters(text: string): string {
+  /* eslint-disable no-control-regex -- the sanitizer's purpose is matching control characters */
+  return text
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+  /* eslint-enable no-control-regex */
+}
+
+const REVIEWER_EVENT_ERROR_MAX_CHARS = 300;
+
+/** The failure message the reviewer's own JSONL event stream ends with (its last `turn.failed` or `error` event), on one line and bounded, or null. */
+function lastReviewerEventError(stdout: string): string | null {
+  let message: string | null = null;
+  for (const line of stdout.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let event: unknown;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (typeof event !== "object" || event === null) continue;
+    const record = event as { type?: unknown; message?: unknown; error?: unknown };
+    if (record.type !== "turn.failed" && record.type !== "error") continue;
+    const nested = typeof record.error === "object" && record.error !== null ? (record.error as { message?: unknown }).message : record.error;
+    const text = typeof nested === "string" ? nested : typeof record.message === "string" ? record.message : null;
+    const flat = text === null ? "" : stripControlCharacters(text).replace(/\s+/g, " ").trim();
+    if (flat) message = flat.length > REVIEWER_EVENT_ERROR_MAX_CHARS ? `${flat.slice(0, REVIEWER_EVENT_ERROR_MAX_CHARS - 1).trimEnd()}…` : flat;
+  }
+  return message;
+}
+
 /** The summary's first sentence on one line, cut to `max` characters (an ellipsis marks a cut). */
 function firstSentence(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim().replace(/"/g, "'");
+  const flat = stripControlCharacters(text).replace(/\s+/g, " ").trim().replace(/"/g, "'");
   const end = flat.search(/[.!?](\s|$)/);
   const sentence = end === -1 ? flat : flat.slice(0, end + 1);
   return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}\u2026` : sentence;

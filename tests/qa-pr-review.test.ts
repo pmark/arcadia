@@ -12,6 +12,7 @@ import { countRows, createProjectWithInitialWork, upsertProjectMetadata } from "
 import { ArcadiaError } from "../src/cli/errors.js";
 import {
   classifyPullRequestChecks,
+  CLAUDE_REVIEWER_ROUTE,
   QA_PR_REVIEW_CRITERIA,
   CODE_REVIEW_PR_CRITERIA,
   runQaPrReviewCommand,
@@ -1166,6 +1167,42 @@ describe("a Claude Code reviewer", () => {
 
   it("refuses a Claude profile that is not read-only", () => {
     expect(() => review("", { reviewer: claudeReviewer("workspace-write") })).toThrow("read-only sandbox");
+  });
+});
+
+describe("reviewer-unavailable reason from the reviewer's own event stream (#1660)", () => {
+  const sandboxProof = { passed: true, status: 0, output: "ok", error: null };
+  const unavailability = (reviewRun: { status: number | null; stdout: string; stderr: string; error: string | null }) =>
+    CLAUDE_REVIEWER_ROUTE.unavailability({ sandboxProof, reviewRun, modelError: null, deterministicFindings: [] });
+  const events = (...lines: object[]) => `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+
+  it("reports the last turn.failed message when the process left no stderr", () => {
+    const stdout = events(
+      { type: "thread.started", thread_id: "t" },
+      { type: "turn.started" },
+      { type: "error", message: "Reconnecting... 1/5" },
+      { type: "turn.failed", error: { message: "Selected model is at capacity. Please try a different model." } }
+    );
+    const reason = unavailability({ status: 1, stdout, stderr: "", error: null });
+    expect(reason).toContain("exited with status 1");
+    expect(reason).toContain("Selected model is at capacity");
+    expect(reason).not.toContain("no output");
+  });
+
+  it("keeps stderr and a spawn error as the reason when they exist, and says no output only when nothing names a cause", () => {
+    const stdout = events({ type: "turn.failed", error: { message: "from events" } });
+    expect(unavailability({ status: 1, stdout, stderr: "real stderr", error: null })).toContain("real stderr");
+    expect(unavailability({ status: 1, stdout, stderr: "", error: "spawn ENOENT" })).toContain("spawn ENOENT");
+    expect(unavailability({ status: 1, stdout: "not json\n{broken", stderr: "", error: null })).toContain("no output");
+    expect(unavailability({ status: 1, stdout: events({ type: "turn.started" }), stderr: "", error: null })).toContain("no output");
+  });
+
+  it("bounds and flattens the event message, since it is untrusted provider text", () => {
+    const stdout = events({ type: "turn.failed", error: { message: `bad\u001b[31m\nline ${"x".repeat(2_000)}` } });
+    const reason = unavailability({ status: 1, stdout, stderr: "", error: null })!;
+    expect(reason).not.toContain("\u001b");
+    expect(reason).not.toContain("\n");
+    expect(reason.length).toBeLessThan(600);
   });
 });
 
