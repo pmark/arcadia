@@ -76,4 +76,39 @@ describe("POST /api/operator-script", () => {
     expect(JSON.parse(readFileSync(state, "utf8"))).toMatchObject({ status: "succeeded", exitCode: 0 });
   });
 
+  // Issue 1775: the Next.js dev server adds memory and source-map flags through NODE_OPTIONS.
+  function runWithNodeOptions(nodeOptions: string | undefined) {
+    const root = mkdtempSync(path.join(tmpdir(), "arcadia-operator-node-options-"));
+    const script = path.join(root, "example.sh");
+    const state = path.join(root, "state.json");
+    const seen = path.join(root, "seen.txt");
+    writeFileSync(script, `#!/usr/bin/env bash\nif [[ -n "\${NODE_OPTIONS+set}" ]]; then printf 'set:%s' "$NODE_OPTIONS" > "${seen}"; else printf unset > "${seen}"; fi\n`);
+    chmodSync(script, 0o755);
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.NODE_OPTIONS;
+    if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
+    const result = spawnSync(process.execPath, ["-e", operatorScriptRunnerSource, script, state], { env });
+    return { status: result.status, seen: readFileSync(seen, "utf8") };
+  }
+
+  it("discards the Next.js startup memory and source-map NODE_OPTIONS before a guarded script runs", () => {
+    expect(runWithNodeOptions("--max-old-space-size=4096 --enable-source-maps")).toEqual({ status: 0, seen: "unset" });
+    expect(runWithNodeOptions("--max-old-space-size=2048")).toEqual({ status: 0, seen: "unset" });
+    expect(runWithNodeOptions("--enable-source-maps")).toEqual({ status: 0, seen: "unset" });
+  });
+
+  it("leaves a script that never had NODE_OPTIONS unaffected", () => {
+    expect(runWithNodeOptions(undefined)).toEqual({ status: 0, seen: "unset" });
+  });
+
+  it("still forwards NODE_OPTIONS that carries any other flag, so the guard refuses injection and debug overrides", () => {
+    const preload = path.join(mkdtempSync(path.join(tmpdir(), "arcadia-operator-preload-")), "preload.cjs");
+    writeFileSync(preload, "");
+    const injected = `--require=${preload}`;
+    expect(runWithNodeOptions(injected).seen).toBe(`set:${injected}`);
+    const mixed = `--max-old-space-size=4096 ${injected}`;
+    expect(runWithNodeOptions(mixed).seen).toBe(`set:${mixed}`);
+    // Even a harmless unlisted flag keeps the whole value, so the guard decides rather than this runner.
+    expect(runWithNodeOptions("--enable-source-maps --no-warnings").seen).toBe("set:--enable-source-maps --no-warnings");
+  });
 });

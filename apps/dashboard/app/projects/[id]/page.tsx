@@ -11,6 +11,7 @@ import {
   AttentionCard,
   EmptyState,
   ErrorState,
+  isPacketOnlyApproval,
   LoadingState,
   ReviewCard,
   RunCard,
@@ -238,7 +239,7 @@ export default function ProjectDetailsPage() {
       const response = await fetch("/api/review-action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, action, reply, trigger, feedback, requireTrigger: action === "defer" })
+        body: JSON.stringify({ id: item.id, action, reply, trigger, feedback, requireTrigger: action === "defer", ...(action === "approve" && isPacketOnlyApproval(item) ? { noExecute: true } : {}) })
       });
       const body = await response.json();
       if (!response.ok) throw new Error(errorMessageFromBody(body, "Review action failed."));

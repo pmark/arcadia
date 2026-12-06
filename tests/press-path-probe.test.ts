@@ -37,4 +37,40 @@ describe("probePressPath", () => {
     await probePressPath({ url: URL_, fetch: async (_u, init) => { methods.push(String(init?.method)); return json({ accepted: true, host: "h", origin: "o", reason: null }); } });
     expect(methods).toEqual(["GET"]);
   });
+  it("sends redirect: manual and an abort signal so a redirect or a hung server cannot mislead or stall it (#2679)", async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => json({ accepted: true, host: "h", origin: "o", reason: null }));
+    await probePressPath({ url: URL_, fetch });
+    const init = fetch.mock.calls[0][1];
+    expect(init?.redirect).toBe("manual");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+  it("reports unreachable, not the redirect target's answer, when the URL redirects", async () => {
+    const redirected = new Response(null, { status: 302, headers: { location: "http://other.example.ts.net:3020/api/operator-script/press-path" } });
+    const result = await probePressPath({ url: URL_, fetch: async () => redirected });
+    expect(result.outcome).toBe("unreachable");
+    expect(result.detail).toMatch(/redirect/i);
+    expect(result.detail).toContain("other.example.ts.net");
+  });
+  it("reports unreachable for an opaque redirect response", async () => {
+    const opaque = { type: "opaqueredirect", status: 0, ok: false, headers: new Headers(), json: async () => ({ accepted: true }) } as unknown as Response;
+    const result = await probePressPath({ url: URL_, fetch: async () => opaque });
+    expect(result.outcome).toBe("unreachable");
+    expect(result.detail).toMatch(/redirect/i);
+  });
+  it("times out a server that never answers, even when the fetch ignores the abort signal", async () => {
+    const fetch = vi.fn(() => new Promise<Response>(() => undefined));
+    const result = await probePressPath({ url: URL_, fetch, timeoutMs: 20 });
+    expect(result.outcome).toBe("unreachable");
+    expect(result.detail).toMatch(/timed out after 20ms/i);
+  });
+  it("aborts the in-flight request when the timeout fires", async () => {
+    let signal: AbortSignal | undefined;
+    const fetch = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      signal = init?.signal ?? undefined;
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }));
+    const result = await probePressPath({ url: URL_, fetch, timeoutMs: 20 });
+    expect(result.outcome).toBe("unreachable");
+    expect(signal?.aborted).toBe(true);
+  });
 });

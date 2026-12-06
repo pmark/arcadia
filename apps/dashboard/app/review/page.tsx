@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionSettlementPanel } from "../../components/action-settlement";
 import { DashboardChrome } from "../../components/chrome";
-import { AttentionCard, EmptyState, ErrorState, LoadingState, ReviewCard } from "../../components/dashboard-ui";
+import { AttentionCard, EmptyState, ErrorState, isPacketOnlyApproval, LoadingState, ReviewCard } from "../../components/dashboard-ui";
 import { useArcadiaSnapshot } from "../../hooks/use-arcadia-snapshot";
 import { buildNeedsYouBoard, type RankedNeedsYouItem } from "../../lib/needs-you";
 import { decisionLabelForAttention, reviewSearchText } from "../../lib/review-search";
@@ -142,7 +142,7 @@ export default function ReviewPage() {
       const response = await fetch("/api/review-action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, action, reply, trigger, feedback, requireTrigger: action === "defer" })
+        body: JSON.stringify({ id: item.id, action, reply, trigger, feedback, requireTrigger: action === "defer", ...(action === "approve" && isPacketOnlyApproval(item) ? { noExecute: true } : {}) })
       });
       const body = await response.json();
       if (!response.ok) {

@@ -246,6 +246,13 @@ env.ARCADIA_OPERATOR_SCRIPT_RUN_ID = runId || "legacy";
 env.ARCADIA_OPERATOR_SCRIPT_RUN_DIRECTORY = runDirectory;
 if (descriptorPath) env.ARCADIA_OPERATOR_SCRIPT_RUN_DESCRIPTOR = descriptorPath;
 delete env.NODE_ENV;
+// The Next.js server adds only memory and source-map startup flags through NODE_OPTIONS (Issue 1775). Discard the
+// variable when every flag is one of those, so a guarded script that refuses NODE_ overrides can start. Any other
+// flag (--require, --import, --inspect, --permission and the like) is forwarded untouched and the script's guard refuses it.
+if (typeof env.NODE_OPTIONS === "string") {
+  const flags = env.NODE_OPTIONS.split(/\s+/).filter(Boolean);
+  if (flags.every((flag) => /^--max-old-space-size=\d+$/.test(flag) || /^--max-semi-space-size=\d+$/.test(flag) || flag === "--enable-source-maps")) delete env.NODE_OPTIONS;
+}
 for (const key of Object.keys(env)) {
   if (key.startsWith("NEXT_") || key.startsWith("__NEXT_")) delete env[key];
 }
