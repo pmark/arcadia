@@ -224,11 +224,14 @@ function appendJournalLine(commonDir: string, run: string, line: JournalLine): v
  * nothing writes to this journal again, exactly the case the read side covers.
  */
 function repairTornTail(file: string): void {
-  const content = readFileSync(file, "utf8");
-  if (content.length === 0 || content.endsWith("\n")) return;
-  const lastNewline = content.lastIndexOf("\n");
-  // ftruncate takes a byte offset; lastIndexOf returns a UTF-16 string index.
-  const goodLength = lastNewline === -1 ? 0 : Buffer.byteLength(content.slice(0, lastNewline + 1), "utf8");
+  // Work on the raw bytes, never a decoded string: ftruncate takes a byte
+  // offset, and decoding turns each invalid byte into a 3-byte U+FFFD, so any
+  // offset derived from the decoded text drifts from the file's real layout.
+  // 0x0a never occurs inside a multi-byte UTF-8 sequence, so the last newline
+  // byte is the true end of the last complete record.
+  const content = readFileSync(file);
+  if (content.length === 0 || content[content.length - 1] === 0x0a) return;
+  const goodLength = content.lastIndexOf(0x0a) + 1;
   const fd = openSync(file, "r+");
   try {
     ftruncateSync(fd, goodLength);

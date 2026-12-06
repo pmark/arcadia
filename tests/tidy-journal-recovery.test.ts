@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -470,6 +470,69 @@ describe("tidy journal — wired into runTidyCommand itself", () => {
     for (const line of repaired.split("\n").filter((entry) => entry.trim() !== "")) {
       expect(() => JSON.parse(line)).not.toThrow();
     }
+  });
+
+  it("truncates a torn tail exactly at the last newline byte when the kept prefix holds invalid UTF-8", () => {
+    const root = repo();
+    commitOn(root, "claude/one", "a.txt");
+    run(root, ["merge", "-q", "--no-ff", "-m", "merge", "claude/one"]);
+    commitOn(root, "claude/two", "b.txt");
+    run(root, ["merge", "-q", "--no-ff", "-m", "merge", "claude/two"]);
+    const runId = createTidyRunId(new Date());
+
+    quarantineBranch(root, "claude/one", runId);
+
+    const journalFile = path.join(gitCommonDir(root), "arcadia-tidy", "journal", `${runId}.ndjson`);
+    // A complete record carrying lone invalid bytes (outside corruption): each
+    // decodes to a 3-byte U+FFFD, so a decoded-string byte count overshoots the
+    // real offset by 2 bytes per bad byte. Followed by a torn fragment.
+    const corrupted = Buffer.concat([
+      Buffer.from('{"phase":"done","run":"', "utf8"),
+      Buffer.from([0xff, 0xfe, 0xff]),
+      Buffer.from('","id":"ignored"}\n', "utf8")
+    ]);
+    appendFileSync(journalFile, corrupted);
+    const keptPrefix = readFileSync(journalFile);
+    appendFileSync(journalFile, '{"phase":"begin","op":"branch","id":"branch:torn-fragment-that-is-longer-than-the-overshoot');
+
+    quarantineBranch(root, "claude/two", runId);
+
+    const repaired = readFileSync(journalFile);
+    expect(repaired.subarray(0, keptPrefix.length).equals(keptPrefix)).toBe(true);
+    const appended = repaired.subarray(keptPrefix.length).toString("utf8");
+    expect(appended).not.toContain("torn-fragment");
+    expect(appended).not.toContain("\0");
+    expect(appended.startsWith('{"phase":"begin"')).toBe(true);
+    expect(appended.endsWith("\n")).toBe(true);
+    // Exactly the new op's own begin and done records follow the kept prefix.
+    const appendedLines = appended.split("\n").filter((line) => line !== "");
+    expect(appendedLines.map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["begin", "done"]);
+  });
+
+  it("does not extend the journal with NUL bytes when a short torn tail follows invalid UTF-8", () => {
+    const root = repo();
+    commitOn(root, "claude/one", "a.txt");
+    run(root, ["merge", "-q", "--no-ff", "-m", "merge", "claude/one"]);
+    commitOn(root, "claude/two", "b.txt");
+    run(root, ["merge", "-q", "--no-ff", "-m", "merge", "claude/two"]);
+    const runId = createTidyRunId(new Date());
+
+    quarantineBranch(root, "claude/one", runId);
+
+    const journalFile = path.join(gitCommonDir(root), "arcadia-tidy", "journal", `${runId}.ndjson`);
+    appendFileSync(journalFile, Buffer.concat([
+      Buffer.from('{"phase":"done","run":"', "utf8"),
+      Buffer.from([0xff, 0xff, 0xff, 0xff]),
+      Buffer.from('","id":"ignored"}\n', "utf8")
+    ]));
+    const keptPrefix = readFileSync(journalFile);
+    appendFileSync(journalFile, "{");
+
+    quarantineBranch(root, "claude/two", runId);
+
+    const repaired = readFileSync(journalFile);
+    expect(repaired.subarray(0, keptPrefix.length).equals(keptPrefix)).toBe(true);
+    expect(repaired.includes(0)).toBe(false);
   });
 
   it("repairs a torn trailing record before appending, so a later op never lands after unparsable debris", () => {

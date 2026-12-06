@@ -507,6 +507,70 @@ describe("arcadia tidy — fetching before comparing", () => {
     expect(entry?.mergeProof).toBe("ancestry");
   });
 
+  // #1827 gap 1: "no remote copy" must come from hosted evidence, not only
+  // from `@{upstream}` configuration. A branch pushed without `-u` has an
+  // origin copy and no upstream.
+  it("reports a remote copy for a branch on origin that has no upstream configured", () => {
+    const origin = bareOrigin();
+    const clone = cloneOf(origin, "clone");
+    run(clone, ["config", "user.email", "test@example.com"]);
+    run(clone, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(clone, "README.md"), "# base\n", "utf8");
+    run(clone, ["add", "-A"]);
+    run(clone, ["commit", "-q", "-m", "base"]);
+    run(clone, ["push", "-q", "origin", "main"]);
+    const workspace = workspaceFor(clone);
+    temporary.push(workspace);
+    initWorkspace(workspace);
+    process.env.ARCADIA_WORKSPACE = workspace;
+    commitOn(clone, "claude/pushed-no-upstream", "a.txt");
+    run(clone, ["push", "-q", "origin", "claude/pushed-no-upstream"]);
+    expect(spawnSync("git", ["rev-parse", "--verify", "claude/pushed-no-upstream@{upstream}"], { cwd: clone }).status).not.toBe(0);
+    const tree = worktreeOn(clone, "claude/pushed-no-upstream", "pushed-no-upstream");
+
+    const result = data(runTidyCommand({ repo: clone, noFetch: true, noGithub: true }));
+
+    const entry = result.worktrees.find((w) => w.path === tree);
+    expect(entry?.verdict).toBe("unmerged");
+    expect(entry?.pushed).toBe(true);
+    expect(entry?.reason).toContain("a remote copy exists");
+    expect(entry?.reason).not.toContain("no remote copy");
+    // The same branch, once its worktree is gone, is judged the same way.
+    run(clone, ["worktree", "remove", "--force", tree]);
+    const afterRemoval = data(runTidyCommand({ repo: clone, noFetch: true, noGithub: true }));
+    const branchEntry = afterRemoval.branches.find((b) => b.branch === "claude/pushed-no-upstream");
+    expect(branchEntry?.pushed).toBe(true);
+    expect(branchEntry?.reason).toContain("a remote copy exists");
+  });
+
+  it("does not call a stale origin copy a remote copy when the local branch has moved past it", () => {
+    const origin = bareOrigin();
+    const clone = cloneOf(origin, "clone");
+    run(clone, ["config", "user.email", "test@example.com"]);
+    run(clone, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(clone, "README.md"), "# base\n", "utf8");
+    run(clone, ["add", "-A"]);
+    run(clone, ["commit", "-q", "-m", "base"]);
+    run(clone, ["push", "-q", "origin", "main"]);
+    const workspace = workspaceFor(clone);
+    temporary.push(workspace);
+    initWorkspace(workspace);
+    process.env.ARCADIA_WORKSPACE = workspace;
+    commitOn(clone, "claude/pushed-then-moved", "a.txt");
+    run(clone, ["push", "-q", "origin", "claude/pushed-then-moved"]);
+    run(clone, ["checkout", "-q", "claude/pushed-then-moved"]);
+    writeFileSync(path.join(clone, "b.txt"), "unpushed\n", "utf8");
+    run(clone, ["add", "-A"]);
+    run(clone, ["commit", "-q", "-m", "unpushed work"]);
+    run(clone, ["checkout", "-q", "main"]);
+
+    const result = data(runTidyCommand({ repo: clone, noFetch: true, noGithub: true }));
+
+    const entry = result.branches.find((b) => b.branch === "claude/pushed-then-moved");
+    expect(entry?.pushed).toBe(false);
+    expect(entry?.reason).toContain("NO remote copy");
+  });
+
   it("falls back to the local branch, and says so, when there is no origin", () => {
     const root = repo();
 
@@ -558,7 +622,7 @@ describe("evaluateMerge — squash and rebase merges", () => {
       cwd: root,
       branch: "claude/squashed",
       compareRef: "main",
-      prMergeCommits: new Map([["claude/squashed", { sha: squashCommit, headRefOid: squashedTip, number: 42 }]])
+      prMergeCommits: new Map([["claude/squashed", [{ sha: squashCommit, headRefOid: squashedTip, number: 42 }]]])
     });
     expect(withProof.merged).toBe(true);
     if (withProof.merged) {
@@ -578,7 +642,7 @@ describe("evaluateMerge — squash and rebase merges", () => {
       cwd: root,
       branch: "claude/unrelated",
       compareRef: "main",
-      prMergeCommits: new Map([["claude/unrelated", { sha: "0".repeat(40), headRefOid: tip, number: 1 }]])
+      prMergeCommits: new Map([["claude/unrelated", [{ sha: "0".repeat(40), headRefOid: tip, number: 1 }]]])
     });
 
     expect(result.merged).toBe(false);
@@ -611,7 +675,7 @@ describe("evaluateMerge — squash and rebase merges", () => {
       cwd: root,
       branch: "claude/reused",
       compareRef: "main",
-      prMergeCommits: new Map([["claude/reused", { sha: squashCommit, headRefOid: oldHeadRefOid, number: 7 }]])
+      prMergeCommits: new Map([["claude/reused", [{ sha: squashCommit, headRefOid: oldHeadRefOid, number: 7 }]]])
     });
 
     expect(result.merged).toBe(false);
@@ -964,6 +1028,90 @@ describe("arcadia tidy — GitHub verification degradation", () => {
     expect(result.branches.find((entry) => entry.branch === "claude/no-gh-proof")?.verdict).toBe("unmerged");
     expect(run(root, ["show-ref", "--verify", "refs/heads/claude/no-gh-proof"])).toContain("refs/heads/claude/no-gh-proof");
   });
+});
+
+describe("arcadia tidy — several merged pull requests share one head branch", () => {
+  /**
+   * Branch `claude/multi` carries commit A, then commit B. Each landed as its
+   * own squash merge (PR #1 for head A, PR #2 for head B). The squashes carry
+   * an extra file each, so neither is a patch-equivalent of the branch commits
+   * and only the recorded pull-request proof can clear the branch.
+   */
+  function multiPrFixture(extraBranchCommit: boolean): {
+    root: string;
+    prs: Array<{ number: number; headRefName: string; mergeCommit: { oid: string }; headRefOid: string; isCrossRepository: boolean }>;
+  } {
+    const root = repo();
+    const branch = "claude/multi";
+    run(root, ["checkout", "-q", "-b", branch]);
+    writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "A"]);
+    const headA = run(root, ["rev-parse", branch]).trim();
+    writeFileSync(path.join(root, "b.txt"), "b\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "B"]);
+    const headB = run(root, ["rev-parse", branch]).trim();
+    if (extraBranchCommit) {
+      writeFileSync(path.join(root, "c.txt"), "c\n", "utf8");
+      run(root, ["add", "-A"]);
+      run(root, ["commit", "-q", "-m", "C after both merges"]);
+    }
+    run(root, ["checkout", "-q", "main"]);
+    writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+    writeFileSync(path.join(root, "squash-one-extra.txt"), "1\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "squash PR 1"]);
+    const squashOne = run(root, ["rev-parse", "main"]).trim();
+    writeFileSync(path.join(root, "b.txt"), "b\n", "utf8");
+    writeFileSync(path.join(root, "squash-two-extra.txt"), "2\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "squash PR 2"]);
+    const squashTwo = run(root, ["rev-parse", "main"]).trim();
+    return {
+      root,
+      prs: [
+        { number: 1, headRefName: branch, mergeCommit: { oid: squashOne }, headRefOid: headA, isCrossRepository: false },
+        { number: 2, headRefName: branch, mergeCommit: { oid: squashTwo }, headRefOid: headB, isCrossRepository: false }
+      ]
+    };
+  }
+
+  function fakeGh(prs: unknown[]): void {
+    const bin = realpathSync(mkdtempSync(path.join(tmpdir(), "arcadia-tidy-bin-")));
+    temporary.push(bin);
+    const gh = path.join(bin, "gh");
+    writeFileSync(gh, ["#!/bin/sh", "cat <<'JSON'", JSON.stringify(prs), "JSON"].join("\n"), "utf8");
+    chmodSync(gh, 0o755);
+    process.env.PATH = `${bin}:${originalPath ?? ""}`;
+  }
+
+  for (const order of ["earlier PR listed first", "later PR listed first"] as const) {
+    it(`keeps the proof that covers the current tip regardless of result ordering (${order})`, () => {
+      const { root, prs } = multiPrFixture(false);
+      run(root, ["remote", "add", "origin", "https://github.com/example/fixture.git"]);
+      fakeGh(order === "earlier PR listed first" ? prs : [...prs].reverse());
+
+      const result = data(runTidyCommand({ repo: root, noFetch: true }));
+
+      const entry = result.branches.find((candidate) => candidate.branch === "claude/multi");
+      expect(entry?.verdict).toBe("merged");
+      expect(entry?.mergeProof).toBe("pull-request");
+      expect(entry?.reason).toContain("PR #2");
+    });
+
+    it(`still reports unmerged when the tip is newer than every merged head (${order})`, () => {
+      const { root, prs } = multiPrFixture(true);
+      run(root, ["remote", "add", "origin", "https://github.com/example/fixture.git"]);
+      fakeGh(order === "earlier PR listed first" ? prs : [...prs].reverse());
+
+      const result = data(runTidyCommand({ repo: root, noFetch: true }));
+
+      const entry = result.branches.find((candidate) => candidate.branch === "claude/multi");
+      expect(entry?.verdict).toBe("unmerged");
+      expect(entry?.mergeProof).toBeNull();
+    });
+  }
 });
 
 describe("arcadia tidy — handoff reservations end with the work", () => {
