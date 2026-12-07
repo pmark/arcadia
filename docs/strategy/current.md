@@ -371,6 +371,26 @@ The operator answered Signal g15's N50 AskUserQuestion, "Which engine PRs do you
 - **How each merges.** This record is his merge. Each PR then merges only under its own gates: the label on #3356, `Phase-cause: #3356` on its own line in the PR body (not in code ticks) and the required `lint` job re-run, an exact-head independent review with no unresolved blocking finding (at most three rounds), every required check green, a clean merge with `arcadia work merge-check --pr <n>` run immediately before it, and production Off. All seven touch authority-classified paths (`operator_authority`, plus `ci_and_gates`, `dashboard_api_route`, `agent_guidance` and `project_governance` on some), so each is presented to him as his merge. The question he answered said Signal would merge each after merge-check, one at a time, and that nothing merges that he did not pick; whether that word also merges the seven is his to say when he merges this record, and until he does no agent merges one under Decisions 0060, 0080 or 0230. Signal is told before each merge. None of this grants a START, spend or credentials, and a source merge changes nothing live until the worker's go-broker install, which is its own gate.
 - **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change. **When the admission closes:** every row has merged or been dropped, and Rowan or Signal notes that on #3356 and here.
 
+## Admission (Mon 2026-12-07): #3366, Signal pauses and resumes the operator's Codex work for a quiet host (cause #3363)
+
+The operator's request, in his Claude project thread "Arcadia Relay" on 2026-12-07 (05:32Z): "Signal should be able to tell Codex to pause whenever necessary, and then Signal should tell Codex when to resume. Is that possible?" He then answered two decision cards in that thread, both platform-verified taps from his own client:
+- 05:39Z: "Queue, then throttle" on "How hard may Signal push Codex work that doesn't pause on its own?";
+- 06:05:54Z (10:05 PM Pacific, Dec 6): "Admit it now" on "Admit the Signal pause/resume PR through Arcadia's engine freeze now?". That option's stated consequence was: "I write a small admission record in docs/strategy and label #3363 phase-cause. You merge that, then #3366 in an Off window."
+
+This record carries that answer and does not widen it.
+
+- **Why it needs this word.** Private Practice Now's Codex work loads the same Mac. Under that load the worker's beat gaps fail P2 `quiet_host` (#3189) and slow batches (#3122, #3276). This is not a named failed-night cause by the freeze's wording, so it needs this admission. The cause Issue is #3363. Rowan or Signal labels it `phase-cause` only after this section has merged.
+- **Admitted through the freeze:** one PR, #3366, citing `Phase-cause: #3363`. It adds `arcadia host-yield status|pause|renew|resume`, a timed lease at `~/.arcadia/host-yield.json`. The lease waits for new heavy PPN commands and puts running Codex app processes in background priority (freeze is opt-in only). The `production liveness-check` timer re-sweeps an active lease and reverts an expired one. The engine paths are `src/hostYield/hostYield.ts`, `src/commands/hostYield.ts`, `src/commands/productionMomentum.ts` (the timer step only), `src/cli.ts` (command registration), `src/workspace/experimentGuard.ts` (four exempt rows) and `src/decisions/batchMerge.ts` (two classification rows), with their tests and the Signal, nightshift, COMMANDS and source-reference docs.
+- **Only this is admitted.** A PR citing #3363 that changes any other engine path is not admitted. Not admitted: an automatic pause from `scripts/start-run.sh` or the successor press, P2's load threshold, any START card or script, Decision 0173's rules, the grant, any gate or workflow, and the Plan and Action files. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, and `current.json`.
+- **How it merges.** Under its own gates:
+  - an exact-head independent review, at most three rounds (head `81672999a`: round 2 approved with non-blocking findings);
+  - green required checks;
+  - a clean merge with `arcadia work merge-check --pr 3366` run immediately before it;
+  - production Off.
+
+  Its paths are authority-classified, so it is his merge. Nothing changes live until the worker's release install. Signal uses the lease only as the operator chose: throttle by default, freeze only on his word. Before Signal relies on throttling to pass P2, a measurement on the Mac needs his OK.
+- **When the admission closes:** #3366 has merged or been dropped, and Rowan or Signal notes that on #3363 and here.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
