@@ -9,9 +9,10 @@
  *     their heavy scripts; it waits while a lease is active. No process is touched.
  *   - throttle: every process running under a Codex app process gets macOS
  *     background priority (`taskpolicy -b -p`); resume removes it (`-B`).
- *   - freeze: the same processes get SIGSTOP and, on resume, SIGCONT. Package
- *     installs and dev servers are throttled instead, so no shared lock or port
- *     is held by a stopped process.
+ *   - freeze: NOT AVAILABLE until a Decision records it. `pause` and `renew`
+ *     refuse it, and enforcement (the sweep) treats a freeze lease found on disk
+ *     as throttle: this code never sends SIGSTOP. SIGCONT stays in `revert`, so a
+ *     process stopped by anything earlier can still be continued.
  *
  * The Codex agent processes and the app itself (everything inside Codex.app)
  * are never touched, so their network streams keep flowing. Arcadia's own
@@ -33,8 +34,12 @@ import os from "node:os";
 import path from "node:path";
 
 export const HOST_YIELD_SCHEMA = "arcadia-host-yield-v1";
+/** Levels a lease may carry on disk. `freeze` is readable (an old or hand-written lease) but never enforced as a stop. */
 export const HOST_YIELD_LEVELS = ["yield", "throttle", "freeze"] as const;
 export type HostYieldLevel = (typeof HOST_YIELD_LEVELS)[number];
+/** Levels `pause` and `renew` accept. */
+export const HOST_YIELD_SELECTABLE_LEVELS = ["yield", "throttle"] as const;
+export const HOST_YIELD_FREEZE_REFUSAL = "--level freeze is not available until a Decision records it; use throttle (the default) or yield";
 export const HOST_YIELD_DEFAULT_TTL_MINUTES = 90;
 export const HOST_YIELD_MAX_TTL_MINUTES = 240;
 
@@ -42,6 +47,7 @@ export const HOST_YIELD_MAX_TTL_MINUTES = 240;
 export interface HostYieldApplied {
   pid: number;
   startedAt: string;
+  /** `stop` appears only in a lease an earlier version wrote; it is continued on revert and never produced now. */
   action: "background" | "stop";
   command: string;
 }
@@ -75,7 +81,8 @@ export interface HostYieldHost {
   protectedRoots(): number[];
   selfPid: number;
   background(pid: number, on: boolean): void;
-  signal(pid: number, signal: "SIGSTOP" | "SIGCONT"): void;
+  /** Revert only: SIGCONT. Enforcement never sends SIGSTOP. */
+  signal(pid: number, signal: "SIGCONT"): void;
 }
 
 export function hostYieldFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -124,7 +131,8 @@ export function parseTtlMinutes(value: string | undefined): number {
 
 export function parseLevel(value: string | undefined): HostYieldLevel {
   const level = value ?? "throttle";
-  if (!HOST_YIELD_LEVELS.includes(level as HostYieldLevel)) throw new Error(`--level must be one of ${HOST_YIELD_LEVELS.join(", ")}`);
+  if (level === "freeze") throw new Error(HOST_YIELD_FREEZE_REFUSAL);
+  if (!HOST_YIELD_SELECTABLE_LEVELS.includes(level as (typeof HOST_YIELD_SELECTABLE_LEVELS)[number])) throw new Error(`--level must be one of ${HOST_YIELD_SELECTABLE_LEVELS.join(", ")}`);
   return level as HostYieldLevel;
 }
 
@@ -140,21 +148,15 @@ export function isCodexCliProcess(args: string): boolean {
   return path.basename(first) === "codex" || (path.basename(first) === "node" && path.basename(second) === "codex");
 }
 
-/** Freezing these would hold a shared lock (the pnpm store) or a port; they are throttled instead. */
-export function isFreezeUnsafe(args: string): boolean {
-  return /\b(pnpm|npm|yarn|bun)(\.c?js)?\s+(install|i|add|ci|fetch)\b/.test(args)
-    || /\b(vite|astro|next|wrangler|keystatic)\b.*\b(dev|preview|serve)\b/.test(args)
-    || /\b(pnpm|npm|yarn)\s+(run\s+)?(dev|preview|serve|start)\b/.test(args);
-}
-
 export interface HostYieldTarget extends HostProcess {
-  action: "background" | "stop";
+  /** Always background priority: nothing in this module selects a process to stop. */
+  action: "background";
 }
 
 /**
  * The processes a lease acts on: strict descendants of a Codex app process that
  * are not themselves inside Codex.app, minus every protected subtree and the
- * caller's own ancestry.
+ * caller's own ancestry. A `freeze` level is enforced as `throttle`: no target is ever stopped.
  */
 export function selectTargets(processes: HostProcess[], level: HostYieldLevel, protectedRoots: number[], selfPid: number, options: { includeCli?: boolean } = {}): HostYieldTarget[] {
   if (level === "yield") return [];
@@ -189,7 +191,7 @@ export function selectTargets(processes: HostProcess[], level: HostYieldLevel, p
       if (seen.has(child.pid) || excluded.has(child.pid)) continue;
       seen.add(child.pid);
       if (!isCodexAppProcess(child.args)) {
-        targets.push({ ...child, action: level === "freeze" && !isFreezeUnsafe(child.args) ? "stop" : "background" });
+        targets.push({ ...child, action: "background" });
       }
       visit(child.pid);
     }
@@ -219,8 +221,7 @@ export function sweep(lease: HostYieldLease, host: HostYieldHost): SweepResult {
   for (const target of targets) {
     if (done.has(key(target))) continue;
     try {
-      if (target.action === "stop") host.signal(target.pid, "SIGSTOP");
-      else host.background(target.pid, true);
+      host.background(target.pid, true);
       const applied = { pid: target.pid, startedAt: target.startedAt, action: target.action, command: target.args.slice(0, 200) };
       done.set(key(target), applied);
       newlyApplied.push(applied);

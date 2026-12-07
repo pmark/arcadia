@@ -5199,17 +5199,17 @@ Origin: every item has "origin" (a string from a field its source records, else 
     .action((options: { json?: boolean }) => runCliAction("host-yield.status", options, () => runHostYieldStatusCommand(), renderHostYieldStatus));
   addJsonOption(
     hostYield.command("pause")
-      .description("Write a lease and act on processes running under the Codex app: yield (cooperative only), throttle (background priority, default) or freeze (SIGSTOP, installs and dev servers throttled instead)")
+      .description("Write a lease and act on processes running under the Codex app: yield (cooperative only) or throttle (background priority, default); freeze is not available until a Decision records it")
       .option("--reason <text>", "Why, shown to the paused work (required)")
       .option("--ttl <duration>", "Lease length such as 90m or 2h (default 90m, max 4h)")
-      .option("--level <level>", "yield, throttle or freeze (default throttle)")
+      .option("--level <level>", "yield or throttle (default throttle); freeze is refused")
       .option("--owner <name>", "Who holds the lease (default signal)")
       .option("--include-cli", "Also act under codex CLI processes outside the app (Arcadia launchd agents and arcadia-* tmux panes stay excluded)")
       .option("--dry-run", "List the processes that would be acted on; write and touch nothing")
   ).action((options: { reason?: string; ttl?: string; level?: string; owner?: string; includeCli?: boolean; dryRun?: boolean; json?: boolean }) =>
     runCliAction("host-yield.pause", options, () => runHostYieldPauseCommand(options), renderHostYieldPause));
-  addJsonOption(hostYield.command("renew").description("Extend the active lease from now").option("--ttl <duration>", "New length from now (default 90m, max 4h)"))
-    .action((options: { ttl?: string; json?: boolean }) => runCliAction("host-yield.renew", options, () => runHostYieldRenewCommand(options), renderHostYieldStatus));
+  addJsonOption(hostYield.command("renew").description("Extend the active lease from now").option("--ttl <duration>", "New length from now (default 90m, max 4h)").option("--level <level>", "Accepted only to refuse freeze; renew never changes the level"))
+    .action((options: { ttl?: string; level?: string; json?: boolean }) => runCliAction("host-yield.renew", options, () => runHostYieldRenewCommand(options), renderHostYieldStatus));
   addJsonOption(hostYield.command("resume").description("Revert every process the lease acted on (and any live Codex app descendant left in background priority), then clear it").option("--force", "Clear an unreadable lease or one whose revert partly failed"))
     .action((options: { force?: boolean; json?: boolean }) => runCliAction("host-yield.resume", options, () => runHostYieldResumeCommand(options), renderHostYieldResume));
   const roles = program.command("roles").description("Read the governed role registry; grants no authority");

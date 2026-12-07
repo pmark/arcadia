@@ -1917,17 +1917,18 @@ merge authority and opens no workspace.
 | Command | Effect |
 | --- | --- |
 | `host-yield status [--json]` | Lease, level, minutes left, processes acted on. An expired lease is reverted and cleared. |
-| `host-yield pause --reason "<why>" [--ttl 90m] [--level yield\|throttle\|freeze] [--include-cli] [--dry-run]` | Writes the lease, then acts on processes running under the Codex app. Refuses while a lease is active. |
-| `host-yield renew [--ttl 90m]` | Extends the active lease from now. |
-| `host-yield resume [--force]` | Reverts every process the lease acted on, then removes background priority from every live Codex app target (and, after a freeze, continues it), then clears the lease. An unreadable process table keeps the lease. `--force` clears an unreadable lease, treating it as a freeze. |
+| `host-yield pause --reason "<why>" [--ttl 90m] [--level yield\|throttle] [--include-cli] [--dry-run]` | Writes the lease, then acts on processes running under the Codex app. Refuses while a lease is active. `--level freeze` is refused: freeze is not available until a Decision records it. |
+| `host-yield renew [--ttl 90m]` | Extends the active lease from now. `--level freeze` is refused; a freeze lease found on disk is renewed as throttle. |
+| `host-yield resume [--force]` | Reverts every process the lease acted on, then removes background priority from every live Codex app target (and continues any process an earlier freeze stopped with `SIGCONT`), then clears the lease. An unreadable process table keeps the lease. `--force` clears an unreadable lease, continuing and unthrottling every live Codex app target. |
 
 Levels. `yield` touches no process: adopting repositories run a gate before their heavy
 scripts that waits while a lease is active (private-practice-now:
 `scripts/host-yield-gate.mjs`). `throttle` (default, operator's choice 2026-12-07)
 also puts each target in macOS background priority (`taskpolicy -b -p`; resume `-B`).
-`freeze` sends `SIGSTOP` instead (resume `SIGCONT`), except package installs and dev
-servers, which are throttled so no shared lock or port is held by a stopped process.
-Freeze is off unless the operator asks for it.
+`freeze` is not available until a Decision records it: `pause` and `renew` refuse it with
+a non-zero error, and nothing in `host-yield` sends `SIGSTOP`. A freeze lease found on disk
+(hand-written or from an earlier version) is enforced as `throttle`; resume and the host
+timer still send `SIGCONT` to any process an earlier freeze stopped.
 
 Targets are strict descendants of a process inside `Codex.app` that are not themselves
 inside the bundle: the Codex agent and app processes keep running so their streams stay

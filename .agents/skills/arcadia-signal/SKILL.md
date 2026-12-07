@@ -104,8 +104,8 @@ resume it afterwards. The operator chose "queue, then throttle". Full reference:
 - **Before a press:** `arcadia host-yield pause --reason "production run <card>" --ttl <batch
   length plus 30m>`, then wait about two minutes for load1 to settle before the
   `quiet_host` sample. PPN's heavy scripts then wait, and Codex processes already
-  running drop to background priority. Use the default level (`throttle`). Use
-  `--level freeze` only when the operator asks for it in Signal's own chat.
+  running drop to background priority. Use the default level (`throttle`).
+  `--level freeze` is not available until a Decision records it; `pause` and `renew` refuse it.
 - **Before the first pause in a session:** run `pause --dry-run` and check that the
   list shows only Codex app work and nothing of Arcadia's.
 - **During the run:** `arcadia host-yield renew` before the lease runs out if the batch

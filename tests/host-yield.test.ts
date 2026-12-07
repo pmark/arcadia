@@ -10,7 +10,8 @@ import {
   runHostYieldTimerStep
 } from "../src/commands/hostYield.js";
 import {
-  isFreezeUnsafe,
+  HOST_YIELD_SCHEMA,
+  type HostYieldLease,
   parseLaunchctlList,
   parsePs,
   parseTmuxPanes,
@@ -99,12 +100,11 @@ describe("target selection", () => {
     expect(targets.every((target) => target.action === "background")).toBe(true);
   });
 
-  it("never stops installs or dev servers when freezing; throttles them instead", () => {
+  it("selects a freeze level exactly as throttle: no target is ever a stop", () => {
     const targets = selectTargets(fixture(), "freeze", [200, 301], 401);
-    expect(Object.fromEntries(targets.map((target) => [target.pid, target.action]))).toEqual({ 102: "stop", 103: "stop", 104: "stop", 105: "background", 106: "background" });
-    expect(isFreezeUnsafe("node /x/node_modules/.bin/astro dev --port 4321")).toBe(true);
-    expect(isFreezeUnsafe("pnpm run dev")).toBe(true);
-    expect(isFreezeUnsafe("node vitest run")).toBe(false);
+    expect(targets.map((target) => target.pid)).toEqual([102, 103, 104, 105, 106]);
+    expect(targets.every((target) => target.action === "background")).toBe(true);
+    expect(targets).toEqual(selectTargets(fixture(), "throttle", [200, 301], 401));
   });
 
   it("reaches codex CLI work only with includeCli, and never under Arcadia's worker or arcadia-* panes", () => {
@@ -157,12 +157,67 @@ describe("pause, renew and resume", () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it("continues stopped processes first on resume after a freeze", () => {
+  it("refuses --level freeze on pause, before writing a lease or touching a process", () => {
     const host = fakeHost();
-    runHostYieldPauseCommand({ reason: "r", level: "freeze" }, { host, file });
+    expect(() => runHostYieldPauseCommand({ reason: "r", level: "freeze" }, { host, file })).toThrow(/freeze is not available until a Decision records it/);
+    expect(() => runHostYieldPauseCommand({ reason: "r", level: "freeze", dryRun: true }, { host, file })).toThrow(/freeze is not available/);
+    expect(() => runHostYieldPauseCommand({ reason: "r", level: "bogus" }, { host, file })).toThrow(/yield, throttle/);
+    expect(host.calls).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("refuses --level freeze on renew and leaves the lease untouched", () => {
+    const host = fakeHost();
+    runHostYieldPauseCommand({ reason: "r", ttl: "30m" }, { host, file });
+    const before = readFileSync(file, "utf8");
+    expect(() => runHostYieldRenewCommand({ ttl: "1h", level: "freeze" }, { host, file })).toThrow(/freeze is not available until a Decision records it/);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  /** A lease an earlier version (or a hand) wrote at the freeze level, with one process already stopped. */
+  function writeFreezeLease(): void {
+    const lease: HostYieldLease = {
+      schema: HOST_YIELD_SCHEMA,
+      id: "hy-old-freeze",
+      reason: "old",
+      owner: "signal",
+      level: "freeze",
+      setAt: "2026-12-07T05:55:00.000Z",
+      expiresAt: "2026-12-07T07:30:00.000Z",
+      applied: [{ pid: 104, startedAt: T, action: "stop", command: "node vitest" }]
+    };
+    writeFileSync(file, `${JSON.stringify(lease)}\n`);
+  }
+
+  it("enforces a freeze-level lease found on disk as throttle and never sends SIGSTOP", () => {
+    const host = fakeHost();
+    writeFreezeLease();
+    const step = runHostYieldTimerStep({ host, file });
+    expect(step).toMatchObject({ state: "active", newlyApplied: 4 });
+    expect(host.calls).toEqual(["bg 102", "bg 103", "bg 105", "bg 106"]);
+    expect(host.calls.some((call) => call.startsWith("SIGSTOP"))).toBe(false);
+    expect(readLease(file)?.applied.filter((entry) => entry.action === "stop").map((entry) => entry.pid)).toEqual([104]);
+  });
+
+  it("renew turns a freeze lease on disk into throttle and keeps its stop record for resume", () => {
+    const host = fakeHost();
+    writeFreezeLease();
+    runHostYieldRenewCommand({ ttl: "1h" }, { host, file });
+    expect(readLease(file)).toMatchObject({ level: "throttle", applied: [{ pid: 104, action: "stop" }] });
     host.calls.length = 0;
     runHostYieldResumeCommand({}, { host, file });
-    expect(host.calls.slice(0, 3)).toEqual(["SIGCONT 102", "SIGCONT 103", "SIGCONT 104"]);
+    expect(host.calls[0]).toBe("SIGCONT 104");
+  });
+
+  it("resume still sends SIGCONT first to a pid an earlier freeze stopped", () => {
+    const host = fakeHost();
+    writeFreezeLease();
+    const resumed = runHostYieldResumeCommand({}, { host, file });
+    expect(host.calls[0]).toBe("SIGCONT 104");
+    expect(host.calls).toContain("unbg 104");
+    expect(host.calls.some((call) => call.startsWith("SIGSTOP"))).toBe(false);
+    expect(resumed.data.reverted.map((entry) => entry.pid)).toContain(104);
+    expect(existsSync(file)).toBe(false);
   });
 
   it("never touches a recycled pid on resume, but reverts children that inherited background priority", () => {
@@ -235,7 +290,7 @@ describe("expiry and the host timer", () => {
 
   it("the timer undoes its own sweep when a resume lands while it runs", () => {
     const host = fakeHost();
-    runHostYieldPauseCommand({ reason: "r", level: "freeze" }, { host, file });
+    runHostYieldPauseCommand({ reason: "r" }, { host, file });
     host.processes.push(proc(109, 102, "node vitest run --watch=false"));
     const list = (): HostProcess[] => host.processes;
     let resumed = false;
@@ -251,8 +306,9 @@ describe("expiry and the host timer", () => {
     };
     host.calls.length = 0;
     const step = runHostYieldTimerStep({ host, file });
-    expect(host.calls).toContain("SIGSTOP 109");
-    expect(host.calls.lastIndexOf("SIGCONT 109")).toBeGreaterThan(host.calls.indexOf("SIGSTOP 109"));
+    expect(host.calls).toContain("bg 109");
+    expect(host.calls.lastIndexOf("unbg 109")).toBeGreaterThan(host.calls.indexOf("bg 109"));
+    expect(host.calls.some((call) => call.startsWith("SIGSTOP"))).toBe(false);
     expect(step).toMatchObject({ newlyApplied: 0, reverted: 1 });
     expect(existsSync(file)).toBe(false);
   });

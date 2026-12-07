@@ -114,10 +114,11 @@ export function runHostYieldPauseCommand(
   return createSuccess({ command: "host-yield.pause", data: { file, dryRun: false, lease: settled, targets, newlyApplied: result.newlyApplied, errors: result.errors } });
 }
 
-export function runHostYieldRenewCommand(options: { ttl?: string }, dependencies: HostYieldDependencies = {}): CommandSuccess<HostYieldStatusData> {
+export function runHostYieldRenewCommand(options: { ttl?: string; level?: string }, dependencies: HostYieldDependencies = {}): CommandSuccess<HostYieldStatusData> {
   const { host, file } = context(dependencies);
   let ttlMinutes: number;
   try {
+    if (options.level !== undefined) parseLevel(options.level);
     ttlMinutes = parseTtlMinutes(options.ttl);
   } catch (error) {
     throw validationError((error as Error).message);
@@ -125,7 +126,8 @@ export function runHostYieldRenewCommand(options: { ttl?: string }, dependencies
   const lease = readLease(file);
   const now = host.now();
   if (lease === null || isExpired(lease, now)) throw validationError("No active host-yield lease to renew. Start one with `arcadia host-yield pause`.");
-  const renewed = { ...lease, expiresAt: new Date(now.getTime() + ttlMinutes * 60_000).toISOString() };
+  // A freeze lease found on disk is enforced as throttle; renewing it records that. Its applied entries stay so resume still continues them.
+  const renewed = { ...lease, level: lease.level === "freeze" ? ("throttle" as const) : lease.level, expiresAt: new Date(now.getTime() + ttlMinutes * 60_000).toISOString() };
   writeLease(file, renewed);
   return createSuccess({ command: "host-yield.renew", data: { file, state: "active", lease: renewed, minutesLeft: ttlMinutes, reverted: [], errors: [] } });
 }
@@ -139,6 +141,7 @@ export function runHostYieldResumeCommand(options: { force?: boolean }, dependen
     if (!options.force) throw validationError((error as Error).message);
     // An unreadable lease records nothing: revert the live Codex tree as if it had been throttled.
     lease = { ...newLease({ reason: "forced resume", owner: "operator", level: "freeze", ttlMinutes: 1, now: host.now(), includeCli: true }), applied: [] };
+    // (level "freeze" here only widens the revert to SIGCONT every live Codex descendant; nothing is stopped.)
   }
   if (lease === null) {
     return createSuccess({ command: "host-yield.resume", data: { file, hadLease: false, lease: null, reverted: [], skipped: 0, errors: [] } });
@@ -196,12 +199,12 @@ export function renderHostYieldStatus(response: CommandSuccess<HostYieldStatusDa
   if (state === "expired_reverted") {
     return [`Host yield ${lease.id} had expired; reverted ${reverted.length} process(es) and cleared it.`, ...errors.map((error) => `Error: ${error}`)];
   }
-  return [`Host yield active, ${left} min left. ${describe(lease)}`, `${lease.applied.length} process(es) ${lease.level === "freeze" ? "stopped or throttled" : "throttled"}. Resume: arcadia host-yield resume`];
+  return [`Host yield active, ${left} min left. ${describe(lease)}`, `${lease.applied.length} process(es) ${lease.level === "freeze" ? "stopped or throttled (freeze is not enforced; resume continues them)" : "throttled"}. Resume: arcadia host-yield resume`];
 }
 
 export function renderHostYieldPause(response: CommandSuccess<HostYieldPauseData>): string[] {
   const { dryRun, lease, targets, newlyApplied, errors } = response.data;
-  const lines = targets.map((target) => `  ${target.action === "stop" ? "stop      " : "background"} ${target.pid} ${target.args.slice(0, 120)}`);
+  const lines = targets.map((target) => `  background ${target.pid} ${target.args.slice(0, 120)}`);
   if (dryRun) return [`Dry run (${lease.level}): ${targets.length} process(es) would be acted on; nothing written or touched.`, ...lines];
   return [
     `Host yield set: ${describe(lease)}.`,
