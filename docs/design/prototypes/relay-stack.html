@@ -335,7 +335,7 @@ function seedCards() {
     dec('0324', 'Should Gauntlet ceilings show as plan or spend?', [opt('A', 'Plan, when on the weekly allowance', 'no spend receipt needed'), opt('B', 'Spend, with a receipt', 'the receipt is shown on the sheet')], 'A', 75, 'Matches how the weekly plan works today.'),
     dec('0325', 'Field Notes cadence?', [opt('A', 'Weekly', 'steady, may be quiet'), opt('B', 'Per milestone', 'follows the work')], 'A', 60, 'Weekly is easier to keep honest.'),
     {id: 'm3377', kind: 'merge', label: 'Merge #3377', num: '#3377', src: 'pr3377', thread: 'pr3377', title: 'Merge #3377 · reviewed, green', q: 'Reviewed and green. Nadia: pass.', recText: 'Merge now', conf: 85, why: 'Review passed on this head and every required check is green.', wait: 'none', route: 'GitHub merge, through its own route', pinLine: 'Approves head a1b2c3d', state: 'fresh'},
-    {id: 'm3379', kind: 'merge', armable: true, label: 'Merge #3379', num: '#3379', src: 'pr3379', thread: 'pr3379', title: 'Merge #3379 · checks 2/5', q: 'Merge when checks pass. Checks 2/5 are still running.', recText: 'When green', conf: 80, why: 'GitHub enforces the head; arming only waits for checks.', wait: 'nothing breaks', route: 'GitHub merge, or Signal under 0060/0080', pinLine: 'Approves head 7c1d8e0', checks: '2/5', state: 'fresh'},
+    {id: 'm3379', kind: 'merge', armable: true, label: 'Merge #3379', num: '#3379', src: 'pr3379', thread: 'pr3379', title: 'Merge #3379 · checks 2/5', q: 'Merge when checks pass. Checks 2/5 are still running.', recText: 'When green', conf: 80, why: 'GitHub enforces the head; arming only waits for checks.', wait: 'nothing breaks', route: 'GitHub merge, or Signal under 0060/0080', head: '7c1d8e0', pinLine: 'Approves head 7c1d8e0', checks: '2/5', state: 'fresh'},
     {id: 'start', kind: 'start', label: 'START', num: 'Track 9', src: 'rowan8', title: 'START · Track 9 standby pins', q: 'Track 9 standby pins: 3 Actions, serial. Starts the rehearsal run.', recText: 'Start after the 3 serial Actions', conf: 75, why: 'Serial order keeps the run safe while the grant is active.', wait: 'the standing grant holds', route: 'START card on /actions', state: 'fresh'},
     {id: 'ask', kind: 'ask', label: 'Agent Ask', num: 'ellis-2', src: 'rowan8', title: 'Accept ellis-batch-2', q: 'Accept ellis-batch-2 into the Plan?', options: [opt('A', 'Accept (submits the preview)', 'Agent Ask accept, then submit'), opt('B', 'Hold', 'stays a preview; nothing is submitted')], rec: 'A', recText: 'A · Accept (submits the preview)', conf: 80, why: 'Ellis finished its batch; a preview grants nothing by itself.', wait: 'none', route: 'Agent Ask accept, then submit', state: 'fresh'},
     {id: 'fail', kind: 'failure', label: 'Run r-1183', num: 'r-1183', src: 'r1183', title: 'Run r-1183 refused', q: 'go-broker status is not ready', route: 'Retry through the run’s own route', delivery: 'Discord 21:04 ✓ delivered', recText: 'Retry once go-broker is ready', conf: 60, why: 'Retry is cheap; Hacker is for an existing authorized route only.', wait: 'the run stays refused', state: 'fresh'},
@@ -739,7 +739,7 @@ function simChecks(c) {
   c.checks = '5/5';
   c.state = 'fresh';
   c.armText = '';
-  c.q = 'Green, tap to merge. All 5 required checks passed at head 7c1d8e0.';
+  c.q = `Green, tap to merge. All 5 required checks passed at head ${c.head}.`;
   c.recText = 'Merge now';
   c.armable = false;
   c.delivery = 'Discord ' + now() + ' ✓ delivered';
@@ -904,7 +904,7 @@ function hackerSheet(c) {
     <div class="acts"><button data-act="hacker-go" data-id="${c.id}">Start</button><button data-act="close-sheet">Cancel</button></div>`);
 }
 function armSheet(c) {
-  openSheet(`<h2>When green · ${esc(c.label)}</h2><p>Merge #3379 when all required checks pass at head <code>7c1d…</code>. Voids if the head moves. Ends in 24 h.</p><p class="small">Fires only from a closed list (checks pass, a named run ends, or a time). It grants no new authority.</p>
+  openSheet(`<h2>When green · ${esc(c.label)}</h2><p>Merge #3379 when all required checks pass at head <code>${esc(c.head)}</code>. Voids if the head moves. Ends in 24 h.</p><p class="small">Fires only from a closed list (checks pass, a named run ends, or a time). It grants no new authority.</p>
     <div class="acts"><button data-act="arm" data-id="${c.id}">Arm</button><button data-act="close-sheet">Cancel</button></div>`);
 }
 function reviveSheet(c) {
@@ -972,7 +972,7 @@ function act(a, d) {
     case 'open-replacement': { const c = C(d.id); return openSheet(`<h2>Replacement</h2><p>Card ${esc(c.replacedBy)}. ${esc(c.replacementText)}</p><div class="acts"><button data-act="close-sheet">Close</button></div>`); }
     case 'disarm': { const c = C(d.id); c.state = 'fresh'; c.armText = ''; return render(); }
     case 'arm-open': { const c = C(d.id); if (!c || c.state !== 'fresh') return toast('Only a fresh Card can be armed.'); return armSheet(c); }
-    case 'arm': { const c = C(d.id); if (!c || c.state !== 'fresh') { closeSheet(); return toast('This Card changed; it cannot be armed now.'); } c.state = 'armed'; c.armText = 'Armed: merge #3379 when checks pass at head 7c1d…; voids if the head moves; ends in 24 h.'; closeSheet(); return render(); }
+    case 'arm': { const c = C(d.id); if (!c || c.state !== 'fresh') { closeSheet(); return toast('This Card changed; it cannot be armed now.'); } c.state = 'armed'; c.armText = `Armed: merge #3379 when checks pass at head ${c.head}; voids if the head moves; ends in 24 h.`; closeSheet(); return render(); }
     case 'merge-gh': if (!C(d.id) || C(d.id).state !== 'fresh') return toast('This Card changed; refresh it first.'); return toast('Would open GitHub (simulated). Nothing merged.');
     case 'sim-change': C(d.id).changed = true; return toast('Simulated: the next letter tap will find this Card changed.');
     case 'sim-checks': return simChecks(C(d.id));
