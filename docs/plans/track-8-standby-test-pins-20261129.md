@@ -7,7 +7,7 @@ status: complete
 milestone: Track 8 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-12-06
+updated: 2026-12-07
 actions:
   - id: pin-timeline-instant-window
     title: Pin how the timeline normalizes a time to a UTC instant and tests an instant against a window, with a new test file.

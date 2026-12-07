@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-06
+updated: 2026-12-07
 ---
 
 # Mission Log: Arcadia
@@ -4474,3 +4474,10 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-digest-report-empty.test.ts is a new test file that imports reportIsEmpty and needsYouUnavailable from ../src/digests/report.js (lines 375-377 and 268-270) and asserts reportIsEmpty returns true for a report with totals.events 0, needsYou.items [] and risks [], and false when exactly one of them differs: totals.events 1, needsYou.items [1], or risks [{ text: "r" }] (the report objects are cast, since only those three fields are read)."; "The same test file asserts needsYouUnavailable("  disk \n  full ") equals { items: [], unavailable: "disk full", listLink: null } and needsYouUnavailable("   ").unavailable is "unknown error"."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-digest-report-empty.test.ts, a new test file of at most 50 lines that imports only vitest and src/digests/report.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Plan complete; every Action is done.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-digest-report-empty-3015a3de84f8).
+
+## 2026-12-07 — Agent Ask activate-track-9-standby-test-pins-20261129
+
+- **Did:** Activated track-9-standby-test-pins-20261129 at pin-sanitize-output.
+- **Result:** Operator-settled Plan transition. Previous Plan track-8-standby-test-pins-20261129 keeps status complete with completion state preserved. Authority: Decision 0301, answered A by the operator on 2026-11-26 ("Yes, A"): Rowan registers each new test-only standby track of the same kind without asking him, provided it passes independent review and the worker can merge every job (test files only, nothing touching authority); his press each night stays. Rowan g14 settled the Plan as an inactive draft through Ask rowan-g14-plan-track-9-standby-test-pins-20261129. This Ask carries the activation so it can be offered as one card for the operator's press. Under Decision 0157 that card is a per-run START card whose embedded planActivation settles this Ask when the operator presses it; the press is his own consent. Track 9 is the same path and kind of work as Tracks 2 to 8 (test-only, one new tests/ file per Action, worker-mergeable), the shape Decision 0297 counts. Model and effort follow Track 8's activation Ask under Decision 0290 option A: each Action has exactly four acceptance criteria, so the tier is heavy (Opus) with high effort. The Plan's two Actions, pin-sanitize-output and pin-plausible-agents, have no dependencies, so one START card can pin both. This Ask registers and proposes only: it grants no production START and answers no Decision, and production stays Off pending the separate START approval (the standing START grant, Decision 0241, read from arcadia start-run grant-status) and the operator's own press.
+- **Next:** Continue from the governed Project pointer and execution queue.
+- **Blockers:** None recorded by this settlement.

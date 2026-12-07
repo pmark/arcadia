@@ -6,9 +6,10 @@ name: Arcadia
 status: active
 goal: Turn stated outcomes into clarified, routed, executable work without the operator holding the whole portfolio in their head.
 outcome: The operator states a desired outcome; Arcadia clarifies it, routes it to the right Project, drives coding agents, and reports back — asking for a decision only when one is genuinely needed.
-milestone: Track 8 standby test pins 20261129
-active_plan: track-8-standby-test-pins-20261129
-updated: 2026-12-06
+milestone: Track 9 standby test pins 20261129
+active_plan: track-9-standby-test-pins-20261129
+updated: 2026-12-07
+current_action: pin-sanitize-output
 ---
 
 # Arcadia
