@@ -11,11 +11,11 @@ updated: 2026-12-07
 actions:
   - id: pin-sanitize-output
     title: Pin how Session output is stripped of terminal escapes and control characters, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how Session output is stripped of terminal escapes and control characters, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-sanitize-output-2f1f927cd976; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-sanitize-output
     clarification: clarified
     confidence: high
@@ -51,7 +51,7 @@ actions:
     references: ["src/codingAgents/modelTiers.ts", "tests/pin-plausible-agents.test.ts"]
 questions: []
 decisions: []
-current_action: pin-sanitize-output
+current_action: pin-plausible-agents
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
