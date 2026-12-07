@@ -4,7 +4,7 @@ type: decision
 id: "0321"
 slug: record-a-decision-on-the-bounded-authority-pr-3366-arcadia-host-yield-gives
 project: arcadia
-status: open
+status: approved
 question: "Record a Decision on the bounded authority PR #3366 (arcadia host-yield) gives Signal to lower the background priority of Codex-app processes, and its limits."
 gap_type: missing-decision
 gate_question: approval_boundary
@@ -25,6 +25,8 @@ options:
 confidence: high
 plan: track-9-standby-test-pins-20261129
 updated: 2026-12-07
+answer: E
+decided: 2026-12-07
 ---
 
 # Decision 0321: Record a Decision on the bounded authority PR #3366 (arcadia host-yield) gives Signal to lower the background priority of Codex-app processes, and its limits.
