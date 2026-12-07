@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Relay Stack · throwaway prototype</title>
+<!--
+Relay Stack: a throwaway, clickable prototype of the minimal Relay UX.
+Design: docs/design/relay/minimal-relay-ux.md (section 12 is the contract for this file).
+
+Throwaway prototype. Sample data. Calls nothing. Grants nothing.
+
+Single file: inline CSS and JS only. No network requests, no web fonts, no images by URL, no frameworks.
+One state object S and one render() function. Every Card element carries data-card-id and data-state.
+Nothing is sent anywhere: every "send", "merge", "start" or "consult" only changes this page.
+Sample numbers (Decisions 0322-0325 and 0319 included) are placeholders, not real records.
+-->
+<style>
+:root {
+  --ink: #f3e9dc; --soft: #d3d9e6; --mute: #b4bdd0; --gold: #ffd27a;
+  --line: rgb(236 226 211 / .2); --panel: #0b1226; --card: #101b36; --field: #0a1430;
+  --btn: #2a4170; --btnTx: #f7f1e6; --focus: #ffd9aa; --ok: #a8e6b8; --arm: #c9a8ff;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; color: var(--ink); font: 15px/1.45 var(--ui);
+  background:
+    radial-gradient(900px 500px at 85% -5%, #2b3f77 0, transparent 60%),
+    radial-gradient(700px 400px at 5% 110%, #1b2a55 0, transparent 60%),
+    linear-gradient(#060916, #0b1430 60%, #131e3d);
+}
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 72% 9%, #fff8 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 40% 62%, #ffd9aa90 50%, transparent 51%),
+    radial-gradient(1px 1px at 88% 70%, #fff7 50%, transparent 51%);
+}
+button, input { font: inherit; color: var(--btnTx); }
+button {
+  background: var(--btn); border: 1px solid rgb(255 255 255 / .14); border-radius: 10px;
+  padding: 6px 11px; min-height: 38px; cursor: pointer; text-align: left;
+}
+button:disabled { opacity: .5; cursor: not-allowed; }
+:is(button, input, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+kbd { font: 12px var(--mono); border: 1px solid rgb(255 255 255 / .3); border-radius: 4px; padding: 0 4px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.small { font-size: 13px; color: var(--mute); }
+.route { font-size: 13px; color: var(--soft); margin: 2px 0; }
+h2 { font-size: 17px; margin: 0; }
+h3 { font-size: 15px; margin: 6px 0 2px; }
+code { font: 13px var(--mono); }
+summary { cursor: pointer; color: var(--soft); }
+
+#banner {
+  background: #3b2410; color: #ffe9c7; border-bottom: 1px solid #ffbf5a80;
+  padding: 6px 12px; font-size: 13px; text-align: center; font-weight: 600;
+}
+#sky {
+  position: sticky; top: 0; z-index: 20; padding: 8px 12px;
+  background: rgb(7 11 24 / .92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+}
+.skyrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pill { display: flex; gap: 8px; align-items: center; border-radius: 999px; background: var(--panel); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #9fb7d9; flex: none; }
+.dot.attention { background: #ffbf5a; } .dot.clear { background: var(--ok); }
+.wx { font-size: 12px; color: var(--mute); }
+.prod { font-size: 13px; color: var(--soft); flex: 1 1 auto; }
+.presence, .search { background: var(--panel); }
+.drawerbtn { display: none; }
+.reasons {
+  list-style: none; margin: 8px 0 0; padding: 8px; display: grid; gap: 4px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+
+#app { padding: 12px; max-width: 1400px; margin: 0 auto; }
+#treeCol { display: none; }
+#treeInline { display: block; margin-top: 16px; }
+#pane { display: none; }
+#center { min-width: 0; padding-bottom: 230px; }
+#composer {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; padding: 8px 12px 10px;
+  background: rgb(9 14 30 / .97); border-top: 1px solid var(--line); display: grid; gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.crow { display: flex; gap: 8px; align-items: center; min-width: 0; }
+#targetChip { white-space: nowrap; border-color: var(--accent, #8fd3ff); color: var(--ink); }
+#say {
+  flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; font-size: 16px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--field); color: var(--ink);
+}
+#go { background: #3e5f9e; font-weight: 700; min-width: 96px; }
+#scrim { display: none; }
+
+@media (min-width: 768px) {
+  #app { padding: 14px 18px; }
+  #treeInline { display: none; }
+  #composer { position: sticky; bottom: 0; margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; }
+  #center { padding-bottom: 0; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  #treeCol {
+    display: block; position: fixed; top: 0; bottom: 0; left: 0; width: min(320px, 86vw);
+    transform: translateX(-106%); transition: transform .25s; z-index: 40; overflow: auto;
+    padding: 12px; background: var(--card); border-right: 1px solid var(--line);
+  }
+  body.drawer #treeCol { transform: none; }
+  body.drawer #scrim { display: block; position: fixed; inset: 0; z-index: 35; background: rgb(0 0 0 / .5); }
+  .drawerbtn { display: inline-block; }
+  .drawer-x { display: inline-block; }
+}
+@media (min-width: 1024px) {
+  #app { display: grid; grid-template-columns: 280px minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+  #treeCol { display: block; position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow: auto; }
+  #pane {
+    display: block; position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow: auto;
+    padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  }
+}
+@media (max-width: 767px) {
+  #center { padding-bottom: 240px; }
+}
+
+.treehead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.drawer-x { display: none; min-height: 32px; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { padding-left: 14px; margin-left: 12px; border-left: 1px dashed var(--line); }
+.node { margin: 4px 0; }
+.trow { display: flex; gap: 4px; align-items: flex-start; }
+.tog { min-width: 30px; min-height: 36px; padding: 0; background: transparent; border: 0; }
+.tbtn {
+  flex: 1; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; width: 100%;
+  background: rgb(16 27 54 / .92); border-left: 4px solid var(--accent, #8fd3ff); padding: 7px 10px;
+}
+.tbtn .nm { font-weight: 600; flex: 1 1 auto; }
+.tbtn small, .ln { color: var(--mute); font-size: 12.5px; width: 100%; }
+.relayrow { width: 100%; margin-bottom: 6px; }
+.more { background: transparent; min-height: 30px; color: var(--soft); }
+.cust { color: var(--gold); }
+.badge { font-size: 12px; border: 1px solid var(--accent, #8fd3ff); border-radius: 999px; padding: 0 7px; color: var(--ink); }
+.st { font-size: 13px; color: var(--soft); }
+
+.stack { display: grid; gap: 12px; }
+.stackhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.newpill { background: #ffbf5a; color: #241703; font-weight: 700; border: 0; }
+.ping { display: flex; gap: 6px; align-items: center; }
+.ping button:first-child { background: #244f3f; flex: 1; }
+.hidden-count { color: var(--mute); font-size: 13px; margin: 0; }
+.group {
+  display: grid; gap: 10px; padding: 10px; border-radius: 16px; background: var(--panel);
+  border: 1px solid rgb(143 211 255 / .35);
+}
+.groupbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--soft); }
+.groupbar button:not(:disabled) { background: #3e5f9e; font-weight: 700; }
+
+.card {
+  --edge: #8fd3ff;
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; position: relative;
+  background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--edge);
+}
+.card[data-state="stale"] { --edge: #ffb36b; }
+.card[data-state="armed"] { --edge: var(--arm); }
+.card[data-state="answered"] { --edge: var(--gold); }
+.card[data-state="superseded"] { --edge: #8d96ab; opacity: .85; }
+.card[data-state="closed"] { --edge: var(--ok); }
+.card[data-state="notnow"] { --edge: #8d96ab; }
+.card.flash { outline: 2px solid var(--gold); }
+.card.row { padding: 10px 12px; }
+.chead { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--mute); }
+.chead .src { background: transparent; border: 0; padding: 0; min-height: 0; color: var(--soft); }
+.chead .fresh { margin-left: auto; }
+.is-struck .chead, .is-struck .q { text-decoration: line-through; }
+.q { font-size: 16px; font-weight: 600; margin: 0; }
+.opts { display: grid; gap: 6px; }
+.opt { display: grid; gap: 2px; background: #16264a; text-align: left; }
+.opt small { color: var(--mute); font-size: 13px; font-weight: 400; }
+.opt.rec { box-shadow: inset 0 0 0 2px var(--gold); }
+.opt[aria-pressed="true"] { background: var(--gold); color: #1a1405; }
+.opt[aria-pressed="true"] b, .opt[aria-pressed="true"] small { color: #1a1405; }
+.row .opts { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.row .opt { min-height: 44px; text-align: center; align-content: center; }
+/* batch-row options sit side by side only when the middle column is wide enough */
+@media (max-width: 1279px) {
+  .row .opts { grid-auto-flow: row; }
+  .row .opt { text-align: left; }
+}
+.rec { font-size: 14px; color: var(--soft); }
+.star { color: var(--gold); }
+.wait { color: var(--mute); }
+.pinline, .deliv { font-size: 13px; margin: 0; color: var(--mute); }
+.banner { margin: 0; padding: 8px 10px; border-radius: 10px; background: #3a2a12; color: #ffe2b8; }
+.banner.arm { background: #2c2148; color: #eadcff; }
+.seal { margin: 0; padding: 8px 10px; border-radius: 10px; background: rgb(242 193 78 / .14); color: #ffe7a6; border: 1px solid rgb(242 193 78 / .5); }
+.seal.eye { background: rgb(168 230 184 / .12); color: #d4f5dc; border-color: rgb(168 230 184 / .5); }
+.struck { color: var(--mute); margin: 0; }
+.foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.acts.col { flex-direction: column; align-items: stretch; }
+.pending input, .sheet-box input {
+  width: 100%; min-height: 40px; padding: 8px 10px; margin-top: 6px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--field); color: var(--ink);
+}
+.sheet-box label { display: grid; gap: 4px; font-size: 14px; }
+.advice { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 10px; border-radius: 10px; background: #132c47; color: #d7ecff; }
+.script { margin: 0; padding: 8px; border-radius: 8px; background: #070d1e; color: #d8e4ff; font: 13px var(--mono); white-space: pre-wrap; overflow: auto; }
+.sim { font-size: 13px; color: var(--mute); }
+.sim button { margin: 4px 4px 0 0; min-height: 32px; }
+.later { display: grid; gap: 10px; }
+.simbar { font-size: 13px; color: var(--mute); }
+.simbar button { margin: 4px 4px 0 0; }
+
+.capture { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.capture .label { color: var(--soft); }
+.capture button { min-height: 32px; }
+
+.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.log li { padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+.log li.seal { background: rgb(242 193 78 / .14); color: #ffe7a6; }
+.log li.hollow { background: transparent; border: 1px dashed var(--mute); }
+.who { font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.tabs { display: flex; gap: 6px; margin: 10px 0; }
+.tabs .on { background: var(--gold); color: #1a1405; }
+.thread, .pin, .relay { display: grid; gap: 10px; }
+.timeline { margin: 0; padding-left: 18px; color: var(--soft); display: grid; gap: 4px; }
+.timeline li.hollow { list-style: none; margin-left: -18px; padding: 6px 8px; border: 1px dashed var(--mute); border-radius: 8px; }
+.qlabel { font-size: 12px; color: var(--mute); display: block; }
+.thread .meta { color: var(--soft); margin: 0; font-size: 14px; }
+.reason { margin: 0; color: #ffd9b3; font-size: 14px; }
+.cust-line { font-size: 13px; color: var(--gold); }
+.stop { margin: 0; font-size: 14px; }
+.back { margin-bottom: 4px; }
+.pal { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.pal button { width: 100%; }
+.pal small { color: var(--mute); }
+
+#sheet { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgb(3 5 12 / .6); }
+.sheet-box {
+  display: grid; gap: 10px; width: 100%; max-height: 88vh; overflow: auto; padding: 16px;
+  background: #0f1a36; border: 1px solid var(--line); border-radius: 18px 18px 0 0;
+}
+@media (min-width: 768px) {
+  #sheet { align-items: center; }
+  .sheet-box { width: min(560px, 92vw); border-radius: 18px; }
+}
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 250px; z-index: 60;
+  max-width: 92vw; padding: 8px 12px; border-radius: 12px; background: #0f1a36; border: 1px solid var(--gold); color: var(--ink);
+}
+@media (min-width: 768px) { #toast { bottom: 110px; } }
+</style>
+</head>
+<body>
+<div id="banner" role="note">Throwaway prototype. Sample data. Calls nothing. Grants nothing.</div>
+<header id="sky" aria-label="Sky status"></header>
+<div id="app">
+  <aside id="treeCol" aria-label="Threads"></aside>
+  <main id="center">
+    <div id="centerBody"></div>
+    <div id="treeInline"></div>
+    <form id="composer" autocomplete="off">
+      <div id="capture"></div>
+      <div class="crow">
+        <button type="button" id="targetChip" data-act="target-pick">→ Relay</button>
+        <label class="sr" for="say">Words for Relay or a Thread. Type a slash for commands.</label>
+        <input id="say" type="text" placeholder="Type / for commands, or words for Relay" enterkeyhint="send">
+        <button type="submit" id="go">Continue</button>
+      </div>
+      <p id="goline" class="route"></p>
+    </form>
+  </main>
+  <section id="pane" aria-label="Relay and Pin"></section>
+</div>
+<div id="scrim" data-act="drawer-close"></div>
+<div id="sheet" hidden><div class="sheet-box" role="dialog" aria-modal="true" aria-label="Relay Stack sheet"><div id="sheetBody"></div></div></div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = sel => document.querySelector(sel);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+const pad = n => String(n).padStart(2, '0');
+const isWide = () => matchMedia('(min-width: 1024px)').matches;
+const isNarrow = () => matchMedia('(max-width: 767px)').matches;
+const PRES = {desk: '🖥 At desk', phone: '📱 Phone', away: '🚶 Away until 07:00', asleep: '🌙 Asleep until 07:00'};
+const opt = (l, t, c) => ({l, t, c});
+const T = id => S.threads.find(t => t.id === id);
+const C = id => S.cards.find(c => c.id === id);
+const P = id => S.pins.find(p => p.id === id);
+function now() { S.clock = (S.clock + 1) % 1440; return pad(Math.floor(S.clock / 60)) + ':' + pad(S.clock % 60); }
+function toast(msg) {
+  const el = $('#toast'); el.textContent = msg; el.hidden = false;
+  clearTimeout(el._t); el._t = setTimeout(() => { el.hidden = true; }, 2800);
+}
+function openSheet(html, focusSel) {
+  $('#sheetBody').innerHTML = html;
+  $('#sheet').hidden = false;
+  const f = (focusSel && document.querySelector(focusSel)) || $('#sheetBody button, #sheetBody input');
+  if (f) f.focus();
+}
+function closeSheet() { $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; }
+
+/* ---------- sample data (state S) ---------- */
+function seedThreads() {
+  return [
+    {id: 'sig12', name: 'Signal 12', glyph: '⭐', kind: 'agent', role: 'supervisor', rt: 'Claude', model: 'Opus high', state: 'watching', custody: false, sup: null, color: '#ffd27a', line: 'watching · no ping due', bell: true, title: 'Supervises Rowan 8; pings the operator only for Cards', timeline: ['13:58 supervising Rowan 8', '20:40 quiet since the last ping']},
+    {id: 'rowan8', name: 'Rowan 8', glyph: '🚦', kind: 'agent', role: 'coordinator', rt: 'Claude', model: 'Opus high', state: 'working', custody: true, sup: 'sig12', color: '#8fd3ff', line: 'Action 4 · 2m', bell: true, title: 'relay loop · Action 4', stop: 'Stops when relay loop Action 4 is accepted, or at 09:12', custodyLine: '★ custody: Rowan 7 → Rowan 8 · 13:58 · handoff ▸', timeline: ['★ custody: Rowan 7 → Rowan 8 · 13:58 · handoff ▸', 'Action 4 started: minimal Relay UX design read', 'Raised Decisions 0322 to 0325 as Cards', {quote: true, text: "operator said 'yes' in chat"}]},
+    {id: 'iris', name: 'Iris', glyph: '↳', kind: 'agent', role: 'planner', rt: 'Claude', model: 'Opus high', state: 'done', custody: false, sup: 'rowan8', color: '#f4a7c8', line: 'done · design filed', title: 'minimal Relay UX', pin: 'doc', timeline: ['Design filed as minimal-relay-ux.md at e41a9c2']},
+    {id: 'ellis', name: 'Ellis', glyph: '↳', kind: 'agent', role: 'implementer', rt: 'Codex', model: 'Codex standard', state: 'working', custody: false, sup: 'rowan8', color: '#9be3a4', line: 'prototype · working', title: 'prototype relay-stack.html', timeline: ['Read the design; section 12 is the contract']},
+    {id: 'mira', name: 'Mira', glyph: '↳', kind: 'agent', role: 'advisor', rt: 'OpenCode', model: 'Opus high', state: 'working', custody: false, sup: 'rowan8', color: '#c9a8ff', line: 'go-broker refusal · working', title: 'go-broker refusal', timeline: ['Looking at the go-broker refusal']},
+    {id: 'nadia', name: 'Nadia', glyph: '↳', kind: 'agent', role: 'critic', rt: 'Claude', model: 'Sonnet', state: 'done', custody: false, sup: 'rowan8', color: '#7fd6d0', line: 'pass', title: 'review of #3377', timeline: ['Review of #3377: pass, no blocking finding']},
+    {id: 'sig4', name: 'Signal 4', glyph: '⭐', kind: 'agent', role: 'supervisor', rt: 'tmux', model: 'Claude', state: 'interrupted', custody: false, sup: null, color: '#ffd27a', line: 'ended 02:13 · read-only', title: 'Signal 4 (tmux)', readOnly: true, timeline: ['02:13 session interrupted: tmux pane closed']},
+    {id: 'r1182', name: 'Run r-1182', glyph: '⚙', kind: 'run', role: 'run', rt: 'Claude', model: 'no model', state: 'running 2/3 ✓', custody: false, sup: 'rowan8', color: '#ffb36b', line: '2/3 ✓ · stops 09:12', stop: 'stops when rehearsal can start, or 09:12', title: 'Track 9 standby test pins', timeline: ['Test 1 ✓', 'Test 2 ✓', 'Test 3 running']},
+    {id: 'r1183', name: 'Run r-1183', glyph: '⚙', kind: 'run', role: 'run', rt: 'Claude', model: 'no model', state: 'refused', custody: false, sup: 'rowan8', color: '#ff9a8a', line: 'refused · go-broker not ready', title: 'go-broker status not ready', timeline: ['REFUSED: go-broker status is not ready (sample)']},
+    {id: 'pr3377', name: 'PR #3377', glyph: '⑂', kind: 'pr', role: 'pull request', rt: 'GitHub', model: 'no model', state: 'green · reviewed', custody: false, sup: 'rowan8', color: '#7fd6ff', line: 'green, reviewed · head a1b2c3d', title: 'Relay groundwork', head: 'a1b2c3d', checks: '5/5', pin: 'pr3377', timeline: ['Checks 5/5 green', 'Review: Nadia, pass']},
+    {id: 'pr3379', name: 'PR #3379', glyph: '⑂', kind: 'pr', role: 'pull request', rt: 'GitHub', model: 'no model', state: 'checks 2/5', custody: false, sup: 'rowan8', color: '#7fd6ff', line: 'checks 2/5 · head 7c1d8e0', title: 'armable merge', head: '7c1d8e0', checks: '2/5', timeline: ['Checks 2/5 running']},
+    {id: 'pr3381', name: 'PR #3381', glyph: '⑂', kind: 'pr', role: 'pull request', rt: 'GitHub', model: 'no model', state: 'merged', custody: false, sup: 'rowan8', color: '#7fd6ff', line: 'merged 20:41', title: 'Merged by you on GitHub', head: 'sample', checks: '5/5', timeline: ['Merged on GitHub by you, 20:41']},
+    {id: 'grant', name: 'START standing grant', glyph: '🔑', kind: 'grant', role: 'grant · Decision 0241', rt: 'Governed', model: 'no model', state: 'active · renews 2026-12-14', custody: false, sup: 'sig12', color: '#b7c2d9', line: 'active · renews 2026-12-14', title: 'Decision 0241 standing START grant', timeline: ['Active · renews 2026-12-14']}
+  ];
+}
+function dec(num, q, options, rec, conf, why) {
+  const best = options.find(o => o.l === rec);
+  return {id: 'd' + num, group: 'decision', kind: 'decision', num, label: 'Decision ' + num, src: 'rowan8', title: 'Decision ' + num + ' · ' + q, q, options, rec, recText: rec + ' · ' + best.t, conf, why, wait: 'none', route: 'Decision answer, your letter', state: 'fresh'};
+}
+function seedCards() {
+  return [
+    dec('0322', 'How should "when green" answers fire?', [opt('A', 'Re-ask me when it holds', 'one more tap each time'), opt('B', 'Fire by itself, pinned, voids on change', 'needs a Decision that creates this kind of answer'), opt('C', 'Merges only, via GitHub auto-merge', 'covers merges and nothing else')], 'B', 70, 'Taste-weighted. A closed condition list keeps it narrow.'),
+    dec('0323', 'Where does Continue live?', [opt('A', "In the Composer's empty state", 'one thumb-height control'), opt('B', 'In the View, as approved', 'harder to reach on a phone')], 'A', 80, 'Thumb reach matters most on the phone.'),
+    dec('0324', 'Should Gauntlet ceilings show as plan or spend?', [opt('A', 'Plan, when on the weekly allowance', 'no spend receipt needed'), opt('B', 'Spend, with a receipt', 'the receipt is shown on the sheet')], 'A', 75, 'Matches how the weekly plan works today.'),
+    dec('0325', 'Field Notes cadence?', [opt('A', 'Weekly', 'steady, may be quiet'), opt('B', 'Per milestone', 'follows the work')], 'A', 60, 'Weekly is easier to keep honest.'),
+    {id: 'm3377', kind: 'merge', label: 'Merge #3377', num: '#3377', src: 'pr3377', thread: 'pr3377', title: 'Merge #3377 · reviewed, green', q: 'Reviewed and green. Nadia: pass.', recText: 'Merge now', conf: 85, why: 'Review passed on this head and every required check is green.', wait: 'none', route: 'GitHub merge, through its own route', pinLine: 'Approves head a1b2c3d', state: 'fresh'},
+    {id: 'm3379', kind: 'merge', armable: true, label: 'Merge #3379', num: '#3379', src: 'pr3379', thread: 'pr3379', title: 'Merge #3379 · checks 2/5', q: 'Merge when checks pass. Checks 2/5 are still running.', recText: 'When green', conf: 80, why: 'GitHub enforces the head; arming only waits for checks.', wait: 'nothing breaks', route: 'GitHub merge, or Signal under 0060/0080', pinLine: 'Approves head 7c1d8e0', checks: '2/5', state: 'fresh'},
+    {id: 'start', kind: 'start', label: 'START', num: 'Track 9', src: 'rowan8', title: 'START · Track 9 standby pins', q: 'Track 9 standby pins: 3 Actions, serial. Starts the rehearsal run.', recText: 'Start after the 3 serial Actions', conf: 75, why: 'Serial order keeps the run safe while the grant is active.', wait: 'the standing grant holds', route: 'START card on /actions', state: 'fresh'},
+    {id: 'ask', kind: 'ask', label: 'Agent Ask', num: 'ellis-2', src: 'rowan8', title: 'Accept ellis-batch-2', q: 'Accept ellis-batch-2 into the Plan?', options: [opt('A', 'Accept (submits the preview)', 'Agent Ask accept, then submit'), opt('B', 'Hold', 'stays a preview; nothing is submitted')], rec: 'A', recText: 'A · Accept (submits the preview)', conf: 80, why: 'Ellis finished its batch; a preview grants nothing by itself.', wait: 'none', route: 'Agent Ask accept, then submit', state: 'fresh'},
+    {id: 'fail', kind: 'failure', label: 'Run r-1183', num: 'r-1183', src: 'r1183', title: 'Run r-1183 refused', q: 'go-broker status is not ready', route: 'Retry through the run’s own route', delivery: 'Discord 21:04 ✓ delivered', recText: 'Retry once go-broker is ready', conf: 60, why: 'Retry is cheap; Hacker is for an existing authorized route only.', wait: 'the run stays refused', state: 'fresh'},
+    {id: 'host', kind: 'host', label: 'Host step', num: 'host', src: 'rowan8', title: 'Install arcadia-go-broker-opencode', q: 'Run one command at your desk; Relay checks the result.', route: 'validated /runs script, self-checked', script: '/runs/install-go-broker-opencode (sample script, not run)', state: 'fresh'},
+    {id: 'd0319', kind: 'decision', label: 'Decision 0319', num: '0319', src: 'rowan8', title: 'Decision 0319', q: 'Old wording of the Field Notes question', route: 'Decision answer, your letter', replacedBy: '0319-r2', replacementText: 'Same question, reworded after your Other (sample).', state: 'superseded'},
+    {id: 'm3381', kind: 'merge', label: 'Merge #3381', num: '#3381', src: 'pr3381', thread: 'pr3381', title: 'Merge #3381', q: 'Merged.', route: 'GitHub merge, closed by observation', closedText: 'Merged on GitHub by you, 20:41 · seen 20:42', state: 'closed'}
+  ];
+}
+function seedPins() {
+  return [
+    {id: 'pr3377', kind: 'PR', label: 'PR #3377', rev: 'a1b2c3d', body: 'Diff: 6 files, 212 lines (sample).\nChecks: 5/5 green.\nReview: Nadia, pass, no blocking finding.'},
+    {id: 'doc', kind: 'design doc', label: 'minimal-relay-ux.md', rev: 'e41a9c2', body: 'Relay Stack design. Section 12 is the prototype contract. (Sample text, not the real file.)'},
+    {id: 'r1183', kind: 'run evidence', label: 'Run r-1183', rev: 'r-1183', body: 'go-broker status: not ready (sample).\nEvidence is shown here, never as a file path.'}
+  ];
+}
+function seedLog() {
+  return [
+    {who: 'you', text: "What's waiting on me?"},
+    {who: 'relay', text: 'Four Decisions, two merges, one START and one failure. Each answer lands through its own route.'},
+    {who: 'you', text: 'Are the Decisions safe to answer together?'},
+    {who: 'relay', text: 'Yes. Each row is its own pinned press, and nothing is pre-selected.'},
+    {who: 'you', text: 'ok, keep the Stack still'},
+    {who: 'relay', text: 'Kept. New Cards wait behind a pill until you tap it.'}
+  ];
+}
+function makeState() {
+  return {
+    presence: isNarrow() ? 'phone' : 'desk',
+    view: {kind: 'now', id: null},
+    target: {kind: 'relay', id: 'relay'},
+    clock: 21 * 60 + 4,
+    threads: seedThreads(),
+    cards: seedCards(),
+    pins: seedPins(),
+    log: seedLog(),
+    order: ['m3377', 'm3379', 'start', 'ask', 'fail', 'host', 'd0319', 'm3381'],
+    pending: [],
+    ui: {sel: {}, notes: {}, sky: false, later: false, collapsed: {}, expanded: {}, capture: null, ping: null, lastPin: 'pr3377', seq: 0}
+  };
+}
+const S = makeState();
+
+/* ---------- derived lists ---------- */
+const groupCards = () => S.cards.filter(c => c.group === 'decision' && c.state !== 'notnow');
+const orderedCards = () => S.order.map(C).filter(c => c && c.state !== 'notnow');
+const hostHidden = c => c.kind === 'host' && S.presence !== 'desk' && ['fresh', 'stale', 'armed'].includes(c.state);
+const waitingList = () => [...groupCards(), ...orderedCards()].filter(c => !hostHidden(c) && ['fresh', 'stale', 'armed'].includes(c.state));
+const targetLabel = () => {
+  const k = S.target.kind;
+  if (k === 'thread') return '→ ' + T(S.target.id).name;
+  if (k === 'card') return '↩ Card ' + C(S.target.id).num;
+  if (k === 'pin') return '→ Pin ' + P(S.target.id).label;
+  return '→ Relay';
+};
+const targetColor = () => S.target.kind === 'thread' ? T(S.target.id).color : S.target.kind === 'card' ? '#ffd27a' : '#8fd3ff';
+
+/* ---------- render ---------- */
+function render() { renderSky(); renderTree(); renderMain(); renderCapture(); renderComposer(); }
+
+function renderSky() {
+  const waiting = waitingList();
+  const reasons = S.ui.sky
+    ? `<ul class="reasons">${waiting.map(c => `<li><button data-act="jump" data-id="${c.id}">${esc(c.label)} · ${esc(c.title)}</button></li>`).join('') || '<li class="small">Nothing waiting.</li>'}</ul>`
+    : '';
+  $('#sky').innerHTML = `<div class="skyrow">
+    <button class="pill" data-act="sky-toggle" aria-expanded="${S.ui.sky}"><span class="dot ${waiting.length ? 'attention' : 'clear'}" aria-hidden="true"></span><b>${waiting.length ? 'Needs you' : 'All clear'}</b><span class="wx">☁ overcast · ${waiting.length} waiting</span></button>
+    <span class="prod">Production on, building · Run r-1182</span>
+    <button class="presence" data-act="presence-sheet">${PRES[S.presence]}</button>
+    <button class="search" data-act="palette" aria-keyshortcuts="Control+K Meta+K">⌕ Search <kbd>⌘K</kbd></button>
+    <button class="drawerbtn" data-act="drawer-toggle" aria-controls="treeCol">Threads</button>
+  </div>${reasons}`;
+}
+
+function treeBlock(inline) {
+  const live = S.threads.filter(t => !/done|interrupted|merged|refused|stopped|ended/.test(t.state)).length;
+  return `<div class="treehead"><h2>Threads · ${live} live</h2>${inline ? '' : '<button class="drawer-x" data-act="drawer-close">Close</button>'}</div>
+    <ul class="tree"><li><button class="relayrow" data-act="relay">💬 Relay · operator log</button></li>${S.threads.filter(t => !t.sup).map(t => node(t, 0)).join('')}</ul>`;
+}
+function renderTree() { $('#treeCol').innerHTML = treeBlock(false); }
+function node(t, depth) {
+  const narrow = isNarrow();
+  const kids = S.threads.filter(k => k.sup === t.id);
+  const open = !S.ui.collapsed[t.id];
+  const cust = t.custody ? ' <b class="cust" title="Holds Plan or Action custody">★</b>' : '';
+  const toggle = kids.length
+    ? `<button class="tog" data-act="toggle-node" data-id="${t.id}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(t.name)}">${open ? '▾' : '▸'}</button>`
+    : '<span class="tog" aria-hidden="true"></span>';
+  let h = `<li class="node" style="--accent:${t.color}"><div class="trow">${toggle}<button class="tbtn" data-act="thread" data-id="${t.id}"><span class="nm"><span aria-hidden="true">${t.glyph}</span> ${esc(t.name)}${cust}</span><span class="badge">${esc(t.rt)}</span><span class="st">${esc(t.state)}</span><small>${esc(t.role)} · ${esc(t.model)}</small><span class="ln">${esc(t.line || '')}</span></button></div>`;
+  if (kids.length && open) {
+    const vis = kids.filter(k => !(narrow && depth + 1 >= 2 && !S.ui.expanded[t.id]));
+    const more = kids.length - vis.length;
+    h += `<ul>${vis.map(k => node(k, depth + 1)).join('')}${more ? `<li><button class="more" data-act="expand" data-id="${t.id}">+${more} ▸</button></li>` : ''}</ul>`;
+  }
+  return h + '</li>';
+}
+
+function renderMain() {
+  const wide = isWide();
+  const v = S.view;
+  let center;
+  if (v.kind === 'thread') center = threadView(T(v.id));
+  else if (!wide && v.kind === 'pin') center = pinView(P(v.id));
+  else if (!wide && v.kind === 'relay') center = relayView();
+  else center = nowView();
+  $('#centerBody').innerHTML = center;
+  $('#pane').innerHTML = wide ? (v.kind === 'pin' ? pinView(P(v.id)) : relayView()) : '';
+  $('#treeInline').innerHTML = (!wide && v.kind === 'now') ? treeBlock(true) : '';
+}
+
+function nowView() {
+  const grp = groupCards();
+  const rowsFresh = grp.filter(c => c.state === 'fresh');
+  const allChosen = rowsFresh.length > 0 && rowsFresh.every(c => S.ui.sel[c.id]) && !grp.some(c => c.state === 'stale');
+  const groupHtml = grp.length ? `<section class="group" id="grp" aria-label="Decisions">
+      <h3>${grp.length} Decisions · ${rowsFresh.length ? 'answer together' : 'answered'}</h3>
+      ${grp.map(c => renderCard(c, true)).join('')}
+      ${rowsFresh.length ? `<div class="groupbar"><span>${rowsFresh.filter(c => S.ui.sel[c.id]).length} of ${rowsFresh.length} chosen · one letter per row</span><button data-act="send-batch" ${allChosen ? '' : 'disabled'}>Send ${rowsFresh.length}</button></div>` : ''}
+    </section>` : '';
+  const hidden = [...grp, ...orderedCards()].filter(hostHidden).length;
+  const later = S.cards.filter(c => c.state === 'notnow');
+  const ping = S.ui.ping ? `<div class="ping" role="status"><button data-act="jump" data-id="${S.ui.ping.id}">🔔 ${esc(S.ui.ping.text)}</button><button data-act="ping-close" aria-label="Dismiss ping">×</button></div>` : '';
+  return `<section class="stack" aria-label="Waiting on you">
+    <div class="stackhead"><h2>Waiting on you · ${waitingList().length}</h2>${S.pending.length ? `<button class="newpill" data-act="reveal">${S.pending.length} new ↑</button>` : ''}</div>
+    ${ping}
+    ${groupHtml}
+    ${orderedCards().filter(c => !hostHidden(c)).map(c => renderCard(c)).join('')}
+    ${hidden ? `<p class="hidden-count">↓ ${hidden} needs a desk (hidden on this screen)</p>` : ''}
+    <div class="later"><button data-act="later-toggle" aria-expanded="${S.ui.later}">Later · ${later.length} ${S.ui.later ? '▾' : '▸'}</button>${S.ui.later ? later.map(c => renderCard(c)).join('') : ''}</div>
+    <details class="simbar"><summary>Sample controls</summary><button data-act="sim-new">Simulate new Card</button><button data-act="reset">Reset sample</button></details>
+  </section>`;
+}
+
+function renderCard(c, row) {
+  const th = T(c.src);
+  const head = `<header class="chead"><button class="src" data-act="thread" data-id="${c.src}">${th ? esc(th.glyph + ' ' + th.name) : 'Relay'}</button><span>${esc(c.label)}</span><span class="fresh">${['fresh', 'stale', 'armed'].includes(c.state) ? 'checked 8 s ago' : ''}</span></header>`;
+  let inner;
+  switch (c.state) {
+    case 'superseded':
+      inner = `<p class="struck">Replaced by Card ${esc(c.replacedBy)} (after your Other)</p><div class="acts"><button data-act="open-replacement" data-id="${c.id}">Opens the replacement</button></div>`; break;
+    case 'closed':
+      inner = `<p class="seal eye">◉ ${esc(c.closedText)}</p><div class="acts"><button data-act="toast" data-msg="Would open the PR (simulated). Nothing opened.">Opens the PR</button></div>`; break;
+    case 'answered':
+      inner = `<p class="seal">${esc(c.sealText)}</p>`; break;
+    case 'notnow':
+      inner = `<p class="small">Not now · comes back ${esc(c.revival)}</p><div class="acts"><button data-act="restore" data-id="${c.id}">Restore</button></div>`; break;
+    default:
+      inner = activeBody(c, row);
+  }
+  return `<article class="card${row ? ' row' : ''}${c.state === 'superseded' ? ' is-struck' : ''}" data-card-id="${c.id}" data-state="${c.state}" data-kind="${c.kind}">${head}<h3 class="q">${esc(c.q)}</h3>${inner}</article>`;
+}
+
+function activeBody(c, row) {
+  let h = '';
+  if (c.state === 'stale') h += `<p class="banner">${esc(c.staleMsg)}</p><div class="acts"><button data-act="newer" data-id="${c.id}">Show me the new one</button></div>`;
+  if (c.state === 'armed') h += `<p class="banner arm">⏱ ${esc(c.armText)}</p><div class="acts"><button data-act="disarm" data-id="${c.id}">Disarm</button></div>`;
+  if (c.pending) {
+    h += `<div class="pending"><p>${esc(c.pending.letter)} chosen. Add a note; the seal lands in 5 s.</p><input type="text" data-note="${c.id}" aria-label="Note for ${esc(c.label)}" placeholder="Add a note (stays out of the answer)" value="${esc(S.ui.notes[c.id] || '')}"></div>`;
+  } else if (c.options && c.state !== 'armed') {
+    h += optionsHtml(c, row);
+  }
+  if (c.recText && c.state !== 'armed') h += `<div class="rec"><span class="star" aria-hidden="true">★</span> ${esc(c.recText)} · ${c.conf}% · <details><summary>Why</summary>${esc(c.why || '')}</details> <span class="wait">If it waits: ${esc(c.wait || 'none')}</span></div>`;
+  h += `<p class="route">Lands as: ${esc(c.route)}</p>`;
+  if (c.pinLine) h += `<p class="pinline">${esc(c.pinLine)}</p>`;
+  if (c.delivery) h += `<p class="deliv">${esc(c.delivery)}</p>`;
+  h += kindActions(c);
+  if (c.advice) h += `<div class="advice"><span>${esc(c.advice)}</span><button data-act="thread" data-id="${esc(c.adviceThread || c.src)}">Open thread ▸</button></div>`;
+  if (c.state === 'fresh' || c.state === 'stale') h += footer(c);
+  h += simBlock(c);
+  return h;
+}
+
+function optionsHtml(c, row) {
+  const pick = row ? S.ui.sel[c.id] : (c.pending && c.pending.letter);
+  const dis = c.state === 'stale' ? 'disabled' : '';
+  const list = c.options.map(o => `<button type="button" class="opt${o.l === c.rec ? ' rec' : ''}" aria-pressed="${pick === o.l}" data-act="pick" data-id="${c.id}" data-letter="${o.l}" ${dis}><b>${o.l}${o.l === c.rec ? ' ★' : ''}</b> ${esc(o.t)}<small>${esc(o.c)}</small></button>`).join('');
+  return `<div class="opts" role="group" aria-label="Answers; none is chosen until you tap">${list}<button type="button" class="opt" data-act="other" data-id="${c.id}" ${dis}><b>(…)</b> Other<small>you type; the owning agent rebuilds this Card</small></button></div>`;
+}
+
+function kindActions(c) {
+  if (c.state !== 'fresh' && c.state !== 'stale') return '';
+  switch (c.kind) {
+    case 'merge':
+      return `<div class="acts">${c.armable ? `<button data-act="arm-open" data-id="${c.id}">When green ▾</button>` : ''}<button data-act="merge-gh" data-id="${c.id}">Merge on GitHub</button></div>`;
+    case 'start':
+      return `<div class="acts"><button data-act="toast" data-msg="Would open /actions (simulated). Nothing started.">Open on /actions</button></div>`;
+    case 'failure':
+      return `<div class="acts"><button data-act="retry" data-id="${c.id}">Retry</button><button data-act="hacker" data-id="${c.id}">Hacker</button><button data-act="ask-mira" data-id="${c.id}">Ask Mira</button><button data-act="file-issue" data-id="${c.id}">File Issue</button><button data-act="pin" data-id="r1183">Evidence ▸</button></div>`;
+    case 'host':
+      if (c.checking) return '<p class="banner">checking…</p>';
+      return `<p class="banner">Needs desk · shown only at a desk</p><pre class="script">${esc(c.script)}</pre><div class="acts"><button data-act="copy" data-msg="Copied (simulated). Nothing ran.">Copy</button><button data-act="ran" data-id="${c.id}">I ran it</button></div>`;
+    default:
+      return '';
+  }
+}
+
+function footer(c) {
+  const adv = ['decision', 'merge', 'ask'].includes(c.kind);
+  return `<footer class="foot">${adv ? `<button data-act="consult" data-id="${c.id}">Consult Mira · ~40k tok</button><button data-act="gauntlet" data-id="${c.id}">Gauntlet 3×3 · ≤300k tok</button>` : ''}${c.options ? '' : `<button data-act="other" data-id="${c.id}">Other</button>`}<button data-act="notnow" data-id="${c.id}">Not now</button></footer>`;
+}
+
+function simBlock(c) {
+  if (!['fresh', 'stale', 'armed'].includes(c.state)) return '';
+  let b = `<button data-act="sim-change" data-id="${c.id}">Simulate change</button>`;
+  if (c.kind === 'merge' && c.armable) b += `<button data-act="sim-checks" data-id="${c.id}">Simulate checks pass</button><button data-act="sim-head" data-id="${c.id}">Simulate head moved</button>`;
+  if (c.kind === 'merge' && !c.armable) b += `<button data-act="sim-merged" data-id="${c.id}">Simulate merge observed</button>`;
+  return `<details class="sim"><summary>Simulate</summary>${b}</details>`;
+}
+
+function renderCapture() {
+  const el = $('#capture'), cap = S.ui.capture;
+  if (!cap) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="capture" role="group" aria-label="Capture this message"><span class="label">Capture this as:</span>${['This once', 'Lesson', 'Issue', 'Standing order', 'Gap signal'].map(o => `<button data-act="capture" data-val="${o}">${o}${o === 'Standing order' ? ' ▾' : ''}</button>`).join('')}<button data-act="capture-dismiss">Dismiss</button></div>`;
+}
+
+function renderComposer() {
+  const input = $('#say'), go = $('#go'), chip = $('#targetChip'), line = $('#goline');
+  const has = input.value.trim().length > 0;
+  go.textContent = has ? 'Send' : 'Continue';
+  chip.textContent = targetLabel();
+  chip.style.setProperty('--accent', targetColor());
+  line.textContent = has ? 'Sends to ' + targetLabel().replace(/^[→↩] /, '') + ' (sample; nothing leaves this page)' : 'Continue → Action 4 (simulated)';
+  input.placeholder = S.target.kind === 'card' ? 'Say the change; Send rebuilds the Card' : 'Type / for commands, or words for Relay';
+}
+
+function threadView(t) {
+  if (!t) return nowView();
+  const here = S.cards.filter(c => c.src === t.id && c.state !== 'notnow');
+  const sup = t.sup ? T(t.sup) : null;
+  const timeline = (t.timeline || []).map(x => typeof x === 'string'
+    ? `<li>${esc(x)}</li>`
+    : `<li class="hollow"><span class="qlabel">Relayed words, not an approval</span>“${esc(x.text)}”</li>`).join('');
+  return `<section class="thread" style="--accent:${t.color}">
+    <div class="back acts"><button data-act="go-now">← Now</button></div>
+    <h2>${esc(t.glyph + ' ' + t.name)} ${t.custody ? '<b class="cust">★ custody</b>' : ''}</h2>
+    <p class="meta"><span class="badge">${esc(t.rt)}</span> ${esc(t.kind)} · ${esc(t.role)} · ${esc(t.model)} · <b>${esc(t.state)}</b></p>
+    <p>${esc(t.title)}</p>
+    ${sup ? `<p class="small">Supervised by <button data-act="thread" data-id="${sup.id}">${esc(sup.glyph + ' ' + sup.name)}</button></p>` : ''}
+    ${t.stop ? `<p class="stop">${esc(t.stop)} <button data-act="stop" data-id="${t.id}">Stop</button></p>` : ''}
+    ${t.head ? `<p class="small">Head <code>${esc(t.head)}</code> · checks ${esc(t.checks || '')}</p>` : ''}
+    ${t.pin ? `<div class="acts"><button data-act="pin" data-id="${t.pin}">Open the Pin ▸</button></div>` : ''}
+    ${t.custodyLine ? `<p class="cust-line">${esc(t.custodyLine)}</p>` : ''}
+    ${t.readOnly ? `<p class="reason">Read-only: Arcadia can see this ${esc(t.rt)} session but cannot message it. Message is disabled.</p>` : ''}
+    <div class="acts">
+      <button data-act="talk" data-id="${t.id}" ${t.readOnly ? 'disabled' : ''}>Talk</button>
+      <button data-act="bell" data-id="${t.id}">${t.bell ? '🔔 Ping me when a Card is ready' : '🔕 No pings'}</button>
+      ${t.custody && t.kind === 'agent' ? `<button data-act="handoff" data-id="${t.id}">Simulate hand-off</button>` : ''}
+      ${t.state === 'interrupted' ? `<button data-act="resume" data-id="${t.id}">Resume with a successor</button>` : ''}
+    </div>
+    <h3>Timeline</h3>
+    <ol class="timeline">${timeline}</ol>
+    ${here.length ? `<h3>Cards from this Thread</h3>${here.map(c => renderCard(c)).join('')}` : ''}
+  </section>`;
+}
+
+function pinView(p) {
+  if (!p) return '<p class="small">No pin selected.</p>';
+  return `<section class="pin">
+    <div class="back acts"><button data-act="go-now">← Now</button></div>
+    <h2>Pin · ${esc(p.label)}</h2>
+    <p class="small">${esc(p.kind)} at exact revision <code>${esc(p.rev)}</code></p>
+    <pre class="script">${esc(p.body)}</pre>
+    <div class="acts"><button data-act="send-pin" data-id="${p.id}">Send back with words</button>${p.id === 'pr3377' ? '<button data-act="jump" data-id="m3377">Show the merge Card</button>' : ''}</div>
+    ${paneTabs('pin')}
+  </section>`;
+}
+
+function paneTabs(active) {
+  return `<div class="tabs" role="group" aria-label="Right pane"><button data-act="pane-relay" class="${active === 'relay' ? 'on' : ''}">Relay</button><button data-act="pane-pin" class="${active === 'pin' ? 'on' : ''}">Pin</button></div>`;
+}
+
+function relayView() {
+  return `<section class="relay">
+    <div class="back acts"><button data-act="go-now">← Now</button></div>
+    <h2>Relay · operator log</h2>
+    <ol class="log">${S.log.map(logLine).join('')}</ol>
+    <p class="small">Relay speaks only when you ask. Words here move nothing until you tap.</p>
+    ${paneTabs('relay')}
+  </section>`;
+}
+
+function logLine(e) {
+  const cls = e.quote ? 'hollow' : e.seal ? 'seal' : (e.who || 'sys');
+  const who = e.who === 'you' ? 'You' : e.who === 'relay' ? 'Relay' : 'Log';
+  const btns = (e.buttons || []).map(b => `<button data-act="${b.act}">${esc(b.label)}</button>`).join('');
+  return `<li class="${cls}"><span class="who">${who}</span> ${esc(e.text)}${btns ? `<div class="acts">${btns}</div>` : ''}</li>`;
+}
+
+/* ---------- state changes ---------- */
+function setView(kind, id) {
+  S.view = {kind, id: id || null};
+  if (kind === 'pin' && id) S.ui.lastPin = id;
+  render();
+  window.scrollTo({top: 0});
+}
+function jump(id) {
+  S.view = {kind: 'now', id: null};
+  render();
+  const el = document.querySelector(`[data-card-id="${id}"]`);
+  if (el) { el.scrollIntoView({block: 'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
+  else toast('That Card is not on screen (Later, or hidden on this device).');
+}
+function pick(c, letter) {
+  if (!c) return;
+  if (c.state === 'stale') return toast('Changed since you looked. Use "Show me the new one".');
+  if (c.changed) { c.changed = false; c.state = 'stale'; c.staleMsg = 'Changed since you looked: 2 new commits'; return render(); }
+  if (c.group) {
+    S.ui.sel[c.id] = S.ui.sel[c.id] === letter ? undefined : letter;
+    return render();
+  }
+  c.pending = {letter};
+  render();
+  setTimeout(() => {
+    const x = C(c.id);
+    if (x && x.pending && x.pending.letter === letter) { finalize(x); render(); }
+  }, 5000);
+}
+function sealFor(c, letter) {
+  return `✦ You · ${letter} · ${S.presence === 'phone' ? 'phone' : 'desk'} · ${now()} · recorded as ${c.label} · via ${c.route}`;
+}
+function noteToThread(c) {
+  const note = (S.ui.notes[c.id] || '').trim();
+  if (!note) return;
+  const t = T(c.src);
+  if (t) t.timeline.push('Note, not part of the answer: ' + note);
+  S.ui.notes[c.id] = '';
+}
+function finalize(c) {
+  const letter = c.pending.letter;
+  c.pending = null;
+  c.state = 'answered';
+  c.sealText = sealFor(c, letter);
+  S.log.push({who: 'sys', text: c.sealText, seal: true});
+  noteToThread(c);
+}
+function sendBatch() {
+  const rows = groupCards().filter(c => c.state === 'fresh');
+  if (!rows.length || rows.some(c => !S.ui.sel[c.id])) return toast('Pick one letter on every row first.');
+  rows.forEach(c => {
+    c.state = 'answered';
+    c.sealText = sealFor(c, S.ui.sel[c.id]);
+    S.log.push({who: 'sys', text: c.sealText, seal: true});
+  });
+  toast(`Sent ${rows.length} answers. Each went through its own pinned press (simulated).`);
+  render();
+}
+function fillBatch(v) {
+  const rows = groupCards().filter(c => c.state === 'fresh');
+  const bad = [];
+  const re = /(\d+)\s*([a-z])/gi;
+  let m;
+  S.log.push({who: 'you', text: v});
+  while ((m = re.exec(v))) {
+    const n = Number(m[1]), L = m[2].toUpperCase();
+    const c = n >= 100 ? rows.find(x => x.num === String(n).padStart(4, '0')) : rows[n - 1];
+    if (!c || !c.options.some(o => o.l === L)) { bad.push(m[0].replace(/\s+/g, '')); continue; }
+    S.ui.sel[c.id] = L;
+  }
+  S.log.push({who: 'relay', text: bad.length ? `Could not place ${bad.join(', ')}. Nothing was sent.` : 'Filled the group. Send still needs your tap.'});
+  render();
+  const g = document.getElementById('grp');
+  if (g) g.scrollIntoView({block: 'nearest'});
+}
+function rebuild(old, note) {
+  if (!old) return;
+  const refresh = note === 'Show me the new one';
+  const r = {...old, id: old.id + '-r2', num: old.num + '-r2', label: old.label + ' · r2', state: 'fresh', pending: null, sealText: '', advice: '', adviceThread: null, changed: false, staleMsg: '', armText: '', closedText: '', delivery: '', replacedBy: null, replacementText: ''};
+  old.state = 'superseded';
+  old.replacedBy = r.num;
+  old.replacementText = (refresh ? 'Carries the new commits.' : `Carries your words: “${note}”.`) + ' ' + r.q;
+  S.cards.push(r);
+  if (!r.group) {
+    const i = S.order.indexOf(old.id);
+    S.order.splice(i < 0 ? S.order.length : i + 1, 0, r.id);
+  }
+  if (S.target.kind === 'card' && S.target.id === old.id) S.target = {kind: 'relay', id: 'relay'};
+  S.log.push({who: 'sys', text: `Card ${old.num} superseded by ${r.num}${refresh ? ' (you asked for the new one)' : ' after your Other'}.`});
+  render();
+}
+function reveal() {
+  S.order = [...S.pending, ...S.order];
+  S.pending = [];
+  render();
+}
+function simChecks(c) {
+  c.checks = '5/5';
+  c.state = 'fresh';
+  c.armText = '';
+  c.q = 'Green, tap to merge. All 5 required checks passed at head 7c1d8e0.';
+  c.recText = 'Merge now';
+  c.armable = false;
+  c.delivery = 'Discord ' + now() + ' ✓ delivered';
+  S.ui.ping = {id: c.id, text: '#3379 green, tap to merge'};
+  render();
+}
+function simNew() {
+  const id = 'new' + (++S.ui.seq);
+  S.cards.push({id, kind: 'ask', label: 'Agent Ask', num: 'ellis-3', src: 'ellis', title: 'Accept ellis-batch-3', q: 'Accept ellis-batch-3 into the Plan?', options: [opt('A', 'Accept (submits the preview)', 'Agent Ask accept, then submit'), opt('B', 'Hold', 'stays a preview')], rec: 'A', recText: 'A · Accept (submits the preview)', conf: 80, why: 'Ellis finished its batch; a preview grants nothing.', wait: 'none', route: 'Agent Ask accept, then submit', state: 'fresh'});
+  S.pending.push(id);
+  toast('A new Card arrived. The pill shows it; the Stack stays still until you tap.');
+  render();
+}
+function makeWork(tid) {
+  const t = T(tid);
+  if (!t) return;
+  const id = 'mk-' + tid;
+  if (C(id)) return toast('Already queued as an Agent Ask preview.');
+  S.cards.push({id, kind: 'ask', label: 'Agent Ask preview', num: 'mk', src: tid, title: 'Make it work: ' + t.name, q: `Make it work: ${t.name} (${t.title})`, options: [opt('A', 'Accept as an Agent Ask preview', 'submits the preview only; no Action starts'), opt('B', 'Hold', 'stays a preview')], rec: 'A', recText: 'A · Accept as an Agent Ask preview', conf: 70, why: 'A preview grants nothing; accepting only submits it.', wait: 'none', route: 'Agent Ask accept, then submit', state: 'fresh'});
+  S.order.unshift(id);
+  toast('Agent Ask preview added to the top of the Stack.');
+  render();
+}
+function revive(c, val) {
+  c.pos = S.order.indexOf(c.id);
+  if (c.pos >= 0) S.order.splice(c.pos, 1);
+  c.revival = val;
+  c.state = 'notnow';
+  closeSheet();
+  render();
+}
+function restore(c) {
+  c.state = 'fresh';
+  if (!c.group && !S.order.includes(c.id)) {
+    const at = c.pos >= 0 ? Math.min(c.pos, S.order.length) : S.order.length;
+    S.order.splice(at, 0, c.id);
+  }
+  render();
+}
+function startAdvice(c, gauntlet) {
+  const tid = (gauntlet ? 'gaunt-' : 'mira-') + c.id;
+  if (!T(tid)) S.threads.push({id: tid, name: (gauntlet ? 'Gauntlet · ' : 'Mira · ') + c.label, glyph: '↳', kind: 'agent', role: gauntlet ? 'gauntlet seats' : 'advisor', rt: 'Claude', model: gauntlet ? 'Opus high ×3' : 'Opus high', state: 'working', custody: false, sup: 'rowan8', color: '#c9a8ff', line: 'advising · working', title: c.label, timeline: ['Started from Card ' + c.num]});
+  closeSheet();
+  render();
+  setTimeout(() => {
+    const x = C(c.id), th = T(tid);
+    if (th) { th.state = 'done'; th.line = 'done'; }
+    if (x) {
+      x.advice = gauntlet ? 'Gauntlet · converged round 2: no blocking finding' : `Advice · Mira: ${c.rec || c.recText || '—'}, ${c.conf}%, risk is the wording of the rule`;
+      x.adviceThread = tid;
+    }
+    render();
+  }, 3000);
+}
+function startHacker(c) {
+  const tid = 'hack-' + c.id;
+  if (!T(tid)) S.threads.push({id: tid, name: 'Hacker · ' + c.num, glyph: '↳', kind: 'agent', role: 'Hacker', rt: 'Claude', model: 'Opus high', state: 'working', custody: false, sup: 'rowan8', color: '#ff9a8a', line: 'recovering r-1183 · working', title: 'Recover an existing authorized route', timeline: ['Started from the failure Card']});
+  c.advice = 'Hacker working ▸';
+  c.adviceThread = tid;
+  closeSheet();
+  render();
+}
+function retry(c) {
+  const th = T('r1183');
+  th.timeline.push('Retry requested · ' + now());
+  th.state = 'retrying';
+  S.log.push({who: 'you', text: 'Retry run r-1183'});
+  render();
+  toast('Retry queued on its own route (simulated).');
+}
+function runHostCheck(c) {
+  c.checking = true;
+  render();
+  setTimeout(() => {
+    c.checking = false;
+    c.state = 'closed';
+    c.closedText = 'Closed · self-check read the install ✓ (simulated)';
+    render();
+  }, 1200);
+}
+function handoff(t) {
+  if (T('rowan9')) return toast('The successor Rowan 9 is already in place.');
+  const line = `★ custody: Rowan 8 → Rowan 9 · ${now()} · handoff ▸`;
+  t.timeline.push(line);
+  t.custody = false;
+  t.custodyLine = line;
+  S.threads.push({id: 'rowan9', name: 'Rowan 9', glyph: '🚦', kind: 'agent', role: 'coordinator', rt: 'Claude', model: 'Opus high', state: 'starting', custody: true, sup: 'sig12', color: '#8fd3ff', line: 'starting from the handoff', title: 'relay loop · successor', timeline: [line]});
+  S.log.push({who: 'sys', text: 'Custody moved: Rowan 8 → Rowan 9. The Stack is unchanged.'});
+  render();
+}
+function setPresence(v) {
+  S.ui.presenceChosen = true;
+  S.presence = v;
+  S.log.push({who: 'relay', text: `Presence set: ${PRES[v]}`});
+  closeSheet();
+  render();
+}
+function capture(val) {
+  const text = S.ui.capture ? S.ui.capture.text : '';
+  S.log.push({who: 'sys', text: `Captured as ${val}: “${text}”`});
+  S.ui.capture = null;
+  render();
+}
+function doContinue() {
+  S.log.push({who: 'relay', text: 'Continue → Action 4 (simulated)'});
+  toast('Continue → Action 4 (simulated). Nothing ran.');
+  render();
+}
+function handleSend(v) {
+  if (v.startsWith('/')) return openPalette(v.slice(1).trim());
+  if (S.target.kind === 'card') {
+    const c = C(S.target.id);
+    S.log.push({who: 'you', text: `(Card ${c.num}) ${v}`});
+    return rebuild(c, v);
+  }
+  if (/^(\s*\d+\s*[a-z]\s*)+$/i.test(v)) return fillBatch(v);
+  if (/going to (bed|sleep)|good ?night/i.test(v)) {
+    S.log.push({who: 'you', text: v});
+    S.log.push({who: 'relay', text: 'Asleep until 07:00? Pings only for production stops.', buttons: [{label: 'Yes', act: 'yes-asleep'}, {label: 'Change', act: 'change-presence'}]});
+    return render();
+  }
+  if (/always .* from now on/i.test(v)) {
+    S.ui.capture = {text: v};
+    S.log.push({who: 'you', text: v});
+    return render();
+  }
+  if (S.target.kind === 'thread') {
+    const t = T(S.target.id);
+    if (t.readOnly) return toast('Read-only session: Relay cannot message it.');
+    t.timeline.push('You: ' + v);
+    toast(`Sent to ${t.name} (simulated). Nothing left this page.`);
+    return render();
+  }
+  if (S.target.kind === 'pin') {
+    S.log.push({who: 'you', text: `Pin ${P(S.target.id).label}: ${v}`});
+    S.target = {kind: 'relay', id: 'relay'};
+    S.log.push({who: 'relay', text: 'Noted against the pinned revision. Nothing was sent (simulated).'});
+    return render();
+  }
+  S.log.push({who: 'you', text: v});
+  S.log.push({who: 'relay', text: 'Noted. Nothing was sent to any agent (simulated).'});
+  render();
+}
+
+/* ---------- sheets ---------- */
+function costSheet(c, gauntlet) {
+  openSheet(`<h2>${gauntlet ? 'Gauntlet' : 'Consult Mira'} · ${esc(c.label)}</h2>
+    <p>${gauntlet ? '3 seats × up to 3 rounds · ceiling ≤300k tok · <b>plan</b> (weekly allowance) · spend: none, so no spend receipt is needed.' : 'Mira · <b>Opus high</b> · ~40k tokens · weekly plan · ~4 min'}</p>
+    <div class="acts"><button data-act="${gauntlet ? 'gauntlet-go' : 'consult-go'}" data-id="${c.id}">Start</button><button data-act="close-sheet">Cancel</button></div>`);
+}
+function hackerSheet(c) {
+  openSheet(`<h2>Hacker · ${esc(c.num)}</h2><p>Hacker · <b>Opus high</b> · ~60k tokens · weekly plan · ~6 min. It recovers an existing authorized route; it cannot approve anything.</p>
+    <div class="acts"><button data-act="hacker-go" data-id="${c.id}">Start</button><button data-act="close-sheet">Cancel</button></div>`);
+}
+function armSheet(c) {
+  openSheet(`<h2>When green · ${esc(c.label)}</h2><p>Merge #3379 when all required checks pass at head <code>7c1d…</code>. Voids if the head moves. Ends in 24 h.</p><p class="small">Fires only from a closed list (checks pass, a named run ends, or a time). It grants no new authority.</p>
+    <div class="acts"><button data-act="arm" data-id="${c.id}">Arm</button><button data-act="close-sheet">Cancel</button></div>`);
+}
+function reviveSheet(c) {
+  const opts = ['when Run r-1182 finishes', 'at the next START', 'tomorrow at 09:00'];
+  openSheet(`<h2>Not now · ${esc(c.label)}</h2><p class="small">Moves to Later and comes back on its trigger.</p><div class="acts col">${opts.map(v => `<button data-act="revive" data-id="${c.id}" data-val="${v}">Back ${esc(v)}</button>`).join('')}</div><div class="acts"><button data-act="close-sheet">Cancel</button></div>`);
+}
+function presenceSheet() {
+  openSheet(`<h2>Presence</h2><p class="small">Set by tapping, or by words. Presence is private and never changes the weather.</p>
+    <div class="acts col">${Object.keys(PRES).map(k => `<button data-act="set-presence" data-val="${k}" aria-current="${S.presence === k}">${PRES[k]}</button>`).join('')}</div>
+    <div class="acts"><button data-act="close-sheet">Close</button></div>`);
+}
+function targetSheet() {
+  const threads = S.threads.filter(t => t.kind === 'agent').map(t => `<button data-act="target-set" data-kind="thread" data-id="${t.id}" ${t.readOnly ? 'disabled' : ''}>${esc(t.glyph + ' ' + t.name)} <small>${t.readOnly ? 'read-only: observed tmux session' : esc(t.rt + ' · ' + t.role)}</small></button>`).join('');
+  openSheet(`<h2>Send to…</h2><div class="acts col"><button data-act="target-set" data-kind="relay" data-id="relay">→ Relay <small>the operator's one interface</small></button>${threads}</div><div class="acts"><button data-act="close-sheet">Close</button></div>`);
+}
+function launchSheet() {
+  openSheet(`<h2>Launch a session</h2>
+    <p>Role <b>implementer</b>, chosen by name. Model <b>Codex standard</b>, effort medium, resolved by the role brief (read-only here).</p>
+    <label>Goal<input id="lGoal" type="text" value="Sample goal for this session"></label>
+    <label>Stop condition<input id="lStop" type="text" value="when the file exists and checks pass"></label>
+    <p class="route">Lands as: a new Thread under Rowan 8 · ~30k tok · plan</p>
+    <div class="acts"><button data-act="launch-go">Start</button><button data-act="close-sheet">Cancel</button></div>`, '#lGoal');
+}
+function launchGo() {
+  const goal = ($('#lGoal') ? $('#lGoal').value : '').trim() || 'Sample goal';
+  const stop = ($('#lStop') ? $('#lStop').value : '').trim();
+  const id = 'new-' + (++S.ui.seq);
+  S.threads.push({id, name: 'New implementer', glyph: '↳', kind: 'agent', role: 'implementer', rt: 'Codex', model: 'Codex standard', state: 'working', custody: false, sup: 'rowan8', color: '#9be3a4', line: goal, title: goal, stop, timeline: ['Launched · stop: ' + stop]});
+  closeSheet();
+  toast('Launched (simulated). Nothing ran.');
+  render();
+}
+function openPalette(q) {
+  openSheet(`<h2>Search and launch</h2>
+    <input id="palq" type="search" value="${esc(q)}" placeholder="Try: signal 4, or #3379" aria-label="Search threads, cards, PRs, Decisions and runs">
+    <ul id="palres" class="pal">${palResults(q)}</ul>
+    <p class="small">Enter opens the first result. Esc closes. Ended and archived Threads are included.</p>`, '#palq');
+}
+function palResults(q) {
+  const s = q.trim().toLowerCase();
+  const hit = txt => !s || txt.toLowerCase().includes(s);
+  const rows = [];
+  S.threads.forEach(t => { if (hit([t.name, t.title, t.rt, t.role, t.state, t.id].join(' '))) rows.push(`<li><button data-act="pal-go" data-kind="thread" data-id="${t.id}"><b>${esc(t.glyph + ' ' + t.name)}</b> <small>${esc(t.rt)} · ${esc(t.state)}</small></button></li>`); });
+  S.cards.forEach(c => { if (hit([c.label, c.num, c.title, c.q].join(' '))) rows.push(`<li><button data-act="pal-go" data-kind="card" data-id="${c.id}"><b>${esc(c.label)}</b> <small>${esc(c.state)} · ${esc(c.title || c.q)}</small></button></li>`); });
+  S.pins.forEach(p => { if (hit([p.label, p.rev, p.kind].join(' '))) rows.push(`<li><button data-act="pal-go" data-kind="pin" data-id="${p.id}"><b>Pin · ${esc(p.label)}</b> <small>${esc(p.rev)}</small></button></li>`); });
+  rows.push('<li><button data-act="launch">＋ Launch a session…</button></li>');
+  return rows.join('');
+}
+
+/* ---------- actions (one dispatcher, reached by event delegation) ---------- */
+function act(a, d) {
+  switch (a) {
+    case 'toast': return toast(d.msg);
+    case 'copy': return toast(d.msg || 'Copied (simulated).');
+    case 'thread': document.body.classList.remove('drawer'); return setView('thread', d.id);
+    case 'relay': case 'pane-relay': return setView('relay');
+    case 'now': case 'go-now': return setView('now');
+    case 'pane-pin': return setView('pin', S.ui.lastPin);
+    case 'pin': return setView('pin', d.id);
+    case 'send-pin': S.target = {kind: 'pin', id: d.id}; render(); return $('#say').focus();
+    case 'pick': return pick(C(d.id), d.letter);
+    case 'other': S.target = {kind: 'card', id: d.id}; render(); return $('#say').focus();
+    case 'send-batch': return sendBatch();
+    case 'newer': return rebuild(C(d.id), 'Show me the new one');
+    case 'open-replacement': { const c = C(d.id); return openSheet(`<h2>Replacement</h2><p>Card ${esc(c.replacedBy)}. ${esc(c.replacementText)}</p><div class="acts"><button data-act="close-sheet">Close</button></div>`); }
+    case 'disarm': { const c = C(d.id); c.state = 'fresh'; c.armText = ''; return render(); }
+    case 'arm-open': return armSheet(C(d.id));
+    case 'arm': { const c = C(d.id); c.state = 'armed'; c.armText = 'Armed: merge #3379 when checks pass at head 7c1d…; voids if the head moves; ends in 24 h.'; closeSheet(); return render(); }
+    case 'merge-gh': return toast('Would open GitHub (simulated). Nothing merged.');
+    case 'sim-change': C(d.id).changed = true; return toast('Simulated: the next letter tap will find this Card changed.');
+    case 'sim-checks': return simChecks(C(d.id));
+    case 'sim-head': { const c = C(d.id); c.state = 'stale'; c.armText = ''; c.staleMsg = 'Changed since you looked: head moved to 9f3e…'; return render(); }
+    case 'sim-merged': { const c = C(d.id); c.state = 'closed'; c.closedText = 'Merged on GitHub by you, ' + now() + ' · seen ' + now(); const th = T(c.thread); if (th) th.state = 'merged'; return render(); }
+    case 'sim-new': return simNew();
+    case 'reveal': return reveal();
+    case 'ping-close': S.ui.ping = null; return render();
+    case 'consult': return costSheet(C(d.id), false);
+    case 'gauntlet': return costSheet(C(d.id), true);
+    case 'consult-go': return startAdvice(C(d.id), false);
+    case 'gauntlet-go': return startAdvice(C(d.id), true);
+    case 'notnow': return reviveSheet(C(d.id));
+    case 'revive': return revive(C(d.id), d.val);
+    case 'restore': return restore(C(d.id));
+    case 'later-toggle': S.ui.later = !S.ui.later; return render();
+    case 'retry': return retry(C(d.id));
+    case 'hacker': return hackerSheet(C(d.id));
+    case 'hacker-go': return startHacker(C(d.id));
+    case 'ask-mira': { const th = T('mira'); th.timeline.push('Asked about r-1183 · ' + now()); th.state = 'working'; S.log.push({who: 'you', text: 'Ask Mira about r-1183'}); render(); return toast('Asked Mira about r-1183 (simulated).'); }
+    case 'file-issue': S.log.push({who: 'sys', text: 'Issue drafted for r-1183. Not filed (simulated).'}); render(); return toast('Issue drafted, not filed (simulated).');
+    case 'ran': return runHostCheck(C(d.id));
+    case 'presence-sheet': case 'change-presence': return presenceSheet();
+    case 'set-presence': return setPresence(d.val);
+    case 'yes-asleep': S.presence = 'asleep'; S.ui.presenceChosen = true; S.log.push({who: 'relay', text: 'Asleep until 07:00. The chip reads 🌙 until 07:00; quiet Cards wait for the morning.'}); return render();
+    case 'palette': return openPalette('');
+    case 'launch': return launchSheet();
+    case 'launch-go': return launchGo();
+    case 'pal-go':
+      closeSheet();
+      if (d.kind === 'pin') return setView('pin', d.id);
+      if (d.kind === 'thread') return setView('thread', d.id);
+      return jump(d.id);
+    case 'jump': return jump(d.id);
+    case 'sky-toggle': S.ui.sky = !S.ui.sky; return render();
+    case 'drawer-toggle': return document.body.classList.toggle('drawer');
+    case 'drawer-close': return document.body.classList.remove('drawer');
+    case 'toggle-node': S.ui.collapsed[d.id] = !S.ui.collapsed[d.id]; return render();
+    case 'expand': S.ui.expanded[d.id] = true; return render();
+    case 'talk': { const t = T(d.id); S.target = {kind: 'thread', id: t.id}; render(); return toast('The Composer now talks to ' + t.name + '.'); }
+    case 'bell': { const t = T(d.id); t.bell = !t.bell; return render(); }
+    case 'handoff': return handoff(T(d.id));
+    case 'resume': return toast('Resume with a successor (simulated): would start from the handoff.');
+    case 'stop': { const t = T(d.id); t.state = 'stopped'; t.timeline.push('Stopped by you · ' + now()); return render(); }
+    case 'capture': return capture(d.val);
+    case 'capture-dismiss': S.ui.capture = null; return render();
+    case 'target-pick': return targetSheet();
+    case 'target-set': S.target = {kind: d.kind, id: d.id}; closeSheet(); return render();
+    case 'close-sheet': return closeSheet();
+    case 'reset': closeSheet(); Object.assign(S, makeState()); document.body.classList.remove('drawer'); return render();
+    default: return undefined;
+  }
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  if (e.target.id === 'sheet') return closeSheet();
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  act(el.dataset.act, el.dataset);
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'say') renderComposer();
+  else if (e.target.id === 'palq') $('#palres').innerHTML = palResults(e.target.value);
+  else if (e.target.dataset && e.target.dataset.note) S.ui.notes[e.target.dataset.note] = e.target.value;
+});
+$('#composer').addEventListener('submit', e => {
+  e.preventDefault();
+  const input = $('#say');
+  const v = input.value.trim();
+  input.value = '';
+  renderComposer();
+  if (!v) return doContinue();
+  handleSend(v);
+});
+document.addEventListener('keydown', e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return openPalette(''); }
+  if (e.key === '/' && !typing) { e.preventDefault(); return $('#say').focus(); }
+  if (e.key === 'Enter' && e.target.id === 'palq') { const first = document.querySelector('#palres [data-act="pal-go"]'); if (first) first.click(); return undefined; }
+  if (e.key === 'Escape') {
+    if (!$('#sheet').hidden) return closeSheet();
+    if (document.body.classList.contains('drawer')) return document.body.classList.remove('drawer');
+    if (S.ui.sky) { S.ui.sky = false; render(); }
+  }
+  return undefined;
+});
+/* long press or right-click on a Thread row: "Make it work" */
+let lpTimer = null;
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest ? e.target.closest('.tbtn') : null;
+  if (!b) return;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { lpTimer = null; makeWork(b.dataset.id); }, 600);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => document.addEventListener(ev, () => { clearTimeout(lpTimer); lpTimer = null; }, true));
+document.addEventListener('contextmenu', e => {
+  const b = e.target.closest ? e.target.closest('.tbtn') : null;
+  if (!b) return;
+  e.preventDefault();
+  clearTimeout(lpTimer); lpTimer = null;
+  makeWork(b.dataset.id);
+});
+matchMedia('(min-width: 1024px)').addEventListener('change', render);
+matchMedia('(max-width: 767px)').addEventListener('change', e => {
+  /* the detected device sets presence; only a state the operator chose overrides it */
+  if (!S.ui.presenceChosen) S.presence = e.matches ? 'phone' : 'desk';
+  render();
+});
+
+render();
+</script>
+</body>
+</html>
