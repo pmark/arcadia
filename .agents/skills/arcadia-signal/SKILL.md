@@ -93,6 +93,32 @@ only from Decisions and the operator's own words.
 - **Never route around a refusal.** A host or classifier refusal goes to the
   operator; Signal does not perform the refused act for another session.
 
+## Quiet host: pausing the operator's Codex work
+
+The operator runs private-practice-now (PPN) work in the Codex app on the same Mac.
+Its load can fail the START card's `quiet_host` check or slow a running batch. On
+2026-12-07 the operator asked that Signal pause that work before a production run and
+resume it afterwards. The operator chose "queue, then throttle". Full reference:
+`docs/COMMANDS.md` "Host Yield".
+
+- **Before a press:** `arcadia host-yield pause --reason "production run <card>" --ttl <batch
+  length plus 30m>`, then wait about two minutes for load1 to settle before the
+  `quiet_host` sample. PPN's heavy scripts then wait, and Codex processes already
+  running drop to background priority. Use the default level (`throttle`). Use
+  `--level freeze` only when the operator asks for it in Signal's own chat.
+- **Before the first pause in a session:** run `pause --dry-run` and check that the
+  list shows only Codex app work and nothing of Arcadia's.
+- **During the run:** `arcadia host-yield renew` before the lease runs out if the batch
+  is still going. The host timer re-sweeps every minute.
+- **After Off** (nightshift "After every run"): `arcadia host-yield resume`, then
+  `arcadia host-yield status` must read none.
+- **Tell the operator once per session,** in one line, when the first pause starts:
+  the reason, the expiry and that `arcadia host-yield resume` gives the host back. A
+  lease that expires mid-run goes in the run report.
+- **Nothing here is production authority.** A refused press stays refused. If the
+  `quiet_host` check still refuses with a lease active, report the load1 and beat gap
+  it read. Never loosen the gate.
+
 ## Messaging to the operator: standing orders
 
 These come from the operator's own words (2026-11-07) and apply to every message.

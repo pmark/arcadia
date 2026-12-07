@@ -164,13 +164,15 @@ Failure: fix inside authority, re-run from the failed item; never press past a N
    Action's preview state is `ready` (no dependency inside the card).
 2. `arcadia production status`: Off, no live admission, no open red alert.
 3. `start-run gate-check` empty; `start-run readiness` admits; replay reaches launch.
-4. `<card>.sh preflight` OK; pre-mortem PASS posted; expiry covers the operator's waking window.
-5. Press authority identified (step 2); its alert and Issue record ready.
+4. Host yield set for this run (`arcadia host-yield pause`, arcadia-signal "Quiet host"), about two minutes before the `quiet_host` sample.
+5. `<card>.sh preflight` OK; pre-mortem PASS posted; expiry covers the operator's waking window.
+6. Press authority identified (step 2); its alert and Issue record ready.
 
 ## After every run
 
 1. `arcadia production status` Inactive under a `rowan-off-<slug>` id (or the executor's own Off).
 2. Worker merges counted against pins on GitHub; Plan pointer checked on main.
+   Then `arcadia host-yield resume`; `arcadia host-yield status` reads none.
 3. Gap merges (step 5), then main CI on the new tip, then ff-only the main checkout.
 4. `arcadia learn "<lesson>" --scope project:arcadia` for each friction; Issue for each defect.
 5. `arcadia coordinator budget`; hand off now if past 50% and the gap is natural.

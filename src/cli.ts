@@ -677,6 +677,7 @@ import {
 } from "./cli/response.js";
 import { loadUserConfig, readExperimentWorkspace, setDefaultWorkspace, userConfigPath } from "./workspace/config.js";
 import { commandKey, guardCommandInvocation, recordsActivity } from "./workspace/experimentGuard.js";
+import { renderHostYieldPause, renderHostYieldResume, renderHostYieldStatus, runHostYieldPauseCommand, runHostYieldRenewCommand, runHostYieldResumeCommand, runHostYieldStatusCommand } from "./commands/hostYield.js";
 import { runGoContextCommand } from "./commands/goContext.js";
 import { FREEZE_OPERATIONS } from "./production/freezeWindow.js";
 import { activityErrorCode } from "./activity/errorCodes.js";
@@ -5193,6 +5194,24 @@ Origin: every item has "origin" (a string from a field its source records, else 
     runCliAction("journey", options, () => runJourneyCommand({ actionKey, workspace: options.workspace }), renderJourneySuccess)
   );
 
+  const hostYield = program.command("host-yield").description("Timed lease that asks the operator's Codex app work on this Mac to give the host to a production run, and gives it back; grants no production authority");
+  addJsonOption(hostYield.command("status").description("Show the lease, time left and processes acted on; an expired lease is reverted and cleared"))
+    .action((options: { json?: boolean }) => runCliAction("host-yield.status", options, () => runHostYieldStatusCommand(), renderHostYieldStatus));
+  addJsonOption(
+    hostYield.command("pause")
+      .description("Write a lease and act on processes running under the Codex app: yield (cooperative only), throttle (background priority, default) or freeze (SIGSTOP, installs and dev servers throttled instead)")
+      .option("--reason <text>", "Why, shown to the paused work (required)")
+      .option("--ttl <duration>", "Lease length such as 90m or 2h (default 90m, max 4h)")
+      .option("--level <level>", "yield, throttle or freeze (default throttle)")
+      .option("--owner <name>", "Who holds the lease (default signal)")
+      .option("--include-cli", "Also act under codex CLI processes outside the app (Arcadia launchd agents and arcadia-* tmux panes stay excluded)")
+      .option("--dry-run", "List the processes that would be acted on; write and touch nothing")
+  ).action((options: { reason?: string; ttl?: string; level?: string; owner?: string; includeCli?: boolean; dryRun?: boolean; json?: boolean }) =>
+    runCliAction("host-yield.pause", options, () => runHostYieldPauseCommand(options), renderHostYieldPause));
+  addJsonOption(hostYield.command("renew").description("Extend the active lease from now").option("--ttl <duration>", "New length from now (default 90m, max 4h)"))
+    .action((options: { ttl?: string; json?: boolean }) => runCliAction("host-yield.renew", options, () => runHostYieldRenewCommand(options), renderHostYieldStatus));
+  addJsonOption(hostYield.command("resume").description("Revert every process the lease acted on (and any live Codex app descendant left in background priority), then clear it").option("--force", "Clear an unreadable lease or one whose revert partly failed"))
+    .action((options: { force?: boolean; json?: boolean }) => runCliAction("host-yield.resume", options, () => runHostYieldResumeCommand(options), renderHostYieldResume));
   const roles = program.command("roles").description("Read the governed role registry; grants no authority");
   addJsonOption(roles.option("--workspace <path>", "Read-only workspace config override")).action((options: { workspace?: string; json?: boolean }) =>
     runCliAction("roles", options, () => runRolesCommand(options), renderRolesSuccess));
