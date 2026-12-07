@@ -6,7 +6,7 @@ import { createSuccess, type CommandSuccess } from "../cli/response.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import {
-  SUCCESSOR_PREFLIGHT_TIMEOUT_MS, SUCCESSOR_REPLAY_TIMEOUT_MS, SUCCESSOR_STATE_SCHEMA, emptySuccessorState, runSuccessorPressStep, type SuccessorOutcome, type SuccessorResult, type SuccessorPorts, type SuccessorState
+  SUCCESSOR_PREFLIGHT_TIMEOUT_MS, SUCCESSOR_REPLAY_TIMEOUT_MS, SUCCESSOR_STATE_SCHEMA, emptySuccessorState, runSuccessorPressStep, type SuccessorOutcome, type SuccessorResult, type SuccessorPorts, type SuccessorState, type WorkerBeatSample
 } from "../production/successorPress.js";
 import { failedBatchClearancePath, parseFailedBatchClearance } from "../operatorActions/startRunDerive.js";
 import { checkReplayReceipt, replayCardIdentity, replayReceiptPath } from "../operatorActions/startRunReplayReceipt.js";
@@ -127,6 +127,32 @@ export function readHostLoad1(): number | null {
   }
 }
 
+/** How long and how often the step samples the worker's usage beat before a press (Issue #3360); P2 samples 90 s every 2 s. */
+export const SUCCESSOR_BEAT_SAMPLE_MS = 60_000;
+export const SUCCESSOR_BEAT_POLL_MS = 2_000;
+/** One read of the worker's usage beat, as `scripts/start-run.sh` `read_worker_binding` reads it; nulls when unreadable. */
+export function readWorkerBeat(workspace: string, now: number = Date.now()): WorkerBeatSample {
+  try {
+    const at = (JSON.parse(readFileSync(path.join(workspace, ".arcadia", "worker-claude-usage-heartbeat.json"), "utf8")) as { at?: unknown } | null)?.at;
+    return typeof at === "number" && Number.isFinite(at) ? { at, ageMs: now - at } : { at: null, ageMs: null };
+  } catch {
+    return { at: null, ageMs: null };
+  }
+}
+/** Samples the beat every `pollMs` for at most `windowMs` of real time, as P2 does; blocks the (synchronous) step meanwhile. */
+export function sampleWorkerBeats(workspace: string, windowMs = SUCCESSOR_BEAT_SAMPLE_MS, pollMs = SUCCESSOR_BEAT_POLL_MS): WorkerBeatSample[] {
+  const samples: WorkerBeatSample[] = [];
+  const started = Date.now();
+  const limit = Math.floor(windowMs / pollMs) + 1;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  while (samples.length < limit) {
+    samples.push(readWorkerBeat(workspace));
+    if (samples.length >= limit || Date.now() - started >= windowMs) break;
+    Atomics.wait(sleeper, 0, 0, pollMs);
+  }
+  return samples;
+}
+
 /** The real ports, over one workspace, repository and card library. Derivation is read once per run and shared by `batch` and `derive`. */
 export function realSuccessorPorts(options: ProductionSuccessorOptions, now: Date, queuePing: (input: LivenessPingInput) => { id: string }, pins: StartRunPinsDeps = realStartRunPinsDeps): SuccessorPorts {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
@@ -161,6 +187,7 @@ export function realSuccessorPorts(options: ProductionSuccessorOptions, now: Dat
     mainChecks: () => readMainChecks(repository),
     holds: () => blockingHolds(library, pins.listFiles(library) ?? [], now),
     hostLoad1: readHostLoad1,
+    workerBeatSample: () => sampleWorkerBeats(workspacePath),
     clearance: (press) => parseFailedBatchClearance(readOrNull(failedBatchClearancePath(library, press))),
     // The derive command reads a failed press's recorded clearance itself, so the argument is the step's own bookkeeping.
     derive: () => {
