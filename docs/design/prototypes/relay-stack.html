@@ -377,6 +377,7 @@ function makeState() {
   };
 }
 const S = makeState();
+let GEN = 0; /* bumped on Reset; timers started earlier do nothing */
 
 /* ---------- derived lists ---------- */
 const groupCards = () => S.cards.filter(c => c.group === 'decision' && c.state !== 'notnow');
@@ -502,7 +503,7 @@ function activeBody(c, row) {
   if (c.delivery) h += `<p class="deliv">${esc(c.delivery)}</p>`;
   h += kindActions(c);
   if (c.advice) h += `<div class="advice"><span>${esc(c.advice)}</span><button data-act="thread" data-id="${esc(c.adviceThread || c.src)}">Open thread ▸</button></div>`;
-  if (c.state === 'fresh' || c.state === 'stale') h += footer(c);
+  if (c.state === 'fresh') h += footer(c);
   h += simBlock(c);
   return h;
 }
@@ -515,7 +516,7 @@ function optionsHtml(c, row) {
 }
 
 function kindActions(c) {
-  if (c.state !== 'fresh' && c.state !== 'stale') return '';
+  if (c.state !== 'fresh') return '';
   switch (c.kind) {
     case 'merge':
       return `<div class="acts">${c.armable ? `<button data-act="arm-open" data-id="${c.id}">When green ▾</button>` : ''}<button data-act="merge-gh" data-id="${c.id}">Merge on GitHub</button></div>`;
@@ -562,7 +563,7 @@ function renderComposer() {
 
 function threadView(t) {
   if (!t) return nowView();
-  const here = S.cards.filter(c => c.src === t.id && c.state !== 'notnow');
+  const here = S.cards.filter(c => c.src === t.id && c.state !== 'notnow' && !hostHidden(c));
   const sup = t.sup ? T(t.sup) : null;
   const timeline = (t.timeline || []).map(x => typeof x === 'string'
     ? `<li>${esc(x)}</li>`
@@ -578,8 +579,9 @@ function threadView(t) {
     ${t.pin ? `<div class="acts"><button data-act="pin" data-id="${t.pin}">Open the Pin ▸</button></div>` : ''}
     ${t.custodyLine ? `<p class="cust-line">${esc(t.custodyLine)}</p>` : ''}
     ${t.readOnly ? `<p class="reason">Read-only: Arcadia can see this ${esc(t.rt)} session but cannot message it. Message is disabled.</p>` : ''}
+    ${t.kind !== 'agent' ? `<p class="reason">Watch-only: a ${esc(t.kind)} Thread has no one to talk to. Talk is disabled.</p>` : ''}
     <div class="acts">
-      <button data-act="talk" data-id="${t.id}" ${t.readOnly ? 'disabled' : ''}>Talk</button>
+      <button data-act="talk" data-id="${t.id}" ${t.readOnly || t.kind !== 'agent' ? 'disabled' : ''}>Talk</button>
       <button data-act="bell" data-id="${t.id}">${t.bell ? '🔔 Ping me when a Card is ready' : '🔕 No pings'}</button>
       ${t.custody && t.kind === 'agent' ? `<button data-act="handoff" data-id="${t.id}">Simulate hand-off</button>` : ''}
       ${t.state === 'interrupted' ? `<button data-act="resume" data-id="${t.id}">Resume with a successor</button>` : ''}
@@ -645,15 +647,20 @@ function pick(c, letter) {
     S.ui.sel[c.id] = S.ui.sel[c.id] === letter ? undefined : letter;
     return render();
   }
-  c.pending = {letter};
+  const pending = {letter, device: S.presence === 'phone' ? 'phone' : 'desk'};
+  const gen = GEN;
+  c.pending = pending;
   render();
   setTimeout(() => {
+    if (gen !== GEN) return;
     const x = C(c.id);
-    if (x && x.pending && x.pending.letter === letter) { finalize(x); render(); }
+    /* only the same, still-active press may finish */
+    if (x && x.pending === pending && x.state === 'fresh') { finalize(x); render(); }
   }, 5000);
 }
-function sealFor(c, letter) {
-  return `✦ You · ${letter} · ${S.presence === 'phone' ? 'phone' : 'desk'} · ${now()} · recorded as ${c.label} · via ${c.route}`;
+function sealFor(c, letter, device) {
+  const dev = device || (S.presence === 'phone' ? 'phone' : 'desk');
+  return `✦ You · ${letter} · ${dev} · ${now()} · recorded as ${c.label} · via ${c.route}`;
 }
 function noteToThread(c) {
   const note = (S.ui.notes[c.id] || '').trim();
@@ -663,16 +670,23 @@ function noteToThread(c) {
   S.ui.notes[c.id] = '';
 }
 function finalize(c) {
-  const letter = c.pending.letter;
+  const {letter, device} = c.pending;
   c.pending = null;
   c.state = 'answered';
-  c.sealText = sealFor(c, letter);
+  c.sealText = sealFor(c, letter, device);
   S.log.push({who: 'sys', text: c.sealText, seal: true});
   noteToThread(c);
 }
 function sendBatch() {
   const rows = groupCards().filter(c => c.state === 'fresh');
   if (!rows.length || rows.some(c => !S.ui.sel[c.id])) return toast('Pick one letter on every row first.');
+  /* every row is rechecked before any answer is recorded */
+  const changed = rows.filter(c => c.changed);
+  if (changed.length) {
+    changed.forEach(c => { c.changed = false; c.state = 'stale'; c.staleMsg = 'Changed since you looked: 2 new commits'; });
+    toast(`Nothing was sent: ${changed.length} Card changed since you looked.`);
+    return render();
+  }
   rows.forEach(c => {
     c.state = 'answered';
     c.sealText = sealFor(c, S.ui.sel[c.id]);
@@ -702,7 +716,9 @@ function rebuild(old, note) {
   if (!old) return;
   const refresh = note === 'Show me the new one';
   const r = {...old, id: old.id + '-r2', num: old.num + '-r2', label: old.label + ' · r2', state: 'fresh', pending: null, sealText: '', advice: '', adviceThread: null, changed: false, staleMsg: '', armText: '', closedText: '', delivery: '', replacedBy: null, replacementText: ''};
+  if (refresh && old.newHead) { r.head = old.newHead; r.pinLine = 'Approves head ' + old.newHead; r.newHead = null; }
   old.state = 'superseded';
+  old.pending = null;
   old.replacedBy = r.num;
   old.replacementText = (refresh ? 'Carries the new commits.' : `Carries your words: “${note}”.`) + ' ' + r.q;
   S.cards.push(r);
@@ -748,6 +764,7 @@ function makeWork(tid) {
   render();
 }
 function revive(c, val) {
+  c.pending = null;
   c.pos = S.order.indexOf(c.id);
   if (c.pos >= 0) S.order.splice(c.pos, 1);
   c.revival = val;
@@ -768,7 +785,9 @@ function startAdvice(c, gauntlet) {
   if (!T(tid)) S.threads.push({id: tid, name: (gauntlet ? 'Gauntlet · ' : 'Mira · ') + c.label, glyph: '↳', kind: 'agent', role: gauntlet ? 'gauntlet seats' : 'advisor', rt: 'Claude', model: gauntlet ? 'Opus high ×3' : 'Opus high', state: 'working', custody: false, sup: 'rowan8', color: '#c9a8ff', line: 'advising · working', title: c.label, timeline: ['Started from Card ' + c.num]});
   closeSheet();
   render();
+  const gen = GEN;
   setTimeout(() => {
+    if (gen !== GEN) return;
     const x = C(c.id), th = T(tid);
     if (th) { th.state = 'done'; th.line = 'done'; }
     if (x) {
@@ -797,7 +816,9 @@ function retry(c) {
 function runHostCheck(c) {
   c.checking = true;
   render();
+  const gen = GEN;
   setTimeout(() => {
+    if (gen !== GEN) return;
     c.checking = false;
     c.state = 'closed';
     c.closedText = 'Closed · self-check read the install ✓ (simulated)';
@@ -839,20 +860,10 @@ function handleSend(v) {
     S.log.push({who: 'you', text: `(Card ${c.num}) ${v}`});
     return rebuild(c, v);
   }
-  if (/^(\s*\d+\s*[a-z]\s*)+$/i.test(v)) return fillBatch(v);
-  if (/going to (bed|sleep)|good ?night/i.test(v)) {
-    S.log.push({who: 'you', text: v});
-    S.log.push({who: 'relay', text: 'Asleep until 07:00? Pings only for production stops.', buttons: [{label: 'Yes', act: 'yes-asleep'}, {label: 'Change', act: 'change-presence'}]});
-    return render();
-  }
-  if (/always .* from now on/i.test(v)) {
-    S.ui.capture = {text: v};
-    S.log.push({who: 'you', text: v});
-    return render();
-  }
+  /* an explicit Thread or Pin target always wins over Relay shortcuts */
   if (S.target.kind === 'thread') {
     const t = T(S.target.id);
-    if (t.readOnly) return toast('Read-only session: Relay cannot message it.');
+    if (!t || t.readOnly || t.kind !== 'agent') return toast('This Thread cannot be messaged.');
     t.timeline.push('You: ' + v);
     toast(`Sent to ${t.name} (simulated). Nothing left this page.`);
     return render();
@@ -861,6 +872,20 @@ function handleSend(v) {
     S.log.push({who: 'you', text: `Pin ${P(S.target.id).label}: ${v}`});
     S.target = {kind: 'relay', id: 'relay'};
     S.log.push({who: 'relay', text: 'Noted against the pinned revision. Nothing was sent (simulated).'});
+    return render();
+  }
+  /* Relay-only shortcuts */
+  if (/^(\s*\d+\s*[a-z]\s*)+$/i.test(v)) return fillBatch(v);
+  if (/going to (bed|sleep)|good ?night/i.test(v)) {
+    S.log.push({who: 'you', text: v});
+    S.log.push({who: 'relay', text: 'Asleep until 07:00? Pings only for production stops.', buttons: [{label: 'Yes', act: 'yes-asleep'}, {label: 'Change', act: 'change-presence'}]});
+    /* the Relay log is not on screen on narrow layouts, so show it */
+    if (!isWide()) return setView('relay');
+    return render();
+  }
+  if (/always .* from now on/i.test(v)) {
+    S.ui.capture = {text: v};
+    S.log.push({who: 'you', text: v});
     return render();
   }
   S.log.push({who: 'you', text: v});
@@ -946,12 +971,12 @@ function act(a, d) {
     case 'newer': return rebuild(C(d.id), 'Show me the new one');
     case 'open-replacement': { const c = C(d.id); return openSheet(`<h2>Replacement</h2><p>Card ${esc(c.replacedBy)}. ${esc(c.replacementText)}</p><div class="acts"><button data-act="close-sheet">Close</button></div>`); }
     case 'disarm': { const c = C(d.id); c.state = 'fresh'; c.armText = ''; return render(); }
-    case 'arm-open': return armSheet(C(d.id));
-    case 'arm': { const c = C(d.id); c.state = 'armed'; c.armText = 'Armed: merge #3379 when checks pass at head 7c1d…; voids if the head moves; ends in 24 h.'; closeSheet(); return render(); }
-    case 'merge-gh': return toast('Would open GitHub (simulated). Nothing merged.');
+    case 'arm-open': { const c = C(d.id); if (!c || c.state !== 'fresh') return toast('Only a fresh Card can be armed.'); return armSheet(c); }
+    case 'arm': { const c = C(d.id); if (!c || c.state !== 'fresh') { closeSheet(); return toast('This Card changed; it cannot be armed now.'); } c.state = 'armed'; c.armText = 'Armed: merge #3379 when checks pass at head 7c1d…; voids if the head moves; ends in 24 h.'; closeSheet(); return render(); }
+    case 'merge-gh': if (!C(d.id) || C(d.id).state !== 'fresh') return toast('This Card changed; refresh it first.'); return toast('Would open GitHub (simulated). Nothing merged.');
     case 'sim-change': C(d.id).changed = true; return toast('Simulated: the next letter tap will find this Card changed.');
     case 'sim-checks': return simChecks(C(d.id));
-    case 'sim-head': { const c = C(d.id); c.state = 'stale'; c.armText = ''; c.staleMsg = 'Changed since you looked: head moved to 9f3e…'; return render(); }
+    case 'sim-head': { const c = C(d.id); c.state = 'stale'; c.armText = ''; c.newHead = '9f3e2b1'; c.staleMsg = 'Changed since you looked: head moved to 9f3e…'; return render(); }
     case 'sim-merged': { const c = C(d.id); c.state = 'closed'; c.closedText = 'Merged on GitHub by you, ' + now() + ' · seen ' + now(); const th = T(c.thread); if (th) th.state = 'merged'; return render(); }
     case 'sim-new': return simNew();
     case 'reveal': return reveal();
@@ -987,7 +1012,7 @@ function act(a, d) {
     case 'drawer-close': return document.body.classList.remove('drawer');
     case 'toggle-node': S.ui.collapsed[d.id] = !S.ui.collapsed[d.id]; return render();
     case 'expand': S.ui.expanded[d.id] = true; return render();
-    case 'talk': { const t = T(d.id); S.target = {kind: 'thread', id: t.id}; render(); return toast('The Composer now talks to ' + t.name + '.'); }
+    case 'talk': { const t = T(d.id); if (!t || t.kind !== 'agent' || t.readOnly) return toast('Only an agent Thread that is not read-only can be talked to.'); S.target = {kind: 'thread', id: t.id}; render(); return toast('The Composer now talks to ' + t.name + '.'); }
     case 'bell': { const t = T(d.id); t.bell = !t.bell; return render(); }
     case 'handoff': return handoff(T(d.id));
     case 'resume': return toast('Resume with a successor (simulated): would start from the handoff.');
@@ -997,7 +1022,7 @@ function act(a, d) {
     case 'target-pick': return targetSheet();
     case 'target-set': S.target = {kind: d.kind, id: d.id}; closeSheet(); return render();
     case 'close-sheet': return closeSheet();
-    case 'reset': closeSheet(); Object.assign(S, makeState()); document.body.classList.remove('drawer'); return render();
+    case 'reset': closeSheet(); GEN++; Object.assign(S, makeState()); document.body.classList.remove('drawer'); return render();
     default: return undefined;
   }
 }
