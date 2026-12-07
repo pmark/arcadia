@@ -1,3 +1,4 @@
+import { runHostYieldTimerStep, type HostYieldDependencies } from "./hostYield.js";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -652,6 +653,18 @@ export interface LivenessTimerData extends ProductionLivenessData {
   acceptanceWatch?: AcceptanceWatchData | null;
   /** The morning overnight report and the night-silence page (Plan C Action 1); null when it failed or did not run. */
   overnight?: OvernightTimerData | null;
+  /** The host-yield sweep or expiry revert; null when there is no lease, it failed or did not run. */
+  hostYield?: HostYieldTimerData | null;
+}
+
+export type HostYieldTimerData = NonNullable<ReturnType<typeof runHostYieldTimerStep>>;
+
+/** Quiet unless the sweep acted, a lease expired, or it failed. */
+export function renderHostYieldTimerLines(data: HostYieldTimerData | null, stamp?: string): string[] {
+  if (data === null) return [];
+  const prefix = stamp ? `${stamp} ` : "";
+  if (data.state === "expired_reverted") return [`${prefix}Host yield ${data.leaseId} expired: reverted ${data.reverted} process(es)${data.errors.length > 0 ? `; ${data.errors.length} failed, kept for the next run` : " and cleared it"}.`];
+  return data.newlyApplied > 0 ? [`${prefix}Host yield ${data.leaseId}: acted on ${data.newlyApplied} new Codex process(es).`] : [];
 }
 
 /**
@@ -664,7 +677,7 @@ export interface LivenessTimerData extends ProductionLivenessData {
  */
 export async function runProductionLivenessTimerCommand(
   options: LivenessTimerOptions,
-  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; acceptanceWatch?: AcceptanceWatchDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies } = {}
+  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; acceptanceWatch?: AcceptanceWatchDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies; hostYield?: HostYieldDependencies } = {}
 ): Promise<CommandSuccess<LivenessTimerData>> {
   // Refuse bad thresholds before either check runs, so a bad flag never half-runs the timer.
   parseIdleMinutes(options.idleMinutes);
@@ -719,6 +732,17 @@ export async function runProductionLivenessTimerCommand(
   } catch (error) {
     failures.push(`Predecessor stop: ${errorText(error)}`);
   }
+  // Host yield: re-sweep an active lease so new Codex commands are throttled too, or revert an expired one.
+  // On the host timer, outside any agent sandbox, so a dead Signal never leaves Codex paused past its lease.
+  let hostYield: HostYieldTimerData | null = null;
+  if (dependencies.hostYield !== undefined || !process.env["VITEST"]) {
+    try {
+      hostYield = runHostYieldTimerStep(dependencies.hostYield);
+      if (hostYield !== null && hostYield.errors.length > 0) failures.push(`Host yield: ${hostYield.errors.join("; ")}`);
+    } catch (error) {
+      failures.push(`Host yield: ${errorText(error)}`);
+    }
+  }
   // Read-only plus a page (#3237). A test that injects no watchdog seam never reaches real tmux through it.
   let acceptanceWatch: AcceptanceWatchData | null = null;
   if (dependencies.acceptanceWatch !== undefined || !process.env["VITEST"]) {
@@ -763,7 +787,8 @@ export async function runProductionLivenessTimerCommand(
       && (forcedLaunch === null || renderForcedLaunchLines(forcedLaunch).length === 0)
       && (predecessorStop === null || predecessorStop.results.length === 0)
       && (acceptanceWatch === null || renderAcceptanceWatchLines(acceptanceWatch).length === 0)
-      && (overnight === null || renderOvernightTimerLines(overnight).length === 0)) {
+      && (overnight === null || renderOvernightTimerLines(overnight).length === 0)
+      && renderHostYieldTimerLines(hostYield).length === 0) {
       throw livenessError instanceof Error ? livenessError : new Error(String(livenessError));
     }
     const queued = [
@@ -774,6 +799,7 @@ export async function runProductionLivenessTimerCommand(
       ...(predecessorStop ? renderPredecessorStopTimerLines(predecessorStop) : []),
       ...(acceptanceWatch ? renderAcceptanceWatchLines(acceptanceWatch) : []),
       ...(overnight ? renderOvernightTimerLines(overnight) : []),
+      ...renderHostYieldTimerLines(hostYield),
       ...(successor ? renderSuccessorLines(successor.data) : [])
     ];
     throw validationError([...failures, ...queued].join(" | "));
@@ -782,7 +808,7 @@ export async function runProductionLivenessTimerCommand(
   return createSuccess({
     command: "production.liveness-check",
     workspace: base.workspace,
-    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, forcedLaunch, predecessorStop, acceptanceWatch, overnight, successor: successor?.data ?? null }
+    data: { ...base.data, momentum: momentum?.data ?? null, coordinatorBudget: budget?.data ?? null, forcedLaunch, predecessorStop, acceptanceWatch, overnight, hostYield, successor: successor?.data ?? null }
   });
 }
 
@@ -797,6 +823,7 @@ export function renderProductionLivenessTimerSuccess(response: CommandSuccess<Li
     ...(response.data.predecessorStop ? renderPredecessorStopTimerLines(response.data.predecessorStop, stamp) : []),
     ...(response.data.acceptanceWatch ? renderAcceptanceWatchLines(response.data.acceptanceWatch, stamp) : []),
     ...(response.data.overnight ? renderOvernightTimerLines(response.data.overnight, stamp) : []),
+    ...renderHostYieldTimerLines(response.data.hostYield ?? null, stamp),
     ...(response.data.successor ? renderSuccessorLines(response.data.successor, stamp) : [])
   ];
 }

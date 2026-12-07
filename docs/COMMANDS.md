@@ -1906,6 +1906,49 @@ is paged once for that generation; stop it by hand.
 `--minutes`, default 60, at most 360); besides the CLI's usual activity row it writes nothing else. A keeper runs it at
 every wake with `--minutes` covering its next fallback wake.
 
+## Host Yield (Codex pause and resume)
+
+`arcadia host-yield` lets Signal or Rowan ask the operator's Codex app work on the
+Arcadia Mac to give the host to a production run, and give it back. One lease file,
+`~/.arcadia/host-yield.json` (`arcadia-host-yield-v1`, override with
+`ARCADIA_HOST_YIELD_FILE`), is the only state. It grants no production, press or
+merge authority and opens no workspace.
+
+| Command | Effect |
+| --- | --- |
+| `host-yield status [--json]` | Lease, level, minutes left, processes acted on. An expired lease is reverted and cleared. |
+| `host-yield pause --reason "<why>" [--ttl 90m] [--level yield\|throttle] [--include-cli] [--dry-run]` | Writes the lease, then acts on processes running under the Codex app. Refuses while a lease is active. `--level freeze` is refused: freeze is not available until a Decision records it. |
+| `host-yield renew [--ttl 90m]` | Extends the active lease from now. `--level freeze` is refused; a freeze lease found on disk is renewed as throttle. |
+| `host-yield resume [--force]` | Reverts every process the lease acted on, then removes background priority from every live Codex app target (and continues any process an earlier freeze stopped with `SIGCONT`), then clears the lease. An unreadable process table keeps the lease. `--force` clears an unreadable lease, continuing and unthrottling every live Codex app target. |
+
+Levels. `yield` touches no process: adopting repositories run a gate before their heavy
+scripts that waits while a lease is active (private-practice-now:
+`scripts/host-yield-gate.mjs`). `throttle` (default, operator's choice 2026-12-07)
+also puts each target in macOS background priority (`taskpolicy -b -p`; resume `-B`).
+`freeze` is not available until a Decision records it: `pause` and `renew` refuse it with
+a non-zero error, and nothing in `host-yield` sends `SIGSTOP`. A freeze lease found on disk
+(hand-written or from an earlier version) is enforced as `throttle`; resume and the host
+timer still send `SIGCONT` to any process an earlier freeze stopped.
+
+Targets are strict descendants of a process inside `Codex.app` that are not themselves
+inside the bundle: the Codex agent and app processes keep running so their streams stay
+up. `--include-cli` adds descendants of `codex` CLI processes. Whole subtrees of every
+running `com.arcadia.*` launchd agent, every `arcadia-*` tmux pane and the caller's own
+ancestry are excluded by pid; an unreadable `launchctl list` refuses. Each acted-on
+process is recorded with its `ps` start time, and resume skips a pid whose start time
+changed.
+
+Every lease expires (default 90 minutes, at most 4 hours). The once-a-minute
+`production liveness-check` timer, outside any agent sandbox, re-sweeps an active lease
+so Codex commands started after the pause are acted on too, and reverts and clears an
+expired one, so a lease never outlives its TTL if Signal dies. A sweep that finds the lease resumed while it ran undoes its own changes. Its line is quiet unless
+it acted, a lease expired or a revert failed (a failed revert keeps the lease for the
+next run).
+
+Unmeasured: whether throttling alone brings load1 under the START card's `quiet_host`
+limit (`scripts/start-run.sh`, `QUIET_HOST_MAX_LOAD1`). Load average counts runnable
+threads, and background-priority threads stay runnable. Measure before relying on it.
+
 ## Coordinator Context Budget (#2242)
 
 ```bash
