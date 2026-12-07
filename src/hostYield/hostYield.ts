@@ -209,7 +209,9 @@ export interface SweepResult {
 
 /** Apply the lease's lever to every current target not already applied. Idempotent. */
 export function sweep(lease: HostYieldLease, host: HostYieldHost): SweepResult {
-  const targets = selectTargets(host.listProcesses(), lease.level, host.protectedRoots(), host.selfPid, { includeCli: lease.includeCli === true });
+  const processes = host.listProcesses();
+  if (processes.length === 0) return { applied: lease.applied, newlyApplied: [], errors: ["the process table read empty; nothing applied"] };
+  const targets = selectTargets(processes, lease.level, host.protectedRoots(), host.selfPid, { includeCli: lease.includeCli === true });
   const key = (entry: { pid: number; startedAt: string }): string => `${entry.pid}@${entry.startedAt}`;
   const done = new Map(lease.applied.map((entry) => [key(entry), entry]));
   const newlyApplied: HostYieldApplied[] = [];
@@ -244,6 +246,8 @@ export interface RevertResult {
  */
 export function revert(lease: HostYieldLease, host: HostYieldHost): RevertResult {
   const processes = host.listProcesses();
+  // An empty table means ps could not be read, not that every process exited: refuse rather than clear the lease.
+  if (processes.length === 0) return { reverted: [], skipped: [], errors: ["the process table read empty; nothing reverted"] };
   const live = new Map(processes.map((entry) => [entry.pid, entry]));
   const reverted: HostYieldApplied[] = [];
   const skipped: RevertResult["skipped"] = [];
@@ -267,8 +271,18 @@ export function revert(lease: HostYieldLease, host: HostYieldHost): RevertResult
   // Continue stopped processes first, so nothing waits on a stopped parent while the rest is reverted.
   for (const entry of [...lease.applied].sort((a, b) => (a.action === b.action ? 0 : a.action === "stop" ? -1 : 1))) undo(entry);
   if (lease.level !== "yield") {
+    // A freeze lease may have stopped a process whose record was lost (an overwritten or unreadable lease):
+    // continue every live target as well. SIGCONT is harmless on a running process.
+    const action = lease.level === "freeze" ? "stop" : "background";
     for (const target of selectTargets(processes, "throttle", host.protectedRoots(), host.selfPid, { includeCli: lease.includeCli === true })) {
-      undo({ pid: target.pid, startedAt: target.startedAt, action: "background", command: target.args.slice(0, 200) });
+      undo({ pid: target.pid, startedAt: target.startedAt, action, command: target.args.slice(0, 200) });
+      if (action === "stop") {
+        try {
+          host.background(target.pid, false);
+        } catch (error) {
+          if (!/No such process|ESRCH/i.test(String((error as Error).message))) errors.push(`pid ${target.pid}: ${(error as Error).message}`);
+        }
+      }
     }
   }
   return { reverted, skipped, errors };
@@ -321,7 +335,8 @@ export function parseTmuxPanes(output: string): number[] {
 }
 
 function run(command: string, args: string[]): string {
-  return execFileSync(command, args, { encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  // LC_ALL=C keeps `ps -o lstart` in the English format parsePs reads.
+  return execFileSync(command, args, { encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
 }
 
 export function macHost(): HostYieldHost {
@@ -336,8 +351,9 @@ export function macHost(): HostYieldHost {
       try {
         panes = parseTmuxPanes(run("tmux", ["list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]));
       } catch (error) {
-        // No tmux server running means no arcadia-* panes to protect; any other failure refuses.
-        if (!/no server running|error connecting|No such file/i.test(String((error as { stderr?: string }).stderr ?? (error as Error).message))) throw error;
+        // No tmux installed or no tmux server running means no arcadia-* panes to protect; any other failure refuses.
+        const detail = `${String((error as { stderr?: string }).stderr ?? "")} ${(error as Error).message} ${String((error as { code?: string }).code ?? "")}`;
+        if (!/no server running|error connecting|No such file|ENOENT/i.test(detail)) throw error;
       }
       return [...agents, ...panes];
     },

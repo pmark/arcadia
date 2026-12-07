@@ -233,6 +233,47 @@ describe("expiry and the host timer", () => {
     expect(host.calls).toEqual([]);
   });
 
+  it("the timer undoes its own sweep when a resume lands while it runs", () => {
+    const host = fakeHost();
+    runHostYieldPauseCommand({ reason: "r", level: "freeze" }, { host, file });
+    host.processes.push(proc(109, 102, "node vitest run --watch=false"));
+    const list = (): HostProcess[] => host.processes;
+    let resumed = false;
+    host.listProcesses = () => {
+      // The sweep's own ps read: a resume lands right after it.
+      if (!resumed) {
+        resumed = true;
+        const snapshot = list();
+        runHostYieldResumeCommand({}, { host: { ...host, listProcesses: list }, file });
+        return snapshot;
+      }
+      return list();
+    };
+    host.calls.length = 0;
+    const step = runHostYieldTimerStep({ host, file });
+    expect(host.calls).toContain("SIGSTOP 109");
+    expect(host.calls.lastIndexOf("SIGCONT 109")).toBeGreaterThan(host.calls.indexOf("SIGSTOP 109"));
+    expect(step).toMatchObject({ newlyApplied: 0, reverted: 1 });
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("an unreadable process table never clears a lease", () => {
+    const host = fakeHost();
+    runHostYieldPauseCommand({ reason: "r", ttl: "10m" }, { host, file });
+    host.clock.now = new Date("2026-12-07T06:30:00Z");
+    host.processes = [];
+    expect(runHostYieldTimerStep({ host, file })).toMatchObject({ state: "expired_reverted", errors: [expect.stringMatching(/empty/)] });
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("forced resume also continues stopped Codex processes whose record was lost", () => {
+    const host = fakeHost();
+    writeFileSync(file, "{not json");
+    runHostYieldResumeCommand({ force: true }, { host, file });
+    expect(host.calls).toContain("SIGCONT 104");
+    expect(host.calls).toContain("unbg 104");
+  });
+
   it("the timer reverts and clears an expired lease even if Signal never resumes", () => {
     const host = fakeHost();
     runHostYieldPauseCommand({ reason: "r", ttl: "10m" }, { host, file });

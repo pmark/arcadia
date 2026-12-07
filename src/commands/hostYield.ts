@@ -138,7 +138,7 @@ export function runHostYieldResumeCommand(options: { force?: boolean }, dependen
   } catch (error) {
     if (!options.force) throw validationError((error as Error).message);
     // An unreadable lease records nothing: revert the live Codex tree as if it had been throttled.
-    lease = { ...newLease({ reason: "forced resume", owner: "operator", level: "throttle", ttlMinutes: 1, now: host.now(), includeCli: true }), applied: [] };
+    lease = { ...newLease({ reason: "forced resume", owner: "operator", level: "freeze", ttlMinutes: 1, now: host.now(), includeCli: true }), applied: [] };
   }
   if (lease === null) {
     return createSuccess({ command: "host-yield.resume", data: { file, hadLease: false, lease: null, reverted: [], skipped: 0, errors: [] } });
@@ -168,8 +168,20 @@ export function runHostYieldTimerStep(dependencies: HostYieldDependencies = {}):
   const result = sweep(lease, host);
   if (result.newlyApplied.length > 0) {
     // Re-read so a resume or renew that landed during the sweep is not overwritten.
-    const current = readLease(file);
-    if (current?.id === lease.id) writeLease(file, { ...current, applied: result.applied });
+    let current: HostYieldLease | null;
+    try {
+      current = readLease(file);
+    } catch {
+      current = null;
+    }
+    if (current?.id === lease.id) {
+      writeLease(file, { ...current, applied: result.applied });
+    } else {
+      // The lease was resumed (or replaced) while this sweep ran: undo what this sweep just did,
+      // because nothing else records it and nothing would ever revert it.
+      const undone = revert({ ...lease, level: "yield", applied: result.newlyApplied }, host);
+      return { state: "active", leaseId: lease.id, newlyApplied: 0, reverted: undone.reverted.length, errors: [...result.errors, ...undone.errors] };
+    }
   }
   return { state: "active", leaseId: lease.id, newlyApplied: result.newlyApplied.length, reverted: 0, errors: result.errors };
 }

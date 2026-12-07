@@ -1919,7 +1919,7 @@ merge authority and opens no workspace.
 | `host-yield status [--json]` | Lease, level, minutes left, processes acted on. An expired lease is reverted and cleared. |
 | `host-yield pause --reason "<why>" [--ttl 90m] [--level yield\|throttle\|freeze] [--include-cli] [--dry-run]` | Writes the lease, then acts on processes running under the Codex app. Refuses while a lease is active. |
 | `host-yield renew [--ttl 90m]` | Extends the active lease from now. |
-| `host-yield resume [--force]` | Reverts every process the lease acted on, plus any live Codex app descendant still in background priority, then clears the lease. `--force` clears an unreadable lease. |
+| `host-yield resume [--force]` | Reverts every process the lease acted on, then removes background priority from every live Codex app target (and, after a freeze, continues it), then clears the lease. An unreadable process table keeps the lease. `--force` clears an unreadable lease, treating it as a freeze. |
 
 Levels. `yield` touches no process: adopting repositories run a gate before their heavy
 scripts that waits while a lease is active (private-practice-now:
@@ -1940,7 +1940,7 @@ changed.
 Every lease expires (default 90 minutes, at most 4 hours). The once-a-minute
 `production liveness-check` timer, outside any agent sandbox, re-sweeps an active lease
 so Codex commands started after the pause are acted on too, and reverts and clears an
-expired one, so a lease never outlives its TTL if Signal dies. Its line is quiet unless
+expired one, so a lease never outlives its TTL if Signal dies. A sweep that finds the lease resumed while it ran undoes its own changes. Its line is quiet unless
 it acted, a lease expired or a revert failed (a failed revert keeps the lease for the
 next run).
 
