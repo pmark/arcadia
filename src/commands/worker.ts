@@ -1,4 +1,5 @@
-import { captureDiagnosticWorkerBinding, processWorkerClaudeUsageRequest, type DiagnosticWorkerBinding, type DiagnosticPolicy, type DiagnosticDependencies } from "../production/workerClaudeUsageDiagnostic.js";
+import { captureDiagnosticWorkerBinding, liveWorkerClaudeUsageRequest, processWorkerClaudeUsageRequest, type DiagnosticWorkerBinding, type DiagnosticPolicy, type DiagnosticDependencies } from "../production/workerClaudeUsageDiagnostic.js";
+import { Worker, isMainThread, workerData } from "node:worker_threads";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
 import { countLiveAdmissions, readProductionPolicySafely } from "../production/policy.js";
@@ -48,11 +49,30 @@ const POLL_INTERVAL_MS = 2_000;
 const diagnosticWorkerBinding = captureDiagnosticWorkerBinding(import.meta.url);
 export async function pollWorkerClaudeUsageDiagnostics(workspace: string, owns: () => boolean = () => false, fixture?: {
   binding: DiagnosticWorkerBinding; repositories: string[]; policy: () => DiagnosticPolicy; dependencies: DiagnosticDependencies;
-}): Promise<void> {
+}, options: {
+  /** The owning worker's boot binding; the poller thread receives it from the main thread. */
+  bootBinding?: DiagnosticWorkerBinding | null;
+  /** Runs a live request inside the worker's tick envelope (see `withTickEnvelope`). */
+  exclusive?: (run: () => Promise<void>) => Promise<void>;
+  /**
+   * Beside the tick (the poller thread): write no beat for a worker that has
+   * lost its ownership fence, or whose main event loop has stamped no progress
+   * for `mainLoopStaleMs`, so a wedged tick still reads stale to START before
+   * anything is claimed, as it did when the poll ran inside the tick.
+   */
+  beside?: { mainLoopAt: () => number; mainLoopStaleMs: number };
+} = {}): Promise<void> {
   if (process.env.CODEX_SANDBOX) return;
+  const bootBinding = options.bootBinding !== undefined ? options.bootBinding : diagnosticWorkerBinding;
+  let mainLoopAt: number | undefined;
+  if (options.beside) {
+    if (!owns()) return;
+    mainLoopAt = options.beside.mainLoopAt();
+    if (!(Date.now() - mainLoopAt <= options.beside.mainLoopStaleMs)) return;
+  }
   mkdirSync(path.join(workspace, ".arcadia"), {recursive: true});
-  writeFileSync(path.join(workspace, ".arcadia/worker-claude-usage-heartbeat.json"), JSON.stringify({at: Date.now(), binding: diagnosticWorkerBinding}), {mode: 0o600});
-  const binding = fixture?.binding ?? diagnosticWorkerBinding;
+  writeFileSync(path.join(workspace, ".arcadia/worker-claude-usage-heartbeat.json"), JSON.stringify({at: Date.now(), binding: bootBinding, ...(mainLoopAt !== undefined ? { mainLoopAt } : {})}), {mode: 0o600});
+  const binding = fixture?.binding ?? bootBinding;
   if (!binding || !owns()) return;
   const repositories = fixture?.repositories ?? withReadOnlyDatabase(workspace, db => listProjects(db)
     .filter(project => project.status === "active")
@@ -64,11 +84,204 @@ export async function pollWorkerClaudeUsageDiagnostics(workspace: string, owns: 
       liveAdmissions: countLiveAdmissions(db, read.policy.epoch, new Date().toISOString()), ownsWorker: owns()};
   }));
   let failed = false;
-  for (const repository of repositories) {
-    try { await processWorkerClaudeUsageRequest(workspace, repository, binding, policy, fixture?.dependencies); }
-    catch { failed = true; }
+  const processAll = async (targets: string[]) => {
+    for (const repository of targets) {
+      try { await processWorkerClaudeUsageRequest(workspace, repository, binding, policy, fixture?.dependencies); }
+      catch { failed = true; }
+    }
+  };
+  // Beside the tick, a request is only ever answered inside the tick envelope,
+  // so no tick body claims or runs work while the check reads the sign-in
+  // (Decisions 0141 and 0143: zero active Runs and Sessions during the check).
+  // Only a live request (a valid nonce with no receipt yet) is processed;
+  // anything else would only return null or the existing receipt, and an
+  // answered request stays in the checkout until the next press archives it,
+  // so taking the envelope for it would tie every beat back to the tick. A
+  // request that turns live after this read waits for the next poll rather
+  // than running outside the envelope.
+  if (!options.exclusive) await processAll(repositories);
+  else {
+    const live = repositories.filter(repository => liveWorkerClaudeUsageRequest(workspace, repository));
+    if (live.length) await options.exclusive(() => processAll(live));
   }
   if (failed) throw new Error("diagnostic_poll_unavailable");
+}
+
+/**
+ * The diagnostic poll's own loop (Issue #3122): one poll at a time, the next
+ * scheduled only after the previous settles, at a fixed interval. It used to
+ * run as the tick's first step, so the usage heartbeat it writes aged by a
+ * whole tick (21-30 s observed at load1 ~5) and START's sign-in lead wait
+ * refused a healthy worker after the card was consumed. A failure streak logs
+ * once, then once every REPEATED_FAILURE_LOG_INTERVAL polls, never its text.
+ */
+export function runUsagePollLoop(options: {
+  poll: () => Promise<void>;
+  logfile: string;
+  intervalMs?: number;
+  schedule?: (callback: () => void, delayMs: number) => void;
+}): { stop: () => void } {
+  const intervalMs = options.intervalMs ?? POLL_INTERVAL_MS;
+  const schedule = options.schedule ?? ((callback: () => void, delayMs: number) => { setTimeout(callback, delayMs); });
+  let stopped = false;
+  let consecutiveFailures = 0;
+  const run = () => {
+    if (stopped) return;
+    let polled: Promise<void>;
+    try { polled = options.poll(); } catch (error) { polled = Promise.reject(error instanceof Error ? error : new Error(String(error))); }
+    polled.then(() => { consecutiveFailures = 0; }, () => {
+      consecutiveFailures += 1;
+      if (consecutiveFailures === 1 || consecutiveFailures % REPEATED_FAILURE_LOG_INTERVAL === 0) {
+        log(options.logfile, "Worker Claude diagnostic polling unavailable.");
+      }
+    }).finally(() => { if (!stopped) schedule(run, intervalMs); });
+  };
+  run();
+  return { stop: () => { stopped = true; } };
+}
+
+/**
+ * One cell shared by the tick (main thread) and the poller thread: 0 free,
+ * TICK_HOLDS while a tick body runs, DIAGNOSTIC_HOLDS while a request is
+ * answered. Only a live request takes it, so routine beats never wait.
+ */
+// ES2024 `Atomics.waitAsync` (Node >= 16); the project's TypeScript lib predates it.
+const waitAsync = (array: Int32Array, index: number, value: number) => (Atomics as unknown as {
+  waitAsync(array: Int32Array, index: number, value: number): { async: false; value: string } | { async: true; value: Promise<string> };
+}).waitAsync(array, index, value);
+const ENVELOPE_FREE = 0;
+const TICK_HOLDS = 1;
+const DIAGNOSTIC_HOLDS = 2;
+export async function withTickEnvelope<T>(cell: Int32Array, holder: typeof TICK_HOLDS | typeof DIAGNOSTIC_HOLDS, run: () => Promise<T> | T): Promise<T> {
+  for (;;) {
+    if (Atomics.compareExchange(cell, 0, ENVELOPE_FREE, holder) === ENVELOPE_FREE) break;
+    const current = Atomics.load(cell, 0);
+    if (current === ENVELOPE_FREE) continue;
+    const waited = waitAsync(cell, 0, current);
+    if (waited.async) await waited.value;
+  }
+  try { return await run(); }
+  finally { releaseTickEnvelope(cell, holder); }
+}
+function releaseTickEnvelope(cell: Int32Array, holder: number): void {
+  if (Atomics.compareExchange(cell, 0, holder, ENVELOPE_FREE) === holder) Atomics.notify(cell, 0);
+}
+
+const USAGE_POLLER_THREAD = "arcadia-worker-usage-poller-v1";
+const USAGE_POLLER_RESTART_BACKOFF_MS = 500;
+const USAGE_POLLER_RESTART_LIMIT = 5;
+/**
+ * How long the main event loop may go without stamping progress before the
+ * poller withholds the usage beat. Above the tick body's measured stretches
+ * between progress points (~10 s at load1 ~5), so a busy tick keeps its beat;
+ * a wedged one stops it and START refuses before it claims anything.
+ */
+export const MAIN_LOOP_STALE_MS = 20_000;
+/** Shared buffer layout: the envelope cell, then the main loop's last progress (epoch ms). */
+const ENVELOPE_BYTES = 16;
+const envelopeCell = (buffer: SharedArrayBuffer) => new Int32Array(buffer, 0, 1);
+const mainLoopCell = (buffer: SharedArrayBuffer) => new BigInt64Array(buffer, 8, 1);
+interface UsagePollerThreadData {
+  kind: typeof USAGE_POLLER_THREAD;
+  workspace: string;
+  identity: WorkerIdentity;
+  logfile: string;
+  intervalMs: number;
+  binding: DiagnosticWorkerBinding | null;
+  envelope: SharedArrayBuffer;
+  mainLoopStaleMs: number;
+}
+export interface WorkerUsagePoller {
+  /** Runs one tick body inside the envelope a live diagnostic request shares. */
+  envelope: <T>(run: () => Promise<T> | T) => Promise<T>;
+  /** Stamp main-event-loop progress, which the poller requires before each beat. */
+  markLoopProgress: () => void;
+  stop: () => void;
+}
+
+/**
+ * Start the diagnostic poller on its own thread, so the usage heartbeat and
+ * request answers keep moving while a synchronous tick step blocks the main
+ * event loop (the tick body measured ~10 s between progress points at load1
+ * ~5). The thread is the poller itself, not a proxy: a beat means requests are
+ * being read. Restarted with a bounded backoff like the heartbeat beacon.
+ */
+export function startWorkerUsagePoller(workspacePath: string, identity: WorkerIdentity, logfile: string, options: {
+  intervalMs?: number; env?: NodeJS.ProcessEnv; binding?: DiagnosticWorkerBinding | null; mainLoopStaleMs?: number;
+} = {}): WorkerUsagePoller {
+  const envelope = new SharedArrayBuffer(ENVELOPE_BYTES);
+  const cell = envelopeCell(envelope);
+  const progress = mainLoopCell(envelope);
+  const markLoopProgress = () => { Atomics.store(progress, 0, BigInt(Date.now())); };
+  markLoopProgress();
+  const data: UsagePollerThreadData = {
+    kind: USAGE_POLLER_THREAD, workspace: workspacePath, identity, logfile,
+    intervalMs: options.intervalMs ?? POLL_INTERVAL_MS,
+    binding: options.binding !== undefined ? options.binding : diagnosticWorkerBinding, envelope,
+    mainLoopStaleMs: options.mainLoopStaleMs ?? MAIN_LOOP_STALE_MS
+  };
+  const typescript = import.meta.url.endsWith(".ts");
+  let stopped = false;
+  let restarts = 0;
+  let thread: Worker | null = null;
+  const retry = (reason: string) => {
+    if (stopped) return;
+    restarts += 1;
+    if (restarts > USAGE_POLLER_RESTART_LIMIT) {
+      log(logfile, `ERROR: Worker Claude diagnostic poller failed ${restarts - 1} times in a row (${reason}); giving up. START refuses on a stale usage heartbeat until the worker restarts.`);
+      return;
+    }
+    log(logfile, `Worker Claude diagnostic poller ${reason}; restarting it in ${USAGE_POLLER_RESTART_BACKOFF_MS}ms (attempt ${restarts}/${USAGE_POLLER_RESTART_LIMIT}).`);
+    setTimeout(spawn, USAGE_POLLER_RESTART_BACKOFF_MS);
+  };
+  const spawn = () => {
+    if (stopped) return;
+    let started: Worker;
+    try {
+      // A source (tsx) run registers tsx inside the thread first: `--import`
+      // in a Worker's execArgv does not install the loader for that thread.
+      const threadOptions = { workerData: data, execArgv: [], ...(options.env ? { env: options.env } : {}) };
+      started = typescript
+        ? new Worker(`import(${JSON.stringify(import.meta.resolve("tsx/esm/api"))}).then((api) => { api.register(); return import(${JSON.stringify(import.meta.url)}); });`, { ...threadOptions, eval: true })
+        : new Worker(new URL(import.meta.url), threadOptions);
+    } catch (error) {
+      retry(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    thread = started;
+    const healthy = setTimeout(() => { restarts = 0; }, BEACON_HEALTH_RESET_MS);
+    healthy.unref?.();
+    started.on("error", (error) => log(logfile, `Worker Claude diagnostic poller error: ${error.message}`));
+    started.on("exit", (code) => {
+      clearTimeout(healthy);
+      // A thread that died holding the envelope must not block the tick.
+      releaseTickEnvelope(cell, DIAGNOSTIC_HOLDS);
+      retry(`exited (code ${code})`);
+    });
+  };
+  spawn();
+  return {
+    envelope: (run) => withTickEnvelope(cell, TICK_HOLDS, run),
+    markLoopProgress,
+    stop: () => {
+      stopped = true;
+      void thread?.terminate();
+    }
+  };
+}
+
+function runUsagePollerThread(data: UsagePollerThreadData): void {
+  const cell = envelopeCell(data.envelope);
+  const progress = mainLoopCell(data.envelope);
+  runUsagePollLoop({
+    logfile: data.logfile,
+    intervalMs: data.intervalMs,
+    poll: () => pollWorkerClaudeUsageDiagnostics(data.workspace, () => ownsWorker(data.workspace, data.identity), undefined, {
+      bootBinding: data.binding,
+      exclusive: (run) => withTickEnvelope(cell, DIAGNOSTIC_HOLDS, run),
+      beside: { mainLoopAt: () => Number(Atomics.load(progress, 0)), mainLoopStaleMs: data.mainLoopStaleMs }
+    })
+  });
 }
 
 /**
@@ -593,8 +806,14 @@ export interface WorkerTickOptions {
    * failed refresh leaves the stale snapshot for admission to refuse.
    */
   preAdmission?: () => Promise<void>;
-  /** Fixed diagnostic polling, separate from shared admission telemetry. */
-  diagnostic?: () => Promise<void>;
+  /**
+   * Runs each tick body inside the envelope the diagnostic poller thread takes
+   * while it answers a request (Issue #3122). The poll itself no longer runs
+   * in the tick: see `startWorkerUsagePoller`.
+   */
+  envelope?: (run: () => void) => Promise<void>;
+  /** Stamps main-event-loop progress for the poller thread (see `MAIN_LOOP_STALE_MS`). */
+  loopProgress?: () => void;
 }
 
 /**
@@ -619,11 +838,11 @@ export function createWorkerTick(options: WorkerTickOptions): () => void {
     ?? ((callback: () => void, delayMs: number) => { setTimeout(callback, delayMs); });
   const owns = options.ownsWorker ?? (() => true);
   const onOwnershipLost = options.onOwnershipLost ?? (() => {});
+  const loopProgress = () => { try { options.loopProgress?.(); } catch {} };
 
   // Consecutive synchronous failures, so a persistent one is summarized rather
   // than written once per 2s tick.
   let consecutiveFailures = 0;
-  let consecutiveDiagnosticFailures = 0;
   const identity = options.identity ?? { pid: options.pid, owner: "test" };
 
   let tick: () => void;
@@ -633,6 +852,7 @@ export function createWorkerTick(options: WorkerTickOptions): () => void {
       return;
     }
     markTickStarted(options.workspacePath, identity);
+    loopProgress();
     try {
       try { writeWorkerHeartbeat(options.workspacePath, identity); } catch {}
       const db = openDb(options.workspacePath);
@@ -648,6 +868,7 @@ export function createWorkerTick(options: WorkerTickOptions): () => void {
           // full ceiling.
           try { writeWorkerHeartbeat(options.workspacePath, identity); } catch {}
           markTickStarted(options.workspacePath, identity);
+          loopProgress();
         });
       } finally {
         db.close();
@@ -665,24 +886,22 @@ export function createWorkerTick(options: WorkerTickOptions): () => void {
       }
     } finally {
       clearTickMarker(options.workspacePath);
+      loopProgress();
       if (owns()) schedule(tick, POLL_INTERVAL_MS);
       else onOwnershipLost();
     }
   };
 
   const preAdmission = async () => {
-    if (options.diagnostic) {
-      try { await options.diagnostic(); consecutiveDiagnosticFailures = 0; }
-      catch {
-        consecutiveDiagnosticFailures += 1;
-        if (consecutiveDiagnosticFailures === 1 || consecutiveDiagnosticFailures % REPEATED_FAILURE_LOG_INTERVAL === 0) {
-          log(options.logfile, "Worker Claude diagnostic polling unavailable.");
-        }
-      }
-    }
     if (owns()) await options.preAdmission?.();
   };
-  if (!options.preAdmission && !options.diagnostic) { tick = tickBody; return tick; }
+  const envelope = options.envelope;
+  const runBody = envelope
+    ? () => envelope(tickBody).catch((error: unknown) => {
+      log(options.logfile, `Worker tick envelope error: ${error instanceof Error ? error.message : String(error)}`);
+    })
+    : tickBody;
+  if (!options.preAdmission && !envelope) { tick = tickBody; return tick; }
   tick = () => {
     if (!owns()) {
       onOwnershipLost();
@@ -690,11 +909,12 @@ export function createWorkerTick(options: WorkerTickOptions): () => void {
     }
     // Stamp the tick as started so the bounded refresh counts toward the ceiling.
     try { markTickStarted(options.workspacePath, identity); } catch {}
+    loopProgress();
     preAdmission()
       .catch((error: unknown) => {
         log(options.logfile, `Pre-admission refresh error: ${error instanceof Error ? error.message : String(error)}`);
       })
-      .finally(tickBody);
+      .finally(runBody);
   };
   return tick;
 }
@@ -825,6 +1045,8 @@ export interface WorkerRecoveryDependencies extends ProcessAncestryDependencies 
   /** Overridable so a deterministic test can supply a fake beacon instead of
    * forking a real OS process (Issue #617); see `startHeartbeatBeacon`. */
   startHeartbeatBeacon?: (workspacePath: string, identity: WorkerIdentity) => HeartbeatBeacon;
+  /** Overridable so a deterministic test need not start the poller thread; see `startWorkerUsagePoller`. */
+  startUsagePoller?: (workspacePath: string, identity: WorkerIdentity, logfile: string) => WorkerUsagePoller;
 }
 
 function defaultSleep(ms: number): void {
@@ -1048,6 +1270,9 @@ export function runWorkerStartCommand(options: WorkerOptions, dependencies: Work
   let beacon: HeartbeatBeacon;
   let beaconRestarts = 0;
   let ownershipLost = false;
+  // Issue #3122: the diagnostic poll runs on its own thread beside the tick,
+  // so the usage heartbeat keeps moving while a tick step blocks this loop.
+  const usagePoller = (dependencies.startUsagePoller ?? startWorkerUsagePoller)(workspacePath, identity, logfile);
   const superviseBeacon = (candidate: HeartbeatBeacon) => {
     beacon = candidate;
     const healthTimer = setTimeout(() => {
@@ -1081,6 +1306,7 @@ export function runWorkerStartCommand(options: WorkerOptions, dependencies: Work
     ownershipLost = true;
     clearInterval(heartbeatTimer);
     beacon.stop();
+    usagePoller.stop();
     log(logfile, "Worker lost its ownership fence; stopping without touching the replacement worker.");
     process.exit(0);
   };
@@ -1096,6 +1322,8 @@ export function runWorkerStartCommand(options: WorkerOptions, dependencies: Work
     // own pre-launch probe — keep its freshness window from lapsing. This timer
     // shares the tick's event loop deliberately: a wedged worker must read stale.
     try { refreshPreservationHeartbeat(workspacePath); } catch {}
+    // This loop turning is main-event-loop progress for the poller thread.
+    usagePoller.markLoopProgress();
   }, PRESERVATION_HEARTBEAT_REFRESH_MS);
   log(logfile, `Worker started (PID: ${process.pid}, workspace: ${workspacePath})`);
 
@@ -1103,6 +1331,7 @@ export function runWorkerStartCommand(options: WorkerOptions, dependencies: Work
     log(logfile, "Worker stopping.");
     clearInterval(heartbeatTimer);
     beacon.stop();
+    usagePoller.stop();
     if (ownsWorker(workspacePath, identity)) {
       try { unlinkSync(pidfilePath(workspacePath)); } catch {}
     }
@@ -1118,7 +1347,8 @@ export function runWorkerStartCommand(options: WorkerOptions, dependencies: Work
     identity,
     ownsWorker: () => ownsWorker(workspacePath, identity),
     onOwnershipLost: stopWhenOwnershipChanges,
-    diagnostic: () => pollWorkerClaudeUsageDiagnostics(workspacePath, () => ownsWorker(workspacePath, identity)),
+    envelope: (run) => usagePoller.envelope(run),
+    loopProgress: () => usagePoller.markLoopProgress(),
     preAdmission: () => refreshClaudeUsageBeforeAdmission(workspacePath)
   });
 
@@ -1733,4 +1963,10 @@ function xmlEscape(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
+}
+
+// Entry point when this module is loaded as the diagnostic poller thread
+// (`startWorkerUsagePoller`). Runs after every declaration above.
+if (!isMainThread && (workerData as { kind?: unknown } | null)?.kind === USAGE_POLLER_THREAD) {
+  runUsagePollerThread(workerData as UsagePollerThreadData);
 }

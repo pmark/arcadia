@@ -10,9 +10,9 @@ import { ROWAN_OFF_REQUEST, standingGrantStatus, STANDING_SLUG, type DayGrantPre
 import { DERIVED_CARD_LIFETIME_MS, deriveStartCard, verifyDerivedCard, type DeriveInput, type DerivePlanAction, type FailedBatchClearance } from "../src/operatorActions/startRunDerive.js";
 import { delegatedPressMarker } from "../src/operatorActions/startRunDelegation.js";
 import { buildReplayReceipt, checkReplayReceipt, replayCardIdentity, replayReceiptPath } from "../src/operatorActions/startRunReplayReceipt.js";
-import { blockingHolds, parseHostLoad1, realSuccessorPorts } from "../src/commands/productionSuccessor.js";
+import { blockingHolds, parseHostLoad1, readWorkerBeat, realSuccessorPorts, sampleWorkerBeats } from "../src/commands/productionSuccessor.js";
 import { activateProduction, findTransitionReceipt, fingerprintProductionScope, normalizeProductionScope, readProductionPolicy } from "../src/production/policy.js";
-import { SUCCESSOR_MAIN_MOVED_RETRY_BOUND, SUCCESSOR_PREFLIGHT_TIMEOUT_MS, SUCCESSOR_REPLAY_TIMEOUT_MS, emptySuccessorState, runSuccessorPressStep, successorOffSlug, type SuccessorPorts, type SuccessorProduction, type SuccessorState } from "../src/production/successorPress.js";
+import { HOST_QUIET_MAX_GAP_MS, HOST_QUIET_PAIR_GAP_MS, SUCCESSOR_MAIN_MOVED_RETRY_BOUND, beatGapsNotQuiet, type WorkerBeatSample, SUCCESSOR_PREFLIGHT_TIMEOUT_MS, SUCCESSOR_REPLAY_TIMEOUT_MS, emptySuccessorState, runSuccessorPressStep, successorOffSlug, type SuccessorPorts, type SuccessorProduction, type SuccessorState } from "../src/production/successorPress.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import { DAY_PLAN, DAY_RUN, STOP_ID, writeDayApproval, writeDayScenario } from "./helpers/dayGrantFixture.js";
 
@@ -54,17 +54,22 @@ interface World {
   onMint?: () => void;
   /** Host load1 the step reads (Issue #3328); null is a read that fails. */
   load1: number | null;
+  /** The worker beat samples the step reads right before the press (Issue #3360). */
+  beats: WorkerBeatSample[];
   ports: SuccessorPorts;
 }
 
 const ids = (count: number) => Array.from({ length: count }, (_, index) => `action-${String(index).padStart(2, "0")}`);
+
+/** A beat every 4 s, last read 1 s old: what P2 passes. */
+const QUIET_BEATS: WorkerBeatSample[] = Array.from({ length: 16 }, (_, index) => ({ at: 1_000_000 + Math.floor(index / 2) * 4_000, ageMs: 1_000 }));
 
 function world(options: { actions?: number; library?: string } = {}): World {
   const library = options.library ?? tempDir("arcadia-successor-");
   mkdirSync(path.join(library, "reviewed"), { recursive: true });
   const w: World = {
     library, now: T0, production: { desiredState: "inactive", liveAdmissions: 0, scopeComplete: false, revision: 90 }, batch: null, checks: { green: true, detail: "green" }, holds: [], grantOpen: true,
-    actions: ids(options.actions ?? 14), done: new Set(), clearances: new Map(), pressRefusal: null, replayNoLaunch: false, pings: [], offs: [], minted: [], pressLog: [], main: MAIN, load1: 1.25, ports: undefined as never
+    actions: ids(options.actions ?? 14), done: new Set(), clearances: new Map(), pressRefusal: null, replayNoLaunch: false, pings: [], offs: [], minted: [], pressLog: [], main: MAIN, load1: 1.25, beats: QUIET_BEATS, ports: undefined as never
   };
   const deriveFor = (clearance: FailedBatchClearance | null) => {
     const planActions: DerivePlanAction[] = w.actions.map((id) => ({ id, status: w.done.has(id) ? "done" : "open", dependsOn: [], criteriaErrors: [] }));
@@ -88,6 +93,7 @@ function world(options: { actions?: number; library?: string } = {}): World {
     mainChecks: () => w.checks,
     holds: () => w.holds,
     hostLoad1: () => w.load1,
+    workerBeatSample: () => w.beats,
     clearance: (press) => w.clearances.get(press) ?? null,
     derive: deriveFor,
     mint: (card) => {
@@ -677,5 +683,68 @@ describe("successor press: runs from the existing timer", () => {
     else expect(w.pressLog).toHaveLength(1);
     void off;
     expect(JSON.parse(readFileSync(path.join(workspace, ".arcadia", "successor-press.json"), "utf8")).pressed).toHaveLength(1);
+  });
+});
+
+describe("successor press: a beat-gap sample right before the press (Issue #3360)", () => {
+  const beat = (at: number, ageMs: number): WorkerBeatSample => ({ at, ageMs });
+
+  it("mirrors P2's bounds: 25 s for one gap and 22 s for two in a row, in step with scripts/start-run.sh", () => {
+    const executor = readFileSync(path.resolve(__dirname, "..", "scripts", "start-run.sh"), "utf8");
+    expect(executor).toContain(`QUIET_HOST_MAX_GAP_MS=${HOST_QUIET_MAX_GAP_MS}`);
+    expect(executor).toContain(`QUIET_HOST_PAIR_GAP_MS=${HOST_QUIET_PAIR_GAP_MS}`);
+  });
+
+  it("passes steady beats, and judges the open gap at the last read as P2 does", () => {
+    expect(beatGapsNotQuiet(QUIET_BEATS)).toBeNull();
+    expect(beatGapsNotQuiet([beat(0, 1_000), beat(20_000, 2_000)])).toBeNull();
+    expect(beatGapsNotQuiet([beat(0, 1_000), beat(0, 26_000)])).toContain("a beat gap of 26 s");
+  });
+
+  it("fails a single gap over 25 s, two consecutive gaps over 22 s, and any unreadable or missing sample", () => {
+    expect(beatGapsNotQuiet([beat(0, 0), beat(30_000, 1_000)])).toContain("a beat gap of 30 s");
+    expect(beatGapsNotQuiet([beat(0, 0), beat(23_000, 0), beat(46_000, 1_000)])).toContain("two consecutive beat gaps above 22 s");
+    expect(beatGapsNotQuiet([beat(0, 0), beat(23_000, 0), beat(27_000, 0), beat(50_000, 1_000)])).toBeNull();
+    expect(beatGapsNotQuiet([beat(0, 0), { at: null, ageMs: null }])).toContain("could not be read at 1 of 2 samples");
+    expect(beatGapsNotQuiet([])).toContain("not sampled");
+  });
+
+  it("skips HOST_NOT_QUIET before the press when load1 passes but the beat gaps would fail P2: the card is retired, nothing pressed, counted or ended", () => {
+    const w = world({ actions: 3 });
+    w.batch = { press: "x/y", kind: "clean-batch" };
+    w.load1 = 4.2;
+    w.beats = [beat(0, 0), beat(30_000, 1_000)];
+    const result = step(w, emptySuccessorState());
+    expect(result.outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect((result.outcome as { detail: string }).detail).toContain("a beat gap of 30 s");
+    expect(w.minted).toHaveLength(1);
+    expect(w.pressLog).toEqual([]);
+    expect(w.pings).toEqual([]);
+    expect(cardsInLibrary(w.library)).toEqual([]);
+    expect(result.state.ended).toBeNull();
+    w.beats = QUIET_BEATS;
+    expect(step(w, result.state).outcome).toMatchObject({ kind: "pressed" });
+  });
+
+  it("does not sample the beat when an earlier check already skips (the load read is first and cheap)", () => {
+    const w = world({ actions: 3 });
+    w.load1 = 6.5;
+    let sampled = 0;
+    w.ports.workerBeatSample = () => { sampled += 1; return QUIET_BEATS; };
+    expect(step(w, emptySuccessorState()).outcome).toMatchObject({ kind: "skipped", reason: "HOST_NOT_QUIET" });
+    expect(sampled).toBe(0);
+  });
+
+  it("reads the beat the way P2 does, and samples it within the window", () => {
+    const workspace = tempDir("arcadia-beat-");
+    mkdirSync(path.join(workspace, ".arcadia"));
+    expect(readWorkerBeat(workspace, 5_000)).toEqual({ at: null, ageMs: null });
+    writeFileSync(path.join(workspace, ".arcadia", "worker-claude-usage-heartbeat.json"), JSON.stringify({ at: 1_000, binding: {} }));
+    expect(readWorkerBeat(workspace, 5_000)).toEqual({ at: 1_000, ageMs: 4_000 });
+    writeFileSync(path.join(workspace, ".arcadia", "worker-claude-usage-heartbeat.json"), "{");
+    expect(readWorkerBeat(workspace, 5_000)).toEqual({ at: null, ageMs: null });
+    const samples = sampleWorkerBeats(workspace, 40, 20);
+    expect(samples.length).toBeGreaterThanOrEqual(2);
+    expect(samples.length).toBeLessThanOrEqual(3);
   });
 });

@@ -371,6 +371,40 @@ The operator answered Signal g15's N50 AskUserQuestion, "Which engine PRs do you
 - **How each merges.** This record is his merge. Each PR then merges only under its own gates: the label on #3356, `Phase-cause: #3356` on its own line in the PR body (not in code ticks) and the required `lint` job re-run, an exact-head independent review with no unresolved blocking finding (at most three rounds), every required check green, a clean merge with `arcadia work merge-check --pr <n>` run immediately before it, and production Off. All seven touch authority-classified paths (`operator_authority`, plus `ci_and_gates`, `dashboard_api_route`, `agent_guidance` and `project_governance` on some), so each is presented to him as his merge. The question he answered said Signal would merge each after merge-check, one at a time, and that nothing merges that he did not pick; whether that word also merges the seven is his to say when he merges this record, and until he does no agent merges one under Decisions 0060, 0080 or 0230. Signal is told before each merge. None of this grants a START, spend or credentials, and a source merge changes nothing live until the worker's go-broker install, which is its own gate.
 - **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change. **When the admission closes:** every row has merged or been dropped, and Rowan or Signal notes that on #3356 and here.
 
+## Admission (Sun 2026-12-06, night): "do it all", three engine fixes so a press survives normal host load (#3360)
+
+The operator answered a three-step plan with "I want you to do it all and more." (verbatim, a human-origin message at 2026-12-07T05:32:35Z, 9:32 PM Pacific, in the Claude project "Arcadia Relay", thread "Understand the low-load requirement for runs", message `cmsg_01DzX5RhS6c6AKj6DWb5UgRM6SEUCTFpueHaHnNGrZPaox`). That turn is outside Signal's and Rowan's transcripts, so Rowan or Signal confirms it with the operator before labelling. The plan he answered is in the analysis https://claude.ai/artifact/PZfs4rqY3UoMghzbpQKiQr, which records an independent second opinion from Mira (researcher). Its steps:
+
+1. No code: drop the session-level "six load reads under 6" hold, and rerun a hand card's preflight right before pressing.
+2. One small engine fix: the timer step also samples worker beat gaps before pressing. Also fix #3276.
+3. The root-cause fix: revive #3154.
+
+- **Why these need this word.** Tonight's card waited on a quiet host while load1 sat near 4 and its 2-hour preflight expired. The analysis traces the need for a quiet host to the worker's usage beat:
+  - The beat is written on the worker's event loop (#3122).
+  - Every services restart drops the worker's `ProcessType Interactive` (#3276).
+  - The timer step reads load only, while P2 also refuses on beat gaps, so it can press into refusals that spend Decision 0173's re-press budget.
+
+  None of these is a failed-night cause in the freeze's own wording, so each needs an admission. The one cause Issue for all three is **#3360**. Rowan or Signal labels it `phase-cause` only after this section has merged.
+- **Admitted through the freeze,** each PR citing `Phase-cause: #3360` on a line of its own:
+
+  | PR | Admitted change | Engine paths |
+  |---|---|---|
+  | #3361 | A services restart writes the worker plist with `ProcessType Interactive` (#3276). The terminal-Off template's pin of the restart implementation follows the new bytes | `scripts/restart-services-impl.sh` (and the git-ignored-but-tracked `artifacts/generated/operator-scripts/rehearsal-chain/restore-terminal-off.sh`, plus a new test) |
+  | #3362 | Right before the press, the timer step samples the usage beat for 60 s and skips `HOST_NOT_QUIET` (non-counted) on P2's gap bounds | `src/production/successorPress.ts`, `src/commands/productionSuccessor.ts` |
+  | #3364 | #3154's worker-thread usage poller, applied unchanged on main (#3122) | `src/commands/worker.ts`, `src/production/workerClaudeUsageDiagnostic.ts` |
+
+- **Only these three are admitted, and only for the paths above.** Not admitted: P2's load threshold and sample window (relaxing them waits for a live beat-gap measurement after #3364 is installed), Decision 0173's counting, any START card, and every other held engine PR.
+- **How each merges.** This record is his merge. Each PR then merges only under its own gates:
+  - the label on #3360, and the `lint` job re-run;
+  - an exact-head independent review with no unresolved blocking finding, at most three rounds (#3364 needs a fresh one: #3154's PASS was for another head);
+  - green required checks;
+  - a clean `arcadia work merge-check --pr <n>` run immediately before it;
+  - production Off.
+
+  Each PR is presented to him as his merge.
+- **Nothing is live until a go-broker release install and services restart,** which is its own gate. After #3361 merges, re-publish `recover-arcadia-host-services` with the new restart-implementation pin in the same Off window, or it refuses.
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change. **When the admission closes:** every row has merged or been dropped, and Rowan or Signal notes that on #3360 and here.
+
 ## Admission (Mon 2026-12-07): #3366, Signal pauses and resumes the operator's Codex work for a quiet host (cause #3363)
 
 The operator's request, in his Claude project thread "Arcadia Relay" on 2026-12-07 (05:32Z): "Signal should be able to tell Codex to pause whenever necessary, and then Signal should tell Codex when to resume. Is that possible?" He then answered two decision cards in that thread, both platform-verified taps from his own client:

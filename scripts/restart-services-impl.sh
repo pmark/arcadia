@@ -333,6 +333,9 @@ write_plist() {
     printf '  <key>WorkingDirectory</key><string>%s</string>\n' "$(xml_escape "$workdir")"
     printf '  <key>RunAtLoad</key><true/>\n'
     printf '  <key>KeepAlive</key><true/>\n'
+    # Issue #3276: the worker is Interactive, as buildWorkerPlist (src/commands/worker.ts, #3274) writes it. Left unset,
+    # launchd throttles its CPU and I/O, and the tick cannot keep the usage heartbeat a START press needs.
+    if [[ "$service" == worker ]]; then printf '  <key>ProcessType</key><string>Interactive</string>\n'; fi
     printf '  <key>ThrottleInterval</key><integer>5</integer>\n'
     printf '  <key>StandardOutPath</key><string>%s</string>\n' "$(xml_escape "$out")"
     printf '  <key>StandardErrorPath</key><string>%s</string>\n' "$(xml_escape "$err")"

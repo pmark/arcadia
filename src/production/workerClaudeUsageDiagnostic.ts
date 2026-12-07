@@ -159,6 +159,11 @@ function readDiagnosticAuthority(workspace: string, repository: string, binding:
     throw new Error("decision_refused");
   return { grant, digest: answer.split(" ").at(-1) ?? "" };
 }
+/** This module instance's owner id. Each poller thread loads its own instance,
+* so an attempt left by a dead thread of this same live process is told apart
+* from one this instance still owns (Issue #3122: the poll runs on a thread
+* that is restarted after it dies). */
+const threadOwner = randomUUID();
 const inFlight = new Map<string, {
   digest: string | null;
   operation: Promise<unknown>;
@@ -185,6 +190,20 @@ function safeReading(reading: ProviderUsageReading, now: Date) {
   return { credentialSource: source, credentialExpiresAt: canonicalTime(reading.credentialExpiresAt) ? new Date(reading.credentialExpiresAt!).toISOString() : null,
     requestAttempted: reading.requestAttempted === true, httpStatus: Number.isInteger(reading.httpStatus) && reading.httpStatus! >= 100 && reading.httpStatus! <= 599 ? reading.httpStatus : null,
     outcome, windows: success ? windows : [], source: reading.requestAttempted ? "worker_live_request" : "worker_no_request", success };
+}
+/** True only for a request that may still need an answer: a well-formed nonce
+* with no receipt yet. An answered request stays in the checkout until the next
+* press archives it, and answering it again only returns the receipt. */
+export function liveWorkerClaudeUsageRequest(workspace: string, repository: string): boolean {
+  try {
+    const request = boundedJson(path.join(repository, CLAUDE_DIAGNOSTIC_REQUEST)) as { nonce: string };
+    if (!request || !exactKeys(request, "nonce") || !noncePattern.test(request.nonce))
+      return false;
+    return !existsSync(diagnosticResponsePath(workspace, request.nonce));
+  }
+  catch {
+    return false;
+  }
 }
 /** Fixed in-process operation. Requests supply only nonce; all authority comes
 * from the protected grant, canonical Decision and fresh worker policy snapshot. */
@@ -260,6 +279,7 @@ async function processRequest(workspace: string, repository: string, binding: Di
     let owner: {
       pid: number;
       instance: string;
+      thread?: string;
       approval?: {
         digest: string;
       };
@@ -282,6 +302,10 @@ async function processRequest(workspace: string, repository: string, binding: Di
     catch (error) {
       alive = (error as NodeJS.ErrnoException).code !== "ESRCH";
     }
+    // Same live process, another (now dead) poller thread: only one poller
+    // thread runs at a time and a replacement starts only after its exit.
+    if (alive && owner.pid === process.pid && typeof owner.thread === "string" && owner.thread !== threadOwner)
+      alive = false;
     if (alive)
       return null;
     return receipt({ success: false, outcome: "interrupted", requestAttempted: null, httpStatus: null, windows: [], source: "worker_no_request" });
@@ -305,7 +329,7 @@ async function processRequest(workspace: string, repository: string, binding: Di
     authorize();
     approval = { decision: grant.decision, digest: authority.digest, policyRevision: grant.policyRevision, policyEpoch: grant.policyEpoch, provider: "claude", source: "auto", endpoint: CLAUDE_DIAGNOSTIC_ENDPOINT };
     // Complete, exclusive, durable metadata is visible before credential access.
-    if (!publishDiagnosticAttempt(attempt, { nonce, pid: binding.pid, instance: binding.instance, startedAt, approval }))
+    if (!publishDiagnosticAttempt(attempt, { nonce, pid: binding.pid, instance: binding.instance, thread: threadOwner, startedAt, approval }))
       return null;
   }
   catch {

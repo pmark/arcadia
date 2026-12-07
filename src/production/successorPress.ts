@@ -33,6 +33,15 @@ export type SuccessorSkip =
  * Decision 0173's re-press budget, and P2's threshold is unchanged.
  */
 export const HOST_QUIET_MARGIN_LOAD1 = 6;
+/**
+ * P2's beat-gap bounds (`scripts/start-run.sh` `QUIET_HOST_MAX_GAP_MS` and `QUIET_HOST_PAIR_GAP_MS`, Issue #3189). Right before it
+ * presses, the step samples the worker's usage beat and skips `HOST_NOT_QUIET` on what P2 would refuse (Issue #3360): load1 alone
+ * passes hosts whose beat gaps P2 then refuses, and a P2 refusal makes the next press a counted re-press (Decision 0173).
+ */
+export const HOST_QUIET_MAX_GAP_MS = 25_000;
+export const HOST_QUIET_PAIR_GAP_MS = 22_000;
+/** One read of `.arcadia/worker-claude-usage-heartbeat.json`: the beat's own time and its age when read, or null when unreadable. */
+export interface WorkerBeatSample { at: number | null; ageMs: number | null }
 
 export interface SuccessorEnd { code: string; message: string; at: string; press: string | null; pingId: string | null }
 export interface SuccessorState {
@@ -69,6 +78,8 @@ export interface SuccessorPorts {
   holds(): string[];
   /** The host's load1 now (Issue #3328), or null when it cannot be read. Never throws. */
   hostLoad1(): number | null;
+  /** Reads of the worker's usage beat over a short window, as P2 samples it (Issue #3360). Never throws. */
+  workerBeatSample(): WorkerBeatSample[];
   /** The recorded cause, pre-mortem pointer and merged fix for a failed press, or null. */
   clearance(press: string): FailedBatchClearance | null;
   derive(clearance: FailedBatchClearance | null): DeriveResult;
@@ -110,6 +121,25 @@ const hostNotQuiet = (ports: SuccessorPorts): string | null => {
   if (load === null || !Number.isFinite(load)) return "host not quiet: load1 could not be read";
   return load > HOST_QUIET_MARGIN_LOAD1 ? `host not quiet: load1 ${load} (above ${HOST_QUIET_MARGIN_LOAD1}; P2 refuses above 8)` : null;
 };
+
+/**
+ * The evidence the skip names when the sampled beat gaps would fail P2's quiet-host bounds, or null when they pass. Mirrors P2: the
+ * gaps are the differences between the distinct beats seen plus the age of the last read; any unreadable read fails closed.
+ */
+export function beatGapsNotQuiet(samples: WorkerBeatSample[]): string | null {
+  if (samples.length === 0) return "host not quiet: the worker heartbeat was not sampled";
+  const unread = samples.filter((sample) => sample.at === null || sample.ageMs === null || !Number.isFinite(sample.at) || !Number.isFinite(sample.ageMs)).length;
+  if (unread > 0) return `host not quiet: the worker heartbeat could not be read at ${unread} of ${samples.length} samples`;
+  const beats = [...new Set(samples.map((sample) => sample.at as number))].sort((a, b) => a - b);
+  const gaps = [...beats.slice(1).map((beat, index) => beat - beats[index]), samples[samples.length - 1].ageMs as number];
+  const s = (ms: number): string => (Math.floor(ms / 100) / 10).toString();
+  const maxGap = Math.max(...gaps);
+  if (maxGap > HOST_QUIET_MAX_GAP_MS) return `host not quiet: a beat gap of ${s(maxGap)} s (P2 refuses above ${s(HOST_QUIET_MAX_GAP_MS)} s)`;
+  if (gaps.some((gap, index) => index > 0 && gap > HOST_QUIET_PAIR_GAP_MS && gaps[index - 1] > HOST_QUIET_PAIR_GAP_MS)) {
+    return `host not quiet: two consecutive beat gaps above ${s(HOST_QUIET_PAIR_GAP_MS)} s (P2 refuses on that)`;
+  }
+  return null;
+}
 
 const refusalPing = (code: string, message: string, grant: string): string =>
   `🚨 Successor press refused (${code}): ${message.slice(0, 300)} The step is ended for standing grant ${grant}; nothing was pressed.`;
@@ -220,6 +250,9 @@ export function runSuccessorPressStep(ports: SuccessorPorts, prior: SuccessorSta
   if (!preflight.ok) return refuse(preflight.code, preflight.message, batch?.press ?? null, card);
   const beforePress = quietSkip("before the press");
   if (beforePress) { ports.retire(card.id); return beforePress; }
+  // Issue #3360: the last check before the press also samples the beat, so a host P2 would refuse on beat gaps is a skip here.
+  const beatGaps = beatGapsNotQuiet(ports.workerBeatSample());
+  if (beatGaps) { ports.retire(card.id); return skip("HOST_NOT_QUIET", `${beatGaps} before the press; retrying on a later tick`, offIssued); }
   const pressed = ports.press(card.id);
   if (!pressed.ok) return refuse(pressed.code, pressed.message, batch?.press ?? null, card);
   state = { ...state, pressed: [...state.pressed, { card: card.id, runId: pressed.runId, at: ports.now.toISOString() }], mainMoved: { count: 0, last: state.mainMoved?.last ?? null } };
