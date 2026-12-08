@@ -425,6 +425,21 @@ This record carries that answer and does not widen it.
   Its paths are authority-classified, so it is his merge. Nothing changes live until the worker's release install. Signal uses the lease only as the operator chose: throttle by default, freeze only on his word. Before Signal relies on throttling to pass P2, a measurement on the Mac needs his OK. Confirmation: the operator told Signal g16 in its chat on 2026-12-07, in his own turn, to merge "#3367 (admission), then #3366 only while production is Off" after a fresh independent review of each; the project-thread answers above were outside Signal's and Rowan's transcripts and are quoted from the PR's own description of them, not verified here.
 - **When the admission closes:** #3366 has merged or been dropped, and Rowan or Signal notes that on #3363 and here.
 
+## Admission (Tue 2026-12-08): N76 A, the QA reviewer's pull request body text (#3379, cause #3373)
+
+The operator answered Signal g19's menu item N76 with "N76 A" (verbatim, a human-origin turn in Signal g19's session `158c9121-708a-4c29-8efd-cf77755452c5`, answered before 12:20 PM Pacific on 2026-12-08; the host clock read 11:33 AM when the menu was posted). The menu's option A read: "Admit it to the engine freeze, then merge and install (recommended). I'd draft the `docs/strategy/current.md` section citing a Phase-cause Issue. It changes authority records, so it waits for your answer. Cost: a release install, and the install may need your terminal." This record carries that answer and does not widen it.
+
+- **Why it needs this word.** A correct, test-only candidate cannot pass independent QA when its plan quotes a terminal escape sequence, because the QA reviewer reads the pull request body through `gh`, which rewrites control-character escapes into caret notation on read (Track 9's #3370, #3371 and #3372 were judged on that artifact). That is not a named failed-night cause by the freeze's wording, so it needs this admission. The cause Issue is #3373, which Rowan or Signal labels `phase-cause` only after this section has merged.
+- **Admitted through the freeze:** one PR, #3379, citing `Phase-cause: #3373` (it carries no such line until this section merges). Its engine paths are `scripts/qa-plan-consistency.ts`, `src/qa/ghBodyText.ts`, `src/qa/prReview.ts`, `src/sessions/candidatePreservation.ts` and `src/sessions/writtenPullRequestBody.ts`, with its tests and the three byte-for-byte fixtures under `tests/fixtures/gh-caret-bodies/`.
+- **Only this is admitted.** A PR citing #3373 that changes any other engine path is not admitted. Not admitted: #3372 and every other Track 9 candidate, any START card or script, Decision 0173's rules, the grant, any gate or workflow, and the Plan and Action files. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066` and `current.json`.
+- **How it merges.** Under its own gates:
+  - an exact-head independent review with no unresolved blocking finding (head `342693223e4a81fa5c6e3ce0ffb415b85ee56b5f`: PASS in round 3, https://github.com/pmark/arcadia/pull/3379#issuecomment-7511165367; the marker records "Loosens a gate: no" and "Blocking findings: none" and has no "Changes agent authority" line, so Signal reads that as unstated, not as "no");
+  - green required checks, with `lint` passing once #3373 is labelled and the body carries the Phase-cause line;
+  - a clean merge with `arcadia work merge-check --pr 3379` run immediately before it;
+  - production Off.
+- **Not covered by this record.** Installing a release containing #3379, a governed QA re-run of #3372, the real-reviewer replay (`pnpm reviewer-replay`, model spend) and any later Track 10 activation. Nothing changes live until the release install, and #3373 stays open until a rewritten or fresh body shows the fix.
+- **When the admission closes:** #3379 has merged or been dropped, and Rowan or Signal notes that on #3373 and here.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
