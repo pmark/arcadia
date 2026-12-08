@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { fixturePrompt, loadQaPromptFixture } from "../scripts/qa-prompt-fixture.js";
 import {
   CODERABBIT_TAIL_START,
@@ -133,6 +133,10 @@ describe("matchGhBody and resolveReviewBody", () => {
     expect(matchGhBody(local3370(), withProse)).toBeNull();
     expect(matchGhBody(local3370(), `${gh}${CODERABBIT_TAIL_START}`)).toBeNull();
     expect(matchGhBody(local3370(), `${gh}\n\nmore text`)).toBeNull();
+    // Still ends with the end marker, but is not ONE block: the whole block twice, and a second start marker before the end marker.
+    expect(matchGhBody(local3370(), `${gh}${rest}`)).toBeNull();
+    const endAt = gh.lastIndexOf("<!-- end of auto-generated comment");
+    expect(matchGhBody(local3370(), `${gh.slice(0, endAt)}${CODERABBIT_TAIL_START}\n\n${gh.slice(endAt)}`)).toBeNull();
     expect(resolveReviewBody(withProse, [local3370()]).evidence.bodySource).toBe("gh");
     expect(matchGhBody(local3370(), gh)?.kind).toBe("with-coderabbit-appendix");
   });
@@ -244,6 +248,16 @@ describe("what the reviewer is given (both roles share buildReviewPrompt)", () =
 });
 
 describe("the host's record of written bodies (outside the receipt JSON)", () => {
+  // A hook-style environment must not redirect the store (or `git init`) to an outer repository.
+  const redirecting = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] as const;
+  const saved: Record<string, string | undefined> = {};
+  beforeAll(() => {
+    for (const name of redirecting) { saved[name] = process.env[name]; delete process.env[name]; }
+  });
+  afterAll(() => {
+    for (const name of redirecting) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+  });
+
   function repository(): string {
     const directory = mkdtempSync(path.join(tmpdir(), "arcadia-written-body-"));
     temporary.push(directory);
@@ -267,7 +281,7 @@ describe("the host's record of written bodies (outside the receipt JSON)", () =>
     expect(recordWrittenPullRequestBody({ repositoryPath, branch: "claude/trunc", body })).toBe(true);
     const root = path.join(spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: repositoryPath, encoding: "utf8" }).stdout.trim());
     const store = path.resolve(repositoryPath, root, "arcadia-pr-bodies");
-    const branchDirectory = path.join(store, readdirSync(store)[0]);
+    const branchDirectory = path.join(store, sha256Text("claude/trunc").slice(0, 32));
     const file = path.join(branchDirectory, `${sha256Text(body)}.md`);
     writeFileSync(file, "full b");
     expect(readWrittenPullRequestBodies({ repositoryPath, branch: "claude/trunc" })).toEqual([]);

@@ -1974,7 +1974,7 @@ function assertExpectedCandidate(pullRequest: RawPullRequest, expected: QaPrRevi
 
 /**
  * What the reviewer is given and what evidence.json saves: the gh read with `body` replaced by the host text
- * when it was proven to be what GitHub holds, plus `bodyEvidence` (and any unverified appendix). `body` stays
+ * when it is consistent with the gh text, plus `bodyEvidence` (and any unverified appendix). `body` stays
  * in the same key position. A pull request without a host resolution (replayed saved evidence) is returned as is.
  */
 export function evidenceView(pullRequest: RawPullRequest): RawPullRequest {

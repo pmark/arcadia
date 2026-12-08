@@ -5,7 +5,7 @@ import path from "node:path";
 
 /**
  * Issue #3373. The exact pull-request body the host handed to `gh` is kept as a content-addressed file in the
- * repository's shared git directory, keyed by branch, so the QA reviewer can be given the text GitHub holds
+ * repository's shared git directory, keyed by branch, so the QA reviewer can be given the host's own text when it is consistent with the gh text
  * even though a gh READ rewrites JSON control escapes to caret notation. It is deliberately NOT part of the
  * preservation receipt JSON: that JSON is hashed (preservationSha256, supplement snapshots) and compared
  * with compare-and-swap writes, so any new field there would change identities. It is evidence only: the
