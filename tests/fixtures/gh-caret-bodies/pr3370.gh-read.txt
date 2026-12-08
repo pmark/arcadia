@@ -1,0 +1,94 @@
+## Operator QA plan
+
+Rendered by Arcadia host preservation from the Action's declared acceptance criteria and Git facts; no model wrote it. Step 1 fetches the candidate branch and adds a detached local worktree at the exact commit: it changes only local Git bookkeeping and creates a throwaway directory you can remove afterwards with `git worktree remove ../qa-a264ecf573bf`. Every later step except the test-file run and the declared validation only reads Git data or, in Step 9, the pull request's checks on GitHub, and only those run candidate code.
+
+- **Action:** `arcadia/pin-sanitize-output` — Pin how Session output is stripped of terminal escapes and control characters, with a new test file.
+- **Candidate:** branch `claude/pin-sanitize-output-20261207T162501933Z` at commit `a264ecf573bfde2561b816ef078f354841ad76af`
+- **Base:** `main` at `203c8d15142614a9c55203cf1889f1ea81c7b0bc`
+- **Surface:** this repository's code at the candidate commit, exercised by the Project's declared validation commands from a local checkout.
+- **Reachability:** local checkout only. Preservation starts no service, opens no URL and deploys nothing; no demo is implied.
+- **Expected change:** each of the 4 acceptance criteria holds at the candidate commit, and only the files listed in step 2 differ from the base.
+- **End users:** the operator procedure below is also the end-user procedure.
+
+### Step 1 — Check out the exact candidate
+
+- **Do:** run `git fetch origin claude/pin-sanitize-output-20261207T162501933Z && git worktree add --detach ../qa-a264ecf573bf a264ecf573bfde2561b816ef078f354841ad76af && cd ../qa-a264ecf573bf` from a clone of this repository. Run every later step from that directory.
+- **Expected:** `git rev-parse HEAD` prints `a264ecf573bfde2561b816ef078f354841ad76af`.
+
+### Step 2 — Confirm what changed
+
+- **Do:** run `git -c core.quotePath=false diff --name-status --no-renames 203c8d15142614a9c55203cf1889f1ea81c7b0bc a264ecf573bfde2561b816ef078f354841ad76af`.
+- **Expected:** exactly 2 changed files:
+  - `A` `.arcadia/asks/agent-ask-complete-pin-sanitize-output-203c8d151426.yaml`
+  - `A` `tests/pin-sanitize-output.test.ts`
+
+### Step 3 — Acceptance criterion 1 of 4
+
+- **Do:** inspect `tests/pin-sanitize-output.test.ts` with `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'aredb'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'a\^[[31mred\^[[0mb'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'after'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- '\^[]0;title\^Gafter'`.
+- **Expected:** the file content is shown; `grep -Fn` prints each line of the file that contains a quoted value, with its line number, and nothing when no line contains it. Compare that output with this criterion; any part it cannot show, such as a run's result, stays unproven by this step. The criterion, exactly as worded: “tests/pin-sanitize-output.test.ts is a new test file that imports sanitizeOutput from ../src/sessions/validationEvidence.js (lines 312-320) and asserts sanitizeOutput returns "aredb" for "a\\^[\[31mred\\^[\[0mb" and "after" for "\\^[\]0;title\\^Gafter", with the escape characters written as \\u escapes in the test source, never as raw characters.”
+
+### Step 4 — Acceptance criterion 2 of 4
+
+- **Do:** inspect `tests/pin-sanitize-output.test.ts` with `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'x\ny\nz'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'x\r\ny\rz'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 't\tn\nq'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'a?b?c'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'a\^Gb\^@c'`; then run `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts | grep -Fn -- 'a\u200bb\u202ec'`.
+- **Expected:** the file content is shown; `grep -Fn` prints each line of the file that contains a quoted value, with its line number, and nothing when no line contains it. Compare that output with this criterion; any part it cannot show, such as a run's result, stays unproven by this step. The criterion, exactly as worded: “The same test file asserts sanitizeOutput returns "x\\ny\\nz" for "x\\r\\ny\\rz", leaves "t\\tn\\nq" unchanged, and returns "a?b?c" for "a\\^Gb\\^@c" and for "a\\u200bb\\u202ec" (written as \\u escapes).”
+
+### Step 5 — Acceptance criterion 3 of 4
+
+- **Do:** read the change with `git diff 203c8d15142614a9c55203cf1889f1ea81c7b0bc a264ecf573bfde2561b816ef078f354841ad76af`.
+- **Expected:** the diff shows what changed. That is all this inspection shows: a diff never shows that a test passes. Step 8 runs `tests/pin-sanitize-output.test.ts`. This plan cannot tell whether that covers what this criterion means, so it claims no proof: judge that from the run. Any other part of this criterion must show in this step's output. The criterion, exactly as worded: “No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/.”
+
+### Step 6 — Acceptance criterion 4 of 4
+
+- **Do:** inspect `tests/pin-sanitize-output.test.ts` with `git show a264ecf573bfde2561b816ef078f354841ad76af:tests/pin-sanitize-output.test.ts`; then inspect `src/sessions/validationEvidence.ts` with `git show a264ecf573bfde2561b816ef078f354841ad76af:src/sessions/validationEvidence.ts`.
+- **Expected:** the file content is shown. That is all this inspection shows: that `tests/pin-sanitize-output.test.ts`, `src/sessions/validationEvidence.ts` exist at the candidate commit and what they contain. Showing a file's source never shows that a required check passes or which files changed. The changed-file limit is judged on Step 2's list: apart from Arcadia's governed records (this Action's Agent Ask under `.arcadia/asks/` and, on a settled head, `MISSION_LOG.md`, `PROJECT.md` and the Plan), it names only the files this criterion allows. Whether required CI passes is shown only by Step 9's read of the pull request's required checks. Any other part of this criterion must show in this step's output. The criterion, exactly as worded: “Apart from the settlement records Arcadia writes, the change touches only tests/pin-sanitize-output.test.ts, a new test file of at most 50 lines that imports only vitest and src/sessions/validationEvidence.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.”
+
+### Step 7 — Run the Project's declared validation
+
+- **Do:** run `node scripts/preservation-self-check.mjs`.
+- **Expected:** `echo $?` immediately after it prints `0`, as host validation recorded before preservation.
+
+### Step 8 — Run the candidate's test file
+
+- **Do:** run `node scripts/bridge-worktree-deps.mjs` to link the clone's installed dependencies into this throwaway worktree (a clone with none needs `pnpm install` first); then run `pnpm exec vitest run tests/pin-sanitize-output.test.ts`.
+- **Expected:** the run's summary reports every test passed and none failed, and `echo $?` immediately after it prints `0`. This runs that file at this commit and nothing else in the suite.
+
+### Step 9 — Read the required checks on the pull request's head
+
+- **Do:** run `gh pr checks claude/pin-sanitize-output-20261207T162501933Z --required`.
+- **Expected:** every listed check reads `pass` and `echo $?` immediately after it prints `0`; `8` means a check is still pending and `1` that one failed. It reads the pull request for this branch at its current head: this commit, or this commit with a governed settlement commit on top. It shows each job's result, not what the job ran.
+
+Merge, deployment and publication remain separate operator gates.
+
+### Validation evidence
+
+Rendered by Arcadia host preservation from the host validation record this candidate's preservation receipt cites; no model wrote it. Command output is untrusted text from the candidate's checks: it is shown with control characters replaced, secret-shaped tokens redacted and only its last lines kept (at most 2048 bytes per stream).
+
+- **Record:** `artifacts/preservation/session_b2a95c78a3fc42a2aa/check-mJcTnI/validation.json` (producer `arcadia-host-seatbelt-v1`), bound to candidate tree `64998b1a085cd30f95dbf9825cefd140d8decf44`, which is the tree of candidate commit `a264ecf573bfde2561b816ef078f354841ad76af`
+- **Status:** passed — the declared validation command ran to completion and exited 0.
+
+#### Command 1 of 1 — passed
+
+- **Command:** `node scripts/preservation-self-check.mjs`
+- **Working directory:** `arcadia-preservation-yM4jna/source` in the host's temporary directory — the root of candidate tree `64998b1a085c`, a disposable host copy checked under the macOS Seatbelt sandbox with no network
+- **Exit code:** `0`
+- **Duration:** 1.1 s
+- **stdout** (54 bytes recorded):
+
+```text
+preservation self-check passed (4572 files inspected)
+```
+
+- **stderr:** empty.
+
+**Completion settlement:** a candidate's own governed completion-settlement commit (the commit that marks this Action done and advances the Plan pointer, with its archived Agent Ask) is the record Arcadia expects before independent review and is not an approval-boundary crossing; the independent review verdicts and the operator or worker integration remain separate gates.
+
+<!-- This is an auto-generated comment: release notes by coderabbit.ai -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+## Summary by CodeRabbit
+
+* **Tests**
+  * Added automated checks for output sanitization, covering terminal escape sequences, CRLF and lone-CR line endings, preserved tabs and newlines, and replacement of selected control and formatting characters. These checks document expected behavior; this update does not change runtime functionality.
+
+<!-- end of auto-generated comment: release notes by coderabbit.ai -->
