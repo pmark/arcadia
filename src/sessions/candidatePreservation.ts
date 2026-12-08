@@ -1,4 +1,5 @@
 import { boundedExec, gitProcessesInWorktree, preservationIndexLocked, preservationIndexLockMalformed, preservationStage } from "./preservationStages.js";
+import { recordWrittenPullRequestBody } from "./writtenPullRequestBody.js";
 import { existsSync, lstatSync, realpathSync, rmSync, type Stats } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -1202,6 +1203,9 @@ export function createSystemPreservationRemote(options: { ghRepo?: string; pushU
     }
   },
   upsertDraftPullRequest({ repositoryPath, branch, baseBranch, title, body, existing }) {
+    // Issue #3373: keep the exact text handed to gh (outside the receipt JSON) so the QA reviewer is not
+    // given gh's caret rewrite of it. Recorded before the write; best effort and silent.
+    recordWrittenPullRequestBody({ repositoryPath, branch, body });
     if (existing) {
       boundedExec("gh", ["pr", "edit", String(existing.number), ...repoArgs, "--body", body], {
         cwd: repositoryPath,

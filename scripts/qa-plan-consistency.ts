@@ -35,7 +35,7 @@ import { operatorQaPlanSource, type OperatorQaPlanSource } from "../src/sessions
 
 export const QA_PLAN_CONSISTENCY_SCHEMA = "arcadia-qa-plan-consistency-v1";
 
-/** The PR as GitHub reports it: the `gh pr view --json` subset QA's evidence.json records. */
+/** The PR evidence subset QA's evidence.json records. `body` is the gh text or, when the host proved it, the host's own text (see `bodyEvidence`). */
 export interface PullRequestMetadata {
   number?: number;
   url?: string;

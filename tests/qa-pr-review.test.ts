@@ -25,6 +25,8 @@ import { ADVISORY_CHECK_CONTEXTS, normalizeStatusCheck } from "../src/workMonito
 import { rollup, rollupOrigin } from "./helpers/statusCheckRollups.js";
 import { allocateSessionRoleAttempt, recordSessionRoleAttemptTerminal } from "../src/sessions/enrollment.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
+import { caretSanitizeBody, GH_LOSSY_CAVEAT, sha256Text } from "../src/qa/ghBodyText.js";
+import { recordWrittenPullRequestBody } from "../src/sessions/writtenPullRequestBody.js";
 
 const temporaryPaths: string[] = [];
 
@@ -1284,3 +1286,100 @@ function passingModelVerdict(summary: string, residualRisks: string[] = []): QaP
     residualRisks
   };
 }
+
+describe("the reviewer's body text when gh rewrites control escapes (#3373)", () => {
+  const BACKSLASH = "\\";
+  const WRITTEN = `## Operator QA plan\n\nStep 1 expects ${BACKSLASH}u001b and ${BACKSLASH}u0007 in the output.\n`;
+  const BRANCH = "codex/operator-attention-planning";
+
+  function run(input: { ghBody: string; stored?: string[]; model?: QaPrModelVerdict }) {
+    const fixture = createFixture();
+    spawnSync("git", ["init", "-q", fixture.repository]);
+    for (const body of input.stored ?? []) recordWrittenPullRequestBody({ repositoryPath: fixture.repository, branch: BRANCH, body });
+    let reviewerInvocations = 0;
+    const result = runQaPrReviewCommand({ workspace: fixture.workspace, pullRequest: "https://github.com/pmark/arcadia/pull/54" }, {
+      selectReviewer: () => fakeReviewer(),
+      runCommand: ({ command, args }) => {
+        if (command === "git") return success("https://github.com/pmark/arcadia.git\n");
+        if (command === "gh" && args[1] === "view") return success(`${JSON.stringify({ ...rawPullRequest([check("fast", "SUCCESS", "https://ci/fast")]), body: input.ghBody })}\n`);
+        if (command === "gh" && args[0] === "api") return success("diff --git a/a.ts b/a.ts\n+safe\n");
+        if (command === "/bin/zsh") return hostBaselineSuccess();
+        if (command === "codex" && args[0] === "sandbox") return sandboxSuccess();
+        if (command === "codex") {
+          reviewerInvocations += 1;
+          writeFileSync(args[args.indexOf("--output-last-message") + 1], `${JSON.stringify(input.model ?? passingModelVerdict("All applicable evidence passes.", ["one risk"]))}\n`, "utf8");
+          return success();
+        }
+        return failure("unexpected command");
+      }
+    });
+    const attempt = path.dirname(path.join(fixture.workspace, result.data.evidencePath));
+    return {
+      result,
+      reviewerInvocations,
+      evidenceText: readFileSync(path.join(attempt, "evidence.json"), "utf8"),
+      evidence: JSON.parse(readFileSync(path.join(attempt, "evidence.json"), "utf8")) as Record<string, unknown>,
+      prompt: readFileSync(path.join(attempt, "prompt.md"), "utf8"),
+      metadata: JSON.parse(readFileSync(path.join(attempt, "metadata.json"), "utf8")) as Record<string, unknown>,
+      report: readFileSync(path.join(attempt, "qa-report.md"), "utf8"),
+      stored: JSON.parse(readFileSync(path.resolve(attempt, "..", "..", "result.json"), "utf8")) as Record<string, unknown>
+    };
+  }
+
+  it("gives the reviewer the written text, with the gh pin and the host hash recorded side by side", () => {
+    const gh = caretSanitizeBody(WRITTEN);
+    expect(gh).toContain(`${BACKSLASH}^[`);
+    const out = run({ ghBody: gh, stored: [WRITTEN] });
+    expect(out.evidence.body).toBe(WRITTEN);
+    expect(out.evidence.bodyEvidence).toMatchObject({ bodySource: "host-render", ghReadLossy: true, ghBodySha256: sha256Text(gh), hostBodySha256: sha256Text(WRITTEN) });
+    expect(out.prompt).toContain(out.evidenceText.trimEnd());
+    expect(out.prompt).not.toContain(GH_LOSSY_CAVEAT);
+    expect(out.metadata.bodyEvidence).toMatchObject({ bodySource: "host-render" });
+    expect(out.report).toContain("Body source: host-render");
+    // Consistent on every read: the reviewer ran, and the fingerprint did not move mid-review.
+    expect(out.reviewerInvocations).toBe(1);
+    expect(out.metadata.initialEvidenceFingerprint).toBe(out.metadata.finalEvidenceFingerprint);
+  });
+
+  it("keeps the body source out of the verdict, risks, gate reasons, the persisted receipt and the candidate", () => {
+    const gh = caretSanitizeBody(WRITTEN);
+    const matched = run({ ghBody: gh, stored: [WRITTEN] });
+    const fallback = run({ ghBody: gh });
+    const edited = run({ ghBody: `${gh}\nedited on GitHub`, stored: [WRITTEN] });
+    for (const other of [fallback, edited]) {
+      expect(other.result.data.verdict).toBe(matched.result.data.verdict);
+      expect(other.result.data.summary).toBe(matched.result.data.summary);
+      expect(other.result.data.findings).toEqual(matched.result.data.findings);
+      expect(other.result.data.checks).toEqual(matched.result.data.checks);
+      expect(other.result.data.residualRisks).toEqual(matched.result.data.residualRisks);
+    }
+    expect(matched.result.data.residualRisks).toEqual(["one risk"]);
+    for (const out of [matched, fallback, edited]) {
+      expect(JSON.stringify(out.result.data)).not.toContain("bodyEvidence");
+      expect(JSON.stringify(out.stored)).not.toContain("bodyEvidence");
+      expect(JSON.stringify(out.stored)).not.toContain("bodySource");
+      expect(out.result.data.candidate).not.toHaveProperty("bodyEvidence");
+    }
+    // The persisted receipt (exact-key validated) is the same shape for all three.
+    expect(Object.keys(fallback.stored).sort()).toEqual(Object.keys(matched.stored).sort());
+  });
+
+  it("a real mismatch is recorded, not raised: the reviewer gets the gh text and the hedged caveat", () => {
+    const gh = `${caretSanitizeBody(WRITTEN)}\nedited on GitHub`;
+    const out = run({ ghBody: gh, stored: [WRITTEN] });
+    expect(out.evidence.body).toBe(gh);
+    expect(out.evidence.bodyEvidence).toMatchObject({ bodySource: "gh", hostBodySha256: null, ghReadLossy: true });
+    expect(String((out.evidence.bodyEvidence as { note: string }).note)).toContain("no recorded body matches");
+    expect(out.prompt).toContain(GH_LOSSY_CAVEAT);
+    expect(out.reviewerInvocations).toBe(1);
+  });
+
+  it("a PR with no control escapes is unchanged apart from the evidence block: same fingerprint as the historical one", () => {
+    const plain = "## QA plan\nReview the managed documents.";
+    const out = run({ ghBody: plain });
+    const legacy = createHash("sha256").update(JSON.stringify({ judgementRevision: JUDGEMENT_REVISION, ...rawPullRequest([check("fast", "SUCCESS", "https://ci/fast")]) })).digest("hex");
+    expect(out.stored.evidenceFingerprint).toBe(legacy);
+    expect(out.evidence.bodyEvidence).toMatchObject({ bodySource: "gh", ghReadLossy: false });
+    expect(out.prompt).not.toContain(GH_LOSSY_CAVEAT);
+  });
+});

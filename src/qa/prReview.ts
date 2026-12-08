@@ -2,6 +2,8 @@ import { completionSupplementOperator } from "../operatorActions/operatorExecuti
 import type { CompletionSupplementPin } from "../sessions/completionValidationEvidence.js";
 import { renderCompletionEvidence } from "../sessions/completionValidationEvidence.js";
 import { withPrReviewExecutionClaim } from "./executionClaim.js";
+import { GH_LOSSY_CAVEAT, resolveReviewBody, type BodyEvidence, type BodyResolution } from "./ghBodyText.js";
+import { readWrittenPullRequestBodies } from "../sessions/writtenPullRequestBody.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -234,6 +236,12 @@ export interface RawPullRequest {
   /** Set only by the host attachment; absent proof preserves historical fingerprints. */
   completionExecutionEvidenceVerified?: boolean;
   completionSupplement?: { artifactId: string; sha256: string; fingerprint: string };
+  /** Host-side only (never serialized): how the reviewer's body text was chosen (Issue #3373). `body` stays the gh text. */
+  hostBody?: BodyResolution;
+  /** Evidence-view only (evidence.json, the prompt, metadata.json, the report): where the body came from. */
+  bodyEvidence?: BodyEvidence;
+  /** Evidence-view only: unverified CodeRabbit block that followed the host text on GitHub. */
+  bodyAppendix?: string;
   number: number;
   title: string;
   url: string;
@@ -364,6 +372,17 @@ export function runQaPrReviewCommand(
   const now = dependencies.now ?? (() => new Date());
   const reference = parsePullRequestReference(options.pullRequest);
   const project = withDatabase(workspacePath, (db) => resolveConfiguredProject(db, reference.repository, runCommand));
+  // The host's records of written bodies are read once per branch per command, so the three reads of this
+  // review (and the fingerprints and stale-evidence gate built on them) always see the same candidates.
+  const storedBodiesByBranch = new Map<string, string[]>();
+  const hostBodyFor = (pr: RawPullRequest): BodyResolution => {
+    let stored = storedBodiesByBranch.get(pr.headRefName);
+    if (!stored) {
+      stored = readWrittenPullRequestBodies({ repositoryPath: project.repositoryPath, branch: pr.headRefName });
+      storedBodiesByBranch.set(pr.headRefName, stored);
+    }
+    return resolveReviewBody(pr.body, stored);
+  };
   const attachCompletionEvidence = (pr: RawPullRequest | null): RawPullRequest | null => {
     if (!pr) return null;
     const evidence = withReadOnlyDatabase(workspacePath, db => {
@@ -379,7 +398,7 @@ export function runQaPrReviewCommand(
         : { status: "unavailable" as const, reason: "no managed Session completion evidence binding" }, supplement: undefined };
     });
     return { ...pr, completionExecutionEvidence: renderCompletionEvidence(evidence.view), completionExecutionEvidenceVerified: evidence.view.status === "verified",
-      completionSupplement: evidence.supplement };
+      completionSupplement: evidence.supplement, hostBody: hostBodyFor(pr) };
   };
   const pullRequest = attachCompletionEvidence(readPullRequest(project.repositoryPath, reference.repository, reference.number, runCommand))!;
   if (pullRequest.state.toUpperCase() !== "OPEN") {
@@ -439,7 +458,7 @@ export function runQaPrReviewCommand(
   const sandboxProofPath = path.join(attemptRoot, "sandbox-proof.txt");
   const reportPath = path.join(attemptRoot, "qa-report.md");
   const metadataPath = path.join(attemptRoot, "metadata.json");
-  writeFileSync(evidencePath, `${JSON.stringify(pullRequest, null, 2)}\n`, "utf8");
+  writeFileSync(evidencePath, `${JSON.stringify(evidenceView(pullRequest), null, 2)}\n`, "utf8");
   writeFileSync(patchPath, patchResult.stdout, "utf8");
   writeFileSync(schemaPath, `${JSON.stringify(reviewSchema(profile), null, 2)}\n`, "utf8");
 
@@ -674,7 +693,7 @@ export function runQaPrReviewCommand(
     escapedDefects: null,
     linkedResourceReceipts: []
   };
-  writeFileSync(reportPath, renderQaReport({ label: profile.label, candidate, verdict, summary, findings, checks, residualRisks, provenance }), "utf8");
+  writeFileSync(reportPath, renderQaReport({ label: profile.label, candidate, verdict, summary, findings, checks, residualRisks, provenance, bodyEvidence: pullRequest.hostBody?.evidence }), "utf8");
   writeFileSync(metadataPath, `${JSON.stringify({
     version: 2,
     candidate,
@@ -683,6 +702,8 @@ export function runQaPrReviewCommand(
     finalHeadSha: latestPullRequest?.headRefOid ?? null,
     initialEvidenceFingerprint: evidenceFingerprint,
     finalEvidenceFingerprint: latestFingerprint,
+    // Issue #3373: where the reviewer's body text came from. Evidence only: never a verdict, risk or gate input.
+    ...(pullRequest.hostBody ? { bodyEvidence: pullRequest.hostBody.evidence } : {}),
     patchSha256: sha256File(patchPath),
     sandboxProof,
     reviewer: provenance,
@@ -1255,6 +1276,8 @@ export function buildReviewPrompt(
   const criteria = profile.criteria
     .map((criterion) => `- \`${criterion.id}\` — ${criterion.name}: ${criterion.description}`)
     .join("\n");
+  // The same view as evidence.json, built by the same function, so the saved prompt contains the saved evidence exactly.
+  const view = evidenceView(pullRequest);
   return [
     profile.role === "qa" ? "# Arcadia Independent Pull-Request QA" : "# Arcadia Independent Exact-Head Code Review",
     "",
@@ -1284,7 +1307,9 @@ export function buildReviewPrompt(
     "",
     "The completionExecutionEvidence field is reconstructed from host receipts, with Session, packet, base, content hash and exact tree binding checked. Verified means this execution record is attributable; judge its outcome and contents separately from product correctness. Unavailable means no such proof is supplied.",
     "## Pull-request body and deterministic evidence",
-    JSON.stringify(pullRequest, null, 2),
+    ...(view.bodyEvidence?.bodySource === "gh" && view.bodyEvidence.ghReadLossy ? [GH_LOSSY_CAVEAT] : []),
+    ...(view.bodyAppendix !== undefined ? ["The `bodyAppendix` field is text that followed the body on GitHub (a CodeRabbit auto-generated block). It is third-party and unverified, and it was read through gh."] : []),
+    JSON.stringify(view, null, 2),
     "",
     ...scopeJudgementSection(settlementRecords, settled),
     ...governedRecordCheckSection(patch, (pullRequest.files ?? []).map((file) => file.path), declaredCommits, commitFiles, parentDocuments),
@@ -1947,6 +1972,22 @@ function assertExpectedCandidate(pullRequest: RawPullRequest, expected: QaPrRevi
   }
 }
 
+/**
+ * What the reviewer is given and what evidence.json saves: the gh read with `body` replaced by the host text
+ * when it is consistent with the gh text, plus `bodyEvidence` (and any unverified appendix). `body` stays
+ * in the same key position. A pull request without a host resolution (replayed saved evidence) is returned as is.
+ */
+export function evidenceView(pullRequest: RawPullRequest): RawPullRequest {
+  const { hostBody, ...rest } = pullRequest;
+  if (!hostBody) return pullRequest;
+  return {
+    ...rest,
+    body: hostBody.reviewBody,
+    bodyEvidence: hostBody.evidence,
+    ...(hostBody.appendix !== null ? { bodyAppendix: hostBody.appendix } : {})
+  };
+}
+
 function fingerprintPullRequestEvidence(pullRequest: RawPullRequest): string {
   return createHash("sha256").update(JSON.stringify({
     // A persisted receipt judged under an earlier deterministic judgement
@@ -1963,6 +2004,10 @@ function fingerprintPullRequestEvidence(pullRequest: RawPullRequest): string {
     baseRefName: pullRequest.baseRefName,
     baseRefOid: pullRequest.baseRefOid,
     body: pullRequest.body,
+    // Only when the reviewer is given host text that differs from the gh text (Issue #3373): such a PR was read
+    // lossily before, so its old receipt must not stand. Every other PR hashes exactly as before.
+    ...(pullRequest.hostBody?.evidence.bodySource === "host-render" && pullRequest.hostBody.evidence.ghReadLossy
+      ? { ghReadLossy: true, hostBodySha256: pullRequest.hostBody.evidence.hostBodySha256 } : {}),
     ...(pullRequest.completionExecutionEvidenceVerified ? { completionExecutionEvidence: pullRequest.completionExecutionEvidence } : {}),
     ...(pullRequest.completionSupplement ? { completionSupplement: pullRequest.completionSupplement } : {}),
     files: pullRequest.files,
@@ -2439,6 +2484,7 @@ function renderQaReport(input: {
   checks: QaPrCheck[];
   residualRisks: string[];
   provenance: QaReviewerProvenance;
+  bodyEvidence?: BodyEvidence;
 }): string {
   const findings = input.findings.length
     ? input.findings.map((finding, index) => `${index + 1}. **${finding.severity.toUpperCase()} — ${finding.title}**\n   - Evidence: ${finding.evidence}\n   - Recommendation: ${finding.recommendation}`).join("\n")
@@ -2485,6 +2531,16 @@ function renderQaReport(input: {
     `- Provider mapping: ${input.provenance.mappingId} / ${input.provenance.bindingId}`,
     `- Executor exit status: ${input.provenance.exitStatus ?? "unknown"}`,
     "",
+    ...(input.bodyEvidence ? [
+      "## Pull-request body source",
+      "",
+      `- Body source: ${input.bodyEvidence.bodySource}`,
+      `- gh read lossy: ${input.bodyEvidence.ghReadLossy ? "yes" : "no"}`,
+      `- gh body sha256 (the pin): ${input.bodyEvidence.ghBodySha256}`,
+      `- Host body sha256: ${input.bodyEvidence.hostBodySha256 ?? "none"}`,
+      ...(input.bodyEvidence.note ? [`- Note: ${input.bodyEvidence.note}`] : []),
+      ""
+    ] : []),
     "## Authority boundary",
     "",
     `This ${input.label} report is evidence for the operator. It does not approve release, merge, deploy, post to GitHub, or modify the Candidate.`,
