@@ -46,12 +46,16 @@ const SHORT_ESCAPE_CODES: ReadonlySet<number> = new Set([0x08, 0x0c]);
  */
 export function caretSanitizeBodyVariants(local: string): string[] {
   const primary = mapped(local, new Set());
-  if (!/[\u0008\u000c]/.test(local)) return [primary];
+  if (![0x08, 0x0c].some((code) => local.includes(String.fromCharCode(code)))) return [primary];
   const alternative = mapped(local, SHORT_ESCAPE_CODES);
   return alternative === primary ? [primary] : [primary, alternative];
 }
 
-/** The primary mapping (every mapped code point rewritten). */
+/**
+ * The primary mapping (every mapped code point rewritten), exactly ONE pass. gh applies its sanitizer once on the
+ * wire, so this is not idempotent (a control character before the text u001b yields text that itself contains
+ * an escape): apply it once to the host text, never to its own output.
+ */
 export function caretSanitizeBody(local: string): string {
   return mapped(local, new Set());
 }

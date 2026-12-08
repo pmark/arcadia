@@ -77,11 +77,28 @@ describe("caretSanitizeBody: the forward mapping of gh's JSON control-escape rew
     expect(caretSanitizeBody("\u001cu001b")).not.toBe(`^${BACKSLASH}^[`);
   });
 
-  it("never loops: one pass, and its output is a fixed point", () => {
-    for (const text of [`${BACKSLASH}u001b`, `${BACKSLASH}${ESC}${BACKSLASH}u0007`, "\u001cu001b", fixture("pr3372.local-raw.txt")]) {
-      const once = caretSanitizeBody(text);
-      expect(caretSanitizeBody(once)).toBe(once);
+  // gh applies its sanitizer exactly once on the wire, so this mapping is deliberately NOT idempotent: the output of
+  // the ordering-trap input contains escape text that a second application would rewrite. matchGhBody must call it
+  // exactly once on the host text.
+  it("is exactly one pass, equal to the wire result, and terminates on every input", () => {
+    expect(caretSanitizeBody("\u001cu001b")).toBe(`^${BACKSLASH}u001b`);
+    expect(caretSanitizeBody("\u009cu001b")).toBe(`^${BACKSLASH}u001b`);
+    expect(caretSanitizeBody(`${BACKSLASH}u001b`)).toBe(`${BACKSLASH}^[`);
+    for (const text of [`${BACKSLASH}u001b`, `${BACKSLASH}${ESC}${BACKSLASH}u0007`, "\u001cu001b", "\u001c\u001cu001bu001b", "", fixture("pr3372.local-raw.txt")]) {
+      expect(typeof caretSanitizeBody(text)).toBe("string");
     }
+    for (const number of ["3370", "3371", "3372"]) expect(caretSanitizeBody(fixture(`pr${number}.local-raw.txt`))).toBe(fixture(`pr${number}.gh-read.txt`));
+    // Not stable under a second application, by design.
+    expect(caretSanitizeBody(caretSanitizeBody("\u001cu001b"))).toBe(`^${BACKSLASH}^[`);
+  });
+
+  it("matchGhBody applies the mapping once: the single-pass text matches, the double-pass text does not", () => {
+    const host = "\u001cu001b";
+    const single = caretSanitizeBody(host);
+    const double = caretSanitizeBody(single);
+    expect(double).not.toBe(single);
+    expect(matchGhBody(host, single)).not.toBeNull();
+    expect(matchGhBody(host, double)).toBeNull();
   });
 
   it("accepts both wire forms for U+0008 and U+000C, which no observed body carries", () => {
