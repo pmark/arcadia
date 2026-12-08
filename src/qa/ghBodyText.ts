@@ -71,17 +71,43 @@ export type GhBodyMatch =
   | { kind: "exact"; local: string }
   | { kind: "with-coderabbit-appendix"; local: string; appendix: string };
 
+const CODERABBIT_MARKER = "<!-- coderabbit-ai-generated:v1 -->";
+const CODERABBIT_HEADING = "## Summary by CodeRabbit";
+
 /**
- * Whether `ghBody` is what gh would return for `local`: exactly, or exactly plus the verbatim CodeRabbit
+ * The shape of the block CodeRabbit appends (live: pmark/arcadia#3370): the start marker, the generated-by
+ * marker, the summary heading, then bullet lines only, then the end marker last. Exactly one of each marker.
+ * Prose between the markers, a second block or any text after the end marker is not CodeRabbit's block.
+ */
+function isCodeRabbitTail(rest: string): boolean {
+  if (!rest.startsWith(CODERABBIT_TAIL_START)) return false;
+  const trimmed = rest.trimEnd();
+  if (!trimmed.endsWith(CODERABBIT_TAIL_END)) return false;
+  const startMarker = CODERABBIT_TAIL_START.trim();
+  const count = (needle: string) => rest.split(needle).length - 1;
+  if (count(startMarker) !== 1 || count(CODERABBIT_TAIL_END) !== 1 || count(CODERABBIT_MARKER) !== 1 || count(CODERABBIT_HEADING) !== 1) return false;
+  const inside = trimmed.slice(CODERABBIT_TAIL_START.length, trimmed.length - CODERABBIT_TAIL_END.length);
+  const lines = inside.split("\n").map((line) => line.trimEnd());
+  const first = lines.findIndex((line) => line !== "");
+  if (lines[first] !== CODERABBIT_MARKER) return false;
+  const heading = lines.findIndex((line, index) => index > first && line !== "");
+  if (lines[heading] !== CODERABBIT_HEADING) return false;
+  return lines.slice(heading + 1).every((line) => line === "" || /^ {0,4}[*-] \S/.test(line));
+}
+
+/**
+ * Whether `ghBody` is consistent with what gh would return for `local`: exactly, or exactly plus the CodeRabbit
  * auto-generated block appended at the end (CodeRabbit edits the body of the PR it reviews). Anything else,
- * including a human edit, is no match.
+ * including a human edit, is no match. A match proves CONSISTENCY with the gh text, not what GitHub holds: the
+ * mapping is not injective, so another preimage (a real ESC after a backslash instead of escape text, a body
+ * round-tripped through gh, a planted record) can produce the same gh text. Accepted, low-impact residual.
  */
 export function matchGhBody(local: string, ghBody: string): GhBodyMatch | null {
   for (const expected of caretSanitizeBodyVariants(local)) {
     if (expected === ghBody) return { kind: "exact", local };
     if (ghBody.startsWith(expected)) {
       const rest = ghBody.slice(expected.length);
-      if (rest.startsWith(CODERABBIT_TAIL_START) && rest.trimEnd().endsWith(CODERABBIT_TAIL_END)) {
+      if (isCodeRabbitTail(rest)) {
         return { kind: "with-coderabbit-appendix", local, appendix: rest };
       }
     }

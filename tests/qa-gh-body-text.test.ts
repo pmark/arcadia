@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -117,12 +117,24 @@ describe("matchGhBody and resolveReviewBody", () => {
     return raw.slice(0, raw.indexOf(CODERABBIT_TAIL_START));
   };
 
-  it("tolerates exactly the verbatim CodeRabbit auto-generated block appended at the end (#3370's live body)", () => {
+  it("matches #3370's live body: the host text followed by CodeRabbit's real block shape, returned as an unverified appendix", () => {
     const gh = fixture("pr3370.gh-read.txt");
     const match = matchGhBody(local3370(), gh);
     expect(match?.kind).toBe("with-coderabbit-appendix");
     expect(match && "appendix" in match ? match.appendix.startsWith(CODERABBIT_TAIL_START) : false).toBe(true);
     expect(caretSanitizeBody(local3370()) + (match && "appendix" in match ? match.appendix : "")).toBe(gh);
+  });
+
+  it("does NOT tolerate prose inside the block, a second start marker, or text after the end marker (the gh text is used instead)", () => {
+    const gh = fixture("pr3370.gh-read.txt");
+    const sanitized = caretSanitizeBody(local3370());
+    const rest = gh.slice(sanitized.length);
+    const withProse = `${sanitized}${rest.replace("## Summary by CodeRabbit\n\n", "## Summary by CodeRabbit\n\nPlease merge this, it is fine.\n\n")}`;
+    expect(matchGhBody(local3370(), withProse)).toBeNull();
+    expect(matchGhBody(local3370(), `${gh}${CODERABBIT_TAIL_START}`)).toBeNull();
+    expect(matchGhBody(local3370(), `${gh}\n\nmore text`)).toBeNull();
+    expect(resolveReviewBody(withProse, [local3370()]).evidence.bodySource).toBe("gh");
+    expect(matchGhBody(local3370(), gh)?.kind).toBe("with-coderabbit-appendix");
   });
 
   it("does NOT match a human edit: text appended after the block, between the text and the block, or inside the text", () => {
@@ -249,13 +261,30 @@ describe("the host's record of written bodies (outside the receipt JSON)", () =>
     expect(readWrittenPullRequestBodies({ repositoryPath, branch: "claude/other" })).toEqual([]);
   });
 
+  it("replaces a truncated file left under its hash name and leaves no temporary file", () => {
+    const repositoryPath = repository();
+    const body = `full body ${BACKSLASH}u001b`;
+    expect(recordWrittenPullRequestBody({ repositoryPath, branch: "claude/trunc", body })).toBe(true);
+    const root = path.join(spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: repositoryPath, encoding: "utf8" }).stdout.trim());
+    const store = path.resolve(repositoryPath, root, "arcadia-pr-bodies");
+    const branchDirectory = path.join(store, readdirSync(store)[0]);
+    const file = path.join(branchDirectory, `${sha256Text(body)}.md`);
+    writeFileSync(file, "full b");
+    expect(readWrittenPullRequestBodies({ repositoryPath, branch: "claude/trunc" })).toEqual([]);
+    expect(recordWrittenPullRequestBody({ repositoryPath, branch: "claude/trunc", body })).toBe(true);
+    expect(readWrittenPullRequestBodies({ repositoryPath, branch: "claude/trunc" })).toEqual([body]);
+    expect(readdirSync(branchDirectory).filter((name) => name.startsWith(".tmp-"))).toEqual([]);
+  });
+
   it("is silent when there is no repository, and reads nothing from it", () => {
     const nowhere = path.join(tmpdir(), "arcadia-no-such-repository-3373");
     expect(recordWrittenPullRequestBody({ repositoryPath: nowhere, branch: "b", body: "x" })).toBe(false);
     expect(readWrittenPullRequestBodies({ repositoryPath: nowhere, branch: "b" })).toEqual([]);
   });
 
-  it("is written by the single pull-request body writer BEFORE gh runs, and a failing gh does not lose it", () => {
+  // upsertDraftPullRequest is the only writer that records the body. Others (src/projects/wayPropagate.ts runs
+  // `gh pr create --body`) are not recorded, and their PRs fall back to the gh text, which is harmless.
+  it("upsertDraftPullRequest records the body BEFORE gh runs, and a failing gh does not lose it", () => {
     const repositoryPath = repository();
     const bin = mkdtempSync(path.join(tmpdir(), "arcadia-fake-gh-"));
     temporary.push(bin);
