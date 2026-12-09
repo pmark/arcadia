@@ -440,6 +440,20 @@ The operator answered Signal g19's menu item N76 with "N76 A" (verbatim, a human
 - **Not covered by this record.** Installing a release containing #3379, a governed QA re-run of #3372, the real-reviewer replay (`pnpm reviewer-replay`, model spend) and any later Track 10 activation. Nothing changes live until the release install, and #3373 stays open until a rewritten or fresh body shows the fix.
 - **When the admission closes:** #3379 has merged or been dropped, and Rowan or Signal notes that on #3373 and here.
 
+## Admission (DRAFT, pending the operator's word): the permanent Sessions view and terminal inventory (#3318, cause #TBD)
+
+OPERATOR ANSWER PENDING: the admission is not in force until his word is recorded and this section is updated. Where an answer belongs, quote it verbatim with its session and time, as the sections above do; this draft carries none and does not widen anything.
+
+- **Why it needs this word.** #3318 (draft) adds a permanent Sessions page and a read-only `session terminal-inventory` command that lists the registered `arcadia-` tmux names for it. That is not a named failed-night cause by the freeze's wording, so it needs this admission. The cause Issue is #TBD, which Rowan or Signal labels `phase-cause` only after this section has merged. #3311, #3313 and #3315 change no engine paths and need no admission.
+- **Admitted through the freeze:** one PR, #3318, citing `Phase-cause: #TBD` (it carries no such line until this section merges). Its engine paths are `apps/dashboard/app/sessions/page.tsx`, `apps/dashboard/components/chrome.tsx`, `apps/session-terminal/README.md`, `apps/session-terminal/demo-pane.mjs`, `apps/session-terminal/demo.mjs`, `apps/session-terminal/index.html`, `apps/session-terminal/package-lock.json`, `apps/session-terminal/package.json`, `apps/session-terminal/prepare-pty.mjs`, `apps/session-terminal/server.mjs`, `apps/session-terminal/style.css`, `apps/session-terminal/terminal.mjs`, `apps/session-terminal/terminal.smoke.mjs`, `src/cli.ts`, `src/commands/sessionTerminalInventory.ts` and `src/workspace/experimentGuard.ts` (the command's classification), with its tests and the default-deny inventory fixture `tests/fixtures/authority-unclassified-src-inventory.json`.
+- **Only this is admitted.** A PR citing #TBD that changes any other engine path is not admitted. Not admitted: any other candidate, any START card or script, the grant, any gate or workflow, and the Plan and Action files. Not changed: the phase `freeze-and-prove`, the engine freeze and `current.json`.
+- **How it merges.** Under its own gates:
+  - an independent review at convergence on the exact head, with no unresolved blocking finding;
+  - green required checks, with `lint` passing once #TBD is labelled and the body carries the Phase-cause line;
+  - a clean merge with `arcadia work merge-check --pr 3318` run immediately before it.
+- **Not granted by this record.** It grants no merge, no authority change and no landing between a run X card mint and its P6; #3318 lands after run X unless he says otherwise.
+- **When the admission closes:** #3318 has merged or been dropped, and Rowan or Signal notes that on #TBD and here.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
