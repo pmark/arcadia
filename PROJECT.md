@@ -9,7 +9,7 @@ outcome: The operator states a desired outcome; Arcadia clarifies it, routes it 
 milestone: Track 9 standby test pins 20261129
 active_plan: track-9-standby-test-pins-20261129
 updated: 2026-12-07
-current_action: pin-sanitize-output
+current_action: pin-plausible-agents
 ---
 
 # Arcadia
