@@ -9,7 +9,6 @@ outcome: The operator states a desired outcome; Arcadia clarifies it, routes it 
 milestone: Track 10 standby test pins 20261129
 active_plan: track-10-standby-test-pins-20261129
 updated: 2026-12-09
-current_action: pin-bootstrap-plan-slug
 ---
 
 # Arcadia
