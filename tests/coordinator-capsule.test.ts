@@ -387,7 +387,28 @@ describe("verify, subscribe --from-snapshot and accept", () => {
     expect(isSpentCursor("g41 not started (spent/stale, record only, 2026-12-07): subject merged/expired or finished; process NOT running, inherited from g40")).toBe(true);
     expect(isSpentCursor("g42 not started (spent/stale, record only, 2026-12-08): subject merged/expired or finished; process NOT running, inherited from g41")).toBe(true);
     expect(isSpentCursor("g40 not started (spent/stale, record only, 2026-12-07): subject merged/expired or finished; process NOT running")).toBe(true);
+    expect(isSpentCursor("g43 not started (spent/stale, record only, 2026-12-08): subject finished or retired; process NOT running, inherited from g42")).toBe(true);
+    // "record only" alone is boilerplate, not a spent marker.
+    expect(isSpentCursor("g41 not started (record only, 2026-12-07): waiting for the press")).toBe(false);
     for (const live of ["c-10", "g41 event-1234", "g41 started (live)", "not started yet, waiting for the press", ""]) expect(isSpentCursor(live)).toBe(false);
+  });
+
+  it("accept records a retired watcher (Signal owns production edges) without starting it or being blocked by it", () => {
+    const { ws, claimed, env } = handoff();
+    // Rowan's production-edges watcher is retired deliberately: Signal owns production edges now.
+    // The predecessor records it as retired after the snapshot; verify and accept must not require it.
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/wait-for-event.sh production --edges", cursor: "retired: Signal owns production edges", now: at(2), env: {} });
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, fromSnapshot: claimed.snapshotSha, now: at(3), env });
+    armInherited(ws, env, at(3));
+    const verified = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(4) });
+    expect(verified.data.passed).toBe(true);
+    expect(verified.data.items.find((item) => item.id === 3)?.detail).toMatch(/1 retired as spent or stale, not required \(scripts\/wait-for-event\.sh production --edges\)/);
+    standDown(ws, 2, at(4));
+    const accepted = runCoordinatorAcceptCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, now: at(5), env });
+    expect(accepted.data.custodian).toBe(2);
+    // Recorded record-only: still inherited and unarmed, never started or registered by the successor.
+    const retired = readCoordinatorState(coordinatorPaths(ws, "arcadia", "rowan")).subscriptions.find((subscription) => subscription.command === "scripts/wait-for-event.sh production --edges");
+    expect(retired).toMatchObject({ cursor: "retired: Signal owns production edges", armedByGeneration: null });
   });
 
   it("a predecessor that re-arms a spent-in-snapshot watcher with a live cursor makes it owed again", () => {

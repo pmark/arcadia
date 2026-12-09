@@ -111,13 +111,14 @@ export function normalizeWatcherCommand(command: string): string {
 /**
  * True when a recorded cursor says the watcher never ran or is finished, so
  * there is no live process to re-register: the existing record text
- * "not started (spent/stale, record only ...); process NOT running", or an
+ * "not started (spent/stale, record only ...); process NOT running" (the word
+ * "spent" is required; "record only" alone is boilerplate), or an
  * explicit "spent:", "stale:" or "retired:" prefix. Cursors are otherwise opaque
  * event positions, so anything else is treated as live (fail closed).
  */
 export function isSpentCursor(cursor: string): boolean {
   // Real hand-off cursors carry the recording generation first: "g41 not started (spent/stale, record only, ...)".
-  return /^\s*(?:g\d+\s+)?(?:not started\s*\([^)]*\b(?:spent|stale|record only)\b|(?:spent|stale|retired)\s*:)/i.test(cursor);
+  return /^\s*(?:g\d+\s+)?(?:not started\s*\([^)]*\bspent\b|(?:spent|stale|retired)\s*:)/i.test(cursor);
 }
 
 function sameWatcher(a: string, b: string): boolean {
