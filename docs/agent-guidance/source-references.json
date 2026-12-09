@@ -1,5 +1,5 @@
 {
-  "revision": "dc7a4d8bfe4369fc94fc1296c8fffa84a544790b",
+  "revision": "e51bb86365fa9e2fb571a2a997a39342fb45cc44",
   "files": {
     ".agents/skills/arcadia-design/SKILL.md": "37fed7099f77d43fef3f1a69f3ea1ce8a8448593b10495ab913d5a789e4d27e6",
     ".agents/skills/arcadia-hacker/SKILL.md": "b91ec2dd3d0870d36ef7b66679605de3948a9337a1fc9692997032126fcc6d1f",
@@ -10,7 +10,7 @@
     ".agents/skills/arcadia-signal/SKILL.md": "6d0b9d4c666674330af20ffd984a64a125d11b392c4012f756c8c19cbe10093c",
     ".agents/skills/arcadia-supervisor/SKILL.md": "3e6f0df13aed6c54f171390a781944a81dfa91f65ca78cdd5d2b26f2cfc36d81",
     "docs/AGENT_ORIENTATION.md": "e9e6d5ad3a12946281275bf59645fc712404bc921ecaa847e84830bcd9bdcc91",
-    "docs/COMMANDS.md": "cf9bbc5fccbb30b6a84528bcfa586dd618fc4dfafe8ed3638711f05dd5247c3f",
+    "docs/COMMANDS.md": "ef070ebcef3cd25060ff568793e6c6c1abcf5ff6a376625ee94ee616280ef3f5",
     "docs/arcadia-semantics.md": "9c40f76a5e7a965ff9f47981cf6e1561488dec13800dee229e9f1f2d16c224d5",
     "docs/articles/README.md": "aa2a8688bb66e3bd37f2cbf0e75ee1d0b49749e14d57f8fb02744ba0eacabf4d",
     "docs/behavioral-testing.md": "9fa5bfe63ad4c2a4d7c42ab7b9625040804fd617f01cfda8826ff8f55a062ff8",
