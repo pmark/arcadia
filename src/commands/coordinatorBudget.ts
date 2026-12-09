@@ -1183,7 +1183,7 @@ export function renderCoordinatorBudgetSuccess(response: CommandSuccess<Coordina
     lines.push(`This session (${self}) has no transcript this command can read, so its budget is unmeasured.`);
   }
   // This read-only view opens no custody registry, so it cannot say that no custodian is registered: only that none was found by title or timer marker.
-  if (coordinators.length === 0) lines.push(`No live coordinator was found by a ⭐ or 🚦 title written to within ${COORDINATOR_LIVE_MINUTES} min or by the host timer's marker. This view does not read the custody registry, so a registered custodian with another title is not ruled out: the host timer still measures and pages it.`);
+  if (coordinators.length === 0) lines.push(`No live coordinator was found by a ⭐ or 🚦 title written to within ${COORDINATOR_LIVE_MINUTES} min. This view does not read the custody registry, so a registered custodian with another title is not ruled out: the host timer still measures and pages it.`);
   for (const row of coordinators) lines.push(`- ${describe(row)}`);
   for (const problem of problems) lines.push(`Problem: ${problem}`);
   return lines;
