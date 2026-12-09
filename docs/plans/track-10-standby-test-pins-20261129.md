@@ -3,11 +3,11 @@ arcadia: v1
 type: plan
 slug: track-10-standby-test-pins-20261129
 project: arcadia
-status: draft
+status: active
 milestone: Track 10 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
-updated: 2026-11-29
+updated: 2026-12-09
 actions:
   - id: pin-opencode-go-model-id
     title: Pin which OpenCode model ids are accepted as the unpaid opencode-go route, with a new test file.
@@ -51,6 +51,9 @@ actions:
     references: ["src/projects/controlDocuments.ts", "tests/pin-bootstrap-plan-slug.test.ts"]
 questions: []
 decisions: []
+current_action: pin-opencode-go-model-id
+recommended_model: heavy
+recommended_reasoning_effort: high
 ---
 
 # Track 10 standby test pins 20261129

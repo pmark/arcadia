@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-07
+updated: 2026-12-09
 ---
 
 # Mission Log: Arcadia
@@ -4488,3 +4488,10 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-sanitize-output.test.ts is a new test file that imports sanitizeOutput from ../src/sessions/validationEvidence.js (lines 312-320) and asserts sanitizeOutput returns "aredb" for "a\u001b[31mred\u001b[0mb" and "after" for "\u001b]0;title\u0007after", with the escape characters written as \u escapes in the test source, never as raw characters."; "The same test file asserts sanitizeOutput returns "x\ny\nz" for "x\r\ny\rz", leaves "t\tn\nq" unchanged, and returns "a?b?c" for "a\u0007b\u0000c" and for "a\u200bb\u202ec" (written as \u escapes)."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-sanitize-output.test.ts, a new test file of at most 50 lines that imports only vitest and src/sessions/validationEvidence.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Advanced to the next eligible Action in the explicit queue order.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-sanitize-output-53b68b56109d).
+
+## 2026-12-09 — Agent Ask activate-track-10-standby-test-pins-20261129
+
+- **Did:** Activated track-10-standby-test-pins-20261129 at pin-opencode-go-model-id.
+- **Result:** Operator-settled Plan transition. Previous Plan track-9-standby-test-pins-20261129 remains draft with completion state preserved. Authority: Decision 0301, answered A by the operator on 2026-11-26: Rowan registers each new test-only standby track of the same kind without asking him, provided it passes independent review and the worker can merge every job (test files only, nothing touching authority); his own words and press stay. Track 10 was settled as an inactive draft and this Ask carries only its activation, so the exact preview fingerprint can be offered to the operator for his own approval words. Track 10 is the same path and kind of work as Tracks 2 to 9 (test-only, one new tests/ file per Action, worker-mergeable). Model and effort follow Track 9's activation Ask under Decision 0290 option A: each Action has exactly four acceptance criteria, so the tier is heavy with high effort. Its two Actions, pin-opencode-go-model-id and pin-bootstrap-plan-slug, have no dependencies, so one START card can pin both. Queue placement is explicit: --top, as for Track 9. Activation replaces the arcadia queue segment, so pin-plausible-agents leaves the queue and Track 9 returns to draft. Operator words on 2026-12-08 (N77 A, relayed by Signal, not read at source): no activation tonight; Track 10 activation words are not given, so this Ask is a preview only and applying it needs the operator's own words and the exact fingerprint. This Ask registers and proposes only: it grants no production START, answers no Decision, and production stays Off pending the separate START approval (the standing START grant, Decision 0241, read from arcadia start-run grant-status).
+- **Next:** Continue from the governed Project pointer and execution queue.
+- **Blockers:** None recorded by this settlement.
