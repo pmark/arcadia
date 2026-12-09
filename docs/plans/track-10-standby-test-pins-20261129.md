@@ -3,7 +3,7 @@ arcadia: v1
 type: plan
 slug: track-10-standby-test-pins-20261129
 project: arcadia
-status: active
+status: complete
 milestone: Track 10 standby test pins 20261129
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
@@ -31,11 +31,11 @@ actions:
     references: ["src/codingAgents/providerAdapters.ts", "tests/pin-opencode-go-model-id.test.ts"]
   - id: pin-bootstrap-plan-slug
     title: Pin how a new Project's bootstrap Plan slug is built from the Project slug, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin how a new Project's bootstrap Plan slug is built from the Project slug, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-bootstrap-plan-slug-27f609274cc3; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-bootstrap-plan-slug
     clarification: clarified
     confidence: high
@@ -51,7 +51,6 @@ actions:
     references: ["src/projects/controlDocuments.ts", "tests/pin-bootstrap-plan-slug.test.ts"]
 questions: []
 decisions: []
-current_action: pin-bootstrap-plan-slug
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
