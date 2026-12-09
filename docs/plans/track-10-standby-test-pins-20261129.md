@@ -11,11 +11,11 @@ updated: 2026-12-09
 actions:
   - id: pin-opencode-go-model-id
     title: Pin which OpenCode model ids are accepted as the unpaid opencode-go route, with a new test file.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Pin which OpenCode model ids are accepted as the unpaid opencode-go route, with a new test file.
+    next_action: Completed via Agent Ask auto-settle-arcadia-pin-opencode-go-model-id-4c9cd445062d; no further action.
     expected_artifact: Evidence satisfying Agent Ask pin-opencode-go-model-id
     clarification: clarified
     confidence: high
@@ -51,7 +51,7 @@ actions:
     references: ["src/projects/controlDocuments.ts", "tests/pin-bootstrap-plan-slug.test.ts"]
 questions: []
 decisions: []
-current_action: pin-opencode-go-model-id
+current_action: pin-bootstrap-plan-slug
 recommended_model: heavy
 recommended_reasoning_effort: high
 ---
