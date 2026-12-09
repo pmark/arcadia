@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,14 +25,17 @@ function fakeBin(states: Record<string, string> = {}): string {
 fi
 `;
   writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash\n${files}case "$3" in\n${cases}\n  *) exit 1 ;;\nesac\n`);
-  writeFileSync(join(dir, "arcadia"), `#!/usr/bin/env bash\ncat "$FAKE_PRODUCTION"\n`);
+  // FAKE_CALLS, when set, records each `arcadia` run so a test can show whether a poll started the CLI.
+  writeFileSync(join(dir, "arcadia"), `#!/usr/bin/env bash\n[ -z "\${FAKE_CALLS:-}" ] || echo "$*" >>"$FAKE_CALLS"\ncat "$FAKE_PRODUCTION"\n`);
   chmodSync(join(dir, "gh"), 0o755);
   chmodSync(join(dir, "arcadia"), 0o755);
   return dir;
 }
 
+// No installed release and no host-yield lease unless a test supplies them, so the host's own never leak in.
 const envFor = (bin: string, extra: Record<string, string> = {}) =>
-  ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, WAIT_INTERVAL: "0", ...extra });
+  ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, WAIT_INTERVAL: "0", WAIT_RELEASE_LINK: "",
+    ARCADIA_HOST_YIELD_FILE: join(bin, "no-host-yield.json"), ...extra });
 
 const runSync = (args: string[], env: NodeJS.ProcessEnv) =>
   spawnSync("bash", [script, ...args], { encoding: "utf8", env, timeout: 10_000 });
@@ -217,6 +220,71 @@ describe("wait-for-event.sh", () => {
       () => writeFileSync(file, production("inactive_idle", 99, [red])));
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe("PRODUCTION inactive_idle rev 99 ESCALATION arcadia/a required_checks_failed");
+  });
+
+  describe("production poll cost and quiet window (#3380)", () => {
+    const lease = (ms: number) => JSON.stringify({ schema: "arcadia-host-yield-v1", level: "yield", expiresAt: new Date(Date.now() + ms).toISOString() });
+    /** An installed-release stand-in: a link to a file beside broker-manifest.json and dist/src/cli.js; its runtime runs `body`. */
+    const release = (body: string) => {
+      const dir = temp();
+      mkdirSync(join(dir, "dist", "src"), { recursive: true });
+      writeFileSync(join(dir, "dist", "src", "cli.js"), "");
+      const rt = join(dir, "node");
+      writeFileSync(rt, `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(rt, 0o755);
+      writeFileSync(join(dir, "broker-manifest.json"), JSON.stringify({ runtimeExecutable: rt }));
+      writeFileSync(join(dir, "arcadia-advance-broker-claude"), "");
+      const link = join(temp(), "arcadia-advance-broker-claude");
+      symlinkSync(join(dir, "arcadia-advance-broker-claude"), link);
+      return link;
+    };
+    const flip = (file: string) => () => writeFileSync(file, production("active_idle", 98));
+    const WOKE = "PRODUCTION active_idle rev 98 (was inactive_idle rev 97)";
+
+    it("polls through the installed release's compiled CLI, never starting `arcadia` (no tsx cold start)", async () => {
+      const file = join(temp(), "status.json"), calls = join(temp(), "calls");
+      writeFileSync(file, production("inactive_idle", 97));
+      const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file, FAKE_CALLS: calls,
+        WAIT_RELEASE_LINK: release('cat "$FAKE_PRODUCTION"'), WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "4" }), flip(file));
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe(WOKE);
+      expect(existsSync(calls)).toBe(false);
+    });
+
+    it("falls back to `arcadia` when the release's CLI fails", async () => {
+      const file = join(temp(), "status.json"), calls = join(temp(), "calls");
+      writeFileSync(file, production("inactive_idle", 97));
+      const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file, FAKE_CALLS: calls,
+        WAIT_RELEASE_LINK: release("exit 1"), WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "4" }), flip(file));
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe(WOKE);
+      expect(readFileSync(calls, "utf8")).toContain("production status --json");
+    });
+
+    for (const mode of [[], ["--edges"]]) {
+      it(`does not poll while a host-yield lease is unexpired (production ${mode.join(" ")}), and says so once`, () => {
+        const file = join(temp(), "status.json"), calls = join(temp(), "calls"), yieldFile = join(temp(), "host-yield.json");
+        writeFileSync(file, production("inactive_idle", 97));
+        writeFileSync(yieldFile, lease(60_000));
+        const r = runSync(["production", ...mode], envFor(fakeBin(), { FAKE_PRODUCTION: file, FAKE_CALLS: calls,
+          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "1" }));
+        expect(r.status).toBe(3);
+        expect(r.stdout).toContain("TIMEOUT waiting on production");
+        expect(r.stderr.match(/host quiet window until/g)).toHaveLength(1);
+        expect(existsSync(calls)).toBe(false);
+      });
+    }
+
+    it("polls again, with a fresh baseline, once the lease expires", async () => {
+      const file = join(temp(), "status.json"), yieldFile = join(temp(), "host-yield.json");
+      writeFileSync(file, production("inactive_idle", 97));
+      writeFileSync(yieldFile, lease(1_500));
+      const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file,
+        ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "10" }), flip(file));
+      expect(r.status).toBe(0);
+      expect(r.stderr).toContain("host quiet window until");
+      expect(r.stdout.trim()).toBe(WOKE);
+    });
   });
 
   it("prints usage and exits 2 for an unknown kind", () => {
