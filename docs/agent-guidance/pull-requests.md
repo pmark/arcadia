@@ -208,7 +208,9 @@ merge it anyway, so asking spends attention and protects nothing.
 - **Use GitHub auto-merge by default (operator, 2026-11-04).** On every Arcadia
   Project, once an independent review of the current head has no unresolved
   blocking finding, enable auto-merge pinned to that head instead of waiting
-  for a nudge: `gh pr merge <PR> --auto --squash --match-head-commit <sha>`. It
+  for a nudge: `gh pr merge <PR> --auto <method> --match-head-commit <sha>`, the
+  method from "Merge method" below (`--squash` for an ordinary PR, `--merge` for
+  a worker-tracked or settlement-bearing one). It
   replaces the wait, not this gate: read new comments and reviews first, and
   never enable it before that review. For a PR targeting Arcadia main, immediately before
   arming, run the freeze gate `arcadia work merge-check --pr <PR>` (see "Agent
@@ -230,7 +232,20 @@ merge it anyway, so asking spends attention and protects nothing.
   window; and a repository where merging deploys or publishes. Never enable it
   on a repository with no required checks, because there GitHub merges at once;
   say so and leave the PR for a manual merge.
-- **Squash-merge, then leave the record whole.** Confirm the PR shows merged
+- **Merge method: `--squash` unless a record needs the head on main.** The
+  worker merges with `--merge`, and its merge record stays `base_not_synced`
+  unless the PR head is an ancestor of the base branch
+  (`git merge-base --is-ancestor <head> <base>`); a squash never leaves it one.
+  So a PR that carries a receipted governed settlement commit, or whose head a
+  worker merge record tracks (a production candidate), takes `--merge` (a hand
+  merge uses the worker's own command, `gh pr merge <PR> --merge
+  --match-head-commit <sha>`): squashing it would refuse that record and drop
+  the settlement commit from main's history. A PR no worker record tracks and
+  that carries no settlement commit (docs, guidance and fix PRs) takes
+  `--squash`. When unsure, read the PR's commits for a settlement and run
+  `arcadia work monitor`; do not squash. This changes no authority: the merge
+  gates in this section and below still decide whether to merge at all.
+- **Merge, then leave the record whole.** Confirm the PR shows merged
   and that any `Closes #<ISSUE>` Issue is closed. Restart managed services when
   the merged change is runtime code, and confirm they came back. Under heavy
   machine load (parallel test suites) `scripts/services.sh restart` can fail on
@@ -278,8 +293,8 @@ These two Decisions are the whole authority; this section only makes them operab
    code-review verdict on that head).
 2. Every required check is green on that head, the merge state is CLEAN, `arcadia work merge-check
    --pr <n>` exits 0, the merge is not inside an Arcadia run window when targeting Arcadia main (Decision 0182 C), and the merge is pinned:
-   `gh pr merge <n> --squash --match-head-commit <sha>` (a merge method is required in a
-   non-interactive session).
+   `gh pr merge <n> <method> --match-head-commit <sha>`, the method from "Merge method" above
+   (a merge method is required in a non-interactive session).
 3. The head has not changed since review, except receipted settle commits and a conflict-free base merge.
 4. For a runtime-path PR, `arcadia production status` reads Off (read it yourself; merge-check treats
    Active as advisory). Make this read the last check before `gh pr merge` and stop if it reads Active. No
