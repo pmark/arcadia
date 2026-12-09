@@ -261,29 +261,75 @@ describe("wait-for-event.sh", () => {
       expect(readFileSync(calls, "utf8")).toContain("production status --json");
     });
 
+    it("falls back to `arcadia` when the release link is missing or relative", async () => {
+      for (const link of [join(temp(), "no-such-link"), "relative/arcadia-advance-broker-claude"]) {
+        const file = join(temp(), "status.json"), calls = join(temp(), "calls");
+        writeFileSync(file, production("inactive_idle", 97));
+        const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file, FAKE_CALLS: calls,
+          WAIT_RELEASE_LINK: link, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "4" }), flip(file));
+        expect(r.status).toBe(0);
+        expect(r.stdout.trim()).toBe(WOKE);
+        expect(readFileSync(calls, "utf8")).toContain("production status --json");
+      }
+    });
+
     for (const mode of [[], ["--edges"]]) {
-      it(`does not poll while a host-yield lease is unexpired (production ${mode.join(" ")}), and says so once`, () => {
+      const label = `production ${mode.join(" ")}`.trim();
+
+      it(`${label}: armed during a lease, it takes its baseline at once, so a flip inside the lease still wakes`, async () => {
+        const file = join(temp(), "status.json"), yieldFile = join(temp(), "host-yield.json");
+        writeFileSync(file, production("inactive_idle", 97));
+        writeFileSync(yieldFile, lease(60_000));
+        const r = await runWithChange(["production", ...mode], envFor(fakeBin(), { FAKE_PRODUCTION: file,
+          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "10" }), flip(file));
+        expect(r.status).toBe(0);
+        expect(r.stdout.trim()).toBe(WOKE);
+        expect(r.stderr).toContain("host quiet window until");
+        expect(r.stderr).toContain("still reading");
+      });
+
+      it(`${label}: a live lease slows the poll to 5 x the interval but never stops reading, and says so once`, () => {
         const file = join(temp(), "status.json"), calls = join(temp(), "calls"), yieldFile = join(temp(), "host-yield.json");
         writeFileSync(file, production("inactive_idle", 97));
         writeFileSync(yieldFile, lease(60_000));
         const r = runSync(["production", ...mode], envFor(fakeBin(), { FAKE_PRODUCTION: file, FAKE_CALLS: calls,
-          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "1" }));
+          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.2", WAIT_TIMEOUT: "3" }));
         expect(r.status).toBe(3);
-        expect(r.stdout).toContain("TIMEOUT waiting on production");
+        expect(r.stdout.trim()).toBe("TIMEOUT waiting on production");
         expect(r.stderr.match(/host quiet window until/g)).toHaveLength(1);
-        expect(existsSync(calls)).toBe(false);
+        const reads = readFileSync(calls, "utf8").split("\n").filter(Boolean).length;
+        expect(reads).toBeGreaterThanOrEqual(2); // the baseline, then reads: never a skipped poll
+        expect(reads).toBeLessThanOrEqual(8); // 5 x 0.2 s: about 4 reads in 3 s, against about 15 unslowed
       });
     }
 
-    it("polls again, with a fresh baseline, once the lease expires", async () => {
-      const file = join(temp(), "status.json"), yieldFile = join(temp(), "host-yield.json");
-      writeFileSync(file, production("inactive_idle", 97));
-      writeFileSync(yieldFile, lease(1_500));
-      const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file,
-        ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "10" }), flip(file));
-      expect(r.status).toBe(0);
-      expect(r.stderr).toContain("host quiet window until");
-      expect(r.stdout.trim()).toBe(WOKE);
+    it("a missing, garbage or non-string lease expiry is not a lease; an expired one never holds the watcher", async () => {
+      for (const body of ["not json", JSON.stringify({ expiresAt: "garbage" }), JSON.stringify({ expiresAt: 12 }), JSON.stringify({}), lease(-60_000)]) {
+        const file = join(temp(), "status.json"), yieldFile = join(temp(), "host-yield.json");
+        writeFileSync(file, production("inactive_idle", 97));
+        writeFileSync(yieldFile, body);
+        const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file,
+          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "10" }), flip(file));
+        expect(r.status).toBe(0);
+        expect(r.stdout.trim()).toBe(WOKE);
+        expect(r.stderr).not.toContain("host quiet window");
+      }
+    });
+
+    it("compares a lease expiry that carries a UTC offset as the instant it names", async () => {
+      // 60 s from now written as UTC-8 wall time: a text compare against UTC wall time would call it expired
+      const expiresAt = `${new Date(Date.now() + 60_000 - 8 * 3_600_000).toISOString().slice(0, 19)}-08:00`;
+      const live = join(temp(), "host-yield.json"), past = join(temp(), "past.json");
+      writeFileSync(live, JSON.stringify({ expiresAt }));
+      writeFileSync(past, JSON.stringify({ expiresAt: `${new Date(Date.now() - 60_000 + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00` }));
+      for (const [yieldFile, leased] of [[live, true], [past, false]] as const) {
+        const file = join(temp(), "status.json");
+        writeFileSync(file, production("inactive_idle", 97));
+        const r = await runWithChange(["production"], envFor(fakeBin(), { FAKE_PRODUCTION: file,
+          ARCADIA_HOST_YIELD_FILE: yieldFile, WAIT_INTERVAL: "0.05", WAIT_TIMEOUT: "10" }), flip(file));
+        expect(r.status).toBe(0);
+        expect(r.stderr.includes("host quiet window")).toBe(leased);
+      }
     });
   });
 
