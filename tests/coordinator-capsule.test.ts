@@ -11,6 +11,7 @@ import {
   runCoordinatorCapsuleCommand,
   runCoordinatorNoteCommand,
   runCoordinatorRelaySessionsCommand,
+  renderCoordinatorSubscribeSuccess,
   runCoordinatorSubscribeCommand,
   runCoordinatorVerifyCommand
 } from "../src/commands/coordinator.js";
@@ -328,6 +329,72 @@ describe("verify, subscribe --from-snapshot and accept", () => {
     armInherited(ws, env, at(5));
     const armed = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(6) });
     expect(armed.data.items.find((item) => item.id === 3)).toMatchObject({ passed: true });
+  });
+
+  it("identical watcher command lines are one watcher: whitespace-only variants dedupe on subscribe, in the snapshot and in verify", () => {
+    const ws = workspace();
+    seed(ws);
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/wait-for-event.sh --pr 2236", cursor: "c-1", now: at(1), env: {} });
+    const again = runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "  scripts/wait-for-event.sh   --pr 2236 ", cursor: "c-2", now: at(1), env: {} });
+    // Idempotent: one watcher, cursor updated, not duplicated.
+    expect(again.data.subscriptions).toEqual([{ command: "scripts/wait-for-event.sh --pr 2236", cursor: "c-2", armedByGeneration: null, inherited: false }]);
+    // Quoted text is never collapsed: it can change what the watcher does.
+    const quoted = runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: 'scripts/w.sh --label "a  b"', cursor: "q-1", now: at(1), env: {} });
+    expect(quoted.data.subscriptions.map((subscription) => subscription.command)).toEqual(["scripts/wait-for-event.sh --pr 2236", 'scripts/w.sh --label "a  b"']);
+    const claimed = claim(ws, at(2));
+    const env = envFor(2, claimed.token);
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, fromSnapshot: claimed.snapshotSha, now: at(3), env });
+    // The successor registers each watcher once, typed with different spacing; no duplicate entries result.
+    armInherited(ws, env, at(4), "scripts/wait-for-event.sh  --pr 2236", "c-2");
+    armInherited(ws, env, at(4), 'scripts/w.sh --label "a  b"', "q-1");
+    const verified = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(5) });
+    expect(verified.data.passed).toBe(true);
+    expect(verified.data.items.find((item) => item.id === 3)?.detail).toMatch(/^2 watcher\(s\) registered/);
+    expect(readCoordinatorState(coordinatorPaths(ws, "arcadia", "rowan")).subscriptions).toHaveLength(2);
+  });
+
+  it("a spent or stale record-only watcher is retired and does not fail verify check 3, but a live watcher still does", () => {
+    const ws = workspace();
+    seed(ws);
+    const spent = "not started (spent/stale, record only; the PR merged); process NOT running";
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/old-watch.sh --pr 100", cursor: spent, now: at(1), env: {} });
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/old-watch.sh --pr 101", cursor: "stale: no event since g40", now: at(1), env: {} });
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/wait-for-event.sh --pr 2236", cursor: "c-10", now: at(1), env: {} });
+    const claimed = claim(ws, at(2));
+    const env = envFor(2, claimed.token);
+    const listed = runCoordinatorSubscribeCommand({ workspace: ws, ...base, fromSnapshot: claimed.snapshotSha, now: at(3), env });
+    // Recorded truthfully, flagged spent; nothing dropped.
+    expect(listed.data.subscriptions.map((subscription) => [subscription.command, subscription.spent === true])).toEqual([
+      ["scripts/old-watch.sh --pr 100", true], ["scripts/old-watch.sh --pr 101", true], ["scripts/wait-for-event.sh --pr 2236", false]
+    ]);
+    expect(renderCoordinatorSubscribeSuccess(listed).join("\n")).toMatch(/pr 100 .*retired, not required.*does not prove a process is running or stopped/);
+    // The live watcher is not re-registered: verify still fails, naming only it.
+    const failed = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(4) });
+    expect(failed.data.passed).toBe(false);
+    const detail = failed.data.items.find((item) => item.id === 3)?.detail ?? "";
+    expect(detail).toMatch(/not registered by generation 2: scripts\/wait-for-event\.sh --pr 2236;/);
+    expect(detail).not.toMatch(/old-watch/);
+    expect(() => runCoordinatorAcceptCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, now: at(5), env })).toThrow(/verify/);
+    // Registering only the live one passes; the retired ones are reported, never silently dropped.
+    armInherited(ws, env, at(6));
+    const passed = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(7) });
+    expect(passed.data.passed).toBe(true);
+    expect(passed.data.items.find((item) => item.id === 3)?.detail).toMatch(/1 watcher\(s\) registered by generation 2; 2 retired as spent or stale, not required \(scripts\/old-watch\.sh --pr 100, scripts\/old-watch\.sh --pr 101\) \(a record only: it does not prove the process is running\)/);
+    expect(readCoordinatorState(coordinatorPaths(ws, "arcadia", "rowan")).subscriptions).toHaveLength(3);
+  });
+
+  it("a predecessor that re-arms a spent-in-snapshot watcher with a live cursor makes it owed again", () => {
+    const ws = workspace();
+    seed(ws);
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/old-watch.sh --pr 100", cursor: "not started (spent/stale, record only); process NOT running", now: at(1), env: {} });
+    const claimed = claim(ws, at(2));
+    const env = envFor(2, claimed.token);
+    // Either order: re-armed before or after the successor lists the snapshot, the live cursor wins.
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, commandLine: "scripts/old-watch.sh --pr 100", cursor: "live-7", now: at(3), env: {} });
+    runCoordinatorSubscribeCommand({ workspace: ws, ...base, fromSnapshot: claimed.snapshotSha, now: at(4), env });
+    expect(readCoordinatorState(coordinatorPaths(ws, "arcadia", "rowan")).subscriptions[0]).toMatchObject({ cursor: "live-7", inherited: true });
+    const failed = runCoordinatorVerifyCommand({ workspace: ws, ...base, generation: 2, snapshotSha: claimed.snapshotSha, sources: sources(), now: at(5) });
+    expect(failed.data.passed).toBe(false);
   });
 
   it("a watcher the predecessor registers after the snapshot fails verify closed, then the successor can register it", () => {

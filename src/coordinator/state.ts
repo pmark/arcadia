@@ -82,25 +82,86 @@ export function appendJournal(state: CoordinatorState, entry: JournalEntry): Coo
 /** What the watcher checks need from a snapshot (a `Capsule` satisfies it). */
 export interface SnapshotWatchers { observedAt: string; subscriptions: Array<{ command: string; cursor: string }> }
 
+/**
+ * Identity of a watcher is its command line with surrounding whitespace trimmed
+ * and runs of whitespace outside quotes collapsed to one space, so the same
+ * command typed twice (or listed twice by a snapshot) is one watcher, never two.
+ * Quoted text is left byte for byte: it can change what the watcher does.
+ */
+export function normalizeWatcherCommand(command: string): string {
+  let out = "";
+  let quote: string | null = null;
+  let pendingSpace = false;
+  for (const char of command.trim()) {
+    if (quote) {
+      out += char;
+      if (char === quote) quote = null;
+    } else if (/\s/.test(char)) {
+      pendingSpace = true;
+    } else {
+      if (pendingSpace) out += " ";
+      pendingSpace = false;
+      out += char;
+      if (char === "'" || char === '"') quote = char;
+    }
+  }
+  return out;
+}
+
+/**
+ * True when a recorded cursor says the watcher never ran or is finished, so
+ * there is no live process to re-register: the existing record text
+ * "not started (spent/stale, record only ...); process NOT running", or an
+ * explicit "spent:", "stale:" or "retired:" prefix. Cursors are otherwise opaque
+ * event positions, so anything else is treated as live (fail closed).
+ */
+export function isSpentCursor(cursor: string): boolean {
+  return /^\s*(?:not started\s*\([^)]*\b(?:spent|stale|record only)\b|(?:spent|stale|retired)\s*:)/i.test(cursor);
+}
+
+function sameWatcher(a: string, b: string): boolean {
+  return normalizeWatcherCommand(a) === normalizeWatcherCommand(b);
+}
+
 /** A subscription counts as registered by `generation` only when that generation registered it, after the snapshot, and it is no longer flagged inherited. */
 function registeredBy(have: Subscription, generation: number, snapshot: SnapshotWatchers): boolean {
   return !have.inherited && have.armedByGeneration === generation && Date.parse(have.armedAt) >= Date.parse(snapshot.observedAt);
 }
 
 /**
+ * Watchers that are record-only and owe no re-registration: every cursor known
+ * for the command (the snapshot's and the state's) marks it spent or stale. One
+ * live cursor anywhere, for example a predecessor that re-armed it after the
+ * snapshot, keeps it owed. Retiring is a record, never proof about a process.
+ */
+export function retiredWatchers(snapshot: SnapshotWatchers, state: CoordinatorState): string[] {
+  const cursors = new Map<string, string[]>();
+  const add = (command: string, cursor: string) => {
+    const key = normalizeWatcherCommand(command);
+    cursors.set(key, [...(cursors.get(key) ?? []), cursor]);
+  };
+  for (const subscription of snapshot.subscriptions) add(subscription.command, subscription.cursor);
+  for (const subscription of state.subscriptions) add(subscription.command, subscription.cursor);
+  return [...cursors].filter(([, all]) => all.every(isSpentCursor)).map(([command]) => command);
+}
+
+/**
  * Every watcher the successor owes, fail closed (#2286 gate 1): each one the
- * snapshot lists plus each one the state file holds now. A watcher the
- * predecessor registered after the snapshot is in the state but not in the
- * snapshot; it is reported with `late: true` and verify and accept refuse until
- * the successor registers it too. "Registered" is a record, never proof that a
- * process is running (design change 5).
+ * snapshot lists plus each one the state file holds now, once per normalized
+ * command line, minus those retired as spent or stale (`retiredWatchers`). A
+ * watcher the predecessor registered after the snapshot is in the state but not
+ * in the snapshot; it is reported with `late: true` and verify and accept refuse
+ * until the successor registers it too. "Registered" is a record, never proof
+ * that a process is running (design change 5).
  */
 export function unregisteredWatchers(snapshot: SnapshotWatchers, state: CoordinatorState, generation: number): Array<{ command: string; late: boolean }> {
   const wanted = new Map<string, boolean>();
-  for (const subscription of snapshot.subscriptions) wanted.set(subscription.command, false);
-  for (const subscription of state.subscriptions) if (!wanted.has(subscription.command)) wanted.set(subscription.command, true);
+  for (const subscription of snapshot.subscriptions) wanted.set(normalizeWatcherCommand(subscription.command), false);
+  for (const subscription of state.subscriptions) if (!wanted.has(normalizeWatcherCommand(subscription.command))) wanted.set(normalizeWatcherCommand(subscription.command), true);
+  const retired = new Set(retiredWatchers(snapshot, state));
   return [...wanted]
-    .filter(([command]) => !state.subscriptions.some((have) => have.command === command && registeredBy(have, generation, snapshot)))
+    .filter(([command]) => !retired.has(command))
+    .filter(([command]) => !state.subscriptions.some((have) => sameWatcher(have.command, command) && registeredBy(have, generation, snapshot)))
     .map(([command, late]) => ({ command, late }));
 }
 
@@ -117,7 +178,7 @@ export function cursorChanges(snapshot: SnapshotWatchers, state: CoordinatorStat
   for (const have of state.subscriptions) {
     if (!registeredBy(have, generation, snapshot)) continue;
     // The snapshot's cursor is the baseline; a late watcher (not in the snapshot) falls back to the cursor its predecessor held.
-    const from = snapshot.subscriptions.find((wanted) => wanted.command === have.command)?.cursor ?? have.handedOverCursor;
+    const from = snapshot.subscriptions.find((wanted) => sameWatcher(wanted.command, have.command))?.cursor ?? have.handedOverCursor;
     if (from !== undefined && from !== have.cursor) changes.push({ command: have.command, from, to: have.cursor });
   }
   return changes;

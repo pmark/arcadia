@@ -41,7 +41,9 @@ import { coordinatorPaths } from "../coordinator/paths.js";
 import { defaultCapsuleSources } from "../coordinator/sources.js";
 import {
   appendJournal,
+  isSpentCursor,
   normalizeNoteText,
+  normalizeWatcherCommand,
   parsePrNumbers,
   readCoordinatorState,
   writeCoordinatorState
@@ -167,7 +169,7 @@ export function renderCoordinatorNoteSuccess(response: CommandSuccess<Coordinato
   return [`Noted. Journal ${data.journalEntries}/20; next move: ${data.nextMove ?? "none"}; chat-only approvals: ${data.chatOnlyApprovals}; tracked PRs: ${data.prs.map((pr) => `#${pr}`).join(", ") || "none"}.`];
 }
 
-export interface CoordinatorSubscribeData { subscriptions: Array<{ command: string; cursor: string; armedByGeneration: number | null; inherited: boolean }>; fromSnapshot: string | null }
+export interface CoordinatorSubscribeData { subscriptions: Array<{ command: string; cursor: string; armedByGeneration: number | null; inherited: boolean; spent?: true }>; fromSnapshot: string | null }
 
 /**
  * `arcadia coordinator subscribe "<command line>" --cursor <c>` registers a
@@ -202,30 +204,37 @@ export function runCoordinatorSubscribeCommand(options: Scope & {
       // Recorded as inherited and unarmed: the CLI starts no process, and only
       // the successor running the watcher itself may then arm it with a plain
       // `subscribe "<command>" --cursor <c>`. Verify reports the true state.
-      const inherited = snapshot.subscriptions.map((subscription) => ({ command: subscription.command, cursor: subscription.cursor, armedAt: at, armedByGeneration: null, inherited: true }));
-      const kept = state.subscriptions.filter((have) => !inherited.some((next) => next.command === have.command));
+      // One watcher per normalized command line: a snapshot listing the same line twice records it once.
+      // A spent snapshot cursor never overwrites a live one the predecessor registered since: a live watcher is never silently retired.
+      const inherited = [...new Map(snapshot.subscriptions.map((subscription) => {
+        const command = normalizeWatcherCommand(subscription.command);
+        const live = state.subscriptions.find((have) => normalizeWatcherCommand(have.command) === command && !isSpentCursor(have.cursor));
+        const cursor = isSpentCursor(subscription.cursor) && live ? live.cursor : subscription.cursor;
+        return [command, { command, cursor, armedAt: at, armedByGeneration: null, inherited: true }];
+      })).values()];
+      const kept = state.subscriptions.filter((have) => !inherited.some((next) => next.command === normalizeWatcherCommand(have.command)));
       state = { ...state, subscriptions: [...kept, ...inherited] };
       // Re-flagging watchers invalidates any earlier verify pass: accept needs a fresh one.
       clearVerifyPass(db, options.project, options.role, admission.generation.generation, now);
     } else {
       const admission = assertCoordinatorCustody(db, { command: "subscribe", env: options.env, project: options.project, role: options.role, now });
-      const command = (options.commandLine ?? "").trim();
+      const command = normalizeWatcherCommand(options.commandLine ?? "");
       if (command === "") throw validationError("A subscription needs its checked-in command line.", { reason: "empty_subscription" });
       // The incoming generation may register any watcher the state already holds: one inherited
       // from the snapshot, or one the predecessor registered after it (a late watcher).
-      if (admission.kind === "incoming" && !state.subscriptions.some((have) => have.command === command)) {
+      if (admission.kind === "incoming" && !state.subscriptions.some((have) => normalizeWatcherCommand(have.command) === command)) {
         throw validationError("The incoming generation may register only a watcher the predecessor already recorded (run subscribe --from-snapshot first, then give that exact command line).", { reason: "subscribe_not_inherited" });
       }
       if (!options.cursor) throw validationError("A subscription needs --cursor <c> (its last event cursor).", { reason: "subscription_cursor" });
-      const previous = state.subscriptions.find((have) => have.command === command);
+      const previous = state.subscriptions.find((have) => normalizeWatcherCommand(have.command) === command);
       const generation = generationOf(admission);
       const handedOverCursor = previous ? (previous.armedByGeneration === generation ? previous.handedOverCursor : previous.cursor) : undefined;
       const next = { command, cursor: options.cursor, armedAt: at, armedByGeneration: generation, ...(handedOverCursor !== undefined ? { handedOverCursor } : {}) };
-      state = { ...state, subscriptions: [...state.subscriptions.filter((have) => have.command !== command), next] };
+      state = { ...state, subscriptions: [...state.subscriptions.filter((have) => normalizeWatcherCommand(have.command) !== command), next] };
     }
     writeCoordinatorState(paths, state);
     return {
-      subscriptions: state.subscriptions.map((subscription) => ({ command: subscription.command, cursor: subscription.cursor, armedByGeneration: subscription.armedByGeneration, inherited: subscription.inherited === true })),
+      subscriptions: state.subscriptions.map((subscription) => ({ command: subscription.command, cursor: subscription.cursor, armedByGeneration: subscription.armedByGeneration, inherited: subscription.inherited === true, ...(isSpentCursor(subscription.cursor) ? { spent: true as const } : {}) })),
       fromSnapshot: options.fromSnapshot ?? null
     };
   }));
@@ -237,7 +246,7 @@ export function renderCoordinatorSubscribeSuccess(response: CommandSuccess<Coord
     response.data.fromSnapshot
       ? `Inherited watchers from snapshot ${response.data.fromSnapshot}; none is registered by you yet. Run each in the background yourself, then register it with subscribe "<command>" --cursor <c>.`
       : "Subscription registered (a record; it does not prove the watcher process is running).",
-    ...response.data.subscriptions.map((subscription) => `- ${subscription.command} (cursor ${subscription.cursor}, ${subscription.inherited ? "inherited, not registered by this generation" : `registered by generation ${subscription.armedByGeneration ?? "none"}`})`)
+    ...response.data.subscriptions.map((subscription) => `- ${subscription.command} (cursor ${subscription.cursor}, ${subscription.spent && subscription.inherited ? "spent or stale, a record only: retired, not required by verify; it does not prove a process is running or stopped" : subscription.inherited ? "inherited, not registered by this generation" : `registered by generation ${subscription.armedByGeneration ?? "none"}`})`)
   ];
 }
 

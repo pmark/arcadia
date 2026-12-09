@@ -494,6 +494,16 @@ The design rules:
   so events that landed during the handoff still fire (the re-baselining defect
   in `docs/design/session-notifications.md`). "Armed" means registered by the
   successor, not that a process was proven running; liveness is change 5.
+- **One watcher per command line; spent ones are retired, live ones never.**
+  A watcher is its command line with whitespace outside quotes collapsed, so
+  registering it twice, or a snapshot listing it twice, is one watcher with the
+  newest cursor. A watcher whose every recorded cursor says it never ran or is
+  finished (`not started (spent/stale, record only ...)`, or a `spent:`,
+  `stale:` or `retired:` prefix) is retired: verify check 3 and accept do not
+  require it, and verify lists it, as a record that proves nothing about a
+  process. Any other cursor is treated as live and must still be registered, and
+  a live cursor the predecessor recorded since the snapshot is never overwritten
+  by a spent one. A finished subject (a merged PR) is not read from sources yet.
 - **The relay checks liveness:** each tick it confirms a live process for each
   subscription, matched on a marker in its argv, and pings once if a
   subscription has been dead for over 5 minutes.
