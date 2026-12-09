@@ -1151,7 +1151,10 @@ export function runCoordinatorBudgetCommand(
   const rows = discovery.sessions.map((found) => {
     const marker = markerPath(workspacePath, found.read.agent, found.read.sessionId);
     const written = readMarker(marker);
-    return rowOf(found, written ? marker : null, written?.pings ?? {});
+    // The timer measures a registered custodian whatever its title (#3077) and records its role in the marker. A session
+    // with no coordinator title is still that coordinator then: without this, a custodian the relay sees reads "no live
+    // coordinator" here (#3383).
+    return rowOf({ ...found, role: found.role ?? written?.role ?? null }, written ? marker : null, written?.pings ?? {});
   });
   const selfRow = self ? rows.find((row) => row.sessionId === self) ?? null : null;
   return createSuccess({
@@ -1179,7 +1182,8 @@ export function renderCoordinatorBudgetSuccess(response: CommandSuccess<Coordina
   } else if (self) {
     lines.push(`This session (${self}) has no transcript this command can read, so its budget is unmeasured.`);
   }
-  if (coordinators.length === 0) lines.push(`No live coordinator (a ⭐ or 🚦 title, written to within ${COORDINATOR_LIVE_MINUTES} min) or registered custodian was found.`);
+  // This read-only view opens no custody registry, so it cannot say that no custodian is registered: only that none was found by title or timer marker.
+  if (coordinators.length === 0) lines.push(`No live coordinator was found by a ⭐ or 🚦 title written to within ${COORDINATOR_LIVE_MINUTES} min or by the host timer's marker. This view does not read the custody registry, so a registered custodian with another title is not ruled out: the host timer still measures and pages it.`);
   for (const row of coordinators) lines.push(`- ${describe(row)}`);
   for (const problem of problems) lines.push(`Problem: ${problem}`);
   return lines;

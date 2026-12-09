@@ -1995,6 +1995,10 @@ threshold per session through `arcadia ping` (agent `Coordinator budget`, kind
 it measures every live coordinator now, shows the pages the timer already
 sent, and leads with this session's banner (`--session`, default
 `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). It writes and records nothing.
+It opens no custody registry: a registered custodian whose title has no ⭐ or
+🚦 is listed as a coordinator through the timer's marker (its `role`), and when
+none is found the view says it did not read the registry, never that none is
+registered (#3383). The timer measures and pages the custodian either way.
 
 ## Coordinator Relay Sessions (#2286)
 
