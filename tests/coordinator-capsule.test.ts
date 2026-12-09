@@ -32,7 +32,7 @@ import {
 import { ALIVE_START_UNKNOWN, acquireRelayLock, releaseRelayLock } from "../src/coordinator/lock.js";
 import { coordinatorPaths } from "../src/coordinator/paths.js";
 import { PREDECESSOR_STOP_SCHEMA, workspacePredecessorStopReceipts } from "../src/coordinator/predecessorStop.js";
-import { readCoordinatorState, writeCoordinatorState } from "../src/coordinator/state.js";
+import { isSpentCursor, readCoordinatorState, writeCoordinatorState } from "../src/coordinator/state.js";
 import { withDatabase } from "../src/db/connection.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
@@ -381,6 +381,13 @@ describe("verify, subscribe --from-snapshot and accept", () => {
     expect(passed.data.passed).toBe(true);
     expect(passed.data.items.find((item) => item.id === 3)?.detail).toMatch(/1 watcher\(s\) registered by generation 2; 2 retired as spent or stale, not required \(scripts\/old-watch\.sh --pr 100, scripts\/old-watch\.sh --pr 101\) \(a record only: it does not prove the process is running\)/);
     expect(readCoordinatorState(coordinatorPaths(ws, "arcadia", "rowan")).subscriptions).toHaveLength(3);
+  });
+
+  it("recognises the real hand-off cursor wording, which starts with the recording generation, and never retires a live cursor", () => {
+    expect(isSpentCursor("g41 not started (spent/stale, record only, 2026-12-07): subject merged/expired or finished; process NOT running, inherited from g40")).toBe(true);
+    expect(isSpentCursor("g42 not started (spent/stale, record only, 2026-12-08): subject merged/expired or finished; process NOT running, inherited from g41")).toBe(true);
+    expect(isSpentCursor("g40 not started (spent/stale, record only, 2026-12-07): subject merged/expired or finished; process NOT running")).toBe(true);
+    for (const live of ["c-10", "g41 event-1234", "g41 started (live)", "not started yet, waiting for the press", ""]) expect(isSpentCursor(live)).toBe(false);
   });
 
   it("a predecessor that re-arms a spent-in-snapshot watcher with a live cursor makes it owed again", () => {

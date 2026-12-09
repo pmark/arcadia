@@ -116,7 +116,8 @@ export function normalizeWatcherCommand(command: string): string {
  * event positions, so anything else is treated as live (fail closed).
  */
 export function isSpentCursor(cursor: string): boolean {
-  return /^\s*(?:not started\s*\([^)]*\b(?:spent|stale|record only)\b|(?:spent|stale|retired)\s*:)/i.test(cursor);
+  // Real hand-off cursors carry the recording generation first: "g41 not started (spent/stale, record only, ...)".
+  return /^\s*(?:g\d+\s+)?(?:not started\s*\([^)]*\b(?:spent|stale|record only)\b|(?:spent|stale|retired)\s*:)/i.test(cursor);
 }
 
 function sameWatcher(a: string, b: string): boolean {
