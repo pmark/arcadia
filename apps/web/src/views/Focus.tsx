@@ -45,7 +45,10 @@ export function Focus({ step }: { step: string | null }) {
     <div className="stack-group focus">
       <Stale read={board} />
       <Stale read={cards} />
+      <Stale read={portfolio} />
       {cards.state === "error" && !cards.data && <Failed error={new Error(`Cards waiting for you couldn't be read: ${cards.error.message}`)} />}
+      {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read, so cards waiting for you can't be shown: ${portfolio.error.message}`)} />}
+      {(cards.state === "reading" && !cards.data) || (portfolio.state === "reading" && !portfolio.data) ? <Reading what="cards waiting for you" /> : null}
       <header className="panel row" style={{ paddingBlock: "var(--space-gap-related)", flexWrap: "wrap" }}>
         <h1 className="t-title">
           <span className="t-accent">Focus</span>
