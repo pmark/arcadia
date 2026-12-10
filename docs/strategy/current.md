@@ -482,6 +482,15 @@ The operator wrote (verbatim, 2026-12-10T06:43:24Z, 10:43 PM Pacific on 12-09, A
 - **The operator's words reach further.** They cover other PRs too, and each must cite its own `phase-cause` Issue that quotes them. This section records only the loop follow-up.
 - **#3399 merged** at 291dc25, which closes the admission above.
 
+## Admission (Thu 2026-12-10): the operator app's switch-on, `arcadia loop serve` and the Agent SDK dependency (cause #3411)
+
+The operator wrote "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (verbatim) at 2026-12-10T06:43:24Z (10:43 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai. This record carries that answer for the one PR citing `Phase-cause: #3411`, the follow-on to #3404, and does not widen it.
+
+- **Admitted through the freeze:** that PR only. Its engine paths: `apps/web/**` (new `server/serve.ts` and its test, an error-handling fix in the coordinator, README), `apps/web/package.json` and `pnpm-lock.yaml` (adds `@anthropic-ai/claude-agent-sdk`), `src/commands/loop.ts` (a new `loop serve` command) and `src/workspace/experimentGuard.ts` (its classification row, guarded).
+- **Everything stays off.** `arcadia loop serve` refuses unless `ARCADIA_OPERATOR_APP=1`, and the coordinator answers only with `ARCADIA_COORDINATOR_CHAT` also set. Serving never ticks, enables or launches the loop. Nothing here sets a flag or installs anything on the host. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, `src/production/**`, and `current.json`.
+- **How it merges.** Under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
+- **When the admission closes:** the PR has merged or been dropped, noted on #3411.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
