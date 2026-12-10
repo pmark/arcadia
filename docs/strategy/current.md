@@ -458,8 +458,8 @@ At 2026-12-10T06:42:49Z (10:42 PM Pacific on 12-09), in the Arcadia Relay projec
 
 - **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
 - **Admitted through the freeze:** one PR, #3403 (`arcadia loop dry-run`), citing `Phase-cause: #3405`. Its engine paths are `src/loop/dryRun.ts`, `src/loop/index.ts`, the `loop dry-run` verb in `src/commands/loop.ts` and its row in `src/workspace/experimentGuard.ts`, and their tests and docs.
-- **Only this is admitted.** A PR citing #3405 that changes any other engine path is not admitted.
-- **The loop stays off.** The dry run simulates on a scratch copy with a launcher that spawns nothing and never writes the loop's state folder.
+- **Only this is admitted.** A PR citing #3405 that changes any other engine path is not admitted. Every other held engine PR stays held.
+- **The loop stays off.** The dry run simulates on a scratch copy with a launcher that spawns nothing and never writes the loop's state folder. This admission sets neither `ARCADIA_LOOP=1` nor `arcadia loop enable`.
 - **Labelling note.** #3405 was labelled by the Claude Code session that built #3403, on the operator's tap above, not by Rowan or Signal.
 - **When the admission closes:** #3403 has merged or been dropped.
 

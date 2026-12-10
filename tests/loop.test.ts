@@ -469,10 +469,11 @@ describe("loop dry run", () => {
     await tick();
     expect(launcher.started).toHaveLength(1);
 
-    const report = await dryRunLoop({ stateDir: state, ticks: 2, env: {}, now: new Date("2026-12-10T12:05:00Z"), spendCheck: clear });
+    const report = await dryRunLoop({ stateDir: state, ticks: 8, tickMinutes: 30, env: {}, now: new Date("2026-12-10T12:05:00Z"), spendCheck: clear });
     expect(report.inFlight.map((task) => task.task)).toEqual(["First"]);
     expect(report.starts).toHaveLength(0);
-    expect(report.cards.filter((card) => card.kind === "done")).toHaveLength(0);
+    expect(report.cards).toHaveLength(0);
+    expect(report.ticks.at(-1)?.projects[0]?.polled[0]).toMatch(/: running$/);
   });
 
   it("copies a symlinked projects folder instead of writing through it", async () => {

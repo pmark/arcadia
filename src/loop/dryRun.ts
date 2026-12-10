@@ -11,7 +11,8 @@
  * spend guard), then set aside inside the scratch copy so the picks are
  * visible even while the loop is off. Nothing here can start a worker; the
  * real spend reading runs the same read-only sign-in probes every launcher
- * runs. A task that is really running stays running in the simulation.
+ * runs. A task that is really running stays running in the simulation, even
+ * one that has really finished; a real tick would record it at its next poll.
  */
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,6 +68,7 @@ export interface DryRunReport {
   simulated: { ticks: number; tickMinutes: number; outcome: SimulatedOutcome };
   starts: DryRunStart[];
   ticks: DryRunTick[];
+  /** Cards the simulation raised; cards already in the real state are left out. */
   cards: Pick<DecisionCard, "id" | "project" | "kind" | "title" | "body" | "recommended">[];
 }
 
@@ -102,8 +104,9 @@ class SimulatedLauncher implements WorkerLauncher {
     return { kind: "done", summary: `(dry run) simulated completion of "${title}".` };
   }
 
-  async stop(): Promise<boolean> {
-    return true;
+  /** Only the simulation's own workers can be stopped; a real one stays running past its deadline here. */
+  async stop(handle: WorkerHandle): Promise<boolean> {
+    return handle.id.startsWith("dry-");
   }
 }
 
@@ -124,11 +127,12 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
   try {
     for (const name of ["projects", "cards.json"]) {
       const from = path.join(options.stateDir, name);
-      // Dereference: a symlinked folder must be copied, never shared with the real state.
+      // Dereference a symlinked top-level folder so it is copied, not shared; writes inside replace files by rename, never through a link.
       if (existsSync(from)) cpSync(from, path.join(scratch, name), { recursive: true, dereference: true });
     }
     // Inside the copy only: flag on, config enabled, no kill switch, no lock, no runs.
     const store = new LoopStore(scratch);
+    const existingCards = new Set(store.readCards().cards.map((card) => card.id));
     store.writeConfig({ enabled: true });
     writeFileSync(path.join(scratch, ".dry-run"), "Scratch copy for arcadia loop dry-run; safe to delete.\n");
     const launcher = new SimulatedLauncher(outcome);
@@ -188,7 +192,7 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
       });
       clock = new Date(at.getTime() + tickMinutes * 60_000);
     }
-    report.cards = store.readCards().cards.map((card) => ({
+    report.cards = store.readCards().cards.filter((card) => !existingCards.has(card.id)).map((card) => ({
       id: card.id, project: card.project, kind: card.kind, title: card.title, body: card.body, recommended: card.recommended
     }));
     return report;
