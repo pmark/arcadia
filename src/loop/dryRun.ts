@@ -1,0 +1,182 @@
+/**
+ * Dry run of the simplified loop: what would the next ticks do?
+ *
+ * Copies the loop state into a scratch folder, runs real ticks there with a
+ * simulated launcher (no process, no worktree, no spend) and reports each
+ * pick, its persona and brief, every skip reason and every card raised. The
+ * real state folder is only read, never written, and the scratch copy is
+ * removed afterwards.
+ *
+ * The rails are reported as they really stand (flag, config, kill switch,
+ * spend guard), then set aside inside the scratch copy so the picks are
+ * visible even while the loop is off. Nothing here can start a worker.
+ */
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { defaultSpendCheck, LOOP_FLAG_ENV, loopGate, type CapResult, type GateState, type SpendCheck } from "./rails.js";
+import { LoopStore } from "./store.js";
+import { runTick } from "./tick.js";
+import type { DecisionCard, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+
+export type SimulatedOutcome = "done" | "failed" | "needs-you";
+
+export interface DryRunOptions {
+  stateDir: string;
+  ticks?: number;
+  /** Minutes of simulated clock between ticks. */
+  tickMinutes?: number;
+  /** What every simulated worker reports at the next tick. */
+  outcome?: SimulatedOutcome;
+  provider?: string;
+  model?: string;
+  spendCheck?: SpendCheck;
+  env?: NodeJS.ProcessEnv;
+  now?: Date;
+}
+
+export interface DryRunStart {
+  tick: number;
+  at: string;
+  project: string;
+  plan: string;
+  taskId: string;
+  task: string;
+  persona: string;
+  acceptance: string[];
+  brief: string;
+}
+
+export interface DryRunTick {
+  tick: number;
+  at: string;
+  projects: { project: string; polled: string[]; started: string | null; skipped: string | null }[];
+  batchHeadline: string | null;
+}
+
+export interface DryRunReport {
+  /** The rails as they stand now, in the real state folder. */
+  realGate: GateState;
+  realSpend: CapResult & { provider: string };
+  /** True only when a real tick right now would be allowed to start work. */
+  wouldActNow: boolean;
+  simulated: { ticks: number; tickMinutes: number; outcome: SimulatedOutcome };
+  starts: DryRunStart[];
+  ticks: DryRunTick[];
+  cards: Pick<DecisionCard, "id" | "project" | "kind" | "title" | "body" | "recommended">[];
+}
+
+class SimulatedLauncher implements WorkerLauncher {
+  readonly name = "dry-run";
+  readonly started: WorkerStartRequest[] = [];
+  constructor(private readonly outcome: SimulatedOutcome) {}
+
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.started.push(request);
+    return { id: `dry-${this.started.length}` };
+  }
+
+  async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    const request = this.started[Number(handle.id.slice(4)) - 1];
+    const title = request?.task.title ?? handle.id;
+    if (this.outcome === "failed") return { kind: "failed", summary: `(dry run) simulated failure of "${title}".`, retryable: true };
+    if (this.outcome === "needs-you") {
+      return {
+        kind: "needs-you",
+        summary: "(dry run) simulated question.",
+        question: `(dry run) Which way for "${title}"?`,
+        questionKey: `dry-run:${request?.task.id ?? handle.id}`,
+        options: [
+          { id: "a", label: "Option A", consequence: "Simulated." },
+          { id: "b", label: "Option B", consequence: "Simulated." }
+        ],
+        recommended: "a"
+      };
+    }
+    return { kind: "done", summary: `(dry run) simulated completion of "${title}".` };
+  }
+
+  async stop(): Promise<boolean> {
+    return true;
+  }
+}
+
+export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> {
+  const env = options.env ?? process.env;
+  const provider = options.provider ?? "claude";
+  const ticks = Math.max(1, Math.min(options.ticks ?? 8, 200));
+  const tickMinutes = options.tickMinutes ?? 30;
+  const outcome = options.outcome ?? "done";
+  const spendCheck = options.spendCheck ?? defaultSpendCheck;
+
+  const realGate = loopGate(new LoopStore(options.stateDir), env);
+  const realSpend = { ...spendCheck(provider, options.model), provider };
+
+  const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-loop-dry-run-"));
+  try {
+    for (const name of ["projects", "cards.json"]) {
+      const from = path.join(options.stateDir, name);
+      if (existsSync(from)) cpSync(from, path.join(scratch, name), { recursive: true });
+    }
+    // Inside the copy only: flag on, config enabled, no kill switch, no lock, no runs.
+    const store = new LoopStore(scratch);
+    store.writeConfig({ enabled: true });
+    writeFileSync(path.join(scratch, ".dry-run"), "Scratch copy for arcadia loop dry-run; safe to delete.\n");
+    const launcher = new SimulatedLauncher(outcome);
+    let clock = options.now ?? new Date();
+    const report: DryRunReport = {
+      realGate,
+      realSpend,
+      wouldActNow: realGate.state === "on" && realSpend.ok,
+      simulated: { ticks, tickMinutes, outcome },
+      starts: [],
+      ticks: [],
+      cards: []
+    };
+
+    for (let index = 1; index <= ticks; index += 1) {
+      const at = clock;
+      const before = launcher.started.length;
+      const tick = await runTick({
+        store,
+        launcher,
+        provider,
+        model: options.model,
+        spendCheck: () => ({ ok: true }),
+        env: { [LOOP_FLAG_ENV]: "1" },
+        now: () => at
+      });
+      for (const request of launcher.started.slice(before)) {
+        report.starts.push({
+          tick: index,
+          at: at.toISOString(),
+          project: request.project.slug,
+          plan: request.plan.title,
+          taskId: request.task.id,
+          task: request.task.title,
+          persona: request.task.persona,
+          acceptance: request.task.acceptance,
+          brief: request.brief
+        });
+      }
+      report.ticks.push({
+        tick: index,
+        at: at.toISOString(),
+        projects: tick.projects.map((p) => ({
+          project: p.project,
+          polled: p.polled.map((item) => `${item.taskId}: ${item.outcome}`),
+          started: p.started ? `${p.started.taskId} (${p.started.persona})` : null,
+          skipped: p.skipped
+        })),
+        batchHeadline: tick.batch?.headline ?? null
+      });
+      clock = new Date(at.getTime() + tickMinutes * 60_000);
+    }
+    report.cards = store.readCards().cards.map((card) => ({
+      id: card.id, project: card.project, kind: card.kind, title: card.title, body: card.body, recommended: card.recommended
+    }));
+    return report;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}

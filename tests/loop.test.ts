@@ -430,3 +430,31 @@ describe("review fixes", () => {
     expect(launcher.started).toHaveLength(0);
   });
 });
+
+describe("loop dry run", () => {
+  it("reports picks, personas and cards without touching the real state or starting anything", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const state = tempDir();
+    const repo = tempDir();
+    const api = new LoopApi(state, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: repo });
+    const first = api.addQuickTask("arcadia", "Core: Pin a helper -- test passes @ellis");
+    api.addQuickTask("arcadia", "Core: Review it -- findings listed @nadia");
+    api.setPlanStatus("arcadia", first.plan.id, "approved");
+    const before = readFileSync(path.join(state, "projects", "arcadia.json"), "utf8");
+
+    const report = await dryRunLoop({
+      stateDir: state, ticks: 4, env: {}, now: new Date("2026-12-10T12:00:00Z"),
+      spendCheck: () => ({ ok: false, reason: "spend unknown" })
+    });
+
+    expect(report.realGate.state).toBe("disabled");
+    expect(report.realSpend.ok).toBe(false);
+    expect(report.wouldActNow).toBe(false);
+    expect(report.starts.map((start) => start.persona)).toEqual(["ellis", "nadia"]);
+    expect(report.starts[0]?.brief).toContain("Pin a helper");
+    expect(report.cards.filter((card) => card.kind === "done")).toHaveLength(2);
+    expect(readFileSync(path.join(state, "projects", "arcadia.json"), "utf8")).toBe(before);
+    expect(api.store.readConfig().enabled).toBe(false);
+  });
+});

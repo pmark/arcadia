@@ -57,3 +57,11 @@ State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_
 ## For the web app
 
 Import `LoopApi` from `src/loop/index.ts`. Every method returns plain JSON-safe types from `src/loop/types.ts`.
+
+## Dry run
+
+```sh
+arcadia loop dry-run --state <dir> [--ticks 16] [--every 30] [--outcome done|failed|needs-you] [--briefs] [--json]
+```
+
+Reports the real switches and the spend guard's verdict, then runs real ticks on a scratch copy of the state with a simulated worker that reports the chosen outcome at the next tick. It prints each pick, its persona and (with `--briefs`) the brief, every skip reason, every notification headline and every card. It starts no process and never writes the state folder; the scratch copy is deleted afterwards.
