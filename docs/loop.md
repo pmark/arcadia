@@ -61,7 +61,7 @@ Import `LoopApi` from `src/loop/index.ts`. Every method returns plain JSON-safe 
 ## Dry run
 
 ```sh
-arcadia loop dry-run --state <dir> [--ticks 16] [--every 30] [--outcome done|failed|needs-you] [--briefs] [--json]
+arcadia loop dry-run --state <dir> [--ticks 8] [--every 30] [--outcome done|failed|needs-you] [--briefs] [--json]
 ```
 
-Reports the real switches and the spend guard's verdict, then runs real ticks on a scratch copy of the state with a simulated worker that reports the chosen outcome at the next tick. It prints each pick, its persona and (with `--briefs`) the brief, every skip reason, every notification headline and every card. It starts no process and never writes the state folder; the scratch copy is deleted afterwards.
+Reports the real switches and the spend guard's verdict, then runs real ticks on a scratch copy of the state with a simulated worker that reports the chosen outcome at the next tick. It prints each pick, its persona and (with `--briefs`) the brief, every skip reason, every notification headline and every card. It starts no worker and never writes the state folder (symlinked folders are copied, not shared); the scratch copy is deleted afterwards. A task that is really running is kept running in the simulation. The spend reading runs the same read-only sign-in probes as every launcher.

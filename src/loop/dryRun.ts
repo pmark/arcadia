@@ -9,7 +9,9 @@
  *
  * The rails are reported as they really stand (flag, config, kill switch,
  * spend guard), then set aside inside the scratch copy so the picks are
- * visible even while the loop is off. Nothing here can start a worker.
+ * visible even while the loop is off. Nothing here can start a worker; the
+ * real spend reading runs the same read-only sign-in probes every launcher
+ * runs. A task that is really running stays running in the simulation.
  */
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,8 +60,10 @@ export interface DryRunReport {
   /** The rails as they stand now, in the real state folder. */
   realGate: GateState;
   realSpend: CapResult & { provider: string };
-  /** True only when a real tick right now would be allowed to start work. */
-  wouldActNow: boolean;
+  /** True when the switches and spend guard would let a real tick start work; caps and ready tasks are in the ticks. */
+  switchesAllowStarts: boolean;
+  /** Tasks really running now, copied as still running. */
+  inFlight: { project: string; taskId: string; task: string; persona: string }[];
   simulated: { ticks: number; tickMinutes: number; outcome: SimulatedOutcome };
   starts: DryRunStart[];
   ticks: DryRunTick[];
@@ -77,6 +81,8 @@ class SimulatedLauncher implements WorkerLauncher {
   }
 
   async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    // A real worker copied from the state is still running as far as the simulation knows.
+    if (!handle.id.startsWith("dry-")) return null;
     const request = this.started[Number(handle.id.slice(4)) - 1];
     const title = request?.task.title ?? handle.id;
     if (this.outcome === "failed") return { kind: "failed", summary: `(dry run) simulated failure of "${title}".`, retryable: true };
@@ -104,8 +110,10 @@ class SimulatedLauncher implements WorkerLauncher {
 export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> {
   const env = options.env ?? process.env;
   const provider = options.provider ?? "claude";
-  const ticks = Math.max(1, Math.min(options.ticks ?? 8, 200));
+  const ticks = options.ticks ?? 8;
   const tickMinutes = options.tickMinutes ?? 30;
+  if (!Number.isInteger(ticks) || ticks < 1 || ticks > 200) throw new Error("ticks must be a whole number from 1 to 200.");
+  if (!Number.isFinite(tickMinutes) || tickMinutes <= 0) throw new Error("tickMinutes must be a positive number.");
   const outcome = options.outcome ?? "done";
   const spendCheck = options.spendCheck ?? defaultSpendCheck;
 
@@ -116,7 +124,8 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
   try {
     for (const name of ["projects", "cards.json"]) {
       const from = path.join(options.stateDir, name);
-      if (existsSync(from)) cpSync(from, path.join(scratch, name), { recursive: true });
+      // Dereference: a symlinked folder must be copied, never shared with the real state.
+      if (existsSync(from)) cpSync(from, path.join(scratch, name), { recursive: true, dereference: true });
     }
     // Inside the copy only: flag on, config enabled, no kill switch, no lock, no runs.
     const store = new LoopStore(scratch);
@@ -127,12 +136,19 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
     const report: DryRunReport = {
       realGate,
       realSpend,
-      wouldActNow: realGate.state === "on" && realSpend.ok,
+      switchesAllowStarts: realGate.state === "on" && realSpend.ok,
+      inFlight: [],
       simulated: { ticks, tickMinutes, outcome },
       starts: [],
       ticks: [],
       cards: []
     };
+
+    for (const slug of store.listProjectSlugs()) {
+      for (const task of store.requireProject(slug).tasks.filter((item) => item.status === "running")) {
+        report.inFlight.push({ project: slug, taskId: task.id, task: task.title, persona: task.persona });
+      }
+    }
 
     for (let index = 1; index <= ticks; index += 1) {
       const at = clock;

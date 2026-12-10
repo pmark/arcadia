@@ -135,7 +135,7 @@ export function registerLoopCommands(program: Command): void {
     print(options, api(options).turnOn().gate, () => ["Kill switch cleared."]);
   })());
 
-  common(loop.command("dry-run").description("Show what the next ticks would do, on a scratch copy of the state; starts nothing and writes nothing")
+  common(loop.command("dry-run").description("Show what the next ticks would do, on a scratch copy of the state; starts no worker and never writes the state")
     .option("--ticks <n>", "Ticks to simulate", "8")
     .option("--every <minutes>", "Simulated minutes between ticks", "30")
     .option("--outcome <kind>", "What each simulated worker reports: done, failed or needs-you", "done")
@@ -153,9 +153,11 @@ export function registerLoopCommands(program: Command): void {
         model: options.model
       });
       print(options, report, () => [
-        `DRY RUN: nothing was started or written.`,
+        `DRY RUN: no worker was started and the state folder was not written.`,
         `Real switches: ${report.realGate.state}${"reason" in report.realGate ? ` (${report.realGate.reason})` : ""}; spend guard ${report.realSpend.ok ? "clear" : `refuses (${report.realSpend.reason})`}.`,
-        `A real tick now would ${report.wouldActNow ? "start work" : "start nothing"}. Simulating ${report.simulated.ticks} tick(s) every ${report.simulated.tickMinutes} min with workers reporting "${report.simulated.outcome}":`,
+        `The switches and spend guard ${report.switchesAllowStarts ? "allow" : "block"} real starts now.`,
+        ...report.inFlight.map((task) => `  Really running (kept running here): ${task.project} / ${task.task} (${task.persona})`),
+        `Simulating ${report.simulated.ticks} tick(s) every ${report.simulated.tickMinutes} min with workers reporting "${report.simulated.outcome}":`,
         ...report.ticks.flatMap((tick) => [
           `  Tick ${tick.tick} (${tick.at})${tick.batchHeadline ? `: notify "${tick.batchHeadline}"` : ""}`,
           ...tick.projects.map((p) => `    ${p.project}: ${p.polled.length ? `polled ${p.polled.join(", ")}; ` : ""}${p.started ? `start ${p.started}` : `start nothing (${p.skipped ?? "no reason"})`}`)

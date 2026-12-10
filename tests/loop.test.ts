@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -442,6 +442,7 @@ describe("loop dry run", () => {
     api.addQuickTask("arcadia", "Core: Review it -- findings listed @nadia");
     api.setPlanStatus("arcadia", first.plan.id, "approved");
     const before = readFileSync(path.join(state, "projects", "arcadia.json"), "utf8");
+    const filesBefore = readdirSync(state, { recursive: true }).map(String).sort();
 
     const report = await dryRunLoop({
       stateDir: state, ticks: 4, env: {}, now: new Date("2026-12-10T12:00:00Z"),
@@ -450,11 +451,49 @@ describe("loop dry run", () => {
 
     expect(report.realGate.state).toBe("disabled");
     expect(report.realSpend.ok).toBe(false);
-    expect(report.wouldActNow).toBe(false);
+    expect(report.switchesAllowStarts).toBe(false);
     expect(report.starts.map((start) => start.persona)).toEqual(["ellis", "nadia"]);
     expect(report.starts[0]?.brief).toContain("Pin a helper");
     expect(report.cards.filter((card) => card.kind === "done")).toHaveLength(2);
     expect(readFileSync(path.join(state, "projects", "arcadia.json"), "utf8")).toBe(before);
     expect(api.store.readConfig().enabled).toBe(false);
+    expect(readdirSync(state, { recursive: true }).map(String).sort()).toEqual(filesBefore);
+  });
+
+  it("keeps a really running worker running and starts nothing beside it", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const { state, api, tick, launcher } = setup();
+    const added = api.addQuickTask("ppn", "Core: First -- passes");
+    api.addQuickTask("ppn", "Core: Second -- passes");
+    api.setPlanStatus("ppn", added.plan.id, "approved");
+    await tick();
+    expect(launcher.started).toHaveLength(1);
+
+    const report = await dryRunLoop({ stateDir: state, ticks: 2, env: {}, now: new Date("2026-12-10T12:05:00Z"), spendCheck: clear });
+    expect(report.inFlight.map((task) => task.task)).toEqual(["First"]);
+    expect(report.starts).toHaveLength(0);
+    expect(report.cards.filter((card) => card.kind === "done")).toHaveLength(0);
+  });
+
+  it("copies a symlinked projects folder instead of writing through it", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const real = tempDir();
+    const api = new LoopApi(real, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: tempDir() });
+    const added = api.addQuickTask("arcadia", "Core: Pin -- passes");
+    api.setPlanStatus("arcadia", added.plan.id, "approved");
+    const linked = tempDir();
+    symlinkSync(path.join(real, "projects"), path.join(linked, "projects"));
+    const before = readFileSync(path.join(real, "projects", "arcadia.json"), "utf8");
+
+    const report = await dryRunLoop({ stateDir: linked, ticks: 2, env: {}, spendCheck: clear });
+    expect(report.starts).toHaveLength(1);
+    expect(readFileSync(path.join(real, "projects", "arcadia.json"), "utf8")).toBe(before);
+  });
+
+  it("refuses ticks or minutes that are not usable numbers", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    await expect(dryRunLoop({ stateDir: tempDir(), ticks: Number.NaN, env: {}, spendCheck: clear })).rejects.toThrow(/ticks/);
+    await expect(dryRunLoop({ stateDir: tempDir(), tickMinutes: -5, env: {}, spendCheck: clear })).rejects.toThrow(/tickMinutes/);
   });
 });
