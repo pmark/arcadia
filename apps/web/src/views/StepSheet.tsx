@@ -13,6 +13,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine } from "./Focus.tsx";
+import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -91,7 +92,7 @@ export function StepSheet({
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : step.kind === "you" ? (
-            <Instructions step={step} />
+            <Instructions key={step.code} step={step} />
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} />
           )}
@@ -106,19 +107,16 @@ export function StepSheet({
 function Instructions({ step }: { step: BoardStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
-  // The last saved ticks, from the server's own answer, so a quick second tick never drops the first.
+  // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
   const serverTicks = JSON.stringify(step.checked ?? []);
-  const [saved, setSaved] = useState<number[]>(step.checked ?? []);
-  useEffect(() => setSaved(JSON.parse(serverTicks) as number[]), [serverTicks]);
-  const checked = new Set(saved);
+  const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? []));
+  useEffect(() => setTicks((prev) => ticksFromBoard(prev, JSON.parse(serverTicks) as number[])), [serverTicks]);
+  const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
   const toggle = (i: number) => {
-    const next = new Set(checked);
-    if (next.has(i)) next.delete(i);
-    else next.add(i);
-    void run((s) => s.markStep(step.code, { checked: [...next] })).then((updated) => {
-      if (updated) setSaved(updated.checked ?? []);
+    void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i) })).then((updated) => {
+      if (updated) setTicks(ticksFromSave(updated.checked ?? []));
     });
   };
   return (

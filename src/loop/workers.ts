@@ -95,6 +95,11 @@ export const DEFAULT_WORKER_DENY = [
   "Bash(git push * --force*)",
   "Bash(git push * -f*)",
   "Bash(git push * +*)",
+  // -f run together with -u, the usual pairing (a wider "-*f*" would also catch ordinary branch names).
+  "Bash(git push -uf*)",
+  "Bash(git push -fu*)",
+  "Bash(git push * -uf*)",
+  "Bash(git push * -fu*)",
   "Bash(git config:*)",
   "Bash(git reset --hard:*)"
 ];
