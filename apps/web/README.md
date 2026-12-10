@@ -1,0 +1,53 @@
+# arcadia-web: the operator app
+
+The operator's one app for running a portfolio of Projects: Vite + React + TypeScript, served by the Arcadia host, later wrapped for iOS with Capacitor. It follows [`/DESIGN.md`](../../DESIGN.md) strictly; where a component and DESIGN.md disagree, the component is the bug.
+
+Nothing here touches the live crew, production or the existing Next.js dashboard. Until the host mounts it, it runs on fixtures.
+
+## Run it
+
+```sh
+pnpm install
+pnpm --filter arcadia-web dev        # http://127.0.0.1:3030, API on fixtures
+pnpm --filter arcadia-web build      # tokens + typecheck + bundle to dist/
+pnpm --filter arcadia-web serve      # dist/ + API on one port (3031), the host's shape
+pnpm exec vitest run apps/web        # seam, status, brand and token-literal tests
+```
+
+`?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
+
+## What's on screen
+
+| Place | What it shows |
+|---|---|
+| Portfolio (`#/`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
+| Project (`#/p/:slug`) | The Project's one conversation with its coordinator (Signal, later Relay), cards inline where raised; beside it the map: module → proposal / plan → task, each plan drawn as a route of stops |
+| Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
+| Docs tab | The Project's `docs/` as its index file groups it |
+| Crew tab | Persona insignia and what each one holds now |
+
+## The seam
+
+`src/contract/operator.ts` is the only interface the UI reads and writes through (`OperatorSource`). The loop shapes in it mirror `src/loop/types.ts` from the simplified production loop (PR #3399) field for field; the conversation, portfolio, brand, docs and weather shapes are the app's own.
+
+- `src/contract/routes.ts`: the HTTP table, written once and used by both server and client.
+- `server/handler.ts`: `createOperatorHandler(source)`, a plain `node:http` handler the host process can mount with no framework.
+- `src/client/http.ts`: the browser's `OperatorSource` over that API.
+- `src/fixtures/`: an in-memory `OperatorSource` with a realistic portfolio. Every state in it is invented.
+
+To go live, the host implements `OperatorSource` over `LoopApi` plus a conversation store and passes it to `createOperatorHandler`. Verbs map one to one (`answerCard`, `promoteProposal`, `approvePlan`, `addTask` → `addQuickTask`, `setPaused` → `updateSettings`). The adapter adds no authority.
+
+## Design system in code
+
+- `scripts/build-tokens.mjs` turns `docs/design/tokens/*.json` into `src/styles/tokens.css` and a typed `src/design/tokens.ts`, and fails on any WCAG AA miss in DESIGN.md §3's allowed pairs (translucent surfaces composited over the canvas; the worst-case sky check is still owed).
+- `src/design/brand.ts` derives a Project's `accent-ink`, `accent-text` and dark-scheme accent from its one accent colour by walking OKLCH lightness, and caps the tint. Brand scopes nest portfolio → Project through `data-scope` / `data-branded`.
+- `src/design/status.ts` maps every record state onto the eight-status vocabulary; `StatusGlyph` draws shape + colour + accessible word.
+- `src/components/Insignia.tsx` draws the persona glyphs from `docs/design/arcadia-agent-insignia-prompts.md`. Iris has no glyph there yet, so hers is provisional.
+- `src/design/literals.test.ts` fails on any raw colour, `px` or `ms` in a component.
+- `src/sky/` is the Mission Control sol sky, copied from the dashboard's port with only the scheme attribute renamed.
+
+## Owed next
+
+- Host adapter onto `LoopApi` once #3399 merges, and a conversation store for the coordinator.
+- A phone layout that switches between conversation and map instead of stacking them.
+- Markdown rendering for docs; the worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).

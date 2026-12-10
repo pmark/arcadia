@@ -1,0 +1,132 @@
+import { useState } from "react";
+import type { DecisionCard, Persona, ProjectSummary } from "../contract/operator.ts";
+import { useWrite } from "../client/data.tsx";
+import { StatusGlyph } from "./StatusGlyph.tsx";
+import { Mark } from "./Mark.tsx";
+import { Scope } from "./Scope.tsx";
+
+/**
+ * DESIGN.md §6.4: only a Card asks for anything. One question, up to four
+ * options with a one-line consequence, a marked recommendation, answered in
+ * place, then sealed with who and when. Answer buttons never take the brand
+ * accent (DESIGN.md §4).
+ */
+export function DecisionCardView({
+  card,
+  project,
+  compact = false
+}: {
+  card: DecisionCard;
+  project?: Pick<ProjectSummary, "title" | "brand"> | null;
+  people?: Persona[];
+  compact?: boolean;
+}) {
+  const { run, busy, error } = useWrite();
+  const [choice, setChoice] = useState<string | null>(card.recommended);
+  const [note, setNote] = useState("");
+  const [noting, setNoting] = useState(false);
+  const sealed = !!card.answer;
+  const status = sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
+  const options = card.options.slice(0, 4);
+  const qid = `card-q-${card.id}`;
+
+  const body = (
+    <article className="panel card stack" data-kind={card.kind} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
+      <div className="row">
+        <StatusGlyph status={status} size="lg" />
+        {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
+        <h3 id={qid} className="t-heading grow">
+          {card.title}
+        </h3>
+      </div>
+      {card.body && !compact && <p className="t-small" style={{ margin: 0 }}>{card.body}</p>}
+
+      {sealed ? (
+        <Sealed card={card} />
+      ) : (
+        <>
+          <div className="options" role="radiogroup" aria-label="Options">
+            {options.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                className="option"
+                role="radio"
+                aria-checked={choice === o.id}
+                aria-pressed={choice === o.id}
+                data-recommended={card.recommended === o.id ? "" : undefined}
+                onClick={() => setChoice(o.id)}
+              >
+                <span className="option-dot" aria-hidden="true" />
+                <span className="row">
+                  <span className="option-label grow">{o.label}</span>
+                  {card.recommended === o.id && (
+                    <span className="t-label recommend" title="Recommended">
+                      ★ Recommended
+                    </span>
+                  )}
+                </span>
+                <span className="option-consequence">{o.consequence}</span>
+              </button>
+            ))}
+          </div>
+          {noting && (
+            <textarea className="field" rows={2} placeholder="Add a note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
+          )}
+          <div className="spread">
+            <div className="row-tight">
+              {card.links.map((l) => (
+                <a key={l.url} className="btn btn-quiet" href={l.url} target="_blank" rel="noreferrer">
+                  {l.label}
+                </a>
+              ))}
+              {!noting && (
+                <button type="button" className="btn btn-quiet" onClick={() => setNoting(true)}>
+                  Add note
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-answer"
+              disabled={!choice || busy}
+              onClick={() => void run((s) => s.answerCard(card.id, { optionId: choice!, note: note.trim() || undefined }))}
+            >
+              {busy ? "Sending…" : "Answer"}
+            </button>
+          </div>
+          {error && (
+            <p className="t-small" role="alert">
+              <StatusGlyph status="failed" size="sm" /> {error.message}
+            </p>
+          )}
+        </>
+      )}
+    </article>
+  );
+  return project ? (
+    <Scope kind="project" brand={project.brand}>
+      {body}
+    </Scope>
+  ) : (
+    body
+  );
+}
+
+function Sealed({ card }: { card: DecisionCard }) {
+  const answer = card.answer!;
+  const option = card.options.find((o) => o.id === answer.optionId);
+  const when = new Date(answer.answeredAt);
+  return (
+    <div className="seal" aria-label="Answered">
+      <StatusGlyph status="done" size="md" label="Answered" />
+      <div className="grow">
+        <div className="option-label">{option?.label ?? answer.optionId}</div>
+        {answer.note && <div className="t-small">“{answer.note}”</div>}
+      </div>
+      <time className="t-label" dateTime={answer.answeredAt} title={when.toLocaleString()}>
+        You · {when.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+      </time>
+    </div>
+  );
+}

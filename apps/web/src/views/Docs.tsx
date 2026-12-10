@@ -1,0 +1,36 @@
+import { useRead } from "../client/data.tsx";
+import { href } from "../client/router.ts";
+import { Reading, Failed } from "../components/Reading.tsx";
+import { DocGlyph } from "./Conversation.tsx";
+
+/** The Project's memory: docs/, as its one index file groups it. */
+export function DocsList({ slug }: { slug: string }) {
+  const docs = useRead(`docs:${slug}`, (s) => s.docs(slug));
+  if (!docs.data) return docs.state === "error" ? <Failed error={docs.error} /> : <Reading what="the docs index" />;
+  const sections = [...new Set(docs.data.entries.map((e) => e.section))];
+  return (
+    <div className="stack-group">
+      <p className="t-label" style={{ margin: 0 }} title="The index every note is listed in">
+        {docs.data.indexPath}
+      </p>
+      {sections.map((section) => (
+        <section key={section} className="stack" aria-label={section}>
+          <h3 className="t-label" style={{ margin: 0 }}>
+            {section}
+          </h3>
+          {docs.data!.entries
+            .filter((e) => e.section === section)
+            .map((e) => (
+              <a key={e.path} className="node" href={href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: e.path } })} title={e.path}>
+                <DocGlyph />
+                <span className="grow stack" style={{ gap: 0 }}>
+                  <span>{e.title}</span>
+                  <span className="t-small">{e.description}</span>
+                </span>
+              </a>
+            ))}
+        </section>
+      ))}
+    </div>
+  );
+}

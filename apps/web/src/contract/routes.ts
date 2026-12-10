@@ -1,0 +1,127 @@
+/**
+ * The HTTP shape of OperatorSource, written once. The server dispatches with
+ * `ROUTES[name].call`, and the browser client builds requests with `ROUTES[name]`
+ * metadata, so the two can't drift.
+ */
+import { OperatorError, type OperatorSource } from "./operator.ts";
+
+type Params = Record<string, string>;
+
+interface RouteDef {
+  method: "GET" | "POST";
+  /** Path below the API prefix, with :params. */
+  path: string;
+  call(source: OperatorSource, params: Params, query: URLSearchParams, body: unknown): Promise<unknown>;
+}
+
+function str(body: unknown, key: string, max = 4000): string {
+  const value = (body as Record<string, unknown> | null)?.[key];
+  if (typeof value !== "string" || value.trim() === "") throw new OperatorError("invalid", `${key} is required`);
+  if (value.length > max) throw new OperatorError("invalid", `${key} is too long`);
+  return value;
+}
+
+function optStr(body: unknown, key: string, max = 4000): string | undefined {
+  const value = (body as Record<string, unknown> | null)?.[key];
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || value.length > max) throw new OperatorError("invalid", `${key} is invalid`);
+  return value;
+}
+
+function p(params: Params, key: string): string {
+  const value = params[key];
+  if (!value) throw new OperatorError("invalid", `${key} is required`);
+  return value;
+}
+
+export const ROUTES = {
+  weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
+  portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },
+  personas: { method: "GET", path: "/personas", call: (s) => s.personas() },
+  project: { method: "GET", path: "/projects/:slug", call: (s, pr) => s.project(p(pr, "slug")) },
+  conversation: {
+    method: "GET",
+    path: "/projects/:slug/conversation",
+    call: (s, pr, q) =>
+      s.conversation(p(pr, "slug"), {
+        before: q.get("before") ?? undefined,
+        limit: q.get("limit") ? Number(q.get("limit")) : undefined
+      })
+  },
+  say: { method: "POST", path: "/projects/:slug/conversation", call: (s, pr, _q, b) => s.say(p(pr, "slug"), str(b, "text")) },
+  cards: {
+    method: "GET",
+    path: "/cards",
+    call: (s, _pr, q) =>
+      s.cards({ project: q.get("project") ?? undefined, open: q.has("open") ? q.get("open") !== "false" : undefined })
+  },
+  answerCard: {
+    method: "POST",
+    path: "/cards/:id/answer",
+    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: str(b, "optionId", 64), note: optStr(b, "note", 2000) })
+  },
+  addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
+  addProposal: {
+    method: "POST",
+    path: "/projects/:slug/proposals",
+    call: (s, pr, _q, b) =>
+      s.addProposal(p(pr, "slug"), { moduleId: str(b, "moduleId", 128), title: str(b, "title", 200), body: str(b, "body") })
+  },
+  promoteProposal: {
+    method: "POST",
+    path: "/projects/:slug/proposals/:id/promote",
+    call: (s, pr) => s.promoteProposal(p(pr, "slug"), p(pr, "id"))
+  },
+  approvePlan: {
+    method: "POST",
+    path: "/projects/:slug/plans/:id/approve",
+    call: (s, pr) => s.approvePlan(p(pr, "slug"), p(pr, "id"))
+  },
+  setPaused: {
+    method: "POST",
+    path: "/projects/:slug/paused",
+    call: (s, pr, _q, b) => {
+      const paused = (b as Record<string, unknown> | null)?.paused;
+      if (typeof paused !== "boolean") throw new OperatorError("invalid", "paused must be true or false");
+      return s.setPaused(p(pr, "slug"), paused);
+    }
+  },
+  docs: { method: "GET", path: "/projects/:slug/docs", call: (s, pr) => s.docs(p(pr, "slug")) },
+  doc: {
+    method: "GET",
+    path: "/projects/:slug/doc",
+    call: (s, pr, q) => {
+      const path = q.get("path");
+      if (!path) throw new OperatorError("invalid", "path is required");
+      return s.doc(p(pr, "slug"), path);
+    }
+  }
+} satisfies Record<string, RouteDef>;
+
+export type RouteName = keyof typeof ROUTES;
+
+export function matchRoute(method: string, path: string): { name: RouteName; params: Params } | null {
+  const parts = path.split("/").filter(Boolean);
+  for (const [name, def] of Object.entries(ROUTES) as [RouteName, RouteDef][]) {
+    if (def.method !== method) continue;
+    const pattern = def.path.split("/").filter(Boolean);
+    if (pattern.length !== parts.length) continue;
+    const params: Params = {};
+    let ok = true;
+    for (let i = 0; i < pattern.length; i += 1) {
+      const seg = pattern[i];
+      const actual = parts[i];
+      if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(actual);
+      else if (seg !== actual) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return { name, params };
+  }
+  return null;
+}
+
+export function fillPath(path: string, params: Params): string {
+  return path.replace(/:([a-zA-Z]+)/g, (_m, key: string) => encodeURIComponent(params[key] ?? ""));
+}

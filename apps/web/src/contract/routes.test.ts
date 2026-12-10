@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ROUTES, fillPath, matchRoute } from "./routes.ts";
+import { createOperatorHandler } from "../../server/handler.ts";
+import { createFixtureSource } from "../fixtures/source.ts";
+import { createHttpSource } from "../client/http.ts";
+import type { OperatorSource } from "./operator.ts";
+
+describe("operator routes", () => {
+  it("matches every route by its own path and fills it back", () => {
+    for (const [name, def] of Object.entries(ROUTES)) {
+      const path = fillPath(def.path, { slug: "ppn", id: "x 1" });
+      expect(matchRoute(def.method, path)?.name).toBe(name);
+    }
+  });
+
+  it("covers every OperatorSource verb exactly once", () => {
+    const verbs = Object.keys(createFixtureSource()).sort();
+    expect(Object.keys(ROUTES).sort()).toEqual(verbs);
+  });
+
+  it("refuses unknown paths and methods", () => {
+    expect(matchRoute("GET", "/nope")).toBeNull();
+    expect(matchRoute("DELETE", "/portfolio")).toBeNull();
+  });
+});
+
+describe("HTTP round trip", () => {
+  async function withServer(fn: (client: OperatorSource) => Promise<void>) {
+    const handle = createOperatorHandler(createFixtureSource());
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await fn(createHttpSource(`http://127.0.0.1:${port}`));
+    } finally {
+      server.close();
+    }
+  }
+
+  it("serves the portfolio, answers a card and seals it", async () => {
+    await withServer(async (client) => {
+      const portfolio = await client.portfolio();
+      expect(portfolio.projects.map((p) => p.slug)).toContain("ppn");
+      const open = await client.cards({ project: "ppn", open: true });
+      const card = open.find((c) => c.id === "card-ppn-email")!;
+      const answered = await client.answerCard(card.id, { optionId: "detailed", note: "ship it" });
+      expect(answered.answer).toMatchObject({ optionId: "detailed", note: "ship it", by: "operator" });
+      const project = await client.project("ppn");
+      expect(project.tasks.find((t) => t.id === card.taskId)?.openCardId).toBeNull();
+      await expect(client.answerCard(card.id, { optionId: "short" })).rejects.toMatchObject({ code: "conflict" });
+    });
+  });
+
+  it("promotes a proposal to a draft plan and approves it", async () => {
+    await withServer(async (client) => {
+      const plan = await client.promoteProposal("ppn", "p-sms");
+      expect(plan.status).toBe("draft");
+      const approved = await client.approvePlan("ppn", plan.id);
+      expect(approved.status).toBe("approved");
+      const project = await client.project("ppn");
+      expect(project.proposals.find((p) => p.id === "p-sms")).toMatchObject({ status: "promoted", planId: plan.id });
+    });
+  });
+
+  it("validates input and reports not found", async () => {
+    await withServer(async (client) => {
+      await expect(client.say("ppn", "   ")).rejects.toMatchObject({ code: "invalid" });
+      await expect(client.project("nope")).rejects.toMatchObject({ code: "not_found" });
+      await expect(client.answerCard("card-ppn-email", { optionId: "made-up" })).rejects.toMatchObject({ code: "invalid" });
+    });
+  });
+
+  it("keeps one conversation per project", async () => {
+    await withServer(async (client) => {
+      const said = await client.say("numbertrek", "Ship the levels.");
+      const ppn = await client.conversation("ppn");
+      const nt = await client.conversation("numbertrek");
+      expect(nt.some((m) => m.id === said.id)).toBe(true);
+      expect(ppn.some((m) => m.id === said.id)).toBe(false);
+    });
+  });
+});

@@ -1,0 +1,256 @@
+import { useEffect, useRef } from "react";
+import type { Persona } from "../contract/operator.ts";
+import { useRead, useWrite } from "../client/data.tsx";
+import { go, href, type Sheet } from "../client/router.ts";
+import { isBlocked, planStatus, proposalStatus, taskStatus, STATUS_WORD } from "../design/status.ts";
+import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { Insignia } from "../components/Insignia.tsx";
+import { Route } from "../components/Route.tsx";
+import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
+import { Reading, Failed } from "../components/Reading.tsx";
+import type { FullProject } from "./Project.tsx";
+
+/** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
+export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
+  const close = () => go({ name: "project", slug: project.slug, tab: sheet.kind === "doc" ? "docs" : "map", sheet: null });
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  return (
+    <>
+      <div className="scrim" onClick={close} aria-hidden="true" />
+      <div className="sheet stack-group" role="dialog" aria-modal="true" aria-label={`${sheet.kind} details`} tabIndex={-1} ref={ref}>
+        <div className="spread">
+          <span className="t-label">{sheet.kind}</span>
+          <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
+            <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        {sheet.kind === "task" && <TaskSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "plan" && <PlanSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "proposal" && <ProposalSheet project={project} id={sheet.id} />}
+        {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
+      </div>
+    </>
+  );
+}
+
+function Missing({ what }: { what: string }) {
+  return <Failed error={new Error(`This ${what} isn't in the project any more.`)} />;
+}
+
+function TaskSheet({ project, people, id }: { project: FullProject; people: Persona[]; id: string }) {
+  const task = project.tasks.find((t) => t.id === id);
+  const card = useRead(`card-for:${id}`, (s) => s.cards({ project: project.slug, open: true }));
+  if (!task) return <Missing what="task" />;
+  const byId = new Map(project.tasks.map((t) => [t.id, t]));
+  const status = isBlocked(task, byId) ? "blocked" : taskStatus(task.status);
+  const plan = project.plans.find((p) => p.id === task.planId);
+  const who = people.find((p) => p.id === task.persona);
+  const open = card.data?.find((c) => c.id === task.openCardId);
+  const met = task.status === "done";
+  return (
+    <>
+      <div className="row">
+        <StatusGlyph status={status} size="xl" />
+        <div className="grow">
+          <h2 className="t-title">{task.title}</h2>
+          <StatusPair status={status} size="sm" />
+        </div>
+      </div>
+      {open && <DecisionCardView card={open} />}
+      <section className="stack" aria-label="Acceptance criteria">
+        <h3 className="t-label" style={{ margin: 0 }}>
+          Done when
+        </h3>
+        {task.acceptance.length ? (
+          <ul className="criteria">
+            {task.acceptance.map((a, i) => (
+              <li key={i}>
+                <StatusGlyph status={met ? "done" : "waiting"} size="md" label={met ? "Met" : "Not yet shown"} />
+                <span>{a}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="t-small" style={{ margin: 0 }}>
+            No criteria yet. Rowan adds them before the task starts.
+          </p>
+        )}
+      </section>
+      <section className="row">
+        <Insignia persona={task.persona} size="xl" plate people={people} />
+        <div className="stack" style={{ gap: 0 }}>
+          <span className="t-heading">{who?.name ?? task.persona}</span>
+          <span className="t-small">{who?.purpose}</span>
+        </div>
+      </section>
+      {task.dependsOn.length > 0 && (
+        <section className="stack" aria-label="Waits for">
+          <h3 className="t-label" style={{ margin: 0 }}>
+            Waits for
+          </h3>
+          {task.dependsOn.map((d) => {
+            const dep = byId.get(d);
+            return (
+              <a key={d} className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: d } })}>
+                <StatusGlyph status={dep ? taskStatus(dep.status) : "unknown"} size="md" />
+                <span>{dep?.title ?? d}</span>
+              </a>
+            );
+          })}
+        </section>
+      )}
+      {task.attempts.length > 0 && (
+        <section className="stack" aria-label="Attempts">
+          <h3 className="t-label" style={{ margin: 0 }}>
+            Attempts
+          </h3>
+          {task.attempts.map((a) => (
+            <div key={a.id} className="panel-sunken row">
+              <Insignia persona={a.persona} size="md" people={people} />
+              <div className="grow stack" style={{ gap: 0 }}>
+                <span className="t-small" style={{ color: "var(--color-ink-primary)" }}>
+                  {a.summary}
+                </span>
+                <span className="row-tight">
+                  {a.links.map((l) => (
+                    <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="t-small">
+                      {l.label}
+                    </a>
+                  ))}
+                </span>
+              </div>
+              <time className="t-label" dateTime={a.startedAt}>
+                {new Date(a.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+              </time>
+            </div>
+          ))}
+        </section>
+      )}
+      {plan && (
+        <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })}>
+          <span className="t-label">Plan</span>
+          <span>{plan.title}</span>
+        </a>
+      )}
+    </>
+  );
+}
+
+function PlanSheet({ project, people, id }: { project: FullProject; people: Persona[]; id: string }) {
+  const plan = project.plans.find((p) => p.id === id);
+  const { run, busy, error } = useWrite();
+  if (!plan) return <Missing what="plan" />;
+  const tasks = project.tasks.filter((t) => t.planId === plan.id).sort((a, b) => a.order - b.order);
+  const status = planStatus(plan.status, tasks);
+  const proposal = project.proposals.find((p) => p.id === plan.proposalId);
+  const module = project.modules.find((m) => m.id === plan.moduleId);
+  return (
+    <>
+      <div className="row">
+        <StatusGlyph status={status} size="xl" />
+        <div className="grow">
+          <span className="t-label">{module?.title}</span>
+          <h2 className="t-title">{plan.title}</h2>
+        </div>
+      </div>
+      <p style={{ margin: 0 }}>{plan.outcome}</p>
+      <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
+      {(plan.status === "draft" || plan.status === "paused") && (
+        <div className="row">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.approvePlan(project.slug, plan.id))}>
+            {plan.status === "draft" ? "Approve plan" : "Resume plan"}
+          </button>
+          <span className="t-small">{plan.status === "draft" ? "The loop may start its tasks." : "Its tasks may start again."}</span>
+        </div>
+      )}
+      {error && <Failed error={error} />}
+      <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Tasks">
+        {tasks.map((t) => (
+          <li key={t.id}>
+            <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
+              <StatusGlyph status={taskStatus(t.status)} size="md" />
+              <span className="grow">{t.title}</span>
+              <span className="t-label" title={`${t.acceptance.length} acceptance criteria`}>
+                {t.acceptance.length}✓
+              </span>
+              <Insignia persona={t.persona} size="md" people={people} />
+            </a>
+          </li>
+        ))}
+      </ol>
+      {proposal && (
+        <a className="node" data-kind="proposal" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "proposal", id: proposal.id } })}>
+          <span className="t-label">From idea</span>
+          <span>{proposal.title}</span>
+        </a>
+      )}
+    </>
+  );
+}
+
+function ProposalSheet({ project, id }: { project: FullProject; id: string }) {
+  const proposal = project.proposals.find((p) => p.id === id);
+  const { run, busy, error } = useWrite();
+  if (!proposal) return <Missing what="proposal" />;
+  const module = project.modules.find((m) => m.id === proposal.moduleId);
+  const status = proposalStatus(proposal.status);
+  return (
+    <>
+      <div className="row">
+        <StatusGlyph status={status} size="xl" label={`Proposal: ${proposal.status}`} />
+        <div className="grow">
+          <span className="t-label">{module?.title}</span>
+          <h2 className="t-title">{proposal.title}</h2>
+          <span className="t-label">{proposal.status === "exploring" ? "Exploring" : STATUS_WORD[status]}</span>
+        </div>
+      </div>
+      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{proposal.body}</p>
+      {proposal.status === "exploring" && (
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() =>
+              void run((s) => s.promoteProposal(project.slug, proposal.id)).then(
+                (plan) => plan && go({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })
+              )
+            }
+          >
+            Promote to plan
+          </button>
+          <span className="t-small">Makes a draft plan. Nothing starts until you approve it.</span>
+        </div>
+      )}
+      {proposal.planId && (
+        <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "plan", id: proposal.planId } })}>
+          <span className="t-label">Became plan</span>
+          <span>{project.plans.find((p) => p.id === proposal.planId)?.title ?? proposal.planId}</span>
+        </a>
+      )}
+      {error && <Failed error={error} />}
+    </>
+  );
+}
+
+function DocSheet({ slug, path }: { slug: string; path: string }) {
+  const doc = useRead(`doc:${slug}:${path}`, (s) => s.doc(slug, path));
+  if (!doc.data) return doc.state === "error" ? <Failed error={doc.error} /> : <Reading what={path} />;
+  return (
+    <>
+      <div>
+        <span className="t-label">{doc.data.path}</span>
+        <h2 className="t-title">{doc.data.title}</h2>
+      </div>
+      <div className="doc-body">{doc.data.markdown}</div>
+    </>
+  );
+}
