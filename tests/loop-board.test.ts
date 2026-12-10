@@ -171,10 +171,11 @@ describe("launching a board step", () => {
     launcher.finish(1, { kind: "failed", summary: "xcrun was refused", retryable: true });
     await api.pollWorkers(deps);
     api.answerCard(api.listCards({ open: true })[0].id, { optionId: "retry" });
-    api.importBoard({ ...BOARD, steps: BOARD.steps.map((s) => (s.code === "MO-1" ? { ...s, allowTools: ["Bash(xcrun:*)"], acceptance: ["Archive validates"] } : s)) });
+    api.importBoard({ ...BOARD, steps: BOARD.steps.map((s) => (s.code === "MO-1" ? { ...s, allowTools: ["Bash(xcrun:*)"], acceptance: ["Verify the archive validates"], persona: undefined } : s)) });
     await api.launchBoardStep("MO-1", deps);
     expect(launcher.started[1].task.id).toBe(launcher.started[0].task.id);
-    expect(launcher.started[1].task).toMatchObject({ allowTools: ["Bash(xcrun:*)"], acceptance: ["Archive validates"] });
+    // With no persona named, the crew member is inferred again from the step as it reads now.
+    expect(launcher.started[1].task).toMatchObject({ allowTools: ["Bash(xcrun:*)"], acceptance: ["Verify the archive validates"], persona: "quinn" });
     expect(api.getProject("midi").tasks[0].attempts).toHaveLength(2);
   });
 

@@ -13,6 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
+import { inferPersona } from "./personas.js";
 import { cleanAllowTools } from "./workers.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, TaskAttempt, TaskStatus } from "./types.js";
 
@@ -343,7 +344,7 @@ export function prepareStepTask(project: LoopProject, step: BoardStep, goal: str
     const task = requireTask(project, existing.id);
     task.title = `${step.code}: ${step.title}`;
     task.acceptance = step.acceptance?.length ? step.acceptance : [step.detail || step.title];
-    if (step.persona) task.persona = step.persona;
+    task.persona = step.persona ?? inferPersona(task.title, task.acceptance);
     const allow = cleanAllowTools(step.allowTools);
     if (allow.length > 0) task.allowTools = allow;
     else delete task.allowTools;
