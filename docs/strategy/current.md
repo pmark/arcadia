@@ -440,6 +440,15 @@ The operator answered Signal g19's menu item N76 with "N76 A" (verbatim, a human
 - **Not covered by this record.** Installing a release containing #3379, a governed QA re-run of #3372, the real-reviewer replay (`pnpm reviewer-replay`, model spend) and any later Track 10 activation. Nothing changes live until the release install, and #3373 stays open until a rewritten or fresh body shows the fix.
 - **When the admission closes:** #3379 has merged or been dropped, and Rowan or Signal notes that on #3373 and here.
 
+## Admission (Thu 2026-12-10): the live coordinator chat in the operator app (#3404, cause #3407)
+
+The operator wrote "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (verbatim) at 2026-12-10T06:43:24Z (10:43 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai, about the overnight slate that includes this PR. This record carries that answer for #3404 and does not widen it.
+
+- **Admitted through the freeze:** one PR, #3404, citing `Phase-cause: #3407`. Its engine paths are all under `apps/web/`: the coordinator chat server (`server/coordinator.ts`, `server/agentSdkRuntime.ts`), its routes in `server/handler.ts`, the flag in `server/host.ts`, `server/dev.ts` and `server/vitePlugin.ts`, the conversation view, client and contract files, styles, README and tests. No `src/`, `package.json` or lockfile change.
+- **The chat stays off.** Nothing answers until the host process sets `ARCADIA_COORDINATOR_CHAT`, and this admission sets nothing. When on, the coordinator can only read the Project's repository. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, and `current.json`.
+- **How it merges.** After #3400, which it is stacked on, under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
+- **When the admission closes:** #3404 has merged or been dropped, noted on #3407.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
