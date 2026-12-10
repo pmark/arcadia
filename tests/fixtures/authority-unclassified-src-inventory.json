@@ -439,6 +439,10 @@
       "reason": "Read-only orientation and status text.",
       "gateScanPatterns": []
     },
+    "src/parked/parked.ts": {
+      "reason": "Env-var parsing for ARCADIA_PARK; only switches host-timer steps off, defines no approval, spend, review or merge gate.",
+      "gateScanPatterns": []
+    },
     "src/reports/frozenRecords.ts": {
       "reason": "Read-only reports and ledgers.",
       "gateScanPatterns": []
