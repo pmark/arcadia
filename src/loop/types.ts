@@ -1,0 +1,195 @@
+/**
+ * The simplified production loop's data model.
+ *
+ * A thin loop that sits beside the frozen engine (src/production/tick.ts) and
+ * shares none of its state. The hierarchy is the operator's v1 shape:
+ *
+ *   Project → Module → Proposal (explore, optionally promote) → Plan → Task
+ *
+ * Tasks carry acceptance criteria and a persona. Only approved Plans feed the
+ * loop. Everything here is plain JSON so the web app can consume it directly.
+ */
+
+export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
+
+export const PERSONA_IDS = ["rowan", "ellis", "mira", "nadia", "iris", "sage", "quinn", "clara", "vida"] as const;
+export type PersonaId = typeof PERSONA_IDS[number];
+
+export type ProposalStatus = "exploring" | "promoted" | "dropped";
+export type PlanStatus = "draft" | "approved" | "paused" | "done";
+export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
+
+export interface LoopModule {
+  id: string;
+  title: string;
+  /** Optional docs path inside the project repo, e.g. docs/modules/billing.md. */
+  doc?: string;
+}
+
+export interface LoopProposal {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  /** Free-form exploration notes. Not executable. */
+  body: string;
+  status: ProposalStatus;
+  /** Set once promoted. */
+  planId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoopPlan {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  /** What "done" means for the whole plan. */
+  outcome: string;
+  status: PlanStatus;
+  /** The proposal this plan was promoted from, if any. */
+  proposalId: string | null;
+  /** Lower runs first among approved plans. */
+  priority: number;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskAttempt {
+  id: string;
+  persona: PersonaId;
+  /** The launcher's handle id, used to poll the worker. */
+  workerId: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: WorkerOutcome["kind"] | null;
+  summary: string | null;
+  /** Links the worker produced: PRs, artifacts, logs. */
+  links: string[];
+}
+
+export interface LoopTask {
+  id: string;
+  planId: string;
+  title: string;
+  /** Observable acceptance criteria. A task with none is never started. */
+  acceptance: string[];
+  persona: PersonaId;
+  status: TaskStatus;
+  /** Task ids in the same plan that must be done first. */
+  dependsOn: string[];
+  /** Position inside its plan; lower runs first. */
+  order: number;
+  attempts: TaskAttempt[];
+  /** The open decision card blocking this task, if any. */
+  openCardId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoopProjectSettings {
+  /** Max workers this project may have running at once. */
+  maxConcurrent: number;
+  /** Max worker starts per UTC day. */
+  maxStartsPerDay: number;
+  /** Attempts before a task is marked failed. */
+  maxAttempts: number;
+  /** A project-level pause, separate from the global kill switch. */
+  paused: boolean;
+}
+
+export interface LoopProject {
+  schema: typeof LOOP_SCHEMA;
+  slug: string;
+  title: string;
+  /** Absolute path of the project's repository on the host. */
+  repoPath: string;
+  /** Project memory index, relative to repoPath. */
+  memoryIndex: string;
+  settings: LoopProjectSettings;
+  modules: LoopModule[];
+  proposals: LoopProposal[];
+  plans: LoopPlan[];
+  tasks: LoopTask[];
+  /** ISO dates (YYYY-MM-DD) → worker starts that day. */
+  startsByDay: Record<string, number>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CardKind = "needs-you" | "done" | "failed";
+
+export interface CardOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface DecisionCard {
+  id: string;
+  project: string;
+  taskId: string | null;
+  kind: CardKind;
+  /**
+   * A stable key for the question being asked. An answered key is never
+   * asked again: the stored answer is reused.
+   */
+  questionKey: string;
+  title: string;
+  body: string;
+  links: string[];
+  /** Empty for informational done/failed cards. */
+  options: CardOption[];
+  recommended: string | null;
+  createdAt: string;
+  /** Batch this card was delivered in, if delivered. */
+  batchId: string | null;
+  answer: CardAnswer | null;
+}
+
+export interface CardAnswer {
+  optionId: string | null;
+  note: string | null;
+  answeredAt: string;
+  /** Who answered. Only "operator" answers unblock work. */
+  by: "operator";
+}
+
+export interface CardBatch {
+  id: string;
+  createdAt: string;
+  cardIds: string[];
+  /** One short line suitable for a phone notification. */
+  headline: string;
+}
+
+/** What a worker reports back. */
+export type WorkerOutcome =
+  | { kind: "done"; summary: string; links?: string[] }
+  | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean };
+
+export interface WorkerHandle {
+  /** Opaque id the launcher uses to poll. */
+  id: string;
+}
+
+export interface WorkerStartRequest {
+  project: LoopProject;
+  plan: LoopPlan;
+  task: LoopTask;
+  attemptId: string;
+  brief: string;
+}
+
+/**
+ * Starts fresh workers and reports when they finish. The loop never assumes a
+ * worker is alive: it polls, and a launcher that forgets a handle reports it
+ * as failed.
+ */
+export interface WorkerLauncher {
+  readonly name: string;
+  start(request: WorkerStartRequest): Promise<WorkerHandle>;
+  /** null while still running. */
+  poll(handle: WorkerHandle): Promise<WorkerOutcome | null>;
+}
