@@ -136,7 +136,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const task = card.taskId ? projects.get(card.project)?.tasks.find((t) => t.id === card.taskId) : undefined;
       if (task && task.openCardId === card.id) {
         task.openCardId = null;
-        if (task.status === "needs-you") task.status = "ready";
+        // Fixture convention: options with these ids skip the task, as their consequences say.
+        if (optionId === "skip" || optionId === "none") task.status = "skipped";
+        else if (task.status === "needs-you") task.status = "ready";
       }
       return wait(card);
     },

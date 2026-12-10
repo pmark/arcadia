@@ -16,7 +16,14 @@ export function createHttpSource(base = ""): OperatorSource {
       headers: def.method === "POST" ? { "content-type": "application/json" } : undefined,
       body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined
     });
-    const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    let json: { error?: string; message?: string };
+    try {
+      json = (await res.json()) as { error?: string; message?: string };
+    } catch {
+      // A success with an unreadable body is a failure, never an empty answer.
+      if (res.ok) throw new OperatorError("unavailable", `Unreadable reply from ${def.path}`);
+      json = {};
+    }
     if (!res.ok) {
       const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === json.error) ?? "unavailable";
       throw new OperatorError(code, json.message ?? res.statusText);

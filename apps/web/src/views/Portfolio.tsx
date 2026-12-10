@@ -6,7 +6,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
-import { Reading, Failed } from "../components/Reading.tsx";
+import { Reading, Failed, Stale } from "../components/Reading.tsx";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
 
@@ -26,7 +26,9 @@ export function Portfolio() {
 
   return (
     <div className="stack-group">
-      <NeedsYou cards={open} portfolio={p} />
+      <Stale read={portfolio} />
+      <Stale read={cards} />
+      {cards.data ? <NeedsYou cards={open} portfolio={p} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
       <section aria-label="Projects">
         <div className="portfolio-grid">
           {projects.map((proj) => (

@@ -257,7 +257,7 @@ function DocSheet({ slug, path }: { slug: string; path: string }) {
         <span className="t-label">{doc.data.path}</span>
         <h2 className="t-title">{doc.data.title}</h2>
       </div>
-      <Markdown text={doc.data.markdown.replace(/^#\s+.*\n+/, "")} />
+      <Markdown text={doc.data.markdown.replace(/^#[ \t]+\S[^\n]*(?:\r?\n)+/, "")} />
     </>
   );
 }

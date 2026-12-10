@@ -7,7 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   OperatorError,
@@ -217,6 +217,20 @@ function firstSentence(text: string): string {
   return /^[^.!?]+[.!?]/.exec(text)?.[0] ?? text;
 }
 
+function endsTorn(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Append-only JSON lines, one file per Project. The coordinator appends here too. */
 export class ConversationStore {
   constructor(private readonly dir: string) {}
@@ -243,7 +257,11 @@ export class ConversationStore {
 
   append(message: ConversationMessage): void {
     mkdirSync(this.dir, { recursive: true });
-    appendFileSync(this.file(message.project), JSON.stringify(message) + "\n", "utf8");
+    const file = this.file(message.project);
+    // A crash can leave a torn last line with no newline; start a fresh line so
+    // this message is not glued onto it (and lost when the torn line is skipped).
+    const lead = endsTorn(file) ? "\n" : "";
+    appendFileSync(file, lead + JSON.stringify(message) + "\n", "utf8");
   }
 }
 
@@ -263,8 +281,9 @@ export function parseIndex(markdown: string, indexPath: string): DocEntry[] {
     }
     const item = /^\s*[-*]\s+\[([^\]]+)\]\(([^)\s]+)\)\s*(?:[:—–-]\s*(.*))?$/.exec(line);
     if (!item) continue;
-    const href = item[2];
-    if (/^[a-z]+:/i.test(href) || href.startsWith("#")) continue;
+    const href = item[2].split("#")[0] ?? ""; // a section link opens its document
+    if (!href) continue;
+    if (/^[a-z]+:/i.test(href)) continue;
     const path = href.startsWith("/") ? href.slice(1) : normalizeRel(base ? `${base}/${href}` : href);
     entries.push({ path, title: item[1], description: (item[3] ?? "").trim(), section, updatedAt: null });
   }
