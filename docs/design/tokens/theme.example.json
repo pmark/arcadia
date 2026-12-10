@@ -1,5 +1,5 @@
 {
-  "$description": "Example Project theme (DTCG 2025.10). A theme may set only color.brand.accent and color.brand.tint, plus the brand mark and name in $extensions; everything else comes from base.tokens.json, and color.brand.accent-ink is derived by the build. Resolution: base -> portfolio -> Project.",
+  "$description": "Example Project theme (DTCG 2025.10). A theme may set only color.brand.accent and color.brand.tint, plus the brand mark and name in $extensions. The build derives accent-ink, accent-text and the dark-scheme variants. Everything else comes from base.tokens.json. Resolution: base -> portfolio -> Project.",
   "$extensions": {
     "com.arcadia.brand": {
       "scope": "project",
@@ -12,16 +12,19 @@
     "brand": {
       "accent": {
         "$value": {
-          "colorSpace": "oklch",
-          "components": [0.52, 0.16, 340.0]
+          "colorSpace": "srgb",
+          "components": [0.1843, 0.5608, 0.5412],
+          "hex": "#2f8f8a"
         }
       },
       "tint": {
         "$value": {
-          "colorSpace": "oklch",
-          "components": [0.975, 0.012, 340.0]
+          "colorSpace": "srgb",
+          "components": [0.1843, 0.5608, 0.5412],
+          "hex": "#2f8f8a",
+          "alpha": 0.06
         },
-        "$description": "Chroma capped at 0.02"
+        "$description": "Low-alpha cast over panels; capped so every listed pair still passes"
       }
     }
   }
