@@ -118,7 +118,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
   ...Object.fromEntries(
-    ["status", "register", "add", "propose", "promote", "plan", "task", "cards", "answer", "reset", "enable", "disable", "off", "on"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+    ["status", "register", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "reset", "enable", "disable", "off", "on"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
   "loop tick": guarded(
     "Starts coding-agent workers in registered project repositories, which may be live checkouts.",

@@ -1,0 +1,54 @@
+# Arcadia: project memory
+
+This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goes into every worker's brief) and keep it current: one line per note, saying what it is and when to read it. Agent procedures have their own index, [`agent-guidance/index.json`](agent-guidance/index.json).
+
+## Start here
+
+- [operating-model.md](operating-model.md): how Arcadia works, in plain terms. Read first.
+- [arcadia-semantics.md](arcadia-semantics.md): the vocabulary (Project, Plan, Action, Decision) and the personas (Rowan, Mira, Ellis, Nadia, Sage, Quinn, Vida, Clara).
+- [architecture.md](architecture.md): how the code is laid out and how the parts fit.
+- [COMMANDS.md](COMMANDS.md): the `arcadia` CLI, by task.
+- [notes-to-self.md](notes-to-self.md): verified fixes for recurring failures. Search it before you debug.
+
+## The simplified loop (new direction, 2026-12)
+
+- [loop.md](loop.md): the simplified production loop. It covers projects, modules, proposals, plans, tasks, personas, cards and rails. Read it before changing `src/loop/`.
+- [design/](design/): design documents, including Relay UX and the operator web app's look. The root DESIGN.md and its tokens are proposed in PR #3398.
+
+## Planning and governance
+
+- [planning-process.md](planning-process.md): how Plans are written, critiqued and approved.
+- [plans/](plans/): governed Plans, one file each, with Actions and acceptance criteria in YAML front matter. `arcadia loop import` brings one into the loop.
+- [proposals/](proposals/): ideas not yet promoted to Plans.
+- [decisions/](decisions/): the operator's numbered Decisions. They are authoritative.
+- [strategy/current.md](strategy/current.md): the current strategy, the engine freeze and the PRs admitted through it.
+- [settling-actions.md](settling-actions.md): closing a finished Action.
+- [roadmap.md](roadmap.md) and [milestones.md](milestones.md): where Arcadia is headed.
+
+## Production (frozen engine)
+
+- [managed-production-readiness.md](managed-production-readiness.md): the checklist for unattended production.
+- [autonomous-production-operator-guide.md](autonomous-production-operator-guide.md): running production as the operator.
+- [autonomous-production-rehearsal-runbook.md](autonomous-production-rehearsal-runbook.md): rehearsals before live runs.
+- [production-scheduling.md](production-scheduling.md): scheduling, and the GitHub board.
+- [working-copy-safety.md](working-copy-safety.md): never lose or clobber work in a checkout.
+- [self-blocking-guards.md](self-blocking-guards.md): how guards have blocked Arcadia itself, and the lesson from each.
+
+## Agents and sessions
+
+- [AGENT_ORIENTATION.md](AGENT_ORIENTATION.md): orientation for a new agent session.
+- [agent-guidance/](agent-guidance/): the procedural library, indexed by `index.json`.
+- [agent-execution-policy.md](agent-execution-policy.md) and [agent-continuation-protocol.md](agent-continuation-protocol.md): what agents may do, and how work continues across sessions.
+- [model-selection.md](model-selection.md): which model and effort to use for which work.
+- [using-arcadia-skills.md](using-arcadia-skills.md): the installed skills.
+
+## Contracts and integrations
+
+- [ADAPTER_CONTRACT.md](ADAPTER_CONTRACT.md), [service-contract.md](service-contract.md), [rebuster-arcadia-contract.md](rebuster-arcadia-contract.md): the interfaces other systems rely on.
+- [intelligence/](intelligence/): the local Intelligence gateway.
+- [mission-control/](mission-control/): the Arcadia Mission Control site.
+
+## Records
+
+- [reports/](reports/), [reviews/](reviews/), [evidence/](evidence/): dated run reports, review records and proof artifacts. Read only when one is cited.
+- [articles/](articles/): published and draft articles.
