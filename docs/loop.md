@@ -50,7 +50,7 @@ In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_L
 
 ## Workers
 
-The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, force pushes, `git config`, `git reset --hard`). Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
+The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
 
 Each worker's process carries `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for the agent identity (Claudia Atlas by default; `docs/agent-guidance/git-identity.md`), so its commits never carry the operator's name and it never needs to set them itself.
 
