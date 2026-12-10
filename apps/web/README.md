@@ -38,7 +38,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 To go live, the host mounts `server/host.ts`:
 
 ```ts
-import { LoopApi } from "../../src/loop/index.ts";            // #3399
+import { LoopApi } from "./src/loop/index.ts";            // #3399
 import { createLoopSource } from "./apps/web/server/loopSource.ts";
 import { operatorAppHandler } from "./apps/web/server/host.ts";
 const source = createLoopSource(new LoopApi(stateDir), { conversationsDir: join(stateDir, "conversations") });

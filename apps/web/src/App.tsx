@@ -72,7 +72,10 @@ function Places() {
 /** Health overall, as one glyph; the line and reasons are behind it. */
 function Weather() {
   const weather = useRead("weather", (s) => s.weather());
-  if (!weather.data) return <StatusGlyph status="unknown" size="lg" label="Reading weather" />;
+  if (!weather.data) {
+    const label = weather.state === "error" ? `Weather unavailable: ${weather.error.message}` : "Reading weather";
+    return <StatusGlyph status="unknown" size="lg" label={label} />;
+  }
   const w = weather.data;
   return (
     <span className="row-tight" title={[w.line, ...w.reasons].join("\n")}>

@@ -523,6 +523,8 @@ a {
   gap: var(--space-gap-group);
   align-items: start;
 }
+.project > .stale,
+.project > .error,
 .project-head {
   grid-column: 1 / -1;
 }
@@ -769,6 +771,13 @@ a {
   display: flex;
   align-items: center;
   gap: var(--space-gap-related);
+  color: var(--color-ink-muted);
+}
+.stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  margin: 0;
   color: var(--color-ink-muted);
 }
 .empty {

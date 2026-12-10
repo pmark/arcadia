@@ -34,35 +34,73 @@ function useCtx(): Ctx {
 
 export type Read<T> = { state: "reading"; data?: T } | { state: "ready"; data: T } | { state: "error"; error: Error; data?: T };
 
+/**
+ * Reads one key. A poll or write bump that lands while a read is in flight is
+ * coalesced: the in-flight read finishes, then exactly one more runs. A newer
+ * key, source or unmount discards older results. A failed refresh keeps the
+ * last data and reports `error`, so views can show it is stale (<Stale>).
+ */
 export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): Read<T> {
   const { source, revision } = useCtx();
-  const [result, setResult] = useState<Read<T>>({ state: "reading" });
+  const [tagged, setTagged] = useState<{ key: string; source: OperatorSource; read: Read<T> }>({ key, source, read: { state: "reading" } });
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const lastKey = useRef(key);
+  const lastSource = useRef(source);
+  const seq = useRef(0);
+  const inFlight = useRef(false);
+  const again = useRef(false);
+  const mounted = useRef(true);
+
   useEffect(() => {
-    let live = true;
-    const keyChanged = lastKey.current !== key;
-    lastKey.current = key;
-    setResult((prev) => (keyChanged ? { state: "reading" } : prev.state === "ready" ? prev : { state: "reading", data: prev.data }));
-    fnRef.current(source).then(
-      (data) => live && setResult({ state: "ready", data }),
-      (error: unknown) => live && setResult((prev) => ({ state: "error", error: error instanceof Error ? error : new Error(String(error)), data: prev.data }))
-    );
+    mounted.current = true;
     return () => {
-      live = false;
+      // Results after unmount are dropped by this flag. Not by bumping seq:
+      // StrictMode remounts at once, and the read in flight must still land.
+      mounted.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const changed = lastKey.current !== key || lastSource.current !== source;
+    lastKey.current = key;
+    lastSource.current = source;
+    if (!changed && inFlight.current) {
+      again.current = true;
+      return;
+    }
+    if (changed) setTagged({ key, source, read: { state: "reading" } });
+    const start = () => {
+      const mine = ++seq.current;
+      inFlight.current = true;
+      again.current = false;
+      const settle = (next: (prev: Read<T>) => Read<T>) => {
+        if (!mounted.current || mine !== seq.current) return;
+        inFlight.current = false;
+        setTagged((prev) => ({ key, source, read: next(prev.key === key && prev.source === source ? prev.read : { state: "reading" }) }));
+        if (again.current) start();
+      };
+      Promise.resolve()
+        .then(() => fnRef.current(source))
+        .then(
+          (data) => settle(() => ({ state: "ready", data })),
+          (error: unknown) => settle((prev) => ({ state: "error", error: error instanceof Error ? error : new Error(String(error)), data: prev.data }))
+        );
+    };
+    start();
   }, [key, revision, source]);
-  return result;
+  // A result for an older key is never shown under a new one, even for the
+  // render before the effect above runs.
+  return tagged.key === key && tagged.source === source ? tagged.read : { state: "reading" };
 }
 
 export function useWrite() {
   const { source, bump } = useCtx();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(0); // overlapping writes: busy until all settle
   const [error, setError] = useState<Error | null>(null);
   const run = useCallback(
     async <T,>(fn: (s: OperatorSource) => Promise<T>): Promise<T | undefined> => {
-      setBusy(true);
+      setPending((n) => n + 1);
       setError(null);
       try {
         const value = await fn(source);
@@ -72,10 +110,10 @@ export function useWrite() {
         setError(e instanceof Error ? e : new Error(String(e)));
         return undefined;
       } finally {
-        setBusy(false);
+        setPending((n) => n - 1);
       }
     },
     [source, bump]
   );
-  return { run, busy, error };
+  return { run, busy: pending > 0, error };
 }

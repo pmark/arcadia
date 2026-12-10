@@ -78,7 +78,9 @@ function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
   const origin = req.headers.origin;
   if (origin) {
     try {
-      if (new URL(origin).host !== req.headers.host) return "Cross-origin requests are refused";
+      // Compare canonical authorities: case and the scheme's default port do not matter.
+      const o = new URL(origin);
+      if (o.host !== new URL(`${o.protocol}//${req.headers.host ?? ""}`).host) return "Cross-origin requests are refused";
     } catch {
       return "Bad Origin";
     }

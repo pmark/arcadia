@@ -1,8 +1,8 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
+import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
 import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
 import type { DecisionCard, LoopProject } from "../src/contract/operator.ts";
 
@@ -129,6 +129,20 @@ describe("helpers", () => {
 
   it("parses index lines with either separator and skips external links", () => {
     expect(parseIndex("- [A](a.md): one\n- [B](../b.md) — two\n- [C](http://x)", "docs/INDEX.md").map((e) => e.path)).toEqual(["docs/a.md", "b.md"]);
+  });
+
+  it("drops a section anchor so the link opens its document", () => {
+    expect(parseIndex("- [R](modules/billing.md#retry): r\n- [S](#top)", "docs/INDEX.md").map((e) => e.path)).toEqual(["docs/modules/billing.md"]);
+  });
+
+  it("keeps later messages readable after a torn last line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "convo-"));
+    const store = new ConversationStore(dir);
+    const msg = (id: string) => ({ id, project: "ppn", at: "2026-12-10T00:00:00Z", from: { kind: "operator" as const }, parts: [{ kind: "text" as const, text: id }] });
+    store.append(msg("a"));
+    appendFileSync(join(dir, "ppn.jsonl"), '{"id":"torn","proj');
+    store.append(msg("b"));
+    expect(store.read("ppn").map((m) => m.id)).toEqual(["a", "b"]);
   });
 
   it("does not show a card twice when a message already carries it", () => {

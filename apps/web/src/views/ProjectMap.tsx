@@ -157,7 +157,8 @@ function QuickTask({ slug }: { slug: string }) {
         e.preventDefault();
         const v = line.trim();
         if (!v) return;
-        void run((s) => s.addTask(slug, v)).then((r) => r && setLine(""));
+        // Clear only if the field still holds what was sent; a newer draft stays.
+        void run((s) => s.addTask(slug, v)).then((r) => r && setLine((cur) => (cur.trim() === v ? "" : cur)));
       }}
     >
       <input className="field grow" placeholder="Quick task, one line" value={line} onChange={(e) => setLine(e.target.value)} aria-label="Quick task" />

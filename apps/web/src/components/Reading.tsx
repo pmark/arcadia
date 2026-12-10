@@ -20,3 +20,17 @@ export function Failed({ error }: { error: Error }) {
     </div>
   );
 }
+
+/**
+ * A refresh failed but older data is still on screen: say so quietly, beside
+ * the data, until the next good read clears it.
+ */
+export function Stale({ read }: { read: { state: string; error?: Error; data?: unknown } }) {
+  if (read.state !== "error" || read.data === undefined) return null;
+  return (
+    <p className="stale" role="status" title={read.error?.message}>
+      <StatusGlyph status="failed" size="sm" label="Not refreshed" />
+      Not refreshed. Showing what was last read.
+    </p>
+  );
+}

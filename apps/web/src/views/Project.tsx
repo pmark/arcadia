@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
-import { Reading, Failed } from "../components/Reading.tsx";
+import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { StatusPair } from "../components/StatusGlyph.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -21,9 +21,13 @@ export type FullProject = LoopProject & { brand: Brand | null };
 export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: Sheet }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
-  const { run, busy } = useWrite();
+  const { run, busy, error: pauseError } = useWrite();
   // On a phone the room shows one pane at a time; the desk shows both.
   const [pane, setPane] = useState<"talk" | "map">(tab === "map" ? "talk" : "map");
+  // Docs and Crew live in the map pane: a route to them shows that pane.
+  useEffect(() => {
+    if (tab === "docs" || tab === "crew") setPane("map");
+  }, [tab]);
 
   if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
   const p = project.data;
@@ -32,6 +36,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
 
   return (
     <div className="project" data-pane={pane}>
+      <Stale read={project} />
       <header className="project-head row panel">
         <Mark brand={p.brand} size="xl" fallback={p.title} />
         <div className="grow">
@@ -50,6 +55,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           {p.settings.paused ? "Resume" : "Pause"}
         </button>
       </header>
+      {pauseError && <Failed error={pauseError} />}
 
       <nav className="seg pane-switch" aria-label="Pane">
         <button type="button" aria-pressed={pane === "talk"} onClick={() => setPane("talk")}>
