@@ -492,6 +492,29 @@ describe("loop dry run", () => {
     expect(readFileSync(path.join(real, "projects", "arcadia.json"), "utf8")).toBe(before);
   });
 
+  it("resolves a copied pending merge through the injected merge check, and keeps an open one blocking", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const state = tempDir();
+    const api = new LoopApi(state, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: tempDir() });
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const first = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"], dependsOn: [first.id] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    const pr = "https://github.com/acme/ppn/pull/7";
+    api.store.updateProject("ppn", (project) => {
+      const task = project.tasks.find((item) => item.id === first.id)!;
+      task.status = "done";
+      task.pendingMerges = [pr];
+    });
+
+    const open = await dryRunLoop({ stateDir: state, ticks: 1, env: {}, spendCheck: clear, mergeCheck: async () => "open" });
+    expect(open.starts).toHaveLength(0);
+    const merged = await dryRunLoop({ stateDir: state, ticks: 1, env: {}, spendCheck: clear, mergeCheck: async () => "merged" });
+    expect(merged.starts.map((start) => start.task)).toEqual(["Build B"]);
+    expect(api.getProject("ppn").tasks.find((item) => item.id === first.id)?.pendingMerges).toEqual([pr]);
+  });
+
   it("refuses ticks or minutes that are not usable numbers", async () => {
     const { dryRunLoop } = await import("../src/loop/dryRun.js");
     await expect(dryRunLoop({ stateDir: tempDir(), ticks: Number.NaN, env: {}, spendCheck: clear })).rejects.toThrow(/ticks/);

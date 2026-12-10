@@ -162,7 +162,8 @@ export function registerLoopCommands(program: Command): void {
         tickMinutes: Number(options.every),
         outcome: options.outcome as SimulatedOutcome,
         provider: options.provider,
-        model: options.model
+        model: options.model,
+        mergeCheck: githubMergeCheck
       });
       print(options, report, () => [
         `DRY RUN: no worker was started and the state folder was not written.`,

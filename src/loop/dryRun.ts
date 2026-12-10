@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultSpendCheck, LOOP_FLAG_ENV, loopGate, type CapResult, type GateState, type SpendCheck } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { runTick } from "./tick.js";
+import { runTick, type MergeCheck } from "./tick.js";
 import type { DecisionCard, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export type SimulatedOutcome = "done" | "failed" | "needs-you";
@@ -34,6 +34,11 @@ export interface DryRunOptions {
   provider?: string;
   model?: string;
   spendCheck?: SpendCheck;
+  /**
+   * Read-only check of a copied task's pending pull requests, as a real tick
+   * runs it. Without one, copied pending merges stay pending.
+   */
+  mergeCheck?: MergeCheck;
   env?: NodeJS.ProcessEnv;
   now?: Date;
 }
@@ -163,6 +168,7 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
         provider,
         model: options.model,
         spendCheck: () => ({ ok: true }),
+        mergeCheck: options.mergeCheck,
         env: { [LOOP_FLAG_ENV]: "1" },
         now: () => at
       });
