@@ -1,7 +1,7 @@
 {
   "schema": "arcadia-strategy-v1",
   "name": "Run what works, prove what's next",
-  "phase": "freeze-and-prove",
+  "phase": "evaluate-new-direction",
   "adopted": "2026-11-22",
   "explanation": "docs/strategy/current.md",
   "freeze": {
@@ -19,6 +19,6 @@
   "checkpoint": {
     "at": "2026-11-25T16:00:00Z",
     "graceHours": 4,
-    "verdict": "stay-in-freeze-and-prove: focused on the timer loop; admits #3033 #3036 #3006 #3028 #3025 #2980 (operator \"1A 2A\", 2026-11-25T17:01:37Z)"
+    "verdict": "lift-the-engine-freeze-while-the-new-direction-is-evaluated (operator, opint_443ee149d7d9446a96, 2026-12-10T18:14:00Z: \"Pause engine and M3 work indefinitely, keep everything, and lift the freeze while we evaluate the new direction.\"); earlier verdict, 2026-11-25: stay-in-freeze-and-prove: focused on the timer loop; admits #3033 #3036 #3006 #3028 #3025 #2980 (operator \"1A 2A\", 2026-11-25T17:01:37Z)"
   }
 }

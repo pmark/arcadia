@@ -8,7 +8,7 @@ Sources: the advisor's stable-versus-next report (`workspaces/advice-stable-vs-n
 
 Production runs a frozen engine, inside the envelope where it has worked: one Action at a time, simple test-only work. The next engine version is built beside it, and it replaces the running engine only after proof.
 
-## Phase 1: Freeze and prove (from 2026-11-22; continued by the Wednesday checkpoint verdict below)
+## Phase 1: Freeze and prove (from 2026-11-22; continued by the Wednesday checkpoint verdict below; lifted 2026-12-10, see "Strategy change (Thu 2026-12-10)" below)
 
 - **Engine frozen** at `a5f041066`. A PR that changes an engine path merges only as a fix for a named failed-night cause. Engine paths are the runtime paths (`src`, `scripts`, `apps`, `config`, `database`, `package.json`, `pnpm-lock.yaml`, `tsconfig.json`) plus the freeze's `extraPaths` (`mise.toml`, `mise.lock`, `pnpm-workspace.yaml`, `schemas`). Production worker candidates (the night lane) are exempt.
 - **Each night** the timer tries first. If it has not pressed by 9 PM, Signal pings once and the operator presses (route A2). Supervised nights are recorded separately and never count as clean.
@@ -501,6 +501,29 @@ The operator wrote "I'm going to bed. You can admit any PR through the engine fr
 - **Everything stays off.** `arcadia loop serve` refuses unless `ARCADIA_OPERATOR_APP=1`, and the coordinator answers only with `ARCADIA_COORDINATOR_CHAT` also set. Serving never ticks, enables or launches the loop. Nothing here sets a flag or installs anything on the host. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, `src/production/**`, and `current.json`.
 - **How it merges.** Under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
 - **When the admission closes:** the PR has merged or been dropped, noted on #3411.
+
+## Strategy change (Thu 2026-12-10): lift the engine freeze while the new direction is evaluated
+
+The operator wrote, verbatim: "Pause engine and M3 work indefinitely, keep everything, and lift the freeze while we evaluate the new direction." It is recorded as `opint_443ee149d7d9446a96` at 2026-12-10T18:14:00Z (10:14 AM Pacific), in Signal g23's chat, and Rowan g50 read it at source with `arcadia operator-interaction list` before drafting this section. It lifts the freeze through the strategy-change route below (a PR that changes only `docs/strategy/`). It grants no merge, press, activation, deletion or admission.
+
+- **What changes in `current.json`:** `phase` goes from `freeze-and-prove` to `evaluate-new-direction`, and `checkpoint.verdict` records this answer (the 2026-11-25 verdict text stays inside it). Nothing else changes.
+- **What is kept, inert:** the `freeze` block (revision `a5f041066`, cause label, worker branch pattern, extra paths), the `nights` block (minimum 1 worker merge, 9 PM to 8 AM Pacific) and the checkpoint time. The guard reads the freeze and the nights check only while the phase is in `FREEZE_PHASES` (`freeze-and-prove`, in `.github/scripts/strategyGuard.ts`), so keeping them does nothing now and keeps the lift reversible. Nothing is deleted.
+- **Why the nights rule needs no edit:** the track check runs the "no worker merge last night" test only when `freezeActive` is true. With the phase changed, the morning run skips it, so it cannot go red for a paused night lane. Lowering the minimum, or removing `nights`, would be a loosening and is not needed.
+- **The guards after this change:**
+
+  | Guard | Before | After |
+  |---|---|---|
+  | Freeze check (`lint`, every PR) | An engine path needs a labelled `Phase-cause: #N` or a worker branch | Every PR passes the freeze step as "no engine freeze is active at the base revision". No `Phase-cause` line or label is needed or checked. Unchanged: a PR that changes a guard file (`current.json`, `strategyGuard.ts`, the two workflows) together with an engine path is still refused, so never combine them |
+  | Strategy-change check (`lint`) | Judged only until a verdict is on record | Unchanged: a verdict has been on record since 2026-11-25, so later strategy edits are not machine-judged. Strategy changes stay the operator's merge |
+  | Track check, engine audit (8:15 AM and 9:15 PM) | Lists every engine change since `a5f041066` and how it passed; goes red on one that reached main outside the rule | Skipped. Engine changes are no longer judged or listed |
+  | Track check, nights (morning run) | Red if last night had fewer than 1 worker merge | Skipped |
+  | Track check, checkpoint | "Verdict recorded" | Same line, now showing this verdict |
+  | Session start (`AGENTS.md`, "Current strategy") | "During a freeze it limits which engine changes may merge" | Unchanged text; there is no freeze, so it limits nothing |
+
+- **What it does not change.** Other gates stay: exact-head independent review, required checks, `arcadia work merge-check`, the operator's merge or Decision 0230, production Off, and the engine-path authority rules. Open engine PRs that were held by the freeze (for example #3397, #3388, #3387, #3386, #3345) are not admitted, reviewed or merged by this change, and the operator paused engine and M3 work indefinitely in the same answer. The freeze lint step stops failing them; nothing else about them changes.
+- **What is given up while it is lifted.** Nothing now audits engine changes against a cause, and the per-PR admission sections above are history, not a gate. A release install still follows its own approvals.
+- **To restore the freeze:** a later `docs/strategy/`-only PR sets the phase back to `freeze-and-prove` and decides whether to move `freeze.engineRevision` to the main revision of that day (left at `a5f041066`, the audit would list every engine change since). The guard no longer refuses that PR, so the operator's merge is the check.
+- **When this closes:** the operator names the next phase after the new direction is evaluated.
 
 ## How it is enforced
 
