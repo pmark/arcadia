@@ -3,7 +3,7 @@
  * node:http handler. The host passes its own LoopApi; nothing here starts the
  * loop, changes its gate or touches the existing dashboard.
  *
- *   import { LoopApi } from "../../src/loop/index.ts";
+ *   // LoopApi comes from the loop's src/loop/index.ts (#3399).
  *   const handler = operatorAppHandler({ source: createLoopSource(new LoopApi(stateDir), { conversationsDir }) });
  *   http.createServer(handler).listen(3031, "127.0.0.1");
  */
