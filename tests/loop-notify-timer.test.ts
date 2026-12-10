@@ -98,11 +98,38 @@ describe("loop timer", () => {
   });
 
   it("refuses an interval under a minute", async () => {
-    await expect(runLoopTimer({ intervalMinutes: 0, signal: new AbortController().signal, log: () => {}, tick: async () => report("on") })).rejects.toThrow(/at least 1 minute/);
+    await expect(runLoopTimer({ intervalMinutes: 0, signal: new AbortController().signal, log: () => {}, tick: async () => report("on") })).rejects.toThrow(/between 1 and 1440/);
+    await expect(runLoopTimer({ intervalMinutes: 50_000, signal: new AbortController().signal, log: () => {}, tick: async () => report("on") })).rejects.toThrow(/between 1 and 1440/);
   });
 
   it("summarizes a tick in one line", () => {
     expect(summarizeTick({ gate: "on", reason: null, projects: [{ project: "ppn", polled: [], started: { taskId: "t", attemptId: "a", persona: "iris" }, skipped: null }], batch: { id: "b", createdAt: "", cardIds: [], headline: "Arcadia: 1 done" } }))
       .toBe('on; ppn: started iris; digest "Arcadia: 1 done"');
+  });
+});
+
+describe("a failing digest ping", () => {
+  it("never fails the tick or loses the committed batch", async () => {
+    const state = tempDir();
+    const repo = tempDir();
+    const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
+    api.setEnabled(true);
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    api.addTask("ppn", { planId: plan.id, title: "T", acceptance: ["works"] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    const launcher = {
+      name: "fail",
+      start: async () => ({ id: "w1" }),
+      poll: async () => ({ kind: "failed" as const, summary: "broke", retryable: false })
+    };
+    let calls = 0;
+    const notify = async () => { calls += 1; throw new Error("hourly cap reached"); };
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }), notify };
+    await api.tick(deps);
+    const report = await api.tick(deps);
+    expect(calls).toBe(1);
+    expect(report.batch).not.toBeNull();
+    expect(api.store.readCards().batches).toHaveLength(1);
   });
 });

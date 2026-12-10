@@ -9,6 +9,7 @@ import { LoopApi } from "../loop/api.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck } from "../loop/github.js";
 import { discordDigestNotifier } from "../loop/notify.js";
+import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick } from "../loop/timer.js";
 import type { TickDeps } from "../loop/tick.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
@@ -188,6 +189,8 @@ export function registerLoopCommands(program: Command): void {
     .action((onOrOff: string, options: Opts & { channel?: string; appUrl?: string }) => run(() => {
       if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
       if (options.appUrl !== undefined && !/^https?:\/\/\S+$/.test(options.appUrl)) throw new Error("--app-url must be an http(s) URL.");
+      if (options.channel !== undefined) options.channel = options.channel.toLowerCase();
+      if (options.channel !== undefined && !OPERATOR_PING_CHANNEL_PATTERN.test(options.channel)) throw new Error("--channel must be a channel alias (letters, digits, - or _) or a channel id.");
       const loopApi = api(options);
       const config = loopApi.store.readConfig();
       const next = {
@@ -207,9 +210,14 @@ function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string
   const config = loopApi.store.readConfig();
   let notify: TickDeps["notify"];
   if (config.discord.enabled) {
-    const workspace = resolveWorkspace({}).workspacePath;
-    if (workspace) notify = discordDigestNotifier(workspace, config.discord, config.appUrl);
-    else process.stderr.write("Discord digest is on but no workspace resolved, so it cannot reach the bot's outbox.\n");
+    try {
+      const workspace = resolveWorkspace({}).workspacePath;
+      if (!workspace) throw new Error("no workspace path");
+      notify = discordDigestNotifier(workspace, config.discord, config.appUrl);
+    } catch (error) {
+      // Workers and merge checks still run; only the ping is skipped.
+      process.stderr.write(`Discord digest is on but no workspace resolved (${(error as Error).message}), so this tick sends no ping.\n`);
+    }
   }
   return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify };
 }

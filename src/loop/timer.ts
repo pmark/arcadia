@@ -36,7 +36,7 @@ const defaultSleep = (ms: number, signal: AbortSignal) => new Promise<void>((res
 });
 
 export async function runLoopTimer(options: TimerOptions): Promise<number> {
-  if (!Number.isFinite(options.intervalMinutes) || options.intervalMinutes < 1) throw new Error("The interval must be at least 1 minute.");
+  if (!Number.isFinite(options.intervalMinutes) || options.intervalMinutes < 1 || options.intervalMinutes > 1440) throw new Error("The interval must be between 1 and 1440 minutes.");
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
   let ticks = 0;
