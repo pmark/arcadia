@@ -1,0 +1,353 @@
+import { useEffect, useRef, useState } from "react";
+import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, Persona, Portfolio } from "../contract/operator.ts";
+import { useWrite } from "../client/data.tsx";
+import { go, href } from "../client/router.ts";
+import { boardStepStatus } from "../design/status.ts";
+import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { ExtLink } from "../components/ExtLink.tsx";
+import { Insignia } from "../components/Insignia.tsx";
+import { Mark } from "../components/Mark.tsx";
+import { Route } from "../components/Route.tsx";
+import { Scope } from "../components/Scope.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { CopyBlock } from "../components/CopyBlock.tsx";
+import { Failed } from "../components/Reading.tsx";
+import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine } from "./Focus.tsx";
+
+/**
+ * One board step, opened over the board in the Overlay layer. The
+ * operator's own steps read as a calm, numbered instruction set, one step
+ * in focus at a time; an agent's step shows what done means, its latest
+ * news, its card if it has one, and Launch.
+ */
+export function StepSheet({
+  code,
+  board,
+  brand,
+  people,
+  cards,
+  portfolio
+}: {
+  code: string;
+  board: Board;
+  brand: Brand | null;
+  people: Persona[];
+  cards: DecisionCard[];
+  portfolio: Portfolio | null;
+}) {
+  const step = board.steps.find((s) => s.code === code);
+  const close = () => go({ name: "board", step: null });
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => opener?.focus?.();
+  }, [code]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
+  return (
+    <>
+      <div className="scrim" onClick={close} aria-hidden="true" />
+      <Scope kind="project" brand={brand}>
+        <div className="sheet sheet-wide stack-group" role="dialog" aria-modal="true" aria-labelledby="step-title" tabIndex={-1} ref={ref}>
+          <div className="spread">
+            <span className="row-tight">
+              <Mark brand={brand} size="md" fallback={project?.title ?? code} />
+              <span className="t-label">
+                {project?.title ?? ""} · {code}
+              </span>
+            </span>
+            <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
+              <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+          {!step ? (
+            <Failed error={new Error(`${code} isn't on the board any more.`)} />
+          ) : step.kind === "you" ? (
+            <Instructions step={step} />
+          ) : (
+            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} />
+          )}
+        </div>
+      </Scope>
+    </>
+  );
+}
+
+/* ---------- The operator's own step: the instruction view ---------- */
+
+function Instructions({ step }: { step: BoardStep }) {
+  const { run, busy, error } = useWrite();
+  const lines = step.instructions ?? [];
+  const checked = new Set(step.checked ?? []);
+  const current = lines.findIndex((_, i) => !checked.has(i));
+  const allDone = current === -1;
+  const toggle = (i: number) => {
+    const next = new Set(checked);
+    if (next.has(i)) next.delete(i);
+    else next.add(i);
+    void run((s) => s.markStep(step.code, { checked: [...next] }));
+  };
+  return (
+    <>
+      <header className="stack" style={{ gap: "var(--space-gap-tight)" }}>
+        <span className="row-tight">
+          <KindTag step={step} />
+          <StepStatus step={step} />
+        </span>
+        <h2 id="step-title" className="t-title">
+          {step.title}
+        </h2>
+        {step.detail && lines.length <= 1 && <p style={{ margin: 0 }}>{step.detail}</p>}
+        <p className="t-small" style={{ margin: 0 }}>
+          {step.minutes ? `About ${step.minutes} minutes. ` : ""}
+          {allDone ? `All ${lines.length} done.` : `Step ${current + 1} of ${lines.length}.`} Your ticks are saved, so you can stop and come back.
+        </p>
+        <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Step ${i + 1}` }))} label="Your steps" />
+      </header>
+
+      <ReadAloud step={step} index={current} />
+
+      <ol className="instructions" aria-label="Steps">
+        {lines.map((line, i) => (
+          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} busy={busy} onToggle={() => toggle(i)} />
+        ))}
+      </ol>
+
+      {error && (
+        <p className="t-small" role="alert">
+          <StatusGlyph status="failed" size="sm" /> {error.message}
+        </p>
+      )}
+
+      <footer className="spread">
+        {step.doneAt ? (
+          <>
+            <span className="row-tight">
+              <StatusGlyph status="done" size="lg" />
+              <span>Done {ago(step.doneAt)}.</span>
+            </span>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+              Not done after all
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="t-small">{allDone ? "That's every step." : "Mark it done whenever it's finished."}</span>
+            <button
+              type="button"
+              className={`btn ${allDone ? "btn-primary btn-large" : ""}`}
+              disabled={busy}
+              onClick={() => void run((s) => s.markStep(step.code, { done: true })).then(() => go({ name: "board", step: null }))}
+            >
+              Mark {step.code} done
+            </button>
+          </>
+        )}
+      </footer>
+    </>
+  );
+}
+
+function Instruction({
+  line,
+  index,
+  checked,
+  current,
+  busy,
+  onToggle
+}: {
+  line: BoardInstruction;
+  index: number;
+  checked: boolean;
+  current: boolean;
+  busy: boolean;
+  onToggle: () => void;
+}) {
+  const host = line.link ? safeHost(line.link) : null;
+  return (
+    <li className="instruction" data-checked={checked ? "" : undefined} aria-current={current ? "step" : undefined}>
+      <button type="button" className="tick" role="checkbox" aria-checked={checked} disabled={busy} onClick={onToggle} aria-label={`Step ${index + 1}: ${checked ? "done" : "not done"}`}>
+        {checked ? (
+          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <span aria-hidden="true">{index + 1}</span>
+        )}
+      </button>
+      <div className="instruction-body stack" style={{ gap: "var(--space-gap-tight)" }}>
+        <p className="instruction-text">{line.text}</p>
+        {line.command && <CopyBlock text={line.command} label={`step ${index + 1} command`} />}
+        {line.link && host && (
+          <a className="btn instruction-link" href={line.link} target="_blank" rel="noreferrer">
+            Open {host}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function safeHost(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" ? parsed.host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the step in focus out loud (the browser's own voice), so eyes can stay on the task. */
+function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const lines = step.instructions ?? [];
+  const line = index >= 0 ? lines[index] : undefined;
+  const words = line
+    ? `Step ${index + 1} of ${lines.length}. ${line.text}${line.command ? ` The text to copy is: ${line.command}` : ""}`
+    : `${step.title}. Every step is ticked. Mark it done when you're happy.`;
+  const toggle = () => {
+    const synth = window.speechSynthesis;
+    if (speaking) {
+      synth.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(words);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    synth.cancel();
+    synth.speak(utterance);
+    setSpeaking(true);
+  };
+  return (
+    <div className="row">
+      <button type="button" className="btn" aria-pressed={speaking} onClick={toggle}>
+        <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 6 H5 L9 2.5 V13.5 L5 10 H2 Z" fill="currentColor" />
+          {!speaking && <path d="M11 5.5 Q13 8 11 10.5 M12.5 3.5 Q16 8 12.5 12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
+          {speaking && <path d="M11.5 5.5 L15 10.5 M15 5.5 L11.5 10.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
+        </svg>
+        {speaking ? "Stop reading" : index >= 0 ? `Read step ${index + 1} aloud` : "Read aloud"}
+      </button>
+    </div>
+  );
+}
+
+/* ---------- An agent's step ---------- */
+
+function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null }) {
+  const { run, busy } = useWrite();
+  const project = board.projects.find((p) => p.slug === step.project);
+  const task = step.task;
+  const card = task?.openCardId ? cards.find((c) => c.id === task.openCardId) : undefined;
+  const summary = portfolio?.projects.find((p) => p.slug === step.project) ?? null;
+  const criteria = step.acceptance?.length ? step.acceptance : [step.detail || step.title];
+  const met = boardStepStatus(step).status === "done";
+  const last = task?.last ?? null;
+  const who = task ? people.find((p) => p.id === task.persona) : undefined;
+  return (
+    <>
+      <header className="row" style={{ alignItems: "flex-start" }}>
+        <StepGlyph step={step} size="xl" />
+        <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
+          <span className="row-tight">
+            <KindTag step={step} />
+            <StepStatus step={step} />
+          </span>
+          <h2 id="step-title" className="t-title">
+            {step.title}
+          </h2>
+          {step.detail && <p style={{ margin: 0 }}>{step.detail}</p>}
+        </div>
+      </header>
+
+      {card && <DecisionCardView key={card.id} card={card} project={summary} />}
+
+      <section className="stack" aria-label="Done when">
+        <h3 className="t-label" style={{ margin: 0 }}>
+          Done when
+        </h3>
+        <ul className="criteria">
+          {criteria.map((line, i) => (
+            <li key={i}>
+              <StatusGlyph status={met ? "done" : "waiting"} size="md" label={met ? "Met" : "Not yet shown"} />
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel-sunken stack" aria-label="Latest">
+        <div className="row">
+          {task && <Insignia persona={task.persona} size="lg" plate people={people} />}
+          <div className="grow stack" style={{ gap: 0 }}>
+            <span className="t-label">Latest{who ? ` · ${who.name}` : ""}</span>
+            <span>{latestLine(step, board, people)}</span>
+          </div>
+          {last && (
+            <time className="t-label" dateTime={last.startedAt}>
+              {ago(last.endedAt ?? last.startedAt)}
+            </time>
+          )}
+        </div>
+        {last && last.links.length > 0 && (
+          <span className="row-tight" style={{ flexWrap: "wrap" }}>
+            {last.links.map((url) => (
+              <ExtLink key={url} url={url} className="btn" />
+            ))}
+          </span>
+        )}
+        {step.kind === "agent-mac" && !task && <span className="t-small">The worker runs on this Mac, in its own copy of the repo, with the Mac's own tools.</span>}
+      </section>
+
+      {project && !project.registered && (
+        <section className="stack" aria-label="Register the project">
+          <p style={{ margin: 0 }}>
+            {project.title} isn't registered with the loop yet. Register it once on the Mac, with the folder of its repo:
+          </p>
+          <CopyBlock text={`pnpm arcadia loop register ${project.slug} <repo folder> --title "${project.title}"`} />
+        </section>
+      )}
+      {!board.launch.on && (
+        <section className="stack" aria-label="Turn launching on">
+          <p style={{ margin: 0 }}>Launching is off on this host. Start the app with:</p>
+          <CopyBlock text={LAUNCH_COMMAND} />
+        </section>
+      )}
+
+      <footer className="spread">
+        <span className="row-tight">
+          {task && project?.registered && (
+            <a className="btn btn-quiet" href={href({ name: "project", slug: step.project, tab: "map", sheet: { kind: "task", id: task.id } })}>
+              Open the task
+            </a>
+          )}
+          {step.doneAt ? (
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+              Not done after all
+            </button>
+          ) : (
+            task?.status !== "running" && (
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: true }))}>
+                Already done
+              </button>
+            )
+          )}
+        </span>
+        {!card && <StepAction step={step} board={board} large />}
+      </footer>
+    </>
+  );
+}

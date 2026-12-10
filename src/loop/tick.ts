@@ -148,11 +148,15 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
   const capReached = task.attempts.length >= totalCap;
+  // A hand launch is watched: its first failure goes straight to the operator.
+  const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
   const raiseFailed = (summary: string, recommended: "retry" | "skip") => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
     title: `Failed: ${task.title}`, body: summary, links,
     options: [
-      { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
+      byOperator
+        ? { id: "retry", label: "Try again", consequence: "It's ready to launch again; press Launch when you want a fresh worker on it." }
+        : { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
       { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
     ],
     recommended
@@ -186,7 +190,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       cardId = raised.card.id;
     }
   } else {
-    const giveUp = outcome.retryable === false || failedSince >= project.settings.maxAttempts || capReached;
+    const giveUp = outcome.retryable === false || byOperator || failedSince >= project.settings.maxAttempts || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
       cardId = raiseFailed(outcome.summary, outcome.retryable === false ? "skip" : "retry");
@@ -291,40 +295,145 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
     report.skipped = spend.reason;
     return;
   }
+  report.started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report);
+}
+
+/**
+ * Claims a ready task and starts its worker. Returns what started, or null
+ * (with report.skipped saying why) when the claim or the start failed.
+ */
+async function startTask(
+  deps: TickDeps,
+  slug: string,
+  planId: string,
+  taskId: string,
+  launchedBy: "loop" | "operator",
+  at: Date,
+  report: { skipped: string | null }
+): Promise<ProjectTickReport["started"]> {
+  const project = deps.store.requireProject(slug);
+  const plan = requirePlan(project, planId);
+  const task = project.tasks.find((item) => item.id === taskId);
+  if (!task) {
+    report.skipped = `Task ${taskId} is gone.`;
+    return null;
+  }
   const attemptId = newId("att");
   const history = [
-    ...next.task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
-    ...answersForTask(deps.store.readCards(), slug, next.task.id, next.task.askedKeys)
+    ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
+    ...answersForTask(deps.store.readCards(), slug, task.id, task.askedKeys)
   ];
-  const brief = buildPersonaBrief({ project, plan: next.plan, task: next.task, attemptId, history });
+  const brief = buildPersonaBrief({ project, plan, task, attemptId, history });
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {
-    deps.store.updateProject(slug, (fresh) => claim(fresh, next.task.id, attemptId, at), at);
+    deps.store.updateProject(slug, (fresh) => claim(fresh, task.id, attemptId, at, launchedBy), at);
   } catch (error) {
     report.skipped = (error as Error).message;
-    return;
+    return null;
   }
   let workerId: string;
   try {
-    workerId = (await deps.launcher.start({ project, plan: next.plan, task: next.task, attemptId, brief })).id;
+    workerId = (await deps.launcher.start({ project, plan, task, attemptId, brief })).id;
   } catch (error) {
-    applyOutcome(deps.store, slug, next.task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
-    report.skipped = "worker failed to start";
-    return;
+    applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
+    report.skipped = launchedBy === "loop" ? "worker failed to start" : `The worker did not start: ${(error as Error).message}`;
+    return null;
   }
   deps.store.updateProject(slug, (fresh) => {
-    const attempt = fresh.tasks.find((item) => item.id === next.task.id)?.attempts.find((item) => item.id === attemptId);
+    const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.find((item) => item.id === attemptId);
     if (attempt) attempt.workerId = workerId;
   }, at);
-  report.started = { taskId: next.task.id, attemptId, persona: next.task.persona };
+  return { taskId: task.id, attemptId, persona: task.persona };
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date): void {
+/**
+ * Why a hand launch in this project would be refused right now, or null.
+ * The same checks launchTask makes, so callers can refuse before changing anything.
+ */
+export function launchRefusal(deps: Pick<TickDeps, "store" | "provider" | "model" | "spendCheck">, project: LoopProject, at: Date): string | null {
+  if (deps.store.isKilled()) return "The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.";
+  const cap = projectCap(project, at);
+  if (!cap.ok) return `${project.title} can't start another worker: ${cap.reason}.`;
+  const spend = (deps.spendCheck ?? defaultSpendCheck)(deps.provider, deps.model);
+  return spend.ok ? null : spend.reason;
+}
+
+export interface LaunchResult {
+  taskId: string;
+  attemptId: string;
+  persona: string;
+}
+
+/**
+ * The operator's hand launch of one ready task, now, outside the tick's
+ * queue order. It does not need the loop's flag or config switch (the press
+ * is the operator's own act), but every other rail holds: the OFF switch,
+ * the project's pause, concurrency and daily caps, and the spend guard. The
+ * attempt is marked launchedBy "operator", so its first failure raises a card.
+ * Throws with a plain reason when anything refuses.
+ */
+export async function launchTask(deps: TickDeps, slug: string, taskId: string, lockWaitMs = 5_000): Promise<LaunchResult> {
+  const now = deps.now ?? (() => new Date());
+  if (deps.store.isKilled()) throw new Error(launchRefusal(deps, deps.store.requireProject(slug), now()) ?? "The loop's OFF switch is set.");
+  let release = deps.store.acquireTickLock(now());
+  for (let waited = 0; !release && waited < lockWaitMs; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    release = deps.store.acquireTickLock(now());
+  }
+  if (!release) throw new Error("A loop tick is running right now. Try again in a minute.");
+  try {
+    const project = deps.store.requireProject(slug);
+    const task = project.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+    if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
+    if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
+    if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
+    const at = now();
+    const refusal = launchRefusal(deps, project, at);
+    if (refusal) throw new Error(refusal);
+    const report = { skipped: null as string | null };
+    const started = await startTask(deps, slug, task.planId, task.id, "operator", at, report);
+    if (!started) throw new Error(report.skipped ?? "The worker did not start.");
+    return started;
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Polls every running worker and settles merged pull requests, and starts
+ * nothing. It records results only, so it runs whatever the loop's switches
+ * say: a hand-launched worker is still watched while the loop is off. Takes
+ * the tick lock; returns null when a tick holds it.
+ */
+export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] | null> {
+  const now = deps.now ?? (() => new Date());
+  const release = deps.store.acquireTickLock(now());
+  if (!release) return null;
+  const reports: ProjectTickReport[] = [];
+  try {
+    for (const slug of deps.store.listProjectSlugs()) {
+      const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
+      reports.push(report);
+      try {
+        await pollRunning(deps, slug, report, now);
+        await resolveMerges(deps, slug, report, now);
+      } catch (error) {
+        report.skipped = `error: ${(error as Error).message}`;
+      }
+    }
+  } finally {
+    release();
+  }
+  return reports;
+}
+
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [] });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };

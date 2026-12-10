@@ -26,7 +26,7 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 
 | Rail | Where | Default |
 | --- | --- | --- |
-| Flag | `ARCADIA_LOOP=1` **and** `arcadia loop enable` | off |
+| Flag | `ARCADIA_LOOP=1` **and** `arcadia loop enable` (a Focus Board press needs neither; see below) | off |
 | Kill switch | `arcadia loop off` (an `OFF` file in the state folder). Running workers finish; nothing new starts. | clear |
 | Per-project cap | `maxConcurrent`, `maxStartsPerDay` (the day ends at midnight in `timeZone`), `maxAttempts`, `paused` | 1, 6, 2, false, America/Los_Angeles |
 | Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. `--provider` must name what `--worker` really runs. | on, no bypass |
@@ -34,6 +34,25 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 | One tick at a time | `tick.lock` in the state folder; a lock older than 30 minutes is treated as abandoned. | on |
 
 Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
+
+## Focus Board (hand launches)
+
+The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).
+
+Pressing **Launch** on an agent step (in the operator app, or `arcadia loop launch <code>`) turns it into a task in the project's **Focus Board** plan and starts that one task now:
+
+- It needs no `ARCADIA_LOOP` flag or `loop enable`: the press is the operator's own act. Every other rail holds: the OFF switch, the project's pause, `maxConcurrent`, the daily cap and the spend guard. A refusal comes back with its reason and changes nothing.
+- The Focus Board plan stays **paused**, so the loop's own ticks never start its tasks. Only a press does.
+- The attempt is marked `launchedBy: "operator"`, so its **first** failure raises a Try again / Skip card at once (loop-started tasks still retry quietly up to `maxAttempts`).
+- A step can carry `allowTools` (Claude Code `--allowedTools` rules, e.g. `Bash(xcodebuild:*)`) that its worker gets on top of the default list.
+
+In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds (poll only, never a start) so results land on the board while the loop is off.
+
+## Workers
+
+The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, force pushes, `git config`, `git reset --hard`). Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
+
+Each worker's process carries `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for the agent identity (Claudia Atlas by default; `docs/agent-guidance/git-identity.md`), so its commits never carry the operator's name and it never needs to set them itself.
 
 ## Personas
 
@@ -58,9 +77,14 @@ arcadia loop answer <cardId> <optionId> --note "…"
 ARCADIA_LOOP=1 arcadia loop tick          # e.g. from a timer; does nothing until enabled
 arcadia loop off "going to bed"
 ARCADIA_OPERATOR_APP=1 arcadia loop serve # the operator web app on 127.0.0.1:3031; add ARCADIA_COORDINATOR_CHAT=agent-sdk for the live coordinator
+arcadia loop board import ~/focus-board.json   # load the Focus Board
+arcadia loop board                             # list its steps and status
+arcadia loop launch PPN-1                      # start one agent step now (or press Launch in the app)
+arcadia loop board done PPN-2 [--undo]         # mark a step done by hand
+ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 arcadia loop serve  # the app with working Launch buttons
 ```
 
-State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_LOOP_STATE`): `projects/<slug>.json`, `cards.json`, `config.json`, `OFF`, and `runs/<worker>/` (brief, log, exit code, git worktree).
+State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_LOOP_STATE`): `projects/<slug>.json`, `cards.json`, `config.json`, `board.json`, `OFF`, and `runs/<worker>/` (brief, log, exit code, git worktree).
 
 ## For the web app
 

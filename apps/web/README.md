@@ -20,7 +20,8 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 
 | Place | What it shows |
 |---|---|
-| Portfolio (`#/`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
+| Focus (`#/`, the home screen) | The Focus Board: one "Do this next" step in front (a card waiting on you first), then each project's steps in order with their live status and latest news. Agent steps have a Launch button; your own steps open (`#/board/:code`) as numbered instructions with big tick buttons, Copy buttons for anything to paste, links to where to do it, and "Read step N aloud". Ticks are saved, so a step can be finished in pieces |
+| Portfolio (`#/projects`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
 | Project (`#/p/:slug`) | The Project's one conversation with its coordinator (Signal, later Relay), cards inline where raised; beside it the map: module → proposal / plan → task, each plan drawn as a route of stops |
 | Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
 | Docs tab | The Project's `docs/` as its index file groups it |
@@ -91,6 +92,19 @@ Both switches are off until you set them, and only for the process you start. No
 7. Optional, from the phone over Tailscale: in a second terminal `tailscale serve 3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net`.
 
 Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the live coordinator (messages are stored, nobody answers); leave out both to keep everything off. If a turn fails (for example, not signed in), the thread shows a system note saying why, and the next turn starts a fresh session.
+
+## Launch workers from the Focus Board (off by default)
+
+1. Update and install: `git pull && pnpm install`, then `pnpm --filter arcadia-web build`.
+2. Register each project once with its repo folder, e.g. `pnpm arcadia loop register ppn ~/Dev/PrivatePracticeNow/platform --title "Private Practice Now"`. `pnpm arcadia loop status` lists what's registered.
+3. Load the board: `pnpm arcadia loop board import <board.json>`. Re-importing keeps launches and ticks for steps whose codes survive.
+4. Start the app with launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
+   ```
+5. Open http://127.0.0.1:3031/ and press Launch on an agent step. Expected: the step turns blue ("Working", "<persona> started just now"); a worker starts in its own worktree under `<state>/runs/`; within 30 seconds of it finishing, the step shows its summary and PR, or a failed card with Try again / Skip.
+
+Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
 ## Design system in code
 

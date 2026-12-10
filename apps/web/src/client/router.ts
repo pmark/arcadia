@@ -1,7 +1,9 @@
 /**
  * Places (DESIGN.md §6.2) as hash routes, so the app works from a file, the
  * host or a Capacitor shell with no server routing.
- *   #/                         portfolio
+ *   #/                         Focus Board (home)
+ *   #/board/:code              a board step opened over the board
+ *   #/projects                 portfolio
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew
  *   #/p/:slug/task/:id         task sheet over the Project
@@ -13,14 +15,14 @@ import { useEffect, useState } from "react";
 
 export type Tab = "map" | "docs" | "crew";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string } | null;
-export type Place = { name: "portfolio" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null } | { name: "portfolio" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
   try {
     parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   } catch {
-    return { name: "portfolio" };
+    return { name: "board", step: null };
   }
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
@@ -31,11 +33,14 @@ export function parse(hash: string): Place {
     const tab: Tab = a === "docs" || a === "crew" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
-  return { name: "portfolio" };
+  if (parts[0] === "projects") return { name: "portfolio" };
+  if (parts[0] === "board" && parts[1]) return { name: "board", step: parts[1] };
+  return { name: "board", step: null };
 }
 
 export function href(place: Place): string {
-  if (place.name === "portfolio") return "#/";
+  if (place.name === "board") return place.step ? `#/board/${encodeURIComponent(place.step)}` : "#/";
+  if (place.name === "portfolio") return "#/projects";
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;
