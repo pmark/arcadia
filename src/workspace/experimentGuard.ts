@@ -83,6 +83,12 @@ const LESSON_EXPORT_FILE = guarded(
   ({ options, experiment }) => typeof options.file !== "string" || isInside(experiment.allowedRepoRoot, options.file)
 );
 
+const LOOP_STATE = guarded(
+  "Reads and writes the simplified loop's state under the resolved workspace.",
+  "Pass --state <disposable dir> to keep the loop's state inside the experiment.",
+  ({ options }) => typeof options.state === "string"
+);
+
 const NATIVE_MAIL_WRITE = guarded(
   "Local addressed native-mail correlates to the live Project/Plan and canonical store; an experiment workspace's isolated database must not originate messages, acknowledgments, reports, verification attempts, or disposals read as mail from real native sessions.",
   "Inspect pending messages read-only with `native-mail status`, or run this against the live workspace with no ARCADIA_WORKSPACE/--workspace naming the experiment."
@@ -111,6 +117,13 @@ const LESSON_CACHE_APPLY = guarded(
 export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassification>> = {
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
+  ...Object.fromEntries(
+    ["status", "register", "add", "propose", "promote", "plan", "task", "cards", "answer", "enable", "disable", "off", "on"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+  ),
+  "loop tick": guarded(
+    "Starts coding-agent workers in registered project repositories, which may be live checkouts.",
+    "Run the loop from the live host, or exercise it through LoopApi in a test with a fake launcher."
+  ),
   "audit host-preview": exempt("Serves a named static directory on loopback; reads no workspace."),
   init: exempt("Creates the named workspace; `--profile experiment` carries its own refusals."),
   "config set defaultWorkspace": guarded(
