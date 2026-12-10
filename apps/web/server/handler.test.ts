@@ -43,6 +43,10 @@ describe("operator handler hardening", () => {
       expect((await raw(port, { ...write, headers: { "content-type": "text/plain" } })).status).toBe(403);
       expect((await raw(port, { ...write, headers: { "content-type": "application/json", origin: "https://evil.example" } })).status).toBe(403);
       expect((await raw(port, { path: "/api/v1/portfolio", headers: { host: "evil.example" } })).status).toBe(403);
+      expect((await raw(port, { ...write, headers: { "content-type": "application/json", origin: "null" } })).status).toBe(403);
+      expect((await raw(port, { path: "/api/v1/weather", headers: { host: `[::1]:${port}` } })).status).toBe(200);
+      expect((await raw(port, { path: "/api/v1/weather", headers: { host: `LOCALHOST:${port}` } })).status).toBe(200);
+      expect((await raw(port, { ...write, headers: { "content-type": "application/json; charset=utf-8" } })).status).toBe(200);
       const ok = await raw(port, { ...write, headers: { "content-type": "application/json", origin: `http://127.0.0.1:${port}` } });
       expect(ok.status).toBe(200);
     });

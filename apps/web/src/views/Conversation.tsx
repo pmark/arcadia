@@ -46,7 +46,11 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   return (
     <div className="convo">
-      {pinned && <DecisionCardView key={pinned.id} card={pinned} />}
+      {pinned && (
+        <div id={`pinned-${pinned.id}`} tabIndex={-1}>
+          <DecisionCardView key={pinned.id} card={pinned} />
+        </div>
+      )}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data.map((m) => (
           <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
@@ -139,7 +143,11 @@ function Part({ part, project, cards, pinnedId }: { part: MessagePart; project: 
       if (!card) return null;
       if (card.id === pinnedId) {
         return (
-          <button type="button" className="ref" style={{ alignSelf: "flex-start" }} onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+          <button type="button" className="ref" style={{ alignSelf: "flex-start" }} onClick={() => {
+              const el = document.getElementById(`pinned-${card.id}`);
+              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+              el?.focus({ preventScroll: true });
+            }}>
             <StatusGlyph status="attention" size="md" />
             <span className="t-label">Card</span>
             <span>{card.title}</span>

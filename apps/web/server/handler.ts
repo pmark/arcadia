@@ -15,8 +15,8 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 export interface OperatorHandlerOptions {
   /**
    * Host names (without port) the API answers to. Default: loopback only, so a
-   * DNS-rebinding page can't reach it. The host widens this when it serves the
-   * app over its tailnet.
+   * DNS-rebinding page can't reach it. Names given here are added to the
+   * loopback names (e.g. the host's tailnet name), compared case-insensitively.
    */
   allowedHosts?: string[];
 }
@@ -26,7 +26,7 @@ export interface OperatorHandlerOptions {
  * request can't take down the host process that mounts this.
  */
 export function createOperatorHandler(source: OperatorSource, opts: OperatorHandlerOptions = {}) {
-  const hosts = new Set(opts.allowedHosts ?? LOOPBACK);
+  const hosts = new Set([...LOOPBACK, ...(opts.allowedHosts ?? []).map((h) => h.toLowerCase())]);
   return async function handle(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> {
     try {
       await route(req, res, next);
@@ -37,7 +37,12 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
   };
 
   async function route(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://local");
+    } catch {
+      return send(res, 400, { error: "invalid", message: "Malformed request target" });
+    }
     if (!url.pathname.startsWith(OPERATOR_API_PREFIX + "/")) {
       if (next) return next();
       return send(res, 404, { error: "not_found", message: "Not an operator API path" });
@@ -68,7 +73,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
  * browser Origin must be this server's own, and Host must be allowed.
  */
 function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
-  const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+  const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
   if (!hosts.has(host)) return `Host ${host || "(none)"} is not allowed`;
   const origin = req.headers.origin;
   if (origin) {
