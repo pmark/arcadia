@@ -484,6 +484,15 @@ The operator wrote "I'm going to bed. You can admit any PR through the engine fr
 - **How it merges.** After #3400, which it is stacked on, under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
 - **When the admission closes:** #3404 has merged or been dropped, noted on #3407.
 
+## Admission (Thu 2026-12-10, night): standing "admit any PR" for the loop follow-ups
+
+The operator wrote (verbatim, 2026-12-10T06:43:24Z, 10:43 PM Pacific on 12-09, Arcadia Relay project chat on claude.ai): "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please."
+
+- **Admitted under it:** the loop follow-up PR (branch `claude/project-thread-enx8oo`, after #3399), citing `Phase-cause: #3408`. It fixes the gaps the dry run (#3403) found. Its engine paths are `src/loop/**`, `src/commands/loop.ts` and the loop's row in `src/workspace/experimentGuard.ts`, plus their tests.
+- **The phase stays `freeze-and-prove`.** `current.json` does not change, the frozen engine is untouched, and the loop stays off.
+- **The operator's words reach further.** They cover other PRs too, and each must cite its own `phase-cause` Issue that quotes them. This section records only the loop follow-up.
+- **#3399 merged** at 291dc25, which closes the admission above.
+
 ## How it is enforced
 
 | Guard | Where | What it does |

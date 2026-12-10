@@ -133,7 +133,7 @@ export async function dryRunLoop(options: DryRunOptions): Promise<DryRunReport> 
     // Inside the copy only: flag on, config enabled, no kill switch, no lock, no runs.
     const store = new LoopStore(scratch);
     const existingCards = new Set(store.readCards().cards.map((card) => card.id));
-    store.writeConfig({ enabled: true });
+    store.writeConfig({ ...new LoopStore(options.stateDir).readConfig(), enabled: true });
     writeFileSync(path.join(scratch, ".dry-run"), "Scratch copy for arcadia loop dry-run; safe to delete.\n");
     const launcher = new SimulatedLauncher(outcome);
     let clock = options.now ?? new Date();

@@ -57,6 +57,30 @@ export const PERSONAS: Record<PersonaId, Persona> = {
   }
 };
 
+/**
+ * Rowan's routing rule: the persona for a task that names none, from the
+ * kind of work its title (and, failing that, its criteria) describe. First
+ * match wins; building is the default.
+ */
+const ROUTES: { persona: PersonaId; pattern: RegExp }[] = [
+  { persona: "mira", pattern: /\b(investigat\w*|diagnos\w*|root[- ]cause|why does|why do|why is|explain (the|why)|debug\w*|trace the)\b/i },
+  { persona: "nadia", pattern: /\b(critiqu\w*|challenge|pre-?mortem|post-?mortem|stress-test|assess (the |a )?(plan|proposal)|poke holes)\b/i },
+  { persona: "sage", pattern: /\b(review (the |a |pr|pull|code|diff|change)|code review|audit (the )?code)\b/i },
+  { persona: "quinn", pattern: /\b(verify|verification|qa\b|acceptance[- ]test|smoke[- ]test|confirm (that|it|the)|reproduce)\b/i },
+  { persona: "iris", pattern: /\b(design|ux|ui\b|layout|visual|brand\w*|mock-?up|wireframe|icon|typograph\w*|colou?r|theme|style ?guide)\b/i },
+  { persona: "clara", pattern: /\b(document\w*|docs?\b|readme|write (a|an|the) (guide|article|post|page)|article|blog|copy ?writ\w*|release notes|tutorial|how-?to)\b/i },
+  { persona: "vida", pattern: /\b(health|monitor\w*|uptime|status check|assess (the )?(system|service|host))\b/i },
+  { persona: "rowan", pattern: /\b(break (it |this )?down|split (it|this|into)|plan (the|a|out)|coordinate|triage|prioriti[sz]e)\b/i }
+];
+
+export function inferPersona(title: string, acceptance: readonly string[] = []): PersonaId {
+  for (const text of [title, acceptance.join(" ")]) {
+    const route = ROUTES.find((item) => item.pattern.test(text));
+    if (route) return route.persona;
+  }
+  return "ellis";
+}
+
 /** Reads the project's memory index (docs/INDEX.md by default), capped to keep briefs short. */
 export function readMemoryIndex(project: LoopProject, maxBytes = 6_000): string | null {
   const file = path.join(project.repoPath, project.memoryIndex);
@@ -97,8 +121,17 @@ export function buildPersonaBrief(input: BriefInput): string {
     `You are ${persona.name}, the ${persona.role}, working for Rowan on project "${project.title}".`,
     persona.stance,
     persona.mutates
-      ? "You may change code on a new branch and open one pull request. Never merge, deploy or message anyone."
+      ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge, deploy or message anyone."
       : "Do not change code or push. Report in words only.",
+    "",
+    "## You are a loop worker",
+    "This brief is your whole assignment. The loop, acting for Rowan, owns the governance around it. Where the repository's AGENTS.md or CLAUDE.md tells a session to do any of the following, skip it:",
+    "- resolve or take custody of a Plan or Action;",
+    "- file or settle Agent Asks;",
+    "- retitle sessions;",
+    "- launch reviewers or helpers;",
+    "- hand off.",
+    "Everything else in those files still binds you: coding, testing, commit identity, safety and secrecy rules.",
     "",
     `## Task: ${task.title}`,
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,
