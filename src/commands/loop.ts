@@ -168,6 +168,8 @@ export function registerLoopCommands(program: Command): void {
     .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against", "claude")
     .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
     .action((options: Opts & { every: string; provider: string; worker?: string }) => run(async () => {
+      const every = Number(options.every);
+      if (!Number.isFinite(every) || every < 1 || every > 1440) throw new Error("--every must be a number of minutes from 1 to 1440.");
       const loopApi = api(options);
       const controller = new AbortController();
       const stop = () => controller.abort();
@@ -176,7 +178,7 @@ export function registerLoopCommands(program: Command): void {
       process.stdout.write(`Loop timer: a tick every ${options.every} minutes. ${summarizeTick({ gate: loopApi.status().gate.state, reason: null, projects: [], batch: null })}\n`);
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
-        intervalMinutes: Number(options.every),
+        intervalMinutes: every,
         tick: () => loopApi.tick(tickDeps(loopApi, options)),
         log: (line) => process.stdout.write(`${line}\n`),
         signal: controller.signal
@@ -188,7 +190,7 @@ export function registerLoopCommands(program: Command): void {
     .option("--app-url <url>", "Base URL of the operator web app, for the digest's link"))
     .action((onOrOff: string, options: Opts & { channel?: string; appUrl?: string }) => run(() => {
       if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
-      if (options.appUrl !== undefined && !/^https?:\/\/\S+$/.test(options.appUrl)) throw new Error("--app-url must be an http(s) URL.");
+      if (options.appUrl !== undefined && (!/^https?:\/\/\S+$/.test(options.appUrl) || /[?#]/.test(options.appUrl))) throw new Error("--app-url must be a plain http(s) URL with no query or fragment.");
       if (options.channel !== undefined) options.channel = options.channel.toLowerCase();
       if (options.channel !== undefined && !OPERATOR_PING_CHANNEL_PATTERN.test(options.channel)) throw new Error("--channel must be a channel alias (letters, digits, - or _) or a channel id.");
       const loopApi = api(options);
