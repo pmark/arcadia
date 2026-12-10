@@ -440,6 +440,18 @@ The operator answered Signal g19's menu item N76 with "N76 A" (verbatim, a human
 - **Not covered by this record.** Installing a release containing #3379, a governed QA re-run of #3372, the real-reviewer replay (`pnpm reviewer-replay`, model spend) and any later Track 10 activation. Nothing changes live until the release install, and #3373 stays open until a rewritten or fresh body shows the fix.
 - **When the admission closes:** #3379 has merged or been dropped, and Rowan or Signal notes that on #3373 and here.
 
+## Admission (Thu 2026-12-10, night): "Yes, admit it through the freeze" on #3399
+
+The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:22 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai. At 06:32:55Z (10:32 PM Pacific) he was asked directly "Let PR 3399 through the engine freeze so I can merge it?" and tapped "Yes, admit it through the freeze". The consequence he read: open an admission Issue quoting his OK, label it phase-cause, cite it in the PR, record it here, merge once checks pass, and leave the loop off.
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze:** one PR, #3399 (the simplified production loop), citing `Phase-cause: #3401`. Its engine paths are `src/loop/**`, `src/commands/loop.ts`, the one `registerLoopCommands(program)` line in `src/cli.ts`, the loop's rows in `src/workspace/experimentGuard.ts` and `src/decisions/batchMerge.ts`, and their tests and fixtures.
+- **Only this is admitted.** A PR citing #3401 that changes any other engine path is not admitted. Every other held engine PR stays held.
+- **The loop stays off.** It shares no state with `src/production/tick.ts` and does nothing until `ARCADIA_LOOP=1` and `arcadia loop enable` are both set. Neither is part of this admission.
+- **How it merged.** Three independent review rounds, each blocking finding fixed (final head reviewed in round 3, its one blocking finding fixed in `a5beeb5`), and green required checks.
+- **Labelling note.** #3401 was labelled by the Claude Code session that built #3399, on the operator's tap above, not by Rowan or Signal.
+- **When the admission closes:** #3399 has merged or been dropped.
+
 ## How it is enforced
 
 | Guard | Where | What it does |

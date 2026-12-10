@@ -1,0 +1,306 @@
+/**
+ * Pure operations on a LoopProject. Nothing here touches disk or launches
+ * anything; the store and the tick call these.
+ */
+import { randomBytes } from "node:crypto";
+import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
+import {
+  LOOP_SCHEMA,
+  PERSONA_IDS,
+  type LoopModule,
+  type LoopPlan,
+  type LoopProject,
+  type LoopProjectSettings,
+  type LoopProposal,
+  type LoopTask,
+  type PersonaId
+} from "./types.js";
+
+export function newId(prefix: string): string {
+  return `${prefix}_${randomBytes(5).toString("hex")}`;
+}
+
+export function slugify(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "item";
+}
+
+export interface NewProjectInput {
+  slug: string;
+  title: string;
+  repoPath: string;
+  memoryIndex?: string;
+  settings?: Partial<LoopProjectSettings>;
+}
+
+export function createProject(input: NewProjectInput, now: Date = new Date()): LoopProject {
+  const stamp = now.toISOString();
+  return {
+    schema: LOOP_SCHEMA,
+    slug: assertSlug(input.slug),
+    title: input.title.trim() || input.slug,
+    repoPath: input.repoPath,
+    memoryIndex: input.memoryIndex ?? "docs/INDEX.md",
+    settings: { ...DEFAULT_SETTINGS, ...input.settings },
+    modules: [],
+    proposals: [],
+    plans: [],
+    tasks: [],
+    startsByDay: {},
+    createdAt: stamp,
+    updatedAt: stamp
+  };
+}
+
+export function isPersona(value: string): value is PersonaId {
+  return (PERSONA_IDS as readonly string[]).includes(value);
+}
+
+/** Finds a module by id or by case-insensitive title; creates it when `create` is set. */
+export function resolveModule(project: LoopProject, ref: string | null | undefined, create = false): LoopModule | null {
+  if (ref === null || ref === undefined || ref.trim() === "") return null;
+  const wanted = ref.trim();
+  const found = project.modules.find((module) => module.id === wanted || module.title.toLowerCase() === wanted.toLowerCase());
+  if (found) return found;
+  if (!create) throw new Error(`No module "${wanted}" in project ${project.slug}.`);
+  const id = slugify(wanted);
+  if (project.modules.some((module) => module.id === id)) throw new Error(`Module id "${id}" already exists.`);
+  const module: LoopModule = { id, title: wanted };
+  project.modules.push(module);
+  return module;
+}
+
+export function addProposal(project: LoopProject, input: { title: string; body?: string; module?: string | null }, now: Date = new Date()): LoopProposal {
+  const module = resolveModule(project, input.module, true);
+  const stamp = now.toISOString();
+  const proposal: LoopProposal = {
+    id: newId("prop"),
+    moduleId: module?.id ?? null,
+    title: requireText(input.title, "Proposal title"),
+    body: input.body ?? "",
+    status: "exploring",
+    planId: null,
+    createdAt: stamp,
+    updatedAt: stamp
+  };
+  project.proposals.push(proposal);
+  return proposal;
+}
+
+export function addPlan(
+  project: LoopProject,
+  input: { title: string; outcome: string; module?: string | null; priority?: number; proposalId?: string | null },
+  now: Date = new Date()
+): LoopPlan {
+  const module = resolveModule(project, input.module, true);
+  const stamp = now.toISOString();
+  const plan: LoopPlan = {
+    id: newId("plan"),
+    moduleId: module?.id ?? null,
+    title: requireText(input.title, "Plan title"),
+    outcome: requireText(input.outcome, "Plan outcome"),
+    status: "draft",
+    proposalId: input.proposalId ?? null,
+    priority: input.priority ?? 100,
+    approvedAt: null,
+    createdAt: stamp,
+    updatedAt: stamp
+  };
+  project.plans.push(plan);
+  return plan;
+}
+
+/** Turns an exploring proposal into a draft plan. The plan still needs approval. */
+export function promoteProposal(project: LoopProject, proposalId: string, input: { outcome?: string } = {}, now: Date = new Date()): LoopPlan {
+  const proposal = project.proposals.find((item) => item.id === proposalId);
+  if (!proposal) throw new Error(`No proposal ${proposalId}.`);
+  if (proposal.status !== "exploring") throw new Error(`Proposal ${proposalId} is ${proposal.status}; only an exploring proposal can be promoted.`);
+  const plan = addPlan(project, {
+    title: proposal.title,
+    outcome: input.outcome ?? (firstLine(proposal.body) || proposal.title),
+    module: proposal.moduleId,
+    proposalId: proposal.id
+  }, now);
+  proposal.status = "promoted";
+  proposal.planId = plan.id;
+  proposal.updatedAt = now.toISOString();
+  return plan;
+}
+
+export function setPlanStatus(project: LoopProject, planId: string, status: LoopPlan["status"], now: Date = new Date()): LoopPlan {
+  const plan = requirePlan(project, planId);
+  if (status === "approved") {
+    const tasks = project.tasks.filter((task) => task.planId === plan.id);
+    if (tasks.length === 0) throw new Error(`Plan ${plan.id} has no tasks; add at least one before approving.`);
+    const bare = tasks.find((task) => task.acceptance.length === 0);
+    if (bare) throw new Error(`Task "${bare.title}" has no acceptance criteria; every task needs at least one before approval.`);
+    plan.approvedAt = now.toISOString();
+  }
+  plan.status = status;
+  plan.updatedAt = now.toISOString();
+  return plan;
+}
+
+export interface NewTaskInput {
+  planId: string;
+  title: string;
+  acceptance: string[];
+  persona?: PersonaId;
+  dependsOn?: string[];
+}
+
+export function addTask(project: LoopProject, input: NewTaskInput, now: Date = new Date()): LoopTask {
+  const plan = requirePlan(project, input.planId);
+  for (const dep of input.dependsOn ?? []) {
+    if (!project.tasks.some((task) => task.id === dep && task.planId === plan.id)) throw new Error(`Dependency ${dep} is not a task in plan ${plan.id}.`);
+  }
+  const siblings = project.tasks.filter((task) => task.planId === plan.id);
+  const stamp = now.toISOString();
+  const task: LoopTask = {
+    id: newId("task"),
+    planId: plan.id,
+    title: requireText(input.title, "Task title"),
+    acceptance: input.acceptance.map((line) => line.trim()).filter(Boolean),
+    persona: input.persona ?? "ellis",
+    status: "ready",
+    dependsOn: input.dependsOn ?? [],
+    order: siblings.reduce((max, task) => Math.max(max, task.order), 0) + 1,
+    attempts: [],
+    openCardId: null,
+    askedKeys: [],
+    createdAt: stamp,
+    updatedAt: stamp
+  };
+  project.tasks.push(task);
+  return task;
+}
+
+export interface QuickTask {
+  plan: string | null;
+  module: string | null;
+  title: string;
+  acceptance: string[];
+  persona: PersonaId | null;
+}
+
+/**
+ * Parses the one-line task form:
+ *
+ *   [module/][plan:] Title -- criterion one; criterion two @persona
+ *
+ * Examples:
+ *   "Fix the export button -- CSV downloads in Safari"
+ *   "billing/Invoices: Add PDF export -- PDF opens; totals match @ellis"
+ *
+ * Without a plan, the task goes to the project's inbox plan (created on demand).
+ */
+export function parseQuickTask(line: string): QuickTask {
+  let text = line.trim();
+  if (text === "") throw new Error("A task needs a title.");
+  let persona: PersonaId | null = null;
+  const personaMatch = /\s@([a-z]+)\s*$/i.exec(text);
+  if (personaMatch) {
+    const name = personaMatch[1].toLowerCase();
+    if (!isPersona(name)) throw new Error(`Unknown persona @${name}. Use one of: ${PERSONA_IDS.join(", ")}.`);
+    persona = name;
+    text = text.slice(0, personaMatch.index).trim();
+  }
+  let acceptance: string[] = [];
+  const split = text.indexOf(" -- ");
+  if (split >= 0) {
+    acceptance = text.slice(split + 4).split(";").map((item) => item.trim()).filter(Boolean);
+    text = text.slice(0, split).trim();
+  }
+  let module: string | null = null;
+  let plan: string | null = null;
+  const prefix = /^([^:]{1,80}):\s+(.+)$/.exec(text);
+  if (prefix) {
+    const scope = prefix[1].trim();
+    text = prefix[2].trim();
+    const slash = scope.indexOf("/");
+    if (slash >= 0) {
+      module = scope.slice(0, slash).trim() || null;
+      plan = scope.slice(slash + 1).trim() || null;
+    } else {
+      plan = scope;
+    }
+  }
+  return { plan, module, title: text, acceptance, persona };
+}
+
+export const INBOX_PLAN_TITLE = "Inbox";
+
+/**
+ * Adds a one-line task. A named plan is found by id or title (created as a
+ * draft if missing); otherwise the task goes to the Inbox plan. A task with no
+ * acceptance criteria gets one derived from its title so it is never bare, and
+ * the plan still needs approval before the loop picks it up.
+ */
+export function addQuickTask(project: LoopProject, line: string, now: Date = new Date()): { task: LoopTask; plan: LoopPlan; createdPlan: boolean } {
+  const parsed = parseQuickTask(line);
+  const planTitle = parsed.plan ?? INBOX_PLAN_TITLE;
+  let plan = project.plans.find((item) => item.id === planTitle || item.title.toLowerCase() === planTitle.toLowerCase());
+  let createdPlan = false;
+  if (!plan) {
+    plan = addPlan(project, {
+      title: planTitle,
+      outcome: planTitle === INBOX_PLAN_TITLE ? "Small one-off tasks added in one line." : planTitle,
+      module: parsed.module
+    }, now);
+    createdPlan = true;
+  }
+  const acceptance = parsed.acceptance.length > 0 ? parsed.acceptance : [`Done as described: ${parsed.title}`];
+  const task = addTask(project, { planId: plan.id, title: parsed.title, acceptance, persona: parsed.persona ?? undefined }, now);
+  return { task, plan, createdPlan };
+}
+
+/**
+ * The next task the loop may start for this project: in an approved plan, in
+ * plan priority then task order, status ready, all dependencies done.
+ */
+export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: LoopTask } | null {
+  const plans = project.plans
+    .filter((plan) => plan.status === "approved")
+    .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
+  for (const plan of plans) {
+    const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
+    for (const task of tasks) {
+      if (task.status !== "ready" || task.acceptance.length === 0) continue;
+      const blocked = task.dependsOn.some((dep) => tasks.find((other) => other.id === dep)?.status !== "done");
+      if (!blocked) return { plan, task };
+    }
+  }
+  return null;
+}
+
+/** Marks a plan done once every task in it is done or skipped. */
+export function settlePlanIfComplete(project: LoopProject, planId: string, now: Date = new Date()): boolean {
+  const plan = requirePlan(project, planId);
+  if (plan.status !== "approved") return false;
+  const tasks = project.tasks.filter((task) => task.planId === planId);
+  if (tasks.length === 0 || !tasks.every((task) => task.status === "done" || task.status === "skipped")) return false;
+  plan.status = "done";
+  plan.updatedAt = now.toISOString();
+  return true;
+}
+
+export function requirePlan(project: LoopProject, planId: string): LoopPlan {
+  const plan = project.plans.find((item) => item.id === planId);
+  if (!plan) throw new Error(`No plan ${planId} in project ${project.slug}.`);
+  return plan;
+}
+
+export function requireTask(project: LoopProject, taskId: string): LoopTask {
+  const task = project.tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`No task ${taskId} in project ${project.slug}.`);
+  return task;
+}
+
+function requireText(value: string, label: string): string {
+  const text = value.trim();
+  if (text === "") throw new Error(`${label} is required.`);
+  return text;
+}
+
+function firstLine(text: string): string {
+  return text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+}
