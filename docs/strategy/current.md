@@ -482,6 +482,14 @@ The operator wrote (verbatim, 2026-12-10T06:43:24Z, 10:43 PM Pacific on 12-09, A
 - **The operator's words reach further.** They cover other PRs too, and each must cite its own `phase-cause` Issue that quotes them. This section records only the loop follow-up.
 - **#3399 merged** at 291dc25, which closes the admission above.
 
+## Admission (Thu 2026-12-10, night): the loop timer and Discord digest, under the standing "admit any PR"
+
+These are admitted under the operator's words recorded above: "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (2026-12-10T06:43:24Z).
+
+- **Admitted:** the loop timer and Discord digest PR (branch `claude/project-thread-enx8oo`, after #3409), citing `Phase-cause: #3413`. Its engine paths are `src/loop/**`, `src/commands/loop.ts` and the loop's rows in `src/workspace/experimentGuard.ts`, plus their tests.
+- **Both are off by default.** The timer does nothing while the loop is off. The digest sends nothing until `arcadia loop discord on`. Nothing is installed.
+- **#3409 merged** at 9b1c60b, which closes the loop follow-ups admission above.
+
 ## How it is enforced
 
 | Guard | Where | What it does |

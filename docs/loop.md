@@ -35,6 +35,16 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 
 Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
 
+## Timer and Discord digest
+
+Both are off by default.
+
+- **Timer.** `arcadia loop serve --every 10` runs a tick every 10 minutes until it is stopped with Ctrl-C or SIGTERM. All the rails live in the tick, so the timer does nothing while the loop is off, and it is safe to leave running. Each tick re-reads `config.json`, so `loop enable`, `loop off` and `loop discord` take effect without a restart. A failed tick is logged and the timer keeps going. Two timers never tick at once, because of the tick lock. To run it at login on the Mac, use a LaunchAgent with `ProgramArguments` set to `arcadia loop serve --every 10`, `EnvironmentVariables` holding `ARCADIA_LOOP=1`, and `KeepAlive` true. This PR installs nothing.
+- **Discord digest.** `arcadia loop discord on --channel <alias> --app-url http://<host>:<port>` turns it on, and `arcadia loop discord off` turns it off.
+  - Each digest becomes one short ping, such as "Arcadia: 1 needs you, 2 done in ppn.". It carries one link: to the task when there is one, to the project, or to the portfolio.
+  - Decisions are made in the app, never in Discord.
+  - The ping goes through the operator-ping outbox the Discord bot already drains, so the bot's dedup window and hourly cap apply. A digest with anything that needs you is sent as `attention`; any other digest is `fyi`.
+
 ## Personas
 
 Rowan coordinates; the loop plays Rowan's dispatch role and hands each task to its persona: Ellis (engineer), Mira (investigator), Nadia (critic), Iris (designer), Sage (reviewer), Quinn (verifier), Clara (writer), Vida (health). A persona is a brief template in `src/loop/personas.ts`, not an authority. Read-only personas are told not to push; no persona may merge, deploy or message anyone.

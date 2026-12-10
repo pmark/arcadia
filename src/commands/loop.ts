@@ -8,6 +8,9 @@ import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck } from "../loop/github.js";
+import { discordDigestNotifier } from "../loop/notify.js";
+import { runLoopTimer, summarizeTick } from "../loop/timer.js";
+import type { TickDeps } from "../loop/tick.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
@@ -151,13 +154,62 @@ export function registerLoopCommands(program: Command): void {
     .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
     .action((options: Opts & { provider: string; worker?: string }) => run(async () => {
       const loopApi = api(options);
-      const command = options.worker ? ["sh", "-c", options.worker] : undefined;
-      const launcher = new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command });
-      const report = await loopApi.tick({ launcher, provider: options.provider, mergeCheck: githubMergeCheck });
+      const report = await loopApi.tick(tickDeps(loopApi, options));
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
         ...(report.batch ? [report.batch.headline] : [])
       ]);
     })());
+
+  common(loop.command("serve").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
+    .option("--every <minutes>", "Minutes between ticks", "10")
+    .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against", "claude")
+    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
+    .action((options: Opts & { every: string; provider: string; worker?: string }) => run(async () => {
+      const loopApi = api(options);
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      process.stdout.write(`Loop timer: a tick every ${options.every} minutes. ${summarizeTick({ gate: loopApi.status().gate.state, reason: null, projects: [], batch: null })}\n`);
+      // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
+      await runLoopTimer({
+        intervalMinutes: Number(options.every),
+        tick: () => loopApi.tick(tickDeps(loopApi, options)),
+        log: (line) => process.stdout.write(`${line}\n`),
+        signal: controller.signal
+      });
+    })());
+
+  common(loop.command("discord <onOrOff>").description("Send each digest as one short Discord ping with one link (off by default)")
+    .option("--channel <alias>", "A channel alias from the bot's DISCORD_PING_CHANNELS")
+    .option("--app-url <url>", "Base URL of the operator web app, for the digest's link"))
+    .action((onOrOff: string, options: Opts & { channel?: string; appUrl?: string }) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      if (options.appUrl !== undefined && !/^https?:\/\/\S+$/.test(options.appUrl)) throw new Error("--app-url must be an http(s) URL.");
+      const loopApi = api(options);
+      const config = loopApi.store.readConfig();
+      const next = {
+        ...config,
+        appUrl: options.appUrl ?? config.appUrl,
+        discord: { enabled: onOrOff === "on", channel: options.channel ?? config.discord.channel ?? null }
+      };
+      loopApi.store.writeConfig(next);
+      print(options, next, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
+    })());
+}
+
+/** What every tick needs: a fresh worker launcher, the merge check, and the Discord digest when it is on. */
+function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string }): Omit<TickDeps, "store" | "env" | "now"> {
+  const command = options.worker ? ["sh", "-c", options.worker] : undefined;
+  const launcher = new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command });
+  const config = loopApi.store.readConfig();
+  let notify: TickDeps["notify"];
+  if (config.discord.enabled) {
+    const workspace = resolveWorkspace({}).workspacePath;
+    if (workspace) notify = discordDigestNotifier(workspace, config.discord, config.appUrl);
+    else process.stderr.write("Discord digest is on but no workspace resolved, so it cannot reach the bot's outbox.\n");
+  }
+  return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify };
 }
