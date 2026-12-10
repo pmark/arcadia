@@ -343,11 +343,17 @@ describe("review fixes", () => {
     expect(() => api.updateSettings("ppn", { maxRunMinutes: 0 })).toThrow(/at least 1/);
   });
 
-  it("lets the operator reset a running task", async () => {
-    const { api, tick } = setup();
+  it("lets the operator reset a running task only once its worker is stopped", async () => {
+    const { api, tick, launcher } = setup();
     const { tasks } = approvedPlanWithTasks(api, ["Stuck"]);
     await tick();
-    const reset = api.resetTask("ppn", tasks[0].id, "skipped");
+    await expect(api.resetTask("ppn", tasks[0].id, "ready")).rejects.toThrow(/could not be stopped/);
+    launcher.stoppable = false;
+    await expect(api.resetTask("ppn", tasks[0].id, "ready", launcher)).rejects.toThrow(/could not be stopped/);
+    expect(api.getProject("ppn").tasks[0].status).toBe("running");
+    launcher.stoppable = true;
+    const reset = await api.resetTask("ppn", tasks[0].id, "skipped", launcher);
+    expect(launcher.stopped).toEqual(["w1"]);
     expect(reset.status).toBe("skipped");
     expect(reset.attempts[0].summary).toBe("Cancelled by the operator.");
     expect(api.getProject("ppn").plans[0].status).toBe("done");

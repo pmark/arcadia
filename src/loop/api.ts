@@ -34,7 +34,8 @@ import type {
   LoopProposal,
   LoopTask,
   PlanStatus,
-  TaskStatus
+  TaskStatus,
+  WorkerLauncher
 } from "./types.js";
 
 export interface ProjectSummary {
@@ -191,11 +192,18 @@ export class LoopApi {
   }
 
   /**
-   * The operator's way out for a task: a running task's attempt is closed as
-   * cancelled (its worker is not killed), and the task goes back to ready or is
-   * set aside. Also moves a failed task.
+   * The operator's way out for a task. A running task's worker is stopped
+   * first through the launcher; if it cannot be stopped the reset is refused,
+   * so a re-queued task never runs beside its old worker. The attempt closes
+   * as cancelled and the task goes back to ready or is set aside.
    */
-  resetTask(slug: string, taskId: string, to: "ready" | "skipped"): LoopTask {
+  async resetTask(slug: string, taskId: string, to: "ready" | "skipped", launcher?: Pick<WorkerLauncher, "stop">): Promise<LoopTask> {
+    const current = requireTask(this.store.requireProject(slug), taskId);
+    const workerId = current.attempts.at(-1)?.workerId ?? null;
+    if (current.status === "running" && workerId !== null) {
+      const stopped = launcher?.stop ? await launcher.stop({ id: workerId }) : false;
+      if (!stopped) throw new Error(`Task ${taskId} has a running worker that could not be stopped; stop worker ${workerId} by hand, then reset again.`);
+    }
     const at = this.clock();
     return this.mutate(slug, (project) => {
       const task = requireTask(project, taskId);

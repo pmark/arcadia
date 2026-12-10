@@ -104,6 +104,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
   async stop(handle: WorkerHandle): Promise<boolean> {
     const pidFile = path.join(this.options.runsDir, handle.id, "pid");
     if (!existsSync(pidFile)) return !existsSync(path.join(this.options.runsDir, handle.id));
+    if (existsSync(path.join(this.options.runsDir, handle.id, "exit"))) return true;
     return stopProcessGroup(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10));
   }
 
@@ -129,15 +130,29 @@ export class CliWorkerLauncher implements WorkerLauncher {
   }
 }
 
-export function stopProcessGroup(pid: number): boolean {
+/**
+ * Stops a worker's process group: SIGTERM, a grace period, then SIGKILL.
+ * True only once the group leader is gone.
+ */
+export async function stopProcessGroup(pid: number, graceMs = 5_000): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    // The worker shell is spawned detached, so it leads its own process group.
-    process.kill(-pid, "SIGTERM");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+  const signal = (name: NodeJS.Signals): boolean => {
+    try {
+      // The worker shell is spawned detached, so it leads its own process group.
+      process.kill(-pid, name);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  };
+  if (!signal("SIGTERM")) return false;
+  for (let waited = 0; waited < graceMs; waited += 100) {
+    if (!isAlive(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return true;
+  if (!signal("SIGKILL")) return false;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return !isAlive(pid);
 }
 
 function isAlive(pid: number): boolean {

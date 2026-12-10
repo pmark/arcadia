@@ -114,9 +114,10 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("reset <slug> <taskId> <to>").description("Move a stuck, running or failed task back to ready, or skip it (to: ready or skipped)"))
-    .action((slug: string, taskId: string, to: string, options: Opts) => run(() => {
+    .action((slug: string, taskId: string, to: string, options: Opts) => run(async () => {
       if (to !== "ready" && to !== "skipped") throw new Error("to must be ready or skipped.");
-      const task = api(options).resetTask(slug, taskId, to);
+      const loopApi = api(options);
+      const task = await loopApi.resetTask(slug, taskId, to, new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs") }));
       print(options, task, () => [`Task ${task.id} is ${task.status}.`]);
     })());
 
