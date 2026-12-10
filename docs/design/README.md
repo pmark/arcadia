@@ -1,5 +1,7 @@
 # Design documents
 
+- [Arcadia's UX vision](UX-VISION.md) — why UX is Arcadia's differentiator: the core loop in every modality (sight, voice and screen reader, sound off, touch and haptics), accessibility past the floor for blind and deaf operators, the phone as remote and the big screen as stage in one event-driven session, what that asks of the API, and a staged path (proposal, 2026-12-10).
+
 - [DESIGN.md](../../DESIGN.md) — the web app's strict design contract: semantic tokens in the Mission Control site's styling ([light](tokens/base.tokens.json), [dark](tokens/base.dark.tokens.json), [example Project theme](tokens/theme.example.json)), portfolio and Project brand theming, show-don't-tell visual forms and medium-independent interaction principles (proposal, 2026-12-10).
 
 - [Arcadia Design skill](../../.agents/skills/arcadia-design/SKILL.md) — the method for design help and large module designs, with its [record format](../../.agents/skills/arcadia-design/references/record-format.md). Sustained designs live here as `docs/design/<slug>/`. [Revision 8](agent-naming-and-design-help/arcadia-design-revision-8.md) records how it was filled in.

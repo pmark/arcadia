@@ -2,6 +2,8 @@
 
 **Status:** proposal for the operator's review, 2026-12-10. It grants no authority and changes no gate. Once merged, it governs the Arcadia web app (TypeScript, Vite + React, served by the host; later wrapped for iOS with Capacitor). Where a component and this file disagree, this file wins and the component is the bug.
 
+What the experience is for, and what every surface must let the operator do by sight, voice, touch or screen reader, is in [`docs/design/UX-VISION.md`](docs/design/UX-VISION.md). This file governs how it looks.
+
 The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json) (light) and [`base.dark.tokens.json`](docs/design/tokens/base.dark.tokens.json) (dark), in the Design Tokens Community Group format, version 2025.10.
 
 **Look and feel come from Mission Control.** The app adopts the approved visual language of [arcadiamissioncontrol.com](https://arcadiamissioncontrol.com): the Mars sol sky behind everything, neutral translucent panels the sky shows through, one rust accent, and the "Quiet engineering" type pack. Values are taken from the site's `src/styles/global.css` and its theme plan (`docs/design/mars-mission-control-theme.md`), both at commit `fd845e7` of the `mission-control-site` repository. Section 10 lists where this file departs from the site and why. This file says what the tokens mean and the rules for using them. The token files move into the app's package when the app exists; their contents don't change.
@@ -182,7 +184,7 @@ These are written without screens, so they hold on a phone, a desk or in XR.
 
 ## 7. Accessibility floor
 
-WCAG 2.2 AA contrast, verified by the token build. 44-pixel targets. Visible focus. Every glyph, mark and route has an accessible name. Reduced motion and reduced transparency are honoured. Light and dark are both first-class. Nothing depends on hover alone.
+WCAG 2.2 AA contrast, verified by the token build. 44-pixel targets. Visible focus. Every glyph, mark and route has an accessible name. Reduced motion and reduced transparency are honoured. Light and dark are both first-class. Nothing depends on hover alone. This is the floor; [UX-VISION.md §6](docs/design/UX-VISION.md#6-accessibility-past-the-floor) sets the bar above it for blind and deaf operators and for voice.
 
 ## 8. Changing the design
 
