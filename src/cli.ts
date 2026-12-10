@@ -117,6 +117,15 @@ import {
   runOperatorInteractionListCommand,
   runOperatorInteractionRecordCommand
 } from "./commands/operatorInteraction.js";
+import {
+  renderQuestionShowSuccess,
+  renderQuestionSuccess,
+  runQuestionAckCommand,
+  runQuestionAnswerCommand,
+  runQuestionAskCommand,
+  runQuestionShowCommand,
+  runQuestionWithdrawCommand
+} from "./commands/question.js";
 import { LIVENESS_DEFAULT_STALE_SECONDS } from "./commands/productionLiveness.js";
 import {
   renderKeeperHeartbeatSuccess,
@@ -1377,6 +1386,49 @@ the fingerprint hashes them, so any change between preview and apply is refused.
     .option("--workspace <path>", "Workspace path", defaultWorkspace())
   ).action((options: { workspace: string; since?: string; until?: string; json?: boolean }) =>
     runCliAction("operator-interaction.list", options, () => runOperatorInteractionListCommand(options), renderOperatorInteractionListSuccess)
+  );
+
+  const question = program.command("question")
+    .description("Record a question an agent has for the operator and the option he selects; local, record-only and never closed by silence");
+  addJsonOption(question.command("ask")
+    .description("File one question from a JSON file: question, 2 to 4 options (each with a consequence), a recommendation with confidence, asker and kind. Refuses a default, auto-decide or settle-default field; authorizes nothing")
+    .requiredOption("--file <path>", "JSON file describing the question (- reads standard input)")
+    .option("--asker <name>", "The asking session, when the file does not name it")
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((options: { workspace: string; file: string; asker?: string; json?: boolean }) =>
+    runCliAction("question.ask", options, () => runQuestionAskCommand(options), renderQuestionSuccess)
+  );
+  addJsonOption(question.command("show")
+    .description("Show one question by id, or every open question when no id is given")
+    .argument("[id]", "Question id")
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((id: string | undefined, options: { workspace: string; json?: boolean }) =>
+    runCliAction("question.show", options, () => runQuestionShowCommand({ ...options, id }), renderQuestionShowSuccess)
+  );
+  addJsonOption(question.command("answer")
+    .description("Record the selected option, only if the question is open at the expected revision. Records the selection, never his words")
+    .argument("<id>", "Question id")
+    .argument("<letter>", "The selected option letter")
+    .requiredOption("--expect-revision <n>", "The revision shown by `question show`; a stale revision is refused and writes nothing")
+    .option("--channel <name>", "Where the selection was made", "cli")
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((id: string, letter: string, options: { workspace: string; expectRevision: string; channel?: string; json?: boolean }) =>
+    runCliAction("question.answer", options, () => runQuestionAnswerCommand({ ...options, id, letter }), renderQuestionSuccess)
+  );
+  addJsonOption(question.command("withdraw")
+    .description("Withdraw an open question; refused once it is answered")
+    .argument("<id>", "Question id")
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((id: string, options: { workspace: string; json?: boolean }) =>
+    runCliAction("question.withdraw", options, () => runQuestionWithdrawCommand({ ...options, id }), renderQuestionSuccess)
+  );
+  addJsonOption(question.command("ack")
+    .description("The asking session records that it saw the answer; writes only the acknowledgement")
+    .argument("<id>", "Question id")
+    .requiredOption("--session <name>", "The acknowledging session")
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((id: string, options: { workspace: string; session: string; json?: boolean }) =>
+    runCliAction("question.ack", options, () => runQuestionAckCommand({ ...options, id }), renderQuestionSuccess)
   );
 
   const ping = program.command("ping").description("Send the operator a short read-only Discord nudge (look at this, FYI)");

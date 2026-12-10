@@ -151,6 +151,11 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   // Queueing is an outbox write, like `agent-ask settle`; only the live bot ever delivers.
   "operator-interaction record": ALLOWED,
   "operator-interaction list": ALLOWED,
+  "question ask": ALLOWED,
+  "question show": ALLOWED,
+  "question answer": ALLOWED,
+  "question withdraw": ALLOWED,
+  "question ack": ALLOWED,
   "ping send": ALLOWED,
   "ping pending": ALLOWED,
   // Coordinator handoff state lives under the resolved workspace's own coordinators/ directory.
