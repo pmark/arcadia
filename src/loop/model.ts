@@ -268,7 +268,7 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
   for (const plan of plans) {
     const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
     for (const task of tasks) {
-      if (task.status !== "ready" || task.acceptance.length === 0) continue;
+      if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
       // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
       const blocked = task.dependsOn.some((dep) => {
         const other = tasks.find((item) => item.id === dep);

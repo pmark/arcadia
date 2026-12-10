@@ -248,7 +248,7 @@ export class LoopApi {
         // Every task waiting on this card moves on, including tasks that asked the same question.
         for (const task of project.tasks.filter((item) => item.openCardId === card.id)) {
           task.openCardId = null;
-          task.status = card.kind === "failed" && card.answer?.optionId === "skip" ? "skipped" : "ready";
+          task.status = (card.kind === "failed" && card.answer?.optionId === "skip") || task.withdrawn ? "skipped" : "ready";
           task.updatedAt = at.toISOString();
           if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
         }

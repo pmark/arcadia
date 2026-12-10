@@ -200,8 +200,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (!target) return;
     const attempt = target.attempts.at(-1);
     if (attempt) closeAttempt(attempt, outcome, at);
-    target.status = nextStatus;
-    target.openCardId = cardId;
+    // A task withdrawn from its plan document is never re-queued automatically.
+    target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
+    target.openCardId = target.status === "skipped" ? null : cardId;
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {

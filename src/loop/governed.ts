@@ -118,12 +118,14 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
     const existingId = byAction.get(id);
     const existing = existingId ? project.tasks.find((task) => task.id === existingId) : undefined;
     if (existing) {
+      existing.withdrawn = false;
       if (existing.status === "running" || existing.status === "needs-you") continue;
       const changed = existing.title !== title || existing.acceptance.join("\n") !== acceptance.join("\n") || (status === "done" && existing.status !== "done");
       existing.title = title;
       existing.acceptance = acceptance.length > 0 ? acceptance : existing.acceptance;
       // A task the operator skipped stays skipped; only the document marking it done changes that.
-      if (status !== "ready" && !(existing.status === "skipped" && status !== "done")) existing.status = status;
+      // A finished task stays finished.
+      if (status !== "ready" && existing.status !== "done" && !(existing.status === "skipped" && status !== "done")) existing.status = status;
       existing.updatedAt = now.toISOString();
       if (changed) report.updated.push(id);
     } else {
@@ -138,8 +140,10 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
   for (const [actionId, taskId] of byAction) {
     if (seen.has(actionId) && !leftOut.has(actionId)) continue;
     const task = project.tasks.find((item) => item.id === taskId);
-    if (task && task.status === "ready") {
-      task.status = "skipped";
+    if (task && task.status !== "done") {
+      // Running or waiting tasks are marked too, so no retry or answer can re-queue them.
+      task.withdrawn = true;
+      if (task.status === "ready") task.status = "skipped";
       task.updatedAt = now.toISOString();
       if (!seen.has(actionId)) report.skipped.push({ id: actionId, reason: "no longer in the plan document" });
     }
@@ -150,7 +154,7 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
   for (const action of doc.actions) if (typeof action.id === "string") depsOf.set(action.id, strings(action.depends_on));
   for (const [actionId, taskId] of byAction) {
     const task = project.tasks.find((item) => item.id === taskId);
-    if (task && task.status !== "running") task.dependsOn = (depsOf.get(actionId) ?? []).map((dep) => byAction.get(dep)).filter((dep): dep is string => dep !== undefined);
+    if (task && (task.status === "ready" || task.status === "skipped")) task.dependsOn = (depsOf.get(actionId) ?? []).map((dep) => byAction.get(dep)).filter((dep): dep is string => dep !== undefined);
   }
   // An Action whose dependency the loop will not run is set aside rather than started early. Repeat until stable, so it cascades.
   let changed = true;
@@ -184,5 +188,5 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
 
 /** What the operator approved: every task's title, criteria, persona, status and dependencies. */
 function snapshot(project: LoopProject, planId: string): string {
-  return JSON.stringify(project.tasks.filter((task) => task.planId === planId).map((task) => [task.id, task.title, task.acceptance, task.persona, task.status, task.dependsOn]));
+  return JSON.stringify(project.tasks.filter((task) => task.planId === planId).map((task) => [task.id, task.title, task.acceptance, task.persona, task.status, task.dependsOn, task.withdrawn === true]));
 }

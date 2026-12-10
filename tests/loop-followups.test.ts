@@ -291,6 +291,37 @@ actions:
     expect(report.skipped.map((item) => item.id)).toContain("export");
   });
 
+
+  it("withdraws a running task whose Action was removed, so no retry re-queues it", async () => {
+    const { api, repo, launcher, tick } = setup();
+    const file = path.join(repo, "billing-v1.md");
+    writeFileSync(file, PLAN);
+    const first = api.importGovernedPlan("ppn", file);
+    api.setPlanStatus("ppn", first.plan.id, "approved");
+    await tick();
+    expect(launcher.started[0].task.sourceId).toBe("export");
+    const start = PLAN.indexOf("  - id: export");
+    const end = PLAN.indexOf("  - id: review-export");
+    writeFileSync(file, PLAN.slice(0, start) + PLAN.slice(end));
+    const again = api.importGovernedPlan("ppn", file);
+    expect(again.returnedToDraft).toBe(true);
+    launcher.finish(1, { kind: "failed", summary: "flaky", retryable: true });
+    await tick();
+    const task = api.getProject("ppn").tasks.find((item) => item.sourceId === "export");
+    expect(task).toMatchObject({ withdrawn: true, status: "skipped" });
+    expect(launcher.started).toHaveLength(1);
+  });
+
+  it("keeps a finished task finished when the document defers it", () => {
+    const { api, repo } = setup();
+    const file = path.join(repo, "billing-v1.md");
+    writeFileSync(file, PLAN);
+    api.importGovernedPlan("ppn", file);
+    writeFileSync(file, PLAN.replace("title: Add the invoice schema.\n    status: done", "title: Add the invoice schema.\n    status: deferred"));
+    api.importGovernedPlan("ppn", file);
+    expect(api.getProject("ppn").tasks.find((item) => item.sourceId === "schema")?.status).toBe("done");
+  });
+
   it("refuses a complete plan", () => {
     const { api, repo } = setup();
     const file = path.join(repo, "done.md");

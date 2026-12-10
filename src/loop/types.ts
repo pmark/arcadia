@@ -94,6 +94,11 @@ export interface LoopTask {
   pendingMerges?: string[];
   /** The governed Action id this task was imported from, if any. */
   sourceId?: string | null;
+  /**
+   * Set when a re-import found the task's Action left out or removed. A
+   * withdrawn task never runs again; a worker already on it may finish.
+   */
+  withdrawn?: boolean;
   createdAt: string;
   updatedAt: string;
 }
