@@ -1,10 +1,28 @@
 {
-  "$description": "Example Project theme. A theme may set only these four brand tokens; everything else comes from base.tokens.json. Resolution: base -> portfolio -> Project.",
-  "scope": "project",
-  "brand": {
-    "accent": { "$type": "color", "$value": "oklch(0.52 0.16 340)" },
-    "tint": { "$type": "color", "$value": "oklch(0.975 0.012 340)", "$description": "Chroma capped at 0.02" },
-    "mark": { "$type": "asset", "$value": "marks/numbertrek.svg" },
-    "name": { "$type": "string", "$value": "NumberTrek" }
+  "$description": "Example Project theme (DTCG 2025.10). A theme may set only color.brand.accent and color.brand.tint, plus the brand mark and name in $extensions; everything else comes from base.tokens.json, and color.brand.accent-ink is derived by the build. Resolution: base -> portfolio -> Project.",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/numbertrek.svg",
+      "name": "NumberTrek"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.52, 0.16, 340.0]
+        }
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.975, 0.012, 340.0]
+        },
+        "$description": "Chroma capped at 0.02"
+      }
+    }
   }
 }

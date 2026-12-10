@@ -1,148 +1,614 @@
 {
-  "$description": "Arcadia base design tokens (DTCG format). Skeleton for DESIGN.md: semantic roles are fixed; values are placeholders until the app's first build. Components use semantic tokens only.",
+  "$description": "Arcadia base design tokens, Design Tokens Community Group format 2025.10. Skeleton for DESIGN.md: semantic roles are fixed; values are placeholders until the app's first build. Components use semantic tokens only. Brand mark and name are metadata in $extensions, not tokens.",
   "primitive": {
     "$description": "Private to this file. Components never reference these.",
     "neutral": {
       "$type": "color",
-      "0": { "$value": "oklch(1 0 0)" },
-      "50": { "$value": "oklch(0.975 0.003 250)" },
-      "100": { "$value": "oklch(0.95 0.004 250)" },
-      "200": { "$value": "oklch(0.9 0.006 250)" },
-      "400": { "$value": "oklch(0.7 0.01 250)" },
-      "500": { "$value": "oklch(0.54 0.012 250)" },
-      "700": { "$value": "oklch(0.37 0.012 250)" },
-      "900": { "$value": "oklch(0.24 0.01 250)" },
-      "950": { "$value": "oklch(0.17 0.008 250)" }
+      "0": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [1.0, 0.0, 0.0]
+        }
+      },
+      "50": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.975, 0.003, 250.0]
+        }
+      },
+      "100": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.95, 0.004, 250.0]
+        }
+      },
+      "200": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.9, 0.006, 250.0]
+        }
+      },
+      "400": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.7, 0.01, 250.0]
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.54, 0.012, 250.0]
+        }
+      },
+      "700": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.37, 0.012, 250.0]
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.24, 0.01, 250.0]
+        }
+      },
+      "950": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.17, 0.008, 250.0]
+        }
+      }
     },
     "hue": {
       "$type": "color",
-      "green": { "$value": "oklch(0.55 0.13 150)" },
-      "cyan": { "$value": "oklch(0.55 0.11 220)" },
-      "slate": { "$value": "oklch(0.55 0.04 255)" },
-      "amber": { "$value": "oklch(0.62 0.15 70)" },
-      "orange": { "$value": "oklch(0.58 0.17 45)" },
-      "red": { "$value": "oklch(0.55 0.2 25)" },
-      "violet": { "$value": "oklch(0.52 0.17 295)" }
+      "green": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.13, 150.0]
+        }
+      },
+      "cyan": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.11, 220.0]
+        }
+      },
+      "slate": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.04, 255.0]
+        }
+      },
+      "amber": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.62, 0.15, 70.0]
+        }
+      },
+      "orange": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.58, 0.17, 45.0]
+        }
+      },
+      "red": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.2, 25.0]
+        }
+      },
+      "violet": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.52, 0.17, 295.0]
+        }
+      }
     }
   },
   "color": {
     "$type": "color",
     "surface": {
-      "canvas": { "$value": "{primitive.neutral.50}" },
-      "panel": { "$value": "{primitive.neutral.0}" },
-      "raised": { "$value": "{primitive.neutral.0}" },
-      "sunken": { "$value": "{primitive.neutral.100}" },
-      "scrim": { "$value": "oklch(0.17 0.008 250 / 0.45)" }
+      "canvas": {
+        "$value": "{primitive.neutral.50}"
+      },
+      "panel": {
+        "$value": "{primitive.neutral.0}"
+      },
+      "raised": {
+        "$value": "{primitive.neutral.0}"
+      },
+      "sunken": {
+        "$value": "{primitive.neutral.100}"
+      },
+      "scrim": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.17, 0.008, 250.0],
+          "alpha": 0.45
+        }
+      }
     },
     "ink": {
-      "primary": { "$value": "{primitive.neutral.950}" },
-      "secondary": { "$value": "{primitive.neutral.700}" },
-      "muted": { "$value": "{primitive.neutral.500}" },
-      "inverse": { "$value": "{primitive.neutral.0}" }
+      "primary": {
+        "$value": "{primitive.neutral.950}"
+      },
+      "secondary": {
+        "$value": "{primitive.neutral.700}"
+      },
+      "muted": {
+        "$value": "{primitive.neutral.500}"
+      },
+      "inverse": {
+        "$value": "{primitive.neutral.0}"
+      }
     },
     "line": {
-      "subtle": { "$value": "{primitive.neutral.200}" },
-      "strong": { "$value": "{primitive.neutral.400}" },
-      "focus": { "$value": "oklch(0.55 0.15 245)" }
+      "subtle": {
+        "$value": "{primitive.neutral.200}"
+      },
+      "strong": {
+        "$value": "{primitive.neutral.400}"
+      },
+      "focus": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.55, 0.15, 245.0]
+        }
+      }
     },
     "status": {
       "$description": "Fixed across every theme. Always paired with the shape in DESIGN.md section 3.",
-      "done": { "$value": "{primitive.hue.green}" },
-      "working": { "$value": "{primitive.hue.cyan}" },
-      "waiting": { "$value": "{primitive.hue.slate}" },
-      "attention": { "$value": "{primitive.hue.amber}" },
-      "blocked": { "$value": "{primitive.hue.orange}" },
-      "failed": { "$value": "{primitive.hue.red}" },
-      "idle": { "$value": "{primitive.neutral.500}" },
-      "unknown": { "$value": "{primitive.neutral.700}" }
+      "done": {
+        "$value": "{primitive.hue.green}"
+      },
+      "working": {
+        "$value": "{primitive.hue.cyan}"
+      },
+      "waiting": {
+        "$value": "{primitive.hue.slate}"
+      },
+      "attention": {
+        "$value": "{primitive.hue.amber}"
+      },
+      "blocked": {
+        "$value": "{primitive.hue.orange}"
+      },
+      "failed": {
+        "$value": "{primitive.hue.red}"
+      },
+      "idle": {
+        "$value": "{primitive.neutral.500}"
+      },
+      "unknown": {
+        "$value": "{primitive.neutral.700}"
+      }
     },
     "intent": {
-      "primary": { "$value": "{color.brand.accent}" },
-      "danger": { "$value": "{primitive.hue.red}" },
-      "neutral": { "$value": "{primitive.neutral.700}" }
+      "primary": {
+        "$value": "{color.brand.accent}"
+      },
+      "danger": {
+        "$value": "{primitive.hue.red}"
+      },
+      "neutral": {
+        "$value": "{primitive.neutral.700}"
+      }
     },
     "brand": {
       "$description": "The only themeable group. accent-ink is derived by the build for contrast.",
-      "accent": { "$value": "{primitive.hue.violet}" },
-      "accent-ink": { "$value": "{primitive.neutral.0}" },
-      "tint": { "$value": "oklch(0.97 0.01 295)" }
+      "accent": {
+        "$value": "{primitive.hue.violet}"
+      },
+      "accent-ink": {
+        "$value": "{primitive.neutral.0}"
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.97, 0.01, 295.0]
+        }
+      }
     }
-  },
-  "brand": {
-    "mark": { "$type": "asset", "$value": "arcadia-mark.svg" },
-    "name": { "$type": "string", "$value": "arcadia" }
   },
   "type": {
     "$type": "typography",
-    "display": { "$value": { "fontFamily": "{font.ui}", "fontSize": "28px", "fontWeight": 600, "lineHeight": 1.2 } },
-    "title": { "$value": { "fontFamily": "{font.ui}", "fontSize": "20px", "fontWeight": 600, "lineHeight": 1.3 } },
-    "body": { "$value": { "fontFamily": "{font.ui}", "fontSize": "16px", "fontWeight": 400, "lineHeight": 1.5 } },
-    "label": { "$value": { "fontFamily": "{font.ui}", "fontSize": "14px", "fontWeight": 600, "lineHeight": 1.3 } },
-    "caption": { "$value": { "fontFamily": "{font.ui}", "fontSize": "12px", "fontWeight": 400, "lineHeight": 1.4 } }
+    "display": {
+      "$value": {
+        "fontFamily": "{font.ui}",
+        "fontSize": {
+          "value": 28,
+          "unit": "px"
+        },
+        "fontWeight": 600,
+        "lineHeight": 1.2,
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        }
+      }
+    },
+    "title": {
+      "$value": {
+        "fontFamily": "{font.ui}",
+        "fontSize": {
+          "value": 20,
+          "unit": "px"
+        },
+        "fontWeight": 600,
+        "lineHeight": 1.3,
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        }
+      }
+    },
+    "body": {
+      "$value": {
+        "fontFamily": "{font.ui}",
+        "fontSize": {
+          "value": 16,
+          "unit": "px"
+        },
+        "fontWeight": 400,
+        "lineHeight": 1.5,
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        }
+      }
+    },
+    "label": {
+      "$value": {
+        "fontFamily": "{font.ui}",
+        "fontSize": {
+          "value": 14,
+          "unit": "px"
+        },
+        "fontWeight": 600,
+        "lineHeight": 1.3,
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        }
+      }
+    },
+    "caption": {
+      "$value": {
+        "fontFamily": "{font.ui}",
+        "fontSize": {
+          "value": 12,
+          "unit": "px"
+        },
+        "fontWeight": 400,
+        "lineHeight": 1.4,
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        }
+      }
+    }
   },
   "font": {
     "$type": "fontFamily",
-    "ui": { "$value": ["system-ui", "sans-serif"], "$description": "Placeholder until the typeface is chosen (DESIGN.md section 10)." },
-    "mono": { "$value": ["ui-monospace", "monospace"] }
+    "ui": {
+      "$value": [
+        "system-ui",
+        "sans-serif"
+      ],
+      "$description": "Placeholder until the typeface is chosen (DESIGN.md section 10)."
+    },
+    "mono": {
+      "$value": [
+        "ui-monospace",
+        "monospace"
+      ]
+    }
   },
   "space": {
     "$type": "dimension",
     "gap": {
-      "tight": { "$value": "4px" },
-      "related": { "$value": "8px" },
-      "group": { "$value": "16px" },
-      "section": { "$value": "32px" }
+      "tight": {
+        "$value": {
+          "value": 4,
+          "unit": "px"
+        }
+      },
+      "related": {
+        "$value": {
+          "value": 8,
+          "unit": "px"
+        }
+      },
+      "group": {
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        }
+      },
+      "section": {
+        "$value": {
+          "value": 32,
+          "unit": "px"
+        }
+      }
     },
     "inset": {
-      "control": { "$value": "8px" },
-      "card": { "$value": "16px" },
-      "sheet": { "$value": "24px" }
+      "control": {
+        "$value": {
+          "value": 8,
+          "unit": "px"
+        }
+      },
+      "card": {
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        }
+      },
+      "sheet": {
+        "$value": {
+          "value": 24,
+          "unit": "px"
+        }
+      }
     }
   },
   "size": {
     "$type": "dimension",
-    "target": { "min": { "$value": "44px" } },
+    "target": {
+      "min": {
+        "$value": {
+          "value": 44,
+          "unit": "px"
+        }
+      }
+    },
     "glyph": {
-      "status": { "$value": "12px" },
-      "mark": { "$value": "24px" }
+      "status": {
+        "$value": {
+          "value": 12,
+          "unit": "px"
+        }
+      },
+      "mark": {
+        "$value": {
+          "value": 24,
+          "unit": "px"
+        }
+      }
     }
   },
   "radius": {
     "$type": "dimension",
-    "control": { "$value": "8px" },
-    "card": { "$value": "14px" },
-    "sheet": { "$value": "22px" },
-    "round": { "$value": "9999px" }
+    "control": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "card": {
+      "$value": {
+        "value": 14,
+        "unit": "px"
+      }
+    },
+    "sheet": {
+      "$value": {
+        "value": 22,
+        "unit": "px"
+      }
+    },
+    "round": {
+      "$value": {
+        "value": 9999,
+        "unit": "px"
+      }
+    }
   },
   "elevation": {
     "$description": "Layers, not decoration. Components pick a layer, never a z-index.",
-    "scene": { "z": { "$type": "number", "$value": 0 }, "shadow": { "$type": "shadow", "$value": [] } },
-    "view": { "z": { "$type": "number", "$value": 10 }, "shadow": { "$type": "shadow", "$value": { "color": "oklch(0 0 0 / 0.06)", "offsetX": "0px", "offsetY": "1px", "blur": "3px", "spread": "0px" } } },
-    "overlay": { "z": { "$type": "number", "$value": 100 }, "shadow": { "$type": "shadow", "$value": { "color": "oklch(0 0 0 / 0.18)", "offsetX": "0px", "offsetY": "12px", "blur": "32px", "spread": "0px" } } },
-    "alert": { "z": { "$type": "number", "$value": 1000 }, "shadow": { "$type": "shadow", "$value": { "color": "oklch(0 0 0 / 0.24)", "offsetX": "0px", "offsetY": "8px", "blur": "24px", "spread": "0px" } } }
+    "scene": {
+      "z": {
+        "$type": "number",
+        "$value": 0
+      },
+      "shadow": {
+        "$type": "shadow",
+        "$value": {
+          "color": {
+            "colorSpace": "oklch",
+            "components": [0.0, 0.0, 0.0],
+            "alpha": 0.0
+          },
+          "offsetX": {
+            "value": 0,
+            "unit": "px"
+          },
+          "offsetY": {
+            "value": 0,
+            "unit": "px"
+          },
+          "blur": {
+            "value": 0,
+            "unit": "px"
+          },
+          "spread": {
+            "value": 0,
+            "unit": "px"
+          }
+        }
+      }
+    },
+    "view": {
+      "z": {
+        "$type": "number",
+        "$value": 10
+      },
+      "shadow": {
+        "$type": "shadow",
+        "$value": {
+          "color": {
+            "colorSpace": "oklch",
+            "components": [0.0, 0.0, 0.0],
+            "alpha": 0.06
+          },
+          "offsetX": {
+            "value": 0,
+            "unit": "px"
+          },
+          "offsetY": {
+            "value": 1,
+            "unit": "px"
+          },
+          "blur": {
+            "value": 3,
+            "unit": "px"
+          },
+          "spread": {
+            "value": 0,
+            "unit": "px"
+          }
+        }
+      }
+    },
+    "overlay": {
+      "z": {
+        "$type": "number",
+        "$value": 100
+      },
+      "shadow": {
+        "$type": "shadow",
+        "$value": {
+          "color": {
+            "colorSpace": "oklch",
+            "components": [0.0, 0.0, 0.0],
+            "alpha": 0.18
+          },
+          "offsetX": {
+            "value": 0,
+            "unit": "px"
+          },
+          "offsetY": {
+            "value": 12,
+            "unit": "px"
+          },
+          "blur": {
+            "value": 32,
+            "unit": "px"
+          },
+          "spread": {
+            "value": 0,
+            "unit": "px"
+          }
+        }
+      }
+    },
+    "alert": {
+      "z": {
+        "$type": "number",
+        "$value": 1000
+      },
+      "shadow": {
+        "$type": "shadow",
+        "$value": {
+          "color": {
+            "colorSpace": "oklch",
+            "components": [0.0, 0.0, 0.0],
+            "alpha": 0.24
+          },
+          "offsetX": {
+            "value": 0,
+            "unit": "px"
+          },
+          "offsetY": {
+            "value": 8,
+            "unit": "px"
+          },
+          "blur": {
+            "value": 24,
+            "unit": "px"
+          },
+          "spread": {
+            "value": 0,
+            "unit": "px"
+          }
+        }
+      }
+    }
   },
   "motion": {
     "duration": {
       "$type": "duration",
-      "instant": { "$value": "80ms" },
-      "quick": { "$value": "160ms" },
-      "settle": { "$value": "320ms" },
-      "arrival": { "$value": "5000ms" },
-      "ambient": { "$value": "12000ms" }
+      "instant": {
+        "$value": {
+          "value": 80,
+          "unit": "ms"
+        }
+      },
+      "quick": {
+        "$value": {
+          "value": 160,
+          "unit": "ms"
+        }
+      },
+      "settle": {
+        "$value": {
+          "value": 320,
+          "unit": "ms"
+        }
+      },
+      "arrival": {
+        "$value": {
+          "value": 5000,
+          "unit": "ms"
+        }
+      },
+      "ambient": {
+        "$value": {
+          "value": 12000,
+          "unit": "ms"
+        }
+      }
     },
     "ease": {
       "$type": "cubicBezier",
-      "standard": { "$value": [0.2, 0, 0, 1] },
-      "enter": { "$value": [0, 0, 0, 1] },
-      "exit": { "$value": [0.3, 0, 1, 1] }
+      "standard": {
+        "$value": [0.2, 0, 0, 1]
+      },
+      "enter": {
+        "$value": [0, 0, 0, 1]
+      },
+      "exit": {
+        "$value": [0.3, 0, 1, 1]
+      }
     }
   },
   "state": {
     "$type": "number",
-    "hover": { "$value": 0.06, "$description": "Ink overlay opacity" },
-    "pressed": { "$value": 0.12 },
-    "selected": { "$value": 0.1, "$description": "Brand accent overlay opacity" },
-    "disabled": { "$value": 0.4, "$description": "Content opacity" },
-    "stale": { "$value": 0.6, "$description": "Content opacity, always with a changed mark" }
+    "hover": {
+      "$value": 0.06,
+      "$description": "Ink overlay opacity"
+    },
+    "pressed": {
+      "$value": 0.12
+    },
+    "selected": {
+      "$value": 0.1,
+      "$description": "Brand accent overlay opacity"
+    },
+    "disabled": {
+      "$value": 0.4,
+      "$description": "Content opacity"
+    },
+    "stale": {
+      "$value": 0.6,
+      "$description": "Content opacity, always with a changed mark"
+    }
+  },
+  "$extensions": {
+    "com.arcadia.brand": {
+      "mark": "arcadia-mark.svg",
+      "name": "arcadia"
+    }
   }
 }

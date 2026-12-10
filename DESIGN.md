@@ -2,7 +2,7 @@
 
 **Status:** proposal for the operator's review, 2026-12-10. It grants no authority and changes no gate. Once merged, it governs the Arcadia web app (TypeScript, Vite + React, served by the host; later wrapped for iOS with Capacitor). Where a component and this file disagree, this file wins and the component is the bug.
 
-The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json). This file says what the tokens mean and the rules for using them. The token files move into the app's package when the app exists; their contents don't change.
+The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json), in the Design Tokens Community Group format, version 2025.10. This file says what the tokens mean and the rules for using them. The token files move into the app's package when the app exists; their contents don't change.
 
 ## 1. Five rules
 
@@ -36,9 +36,14 @@ Colours are written in OKLCH, so light and dark themes, tints and contrast can b
 | `line` | `subtle`, `strong`, `focus` | Dividers, outlines, the focus ring |
 | `status` | `done`, `working`, `waiting`, `attention`, `blocked`, `failed`, `idle`, `unknown` | State of an object. Never brand-tinted |
 | `intent` | `primary`, `danger`, `neutral` | What an action will do |
-| `brand` | `accent`, `accent-ink`, `tint`, `mark` | Where you are. The only themeable group |
+| `brand` | `accent`, `accent-ink`, `tint` | Where you are. The only themeable group, with the brand mark and name |
 
-Every `ink` × `surface` pair, and every `*-ink` on its fill, must meet WCAG 2.2 AA (4.5:1 for text, 3:1 for glyphs and edges) in light and dark. The token build checks this and fails.
+Only these pairings are allowed, and the token build checks each one in light and dark against WCAG 2.2 AA (4.5:1 for text, 3:1 for glyphs and edges), failing on any miss:
+
+- `ink.primary`, `ink.secondary` and `ink.muted` on `surface.canvas`, `surface.panel`, `surface.raised` and `surface.sunken`.
+- `ink.inverse` on filled `intent.*`, and `brand.accent-ink` on `brand.accent`. Never on a surface.
+- `ink.inverse` glyphs (not text) on filled `status.*`, at 3:1.
+- `status.*`, `line.strong` and `line.focus` as glyphs or edges on any surface.
 
 ### Status vocabulary
 
@@ -84,17 +89,17 @@ Each step pairs a z-index with a shadow and, on the overlay, a scrim. Components
 
 | Token | Duration | Use |
 |---|---|---|
-| `motion.instant` | 80 ms | Press feedback |
-| `motion.quick` | 160 ms | Small state changes |
-| `motion.settle` | 320 ms | Objects moving between places |
-| `motion.arrival` | about 5 s | A change landing vividly, then fading (weather rhythm) |
-| `motion.ambient` | long, looping | Breath of a settled state |
+| `motion.duration.instant` | 80 ms | Press feedback |
+| `motion.duration.quick` | 160 ms | Small state changes |
+| `motion.duration.settle` | 320 ms | Objects moving between places |
+| `motion.duration.arrival` | about 5 s | A change landing vividly, then fading (weather rhythm) |
+| `motion.duration.ambient` | long, looping | Breath of a settled state |
 
 Easing is `motion.ease.standard`, `.enter` and `.exit`. Motion only animates `transform`, `opacity` and `filter`. Under `prefers-reduced-motion`, `arrival` and `ambient` become a single static change and `settle` becomes a cross-fade.
 
 ### Interaction states
 
-`state.hover`, `state.pressed`, `state.selected`, `state.disabled`, `state.stale` and `state.focus` are overlays expressed as opacity, tint or outline tokens, applied the same way to every control. Focus is always visible and uses `line.focus`, never the brand accent. Stale dims the object and adds a "changed" mark; it never just greys out.
+`state.hover`, `state.pressed`, `state.selected`, `state.disabled` and `state.stale` are overlays expressed as opacity tokens, applied the same way to every control. Focus is always visible and uses `line.focus`, never the brand accent. Stale dims the object and adds a "changed" mark; it never just greys out.
 
 ## 4. Theming: portfolio and Project
 
@@ -104,20 +109,20 @@ Theming exists so the operator knows *where they are* without reading. It is res
 base (Arcadia)  →  portfolio  →  Project
 ```
 
-A theme file sets at most these:
+A theme file sets at most these. The two colours are tokens (`color.brand.*`); the mark and name are metadata under `$extensions` → `com.arcadia.brand`, because the token format has no type for them.
 
 | Token | What it is | Limits |
 |---|---|---|
-| `brand.accent` | One OKLCH colour | `accent-ink` and the dark-mode variant are derived, not chosen |
-| `brand.mark` | An SVG glyph or a single emoji | Shown at 16, 24 and 48 px; must read in one colour |
-| `brand.tint` | Hue cast on `surface.canvas` and `surface.panel` | Chroma capped at 0.02, so surfaces stay neutral and contrast holds |
-| `brand.name` | Short display name | Used in the accessible name of the mark |
+| `color.brand.accent` | One OKLCH colour | `accent-ink` and the dark-mode variant are derived, not chosen |
+| mark | An SVG glyph or a single emoji | Shown at 16, 24 and 48 px; must read in one colour |
+| `color.brand.tint` | Hue cast on `surface.canvas` and `surface.panel` | Chroma capped at 0.02, so surfaces stay neutral and contrast holds |
+| name | Short display name | Used in the accessible name of the mark |
 
 Where brand appears: the Project's mark and name, a thin accent edge on the frame, selection, the primary button and the Project's routes in the portfolio view. Where it never appears: status, warnings, focus and Cards' answer buttons.
 
 The build warns when an accent sits within 20° of hue of a status colour with chroma above 0.1, and suggests the nearest safe hue. Status shapes keep it unambiguous either way.
 
-Crossing from one Project to another transitions the tint and mark over `motion.settle`. That transition is the orientation cue: it should feel like walking into a different room of the same house.
+Crossing from one Project to another transitions the tint and mark over `motion.duration.settle`. That transition is the orientation cue: it should feel like walking into a different room of the same house.
 
 Implementation: themes are applied as CSS custom properties on a `data-scope` container (portfolio, then Project), so nested views inherit the nearest brand and nothing else.
 
@@ -148,7 +153,7 @@ These are written without screens, so they hold on a phone, a desk or in XR.
 3. **States.** Each kind of object declares its finite states, and every state has an encoding from §3. Appearance follows the recorded state only. Animation can show a change that happened; it never implies approval or progress that hasn't.
 4. **Decisions.** Only a Card asks for anything. One question, up to four options with a one-line consequence each, a marked recommendation, and the answer given in place. An answered Card is sealed with who, where and when. Nothing else, including a chat message, asks for a choice.
 5. **Attention.** Attention is spent, not grabbed. Three levels: *ambient* (the sky; the default), *notice* (a badge or arrival pulse) and *interrupt* (Stop and urgent banners only). At most one thing calls for the operator at a time. Everything else waits in its place.
-6. **Never wait.** Every input gets a response within `motion.instant`: the place changes at once and the data fills in, with a line saying what it is reading.
+6. **Never wait.** Every input gets a response within `motion.duration.instant`: the place changes at once and the data fills in, with a line saying what it is reading.
 7. **Reversible by default.** Where a step can be undone, do it and offer undo. Where it can't, say so on the option itself.
 
 ### Mapping to other media
