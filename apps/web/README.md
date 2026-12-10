@@ -35,7 +35,22 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 - `src/client/http.ts`: the browser's `OperatorSource` over that API.
 - `src/fixtures/`: an in-memory `OperatorSource` with a realistic portfolio. Every state in it is invented.
 
-To go live, the host implements `OperatorSource` over `LoopApi` plus a conversation store and passes it to `createOperatorHandler`. Verbs map one to one (`answerCard`, `promoteProposal`, `approvePlan`, `addTask` → `addQuickTask`, `setPaused` → `updateSettings`). The adapter adds no authority.
+To go live, the host mounts `server/host.ts`:
+
+```ts
+import { LoopApi } from "../../src/loop/index.ts";            // #3399
+import { createLoopSource } from "./apps/web/server/loopSource.ts";
+import { operatorAppHandler } from "./apps/web/server/host.ts";
+const source = createLoopSource(new LoopApi(stateDir), { conversationsDir: join(stateDir, "conversations") });
+http.createServer(operatorAppHandler({ source })).listen(3031, "127.0.0.1");
+```
+
+`server/loopSource.ts` takes `LoopApi` structurally (it was type-checked against #3399's class), so it builds before that PR merges. Each verb is one `LoopApi` call (`answerCard`, `promoteProposal`, `setPlanStatus(…, "approved")`, `addQuickTask`, `updateSettings`), and the loop's own refusals come back as API errors. It also:
+
+- keeps each Project's conversation as append-only JSON lines (`ConversationStore`), which the coordinator appends to as well;
+- shows every card in its Project's conversation at the moment it was raised, unless a message already carries it;
+- reads the docs index (`## Section` + `- [Title](path): description`) and serves only `.md` files inside the repo, symlinks included;
+- reads a Project's brand from `<repo>/docs/design/theme.json` (DTCG, DESIGN.md §4).
 
 ## Design system in code
 
@@ -48,6 +63,6 @@ To go live, the host implements `OperatorSource` over `LoopApi` plus a conversat
 
 ## Owed next
 
-- Host adapter onto `LoopApi` once #3399 merges, and a conversation store for the coordinator.
-- A phone layout that switches between conversation and map instead of stacking them.
-- Markdown rendering for docs; the worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).
+- Wire `operatorAppHandler` into the host process once #3399 merges, and have the coordinator write to the conversation store.
+- SVG marks from theme files (emoji and inline paths work now).
+- The worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).

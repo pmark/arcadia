@@ -1,0 +1,342 @@
+/**
+ * The live OperatorSource: the simplified loop (src/loop, LoopApi) plus a
+ * conversation store and each Project's docs/ index, for the host process to
+ * pass to createOperatorHandler.
+ *
+ * LoopApi is taken structurally (`LoopApiLike`) so this file does not import
+ * src/loop and builds before #3399 merges. The adapter adds no authority:
+ * every write is one LoopApi call, and anything the loop refuses is refused.
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  OperatorError,
+  type Brand,
+  type CardAnswerInput,
+  type ConversationMessage,
+  type DecisionCard,
+  type DocEntry,
+  type LoopPlan,
+  type LoopProject,
+  type LoopProposal,
+  type LoopSettings,
+  type LoopTask,
+  type OperatorSource,
+  type Persona,
+  type PersonaId,
+  type Portfolio,
+  type ProjectSummary,
+  type Status,
+  type TaskStatus
+} from "../src/contract/operator.ts";
+import { projectHealth } from "../src/design/status.ts";
+
+/** The slice of src/loop/api.ts LoopApi this adapter uses. */
+export interface LoopApiLike {
+  status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
+  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
+  getProject(slug: string): LoopProject;
+  personas(): { id: PersonaId; name: string; role: string; stance: string }[];
+  listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  addQuickTask(slug: string, line: string): { task: LoopTask };
+  addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
+  promoteProposal(slug: string, proposalId: string): LoopPlan;
+  setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
+}
+
+export interface LoopSourceOptions {
+  /** Where project conversations are kept: <dir>/<slug>.jsonl. */
+  conversationsDir: string;
+  portfolio?: { id: string; title: string; brand: Brand | null };
+  /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
+  brandFor?: (project: LoopProject) => Brand | null;
+  now?: () => Date;
+}
+
+/** Registered role per persona (docs/arcadia-semantics.md), for insignia frames. */
+const REGISTERED_ROLE: Record<PersonaId, string> = {
+  rowan: "lead",
+  ellis: "implementer",
+  mira: "researcher",
+  nadia: "plan-critic",
+  iris: "planner",
+  sage: "code-reviewer",
+  quinn: "qa",
+  clara: "implementer",
+  vida: "researcher"
+};
+
+export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): OperatorSource {
+  const now = opts.now ?? (() => new Date());
+  const conversations = new ConversationStore(opts.conversationsDir);
+  const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
+
+  const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+
+  return {
+    weather: () =>
+      Promise.resolve().then(() => {
+        const status = api.status();
+        const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
+        const open = api.listCards({ open: true }).filter((c) => c.kind === "needs-you").length;
+        const gate = status.gate;
+        const health: Status = open ? "attention" : failed ? "failed" : gate.state === "on" ? "working" : "idle";
+        const line = open
+          ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.`
+          : gate.state === "killed"
+            ? "The loop is off."
+            : gate.state === "disabled"
+              ? "The loop isn't running."
+              : "Everything is moving.";
+        return { health, line, reasons: [gate.state === "on" ? "Loop on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
+      }),
+
+    portfolio: () =>
+      Promise.resolve().then((): Portfolio => {
+        const cards = api.listCards({ open: true });
+        const projects: ProjectSummary[] = api.listProjects().map((s) => {
+          const p = project(s.slug);
+          const needsYou = cards.some((c) => c.project === s.slug && c.kind === "needs-you");
+          const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
+          const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
+          return {
+            slug: s.slug,
+            title: s.title,
+            brand: brandFor(p),
+            summary: p.settings.paused ? "Paused." : active ? active.outcome : (s.blockedBy ?? "Nothing planned."),
+            health: needsYou ? "attention" : projectHealth(p),
+            openCards: s.openCards,
+            counts: s.counts,
+            paused: p.settings.paused,
+            lastActivityAt: times.at(-1) ?? null
+          };
+        });
+        return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
+      }),
+
+    project: (slug) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        return { ...p, brand: brandFor(p) };
+      }),
+
+    personas: () =>
+      Promise.resolve(
+        api.personas().map(
+          (p): Persona => ({ id: p.id, name: p.name, role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
+        )
+      ),
+
+    conversation: (slug, o) =>
+      Promise.resolve().then(() => {
+        project(slug);
+        let list = withCards(conversations.read(slug), api.listCards({ project: slug }), slug);
+        if (o?.before) {
+          const i = list.findIndex((m) => m.id === o.before);
+          if (i >= 0) list = list.slice(0, i);
+        }
+        return o?.limit ? list.slice(-o.limit) : list;
+      }),
+
+    say: (slug, text) =>
+      Promise.resolve().then(() => {
+        project(slug);
+        const message: ConversationMessage = {
+          id: `msg-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          project: slug,
+          at: now().toISOString(),
+          from: { kind: "operator" },
+          parts: [{ kind: "text", text }]
+        };
+        conversations.append(message);
+        return message;
+      }),
+
+    cards: (o) => Promise.resolve().then(() => api.listCards({ project: o?.project, open: o?.open === true ? true : undefined }).filter((c) => (o?.open === false ? !!c.answer : true))),
+
+    answerCard: (cardId, input: CardAnswerInput) =>
+      Promise.resolve().then(() => {
+        const card = api.listCards().find((c) => c.id === cardId);
+        if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
+        if (card.answer) throw new OperatorError("conflict", "Card already answered");
+        if (card.options.length && !card.options.some((o) => o.id === input.optionId)) throw new OperatorError("invalid", "Unknown option");
+        return guard(() => api.answerCard(cardId, { optionId: input.optionId, note: input.note ?? null }));
+      }),
+
+    addTask: (slug, oneLine) => Promise.resolve().then(() => guard(() => api.addQuickTask(slug, oneLine).task)),
+
+    addProposal: (slug, draft) =>
+      Promise.resolve().then(() => guard(() => api.addProposal(slug, { title: draft.title, body: draft.body, module: draft.moduleId }))),
+
+    promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
+
+    approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+
+    setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+
+    docs: (slug) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        const file = safePath(p.repoPath, p.memoryIndex);
+        const markdown = file && existsSync(file) ? readFileSync(file, "utf8") : "";
+        return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
+      }),
+
+    doc: (slug, path) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        const file = safePath(p.repoPath, path);
+        if (!file || !existsSync(file)) throw new OperatorError("not_found", `No doc ${path}`);
+        const markdown = readFileSync(file, "utf8");
+        const title = /^#\s+(.+)$/m.exec(markdown)?.[1]?.trim() ?? path.split("/").at(-1) ?? path;
+        return { path, title, markdown };
+      })
+  };
+}
+
+/** Maps LoopApi's plain Errors onto the API's codes. */
+function guard<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof OperatorError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
+    if (/already|running|only|cannot|can't/i.test(message)) throw new OperatorError("conflict", message);
+    throw new OperatorError("invalid", message);
+  }
+}
+
+function firstSentence(text: string): string {
+  return /^[^.!?]+[.!?]/.exec(text)?.[0] ?? text;
+}
+
+/**
+ * A card raised for a Project appears in its conversation at the moment it
+ * was raised, from Rowan, unless a stored message already shows it.
+ */
+export function withCards(messages: ConversationMessage[], cards: DecisionCard[], slug: string): ConversationMessage[] {
+  const shown = new Set(messages.flatMap((m) => m.parts.flatMap((p) => (p.kind === "card" ? [p.cardId] : []))));
+  const raised: ConversationMessage[] = cards
+    .filter((c) => !shown.has(c.id))
+    .map((c) => ({
+      id: `card-msg-${c.id}`,
+      project: slug,
+      at: c.createdAt,
+      from: { kind: "persona", persona: "rowan" },
+      parts: [{ kind: "card", cardId: c.id }]
+    }));
+  return [...messages, ...raised].sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** Append-only JSON lines, one file per Project. The coordinator appends here too. */
+export class ConversationStore {
+  constructor(private readonly dir: string) {}
+
+  private file(slug: string): string {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new OperatorError("invalid", `Invalid project slug ${slug}`);
+    return join(this.dir, `${slug}.jsonl`);
+  }
+
+  read(slug: string): ConversationMessage[] {
+    const file = this.file(slug);
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as ConversationMessage];
+        } catch {
+          return []; // a torn last line from a crash is skipped, not fatal
+        }
+      });
+  }
+
+  append(message: ConversationMessage): void {
+    mkdirSync(this.dir, { recursive: true });
+    appendFileSync(this.file(message.project), JSON.stringify(message) + "\n", "utf8");
+  }
+}
+
+/**
+ * Parses a docs index: `## Section` headings group lines of the form
+ * `- [Title](path): description`. Paths are made repo-relative to the index.
+ */
+export function parseIndex(markdown: string, indexPath: string): DocEntry[] {
+  const base = indexPath.split("/").slice(0, -1).join("/");
+  const entries: DocEntry[] = [];
+  let section = "Notes";
+  for (const line of markdown.split("\n")) {
+    const heading = /^#{2,3}\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      section = heading[1]!;
+      continue;
+    }
+    const item = /^\s*[-*]\s+\[([^\]]+)\]\(([^)\s]+)\)\s*(?:[:—–-]\s*(.*))?$/.exec(line);
+    if (!item) continue;
+    const href = item[2];
+    if (/^[a-z]+:/i.test(href) || href.startsWith("#")) continue;
+    const path = href.startsWith("/") ? href.slice(1) : normalizeRel(base ? `${base}/${href}` : href);
+    entries.push({ path, title: item[1], description: (item[3] ?? "").trim(), section, updatedAt: null });
+  }
+  return entries;
+}
+
+function normalizeRel(p: string): string {
+  const out: string[] = [];
+  for (const seg of p.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") out.pop();
+    else out.push(seg);
+  }
+  return out.join("/");
+}
+
+/** Resolves a repo-relative Markdown path, refusing anything outside the repo. */
+export function safePath(repoPath: string, rel: string): string | null {
+  if (!rel || isAbsolute(rel) || extname(rel).toLowerCase() !== ".md") return null;
+  const root = resolve(repoPath);
+  const full = resolve(root, rel);
+  const inside = (r: string, f: string) => {
+    const d = relative(r, f);
+    return d !== "" && !d.startsWith("..") && !isAbsolute(d);
+  };
+  if (!inside(root, full)) return null;
+  if (existsSync(full)) {
+    // Follow links, then check again, so a symlink can't lead out of the repo.
+    try {
+      if (!inside(realpathSync(root), realpathSync(full))) return null;
+    } catch {
+      return null;
+    }
+  }
+  return full;
+}
+
+/** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
+export function readTheme(repoPath: string): Brand | null {
+  const file = join(repoPath, "docs", "design", "theme.json");
+  if (!existsSync(file)) return null;
+  try {
+    const theme = JSON.parse(readFileSync(file, "utf8")) as {
+      $extensions?: { "com.arcadia.brand"?: { mark?: string; name?: string } };
+      color?: { brand?: { accent?: { $value?: { hex?: string } }; tint?: { $value?: { alpha?: number } } } };
+    };
+    const accent = theme.color?.brand?.accent?.$value?.hex;
+    if (!accent || !/^#[0-9a-f]{6}$/i.test(accent)) return null;
+    const ext = theme.$extensions?.["com.arcadia.brand"];
+    const mark = ext?.mark ?? "";
+    return {
+      name: ext?.name ?? "",
+      accent,
+      tintAlpha: theme.color?.brand?.tint?.$value?.alpha,
+      // An SVG file path isn't inlined yet; a short non-path string is an emoji.
+      mark: mark && !mark.includes(".") && [...mark].length <= 2 ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
+    };
+  } catch {
+    return null;
+  }
+}

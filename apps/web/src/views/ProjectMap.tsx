@@ -8,13 +8,17 @@ import { Route } from "../components/Route.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import type { FullProject } from "./Project.tsx";
 
+const UNFILED = "__unfiled";
+
 /**
  * Containment as nesting (DESIGN.md §5): module → proposal / plan → task.
  * Each plan is a route of its tasks; proposals are dashed, still ideas.
  */
 export function ProjectMap({ project, people, current }: { project: FullProject; people: Persona[]; current: Sheet }) {
   const [adding, setAdding] = useState<string | null>(null);
-  const modules = project.modules;
+  // Plans and proposals not filed under a module yet get a place of their own.
+  const unfiled = project.plans.some((p) => !p.moduleId) || project.proposals.some((p) => !p.moduleId && p.status === "exploring");
+  const modules: LoopModule[] = unfiled ? [...project.modules, { id: UNFILED, title: "Unfiled" }] : project.modules;
   return (
     <div className="stack-group">
       {modules.map((m) => (
@@ -40,8 +44,8 @@ function ModuleNode({
   adding: boolean;
   onAdd: (v: boolean) => void;
 }) {
-  const plans = project.plans.filter((p) => p.moduleId === m.id).sort((a, b) => a.priority - b.priority);
-  const proposals = project.proposals.filter((p) => p.moduleId === m.id && p.status === "exploring");
+  const plans = project.plans.filter((p) => (p.moduleId ?? UNFILED) === m.id).sort((a, b) => a.priority - b.priority);
+  const proposals = project.proposals.filter((p) => (p.moduleId ?? UNFILED) === m.id && p.status === "exploring");
   const moduleTasks = project.tasks.filter((t) => plans.some((p) => p.id === t.planId));
   const status = rollUp(plans.map((pl) => planStatus(pl.status, project.tasks.filter((t) => t.planId === pl.id))));
   const byId = new Map(project.tasks.map((t) => [t.id, t]));
@@ -109,14 +113,14 @@ function ModuleNode({
             <span className="t-label">Idea</span>
           </a>
         ))}
-        {adding && <NewProposal slug={project.slug} moduleId={m.id} onDone={() => onAdd(false)} />}
+        {adding && <NewProposal slug={project.slug} moduleId={m.id === UNFILED ? null : m.id} onDone={() => onAdd(false)} />}
         {plans.length === 0 && proposals.length === 0 && !adding && <p className="t-small muted" style={{ margin: 0 }}>Nothing here yet.</p>}
       </div>
     </section>
   );
 }
 
-function NewProposal({ slug, moduleId, onDone }: { slug: string; moduleId: string; onDone: () => void }) {
+function NewProposal({ slug, moduleId, onDone }: { slug: string; moduleId: string | null; onDone: () => void }) {
   const { run, busy, error } = useWrite();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

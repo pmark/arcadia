@@ -8,6 +8,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
+import { linkLabel } from "../design/links.ts";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -129,8 +130,8 @@ function Part({ part, project, cards }: { part: MessagePart; project: FullProjec
       return <RefChip refTo={part.ref} project={project} />;
     case "link":
       return (
-        <a className="ref" href={part.link.url} target="_blank" rel="noreferrer">
-          {part.link.label}
+        <a className="ref" href={part.url} target="_blank" rel="noreferrer">
+          {linkLabel(part.url)}
         </a>
       );
     default:

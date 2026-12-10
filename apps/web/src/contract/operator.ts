@@ -35,24 +35,29 @@ export type ProposalStatus = "exploring" | "promoted" | "dropped";
 
 export interface LoopProposal {
   id: string;
-  moduleId: string;
+  /** null: not filed under a module yet. */
+  moduleId: string | null;
   title: string;
   body: string;
   status: ProposalStatus;
   planId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type PlanStatus = "draft" | "approved" | "paused" | "done";
 
 export interface LoopPlan {
   id: string;
-  moduleId: string;
+  moduleId: string | null;
   title: string;
   outcome: string;
   status: PlanStatus;
   proposalId: string | null;
   priority: number;
   approvedAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
@@ -60,11 +65,13 @@ export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" |
 export interface TaskAttempt {
   id: string;
   persona: PersonaId;
+  workerId?: string | null;
   startedAt: string;
   endedAt: string | null;
-  outcome: string | null;
-  summary: string;
-  links: Link[];
+  outcome: "done" | "needs-you" | "failed" | null;
+  summary: string | null;
+  /** URLs the worker produced: PRs, artifacts, logs. */
+  links: string[];
 }
 
 export interface LoopTask {
@@ -78,6 +85,8 @@ export interface LoopTask {
   order: number;
   attempts: TaskAttempt[];
   openCardId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface LoopProject {
@@ -102,7 +111,8 @@ export interface CardOption {
 }
 
 export interface CardAnswer {
-  optionId: string;
+  /** null when an informational card is acknowledged without an option. */
+  optionId: string | null;
   note: string | null;
   answeredAt: string;
   by: "operator";
@@ -116,7 +126,9 @@ export interface DecisionCard {
   questionKey: string;
   title: string;
   body: string;
-  links: Link[];
+  /** URLs; the UI names them (see src/design/links.ts). */
+  links: string[];
+  /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
   createdAt: string;
@@ -129,11 +141,6 @@ export interface CardBatch {
   createdAt: string;
   cardIds: string[];
   headline: string;
-}
-
-export interface Link {
-  label: string;
-  url: string;
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */
@@ -185,7 +192,7 @@ export type MessagePart =
   | { kind: "card"; cardId: string }
   /** A reference to a record the operator can open. */
   | { kind: "ref"; ref: RecordRef }
-  | { kind: "link"; link: Link };
+  | { kind: "link"; url: string };
 
 export type RecordRef =
   | { kind: "module"; id: string }
@@ -248,7 +255,7 @@ export interface SystemWeather {
 /* ---------- The source ---------- */
 
 export interface ProposalDraft {
-  moduleId: string;
+  moduleId: string | null;
   title: string;
   body: string;
 }

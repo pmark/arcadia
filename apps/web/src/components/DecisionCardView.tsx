@@ -4,6 +4,7 @@ import { useWrite } from "../client/data.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
+import { linkLabel } from "../design/links.ts";
 
 /**
  * DESIGN.md §6.4: only a Card asks for anything. One question, up to four
@@ -75,9 +76,9 @@ export function DecisionCardView({
           )}
           <div className="spread">
             <div className="row-tight">
-              {card.links.map((l) => (
-                <a key={l.url} className="btn btn-quiet" href={l.url} target="_blank" rel="noreferrer">
-                  {l.label}
+              {card.links.map((url) => (
+                <a key={url} className="btn btn-quiet" href={url} target="_blank" rel="noreferrer">
+                  {linkLabel(url)}
                 </a>
               ))}
               {!noting && (
@@ -115,13 +116,13 @@ export function DecisionCardView({
 
 function Sealed({ card }: { card: DecisionCard }) {
   const answer = card.answer!;
-  const option = card.options.find((o) => o.id === answer.optionId);
+  const option = answer.optionId ? card.options.find((o) => o.id === answer.optionId) : undefined;
   const when = new Date(answer.answeredAt);
   return (
     <div className="seal" aria-label="Answered">
       <StatusGlyph status="done" size="md" label="Answered" />
       <div className="grow">
-        <div className="option-label">{option?.label ?? answer.optionId}</div>
+        <div className="option-label">{option?.label ?? answer.optionId ?? "Seen"}</div>
         {answer.note && <div className="t-small">“{answer.note}”</div>}
       </div>
       <time className="t-label" dateTime={answer.answeredAt} title={when.toLocaleString()}>

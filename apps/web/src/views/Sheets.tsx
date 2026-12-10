@@ -9,6 +9,8 @@ import { Route } from "../components/Route.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
+import { linkLabel } from "../design/links.ts";
+import { Markdown } from "../components/Markdown.tsx";
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
 export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
@@ -117,12 +119,12 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
               <Insignia persona={a.persona} size="md" people={people} />
               <div className="grow stack" style={{ gap: 0 }}>
                 <span className="t-small" style={{ color: "var(--color-ink-primary)" }}>
-                  {a.summary}
+                  {a.summary ?? "No summary yet."}
                 </span>
                 <span className="row-tight">
-                  {a.links.map((l) => (
-                    <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="t-small">
-                      {l.label}
+                  {a.links.map((url) => (
+                    <a key={url} href={url} target="_blank" rel="noreferrer" className="t-small">
+                      {linkLabel(url)}
                     </a>
                   ))}
                 </span>
@@ -250,7 +252,7 @@ function DocSheet({ slug, path }: { slug: string; path: string }) {
         <span className="t-label">{doc.data.path}</span>
         <h2 className="t-title">{doc.data.title}</h2>
       </div>
-      <div className="doc-body">{doc.data.markdown}</div>
+      <Markdown text={doc.data.markdown.replace(/^#\s+.*\n+/, "")} />
     </>
   );
 }

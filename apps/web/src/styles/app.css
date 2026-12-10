@@ -866,3 +866,55 @@ a {
     display: none;
   }
 }
+
+/* Phone: one pane of the Project room at a time. */
+.pane-switch {
+  display: none;
+}
+@media (max-width: 900px) {
+  .pane-switch {
+    display: inline-flex;
+    grid-column: 1 / -1;
+    justify-self: center;
+    position: sticky;
+    top: calc(var(--size-target-min) + var(--space-gap-related));
+    z-index: var(--elevation-overlay-z);
+    background: var(--color-surface-raised);
+  }
+  .project[data-pane="talk"] .pane-map,
+  .project[data-pane="map"] .pane-talk {
+    display: none;
+  }
+}
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+}
+.md p,
+.md-list,
+.md-quote {
+  margin: 0;
+}
+.md-list {
+  padding-left: var(--space-inset-card);
+}
+.md-quote {
+  padding-left: var(--space-inset-control);
+  border-left: 3px solid var(--color-line-strong);
+  color: var(--color-ink-secondary);
+}
+.md code,
+.md-code {
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  background: var(--color-surface-sunken);
+  border-radius: calc(var(--radius-control) / 2);
+  padding: 0 var(--space-gap-tight);
+}
+.md-code {
+  display: block;
+  overflow: auto;
+  padding: var(--space-inset-control);
+}

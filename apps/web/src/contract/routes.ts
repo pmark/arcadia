@@ -65,7 +65,7 @@ export const ROUTES = {
     method: "POST",
     path: "/projects/:slug/proposals",
     call: (s, pr, _q, b) =>
-      s.addProposal(p(pr, "slug"), { moduleId: str(b, "moduleId", 128), title: str(b, "title", 200), body: str(b, "body") })
+      s.addProposal(p(pr, "slug"), { moduleId: optStr(b, "moduleId", 128) ?? null, title: str(b, "title", 200), body: optStr(b, "body") ?? "" })
   },
   promoteProposal: {
     method: "POST",

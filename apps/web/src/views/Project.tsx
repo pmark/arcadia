@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href, type Sheet, type Tab } from "../client/router.ts";
@@ -21,6 +22,8 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   const { run, busy } = useWrite();
+  // On a phone the room shows one pane at a time; the desk shows both.
+  const [pane, setPane] = useState<"talk" | "map">(tab === "map" ? "talk" : "map");
 
   if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
   const p = project.data;
@@ -28,7 +31,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   const health = projectHealth(p);
 
   return (
-    <div className="project">
+    <div className="project" data-pane={pane}>
       <header className="project-head row panel">
         <Mark brand={p.brand} size="xl" fallback={p.title} />
         <div className="grow">
@@ -48,11 +51,20 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
         </button>
       </header>
 
-      <section aria-label="Conversation">
+      <nav className="seg pane-switch" aria-label="Pane">
+        <button type="button" aria-pressed={pane === "talk"} onClick={() => setPane("talk")}>
+          Talk
+        </button>
+        <button type="button" aria-pressed={pane === "map"} onClick={() => setPane("map")}>
+          Map
+        </button>
+      </nav>
+
+      <section aria-label="Conversation" className="pane-talk">
         <Conversation project={p} people={crew} />
       </section>
 
-      <aside className="panel side stack" aria-label="Project map">
+      <aside className="panel side stack pane-map" aria-label="Project map">
         <nav className="seg tabs" role="tablist" aria-label="Views">
           {(["map", "docs", "crew"] as const).map((t) => (
             <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>

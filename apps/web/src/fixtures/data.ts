@@ -46,9 +46,9 @@ function task(planId: string, title: string, persona: PersonaId, status: TaskSta
             persona,
             startedAt: t(6 - (taskSeq % 5)),
             endedAt: status === "running" ? null : t(5 - (taskSeq % 5)),
-            outcome: status === "running" ? null : status,
+            outcome: status === "running" ? null : status === "failed" ? ("failed" as const) : ("done" as const),
             summary: status === "failed" ? "Tests failed twice on the same assertion." : status === "running" ? "In progress." : "Finished and verified.",
-            links: [{ label: `PR ${3400 + taskSeq}`, url: `https://github.com/pmark/example/pull/${3400 + taskSeq}` }]
+            links: [`https://github.com/pmark/example/pull/${3400 + taskSeq}`]
           }
         ];
   return { id, planId, title, acceptance, persona, status, dependsOn: [], order: taskSeq, attempts, openCardId: null, ...extra };
@@ -212,7 +212,7 @@ export function fixtureCards(): DecisionCard[] {
       questionKey: "ppn.intake.confirmation-copy",
       title: "Which confirmation email should new clients get?",
       body: "Ellis drafted two versions. The short one is friendlier; the detailed one cuts support questions.",
-      links: [{ label: "Both drafts", url: "https://example.invalid/ppn/drafts" }],
+      links: ["https://example.invalid/ppn/drafts"],
       options: [
         { id: "short", label: "Short and warm", consequence: "Sends the three-line version. Fewer words, more replies to support." },
         { id: "detailed", label: "Detailed", consequence: "Sends the version with what happens next and a calendar link." },
@@ -249,7 +249,7 @@ export function fixtureCards(): DecisionCard[] {
       questionKey: "midi.aso.upload",
       title: "Screenshot upload failed twice",
       body: "App Store Connect refused the 6.9-inch set. Mira thinks the size is off by a few pixels.",
-      links: [{ label: "Upload log", url: "https://example.invalid/midi/log" }],
+      links: ["https://example.invalid/midi/log"],
       options: [
         { id: "retry", label: "Let Mira fix and retry", consequence: "One more attempt after resizing; stops if it fails again." },
         { id: "skip", label: "I'll upload by hand", consequence: "Marks the task skipped; nothing else changes." }
@@ -267,7 +267,7 @@ export function fixtureCards(): DecisionCard[] {
       questionKey: "numbertrek.levels-40.done",
       title: "Levels 31 to 40 are ready",
       body: "All ten pass the solver. Ready to go into the next TestFlight build.",
-      links: [{ label: "Build notes", url: "https://example.invalid/numbertrek/notes" }],
+      links: ["https://example.invalid/numbertrek/notes"],
       options: [
         { id: "ok", label: "Got it", consequence: "Closes the plan." },
         { id: "testflight", label: "Ship to TestFlight", consequence: "Queues a TestFlight build task." }

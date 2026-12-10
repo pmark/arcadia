@@ -150,7 +150,7 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
     },
     addProposal: (slug, draft) => {
       const p = get(slug);
-      if (!p.modules.some((m) => m.id === draft.moduleId)) throw new OperatorError("invalid", "Unknown module");
+      if (draft.moduleId && !p.modules.some((m) => m.id === draft.moduleId)) throw new OperatorError("invalid", "Unknown module");
       const proposal = { id: id("p"), ...draft, status: "exploring" as const, planId: null };
       p.proposals.push(proposal);
       return wait(proposal);
