@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>arcadia</title>
+    <script>
+      // Apply the operator's scheme and the last sky colours before first paint (DESIGN.md §2).
+      try {
+        var s = localStorage.getItem("scheme");
+        if (s === "light" || s === "dark") document.documentElement.dataset.scheme = s;
+        var sky = JSON.parse(sessionStorage.getItem("sky") || "null");
+        if (sky) for (var k in sky) document.documentElement.style.setProperty(k, sky[k]);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
