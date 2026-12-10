@@ -1,4 +1,5 @@
 import { runHostYieldTimerStep, type HostYieldDependencies } from "./hostYield.js";
+import { parkedParts, type ParkablePart } from "../parked/parked.js";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -677,7 +678,7 @@ export function renderHostYieldTimerLines(data: HostYieldTimerData | null, stamp
  */
 export async function runProductionLivenessTimerCommand(
   options: LivenessTimerOptions,
-  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; acceptanceWatch?: AcceptanceWatchDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies; hostYield?: HostYieldDependencies } = {}
+  dependencies: { liveness?: ProductionLivenessDependencies; momentum?: ProductionMomentumDependencies; budget?: CoordinatorBudgetDependencies; predecessorStop?: PredecessorStopTimerDependencies; acceptanceWatch?: AcceptanceWatchDependencies; successor?: ProductionSuccessorDependencies; overnight?: OvernightTimerDependencies; hostYield?: HostYieldDependencies; env?: NodeJS.ProcessEnv } = {}
 ): Promise<CommandSuccess<LivenessTimerData>> {
   // Refuse bad thresholds before either check runs, so a bad flag never half-runs the timer.
   parseIdleMinutes(options.idleMinutes);
@@ -685,6 +686,14 @@ export async function runProductionLivenessTimerCommand(
   parseReadyFloor(options.readyFloor);
   let liveness: CommandSuccess<ProductionLivenessData> | null = null;
   const failures: string[] = [];
+  // ARCADIA_PARK (src/parked/parked.ts): parked parts are skipped here, never deleted. Unset parks nothing.
+  // A bad value parks nothing and is reported, so a typo never silently stops the rest of the timer.
+  let parked: ReadonlySet<ParkablePart> = new Set();
+  try {
+    parked = parkedParts(dependencies.env ?? process.env);
+  } catch (error) {
+    failures.push(`Parking switch: ${errorText(error)}`);
+  }
   let livenessError: unknown = null;
   try {
     liveness = runProductionLivenessCheckCommand(options, dependencies.liveness);
@@ -693,7 +702,7 @@ export async function runProductionLivenessTimerCommand(
     failures.push(errorText(error));
   }
   let momentum: CommandSuccess<ProductionMomentumData> | null = null;
-  try {
+  if (!parked.has("night-supervision")) try {
     momentum = await runProductionMomentumCheckCommand(
       { workspace: liveness?.workspace ?? options.workspace, idleMinutes: options.idleMinutes, keeperGraceMinutes: options.keeperGraceMinutes, readyFloor: options.readyFloor, dutyOffAlarm: options.dutyOffAlarm, dashboardUrl: options.dashboardUrl },
       { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...(dependencies.liveness?.listProcesses ? { listProcesses: dependencies.liveness.listProcesses } : {}), ...dependencies.momentum }
@@ -702,7 +711,7 @@ export async function runProductionLivenessTimerCommand(
     failures.push(`Momentum alarm: ${errorText(error)}`);
   }
   let budget: CommandSuccess<CoordinatorBudgetCheckData> | null = null;
-  try {
+  if (!parked.has("generation-handoff")) try {
     budget = runCoordinatorBudgetCheck(
       { workspace: liveness?.workspace ?? options.workspace, dashboardUrl: options.dashboardUrl },
       { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...dependencies.budget }
@@ -712,7 +721,7 @@ export async function runProductionLivenessTimerCommand(
   }
   // Decision 0284 A's forced line: one relay launch per custodian generation, on this host timer run only (#3233).
   let forcedLaunch: ForcedLaunchData | null = null;
-  if (dependencies.budget?.forcedLaunch !== undefined || !process.env["VITEST"]) {
+  if (!parked.has("generation-handoff") && (dependencies.budget?.forcedLaunch !== undefined || !process.env["VITEST"])) {
     try {
       forcedLaunch = runCoordinatorForcedLaunchStep(
         { workspace: liveness?.workspace ?? options.workspace, dashboardUrl: options.dashboardUrl },
@@ -725,13 +734,14 @@ export async function runProductionLivenessTimerCommand(
   }
   // On the host timer, outside any agent sandbox: accept's own stop can see tmux as unknown there and kill nothing (#3029).
   let predecessorStop: PredecessorStopTimerData | null = null;
-  try {
+  if (!parked.has("generation-handoff")) try {
     predecessorStop = runPredecessorStopTimerStep({ workspace: liveness?.workspace ?? options.workspace }, dependencies.predecessorStop);
     const errors = predecessorStop.results.filter((entry) => entry.outcome === "error");
     if (errors.length > 0) failures.push(`Predecessor stop: ${errors.map((entry) => `${entry.role} generation ${entry.predecessor} (${entry.project}): ${entry.detail}`).join("; ")}`);
   } catch (error) {
     failures.push(`Predecessor stop: ${errorText(error)}`);
   }
+  // Host yield: runs even when "host-yield" is parked, so a lease taken before parking is still reverted on time.
   // Host yield: re-sweep an active lease so new Codex commands are throttled too, or revert an expired one.
   // On the host timer, outside any agent sandbox, so a dead Signal never leaves Codex paused past its lease.
   let hostYield: HostYieldTimerData | null = null;
@@ -745,7 +755,7 @@ export async function runProductionLivenessTimerCommand(
   }
   // Read-only plus a page (#3237). A test that injects no watchdog seam never reaches real tmux through it.
   let acceptanceWatch: AcceptanceWatchData | null = null;
-  if (dependencies.acceptanceWatch !== undefined || !process.env["VITEST"]) {
+  if (!parked.has("night-supervision") && (dependencies.acceptanceWatch !== undefined || !process.env["VITEST"])) {
     try {
       acceptanceWatch = runAcceptanceWatchStep({ workspace: liveness?.workspace ?? options.workspace }, { ...(dependencies.liveness?.now ? { now: dependencies.liveness.now } : {}), ...dependencies.acceptanceWatch });
       const problems = acceptanceWatchFailures(acceptanceWatch);
@@ -756,7 +766,7 @@ export async function runProductionLivenessTimerCommand(
   }
   // A test that injects no overnight seam never reaches GitHub or the outbox through it, as with the spend probe.
   let overnight: OvernightTimerData | null = null;
-  if (dependencies.overnight !== undefined || !process.env["VITEST"]) {
+  if (!parked.has("night-supervision") && (dependencies.overnight !== undefined || !process.env["VITEST"])) {
     try {
       overnight = await runOvernightTimerStep(
         { workspace: liveness?.workspace ?? resolveReadyWorkspace(options.workspace).workspacePath, dashboardUrl: options.dashboardUrl },
