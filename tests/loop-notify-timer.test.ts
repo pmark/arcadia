@@ -39,6 +39,13 @@ describe("Discord digest", () => {
     expect(portfolio).toMatchObject({ message: "Arcadia: 2 done across 2 projects.", link: "http://h/#/" });
   });
 
+  it("sends a failed card as attention, since it waits on a retry or skip", () => {
+    const ping = digestPing(batch("Arcadia: 1 failed", ["card_1"]), [card({ kind: "failed" })], "http://h");
+    expect(ping.kind).toBe("attention");
+    const answered = digestPing(batch("Arcadia: 1 failed", ["card_1"]), [card({ kind: "failed", answer: { optionId: "skip", note: null, answeredAt: "2026-12-10T00:00:00Z" } as DecisionCard["answer"] })], "http://h");
+    expect(answered.kind).toBe("fyi");
+  });
+
   it("falls back to the first card's own link without an app URL", () => {
     const ping = digestPing(batch("Arcadia: 1 done", ["card_1"]), [card({ links: ["not a url", "https://github.com/a/b/pull/1"] })], null);
     expect(ping.link).toBe("https://github.com/a/b/pull/1");

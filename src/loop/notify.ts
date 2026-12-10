@@ -25,7 +25,7 @@ export interface DigestPing {
 export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], appUrl?: string | null): DigestPing {
   const projects = [...new Set(cards.map((card) => card.project))];
   const tasks = [...new Set(cards.map((card) => card.taskId).filter((id): id is string => id !== null))];
-  const needsYou = cards.some((card) => card.kind === "needs-you" && card.answer === null);
+  const needsYou = cards.some((card) => card.kind !== "done" && card.answer === null);
   const where = projects.length === 1 ? ` in ${projects[0]}` : projects.length > 1 ? ` across ${projects.length} projects` : "";
   let link: string | null;
   const base = appUrl?.trim().replace(/\/+$/, "");

@@ -175,7 +175,7 @@ export function registerLoopCommands(program: Command): void {
       const stop = () => controller.abort();
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      process.stdout.write(`Loop timer: a tick every ${options.every} minutes. ${summarizeTick({ gate: loopApi.status().gate.state, reason: null, projects: [], batch: null })}\n`);
+      process.stdout.write(`Loop timer: a tick every ${every} minutes. ${summarizeTick({ gate: loopApi.status().gate.state, reason: null, projects: [], batch: null })}\n`);
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
         intervalMinutes: every,
