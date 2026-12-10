@@ -464,6 +464,15 @@ The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:2
 - **Labelling note.** #3410 was labelled by the Claude Code session that built #3400, on the operator's words above, not by Rowan or Signal.
 - **When the admission closes:** #3400 has merged or been dropped.
 
+## Admission (Thu 2026-12-10): the live coordinator chat in the operator app (#3404, cause #3407)
+
+The operator wrote "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (verbatim) at 2026-12-10T06:43:24Z (10:43 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai, about the overnight slate that includes this PR. This record carries that answer for #3404 and does not widen it.
+
+- **Admitted through the freeze:** one PR, #3404, citing `Phase-cause: #3407`. Its engine paths are all under `apps/web/`: the coordinator chat server (`server/coordinator.ts`, `server/agentSdkRuntime.ts`), its routes in `server/handler.ts`, the flag in `server/host.ts`, `server/dev.ts` and `server/vitePlugin.ts`, the conversation view, client and contract files, styles, README and tests. No root `src/`, root `package.json` or lockfile change.
+- **The chat stays off.** Nothing answers until the host process sets `ARCADIA_COORDINATOR_CHAT`, and this admission sets nothing. When on, the coordinator can only read the Project's repository. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, and `current.json`.
+- **How it merges.** After #3400, which it is stacked on, under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
+- **When the admission closes:** #3404 has merged or been dropped, noted on #3407.
+
 ## How it is enforced
 
 | Guard | Where | What it does |

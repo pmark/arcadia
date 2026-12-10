@@ -601,6 +601,13 @@ a {
 }
 .msg p {
   margin: 0;
+  white-space: pre-line;
+}
+/* The coordinator's reply while it is being written, and what it is doing. */
+.streaming-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
 }
 .ref {
   display: inline-flex;

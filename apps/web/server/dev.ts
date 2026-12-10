@@ -1,10 +1,17 @@
 /**
  * Standalone server: the built app plus the operator API on one port, on
  * fixtures. Loopback only. The host uses server/host.ts with its LoopApi.
+ * ARCADIA_COORDINATOR_CHAT=echo (or agent-sdk) turns on the live room here.
  */
 import { createServer } from "node:http";
+import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import { operatorAppHandler } from "./host.ts";
+import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
 
 const port = Number(process.env.PORT ?? 3031);
-createServer(operatorAppHandler({ source: createFixtureSource() })).listen(port, "127.0.0.1", () => console.log(`arcadia-web on http://127.0.0.1:${port}`));
+let append: (m: ConversationMessage) => void = () => {};
+const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+const coordinator = coordinatorFromEnv({ source, log: { append: (m) => append(m) } });
+createServer(operatorAppHandler({ source, coordinator })).listen(port, "127.0.0.1", () =>
+  console.log(`arcadia-web on http://127.0.0.1:${port}${coordinator ? " (live coordinator on)" : ""}`)
+);

@@ -10,10 +10,12 @@ interface Ctx {
   source: OperatorSource;
   revision: number;
   bump: () => void;
+  /** The source talks to a host, which may offer the live coordinator stream. */
+  overHttp: boolean;
 }
 const SourceContext = createContext<Ctx | null>(null);
 
-export function SourceProvider({ source, children, pollMs }: { source: OperatorSource; children: ReactNode; pollMs?: number }) {
+export function SourceProvider({ source, children, pollMs, overHttp = false }: { source: OperatorSource; children: ReactNode; pollMs?: number; overHttp?: boolean }) {
   const [revision, setRevision] = useState(0);
   const bump = useCallback(() => setRevision((r) => r + 1), []);
   useEffect(() => {
@@ -23,7 +25,7 @@ export function SourceProvider({ source, children, pollMs }: { source: OperatorS
     }, pollMs);
     return () => clearInterval(timer);
   }, [pollMs, bump]);
-  return <SourceContext.Provider value={{ source, revision, bump }}>{children}</SourceContext.Provider>;
+  return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;
 }
 
 function useCtx(): Ctx {
@@ -117,4 +119,8 @@ export function useWrite() {
     [source, bump]
   );
   return { run, busy: pending > 0, error };
+}
+
+export function useOverHttp(): boolean {
+  return useCtx().overHttp;
 }
