@@ -46,7 +46,26 @@ export function StepSheet({
     return () => opener?.focus?.();
   }, [code]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return closeRef.current();
+      // A modal keeps Tab inside itself: wrap from the last control to the first and back.
+      if (e.key !== "Tab" || !ref.current) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), textarea, input, [tabindex]:not([tabindex='-1'])")];
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === ref.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!ref.current.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -87,14 +106,20 @@ export function StepSheet({
 function Instructions({ step }: { step: BoardStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
-  const checked = new Set(step.checked ?? []);
+  // The last saved ticks, from the server's own answer, so a quick second tick never drops the first.
+  const serverTicks = JSON.stringify(step.checked ?? []);
+  const [saved, setSaved] = useState<number[]>(step.checked ?? []);
+  useEffect(() => setSaved(JSON.parse(serverTicks) as number[]), [serverTicks]);
+  const checked = new Set(saved);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
   const toggle = (i: number) => {
     const next = new Set(checked);
     if (next.has(i)) next.delete(i);
     else next.add(i);
-    void run((s) => s.markStep(step.code, { checked: [...next] }));
+    void run((s) => s.markStep(step.code, { checked: [...next] })).then((updated) => {
+      if (updated) setSaved(updated.checked ?? []);
+    });
   };
   return (
     <>
@@ -146,7 +171,12 @@ function Instructions({ step }: { step: BoardStep }) {
               type="button"
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}
               disabled={busy}
-              onClick={() => void run((s) => s.markStep(step.code, { done: true })).then(() => go({ name: "board", step: null }))}
+              onClick={() =>
+                void run((s) => s.markStep(step.code, { done: true })).then((updated) => {
+                  // Close only once it's saved; a failure stays on screen with its reason.
+                  if (updated) go({ name: "board", step: null });
+                })
+              }
             >
               Mark {step.code} done
             </button>
@@ -248,7 +278,7 @@ function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
 /* ---------- An agent's step ---------- */
 
 function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null }) {
-  const { run, busy } = useWrite();
+  const { run, busy, error } = useWrite();
   const project = board.projects.find((p) => p.slug === step.project);
   const task = step.task;
   const card = task?.openCardId ? cards.find((c) => c.id === task.openCardId) : undefined;
@@ -348,6 +378,11 @@ function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep;
         </span>
         {!card && <StepAction step={step} board={board} large />}
       </footer>
+      {error && (
+        <p className="t-small" role="alert">
+          <StatusGlyph status="failed" size="sm" /> {error.message}
+        </p>
+      )}
     </>
   );
 }

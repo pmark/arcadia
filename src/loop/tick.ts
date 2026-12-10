@@ -373,32 +373,48 @@ export interface LaunchResult {
  * attempt is marked launchedBy "operator", so its first failure raises a card.
  * Throws with a plain reason when anything refuses.
  */
-export async function launchTask(deps: TickDeps, slug: string, taskId: string, lockWaitMs = 5_000): Promise<LaunchResult> {
+/**
+ * Runs fn while holding the tick lock, waiting up to lockWaitMs for a tick or
+ * another launch to finish. Every hand launch reads, checks, prepares and
+ * starts inside one hold, so two presses can't both start the same step.
+ */
+export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, fn: () => Promise<T>, lockWaitMs = 5_000): Promise<T> {
   const now = deps.now ?? (() => new Date());
-  if (deps.store.isKilled()) throw new Error(launchRefusal(deps, deps.store.requireProject(slug), now()) ?? "The loop's OFF switch is set.");
   let release = deps.store.acquireTickLock(now());
   for (let waited = 0; !release && waited < lockWaitMs; waited += 250) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     release = deps.store.acquireTickLock(now());
   }
-  if (!release) throw new Error("A loop tick is running right now. Try again in a minute.");
+  if (!release) throw new Error("A loop tick or another launch is running right now. Try again in a minute.");
   try {
-    const project = deps.store.requireProject(slug);
-    const task = project.tasks.find((item) => item.id === taskId);
-    if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
-    if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
-    if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
-    if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
-    const at = now();
-    const refusal = launchRefusal(deps, project, at);
-    if (refusal) throw new Error(refusal);
-    const report = { skipped: null as string | null };
-    const started = await startTask(deps, slug, task.planId, task.id, "operator", at, report);
-    if (!started) throw new Error(report.skipped ?? "The worker did not start.");
-    return started;
+    return await fn();
   } finally {
     release();
   }
+}
+
+/** launchTask's body, for a caller that already holds the lock. */
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string): Promise<LaunchResult> {
+  const now = deps.now ?? (() => new Date());
+  const project = deps.store.requireProject(slug);
+  const task = project.tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+  if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
+  if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
+  if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
+  const at = now();
+  const refusal = launchRefusal(deps, project, at);
+  if (refusal) throw new Error(refusal);
+  const report = { skipped: null as string | null };
+  const started = await startTask(deps, slug, task.planId, task.id, "operator", at, report);
+  if (!started) throw new Error(report.skipped ?? "The worker did not start.");
+  return started;
+}
+
+export async function launchTask(deps: TickDeps, slug: string, taskId: string, lockWaitMs = 5_000): Promise<LaunchResult> {
+  const now = deps.now ?? (() => new Date());
+  if (deps.store.isKilled()) throw new Error(launchRefusal(deps, deps.store.requireProject(slug), now()) ?? "The loop's OFF switch is set.");
+  return withLaunchLock(deps, () => launchTaskLocked(deps, slug, taskId), lockWaitMs);
 }
 
 /**

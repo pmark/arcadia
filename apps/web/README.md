@@ -97,7 +97,7 @@ Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the
 
 1. Update and install: `git pull && pnpm install`, then `pnpm --filter arcadia-web build`.
 2. Register each project once with its repo folder, e.g. `pnpm arcadia loop register ppn ~/Dev/PrivatePracticeNow/platform --title "Private Practice Now"`. `pnpm arcadia loop status` lists what's registered.
-3. Load the board: `pnpm arcadia loop board import <board.json>`. Re-importing keeps launches and ticks for steps whose codes survive.
+3. Load the board: `pnpm arcadia loop board import <board.json>`. Re-importing keeps a step's launch link when its code and project are unchanged, and its done mark when its code is. Instruction ticks are kept by position, so check them if you reorder a step's instructions. A relaunch uses the step as it reads now (criteria, persona, `allowTools`).
 4. Start the app with launching on:
    ```sh
    ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve

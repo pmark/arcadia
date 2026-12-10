@@ -91,6 +91,10 @@ export const DEFAULT_WORKER_DENY = [
   "Bash(git push --force:*)",
   "Bash(git push -f:*)",
   "Bash(git push --force-with-lease:*)",
+  // The same flags later in the command (Claude Code versions with mid-pattern wildcards), and +refspec force pushes.
+  "Bash(git push * --force*)",
+  "Bash(git push * -f*)",
+  "Bash(git push * +*)",
   "Bash(git config:*)",
   "Bash(git reset --hard:*)"
 ];

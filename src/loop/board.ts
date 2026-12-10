@@ -121,6 +121,8 @@ export function writeBoard(stateDir: string, board: BoardFile): void {
   renameSync(temp, file);
 }
 
+/** The most instructions a step may have (the HTTP tick verb accepts indexes below this). */
+export const MAX_INSTRUCTIONS = 100;
 const CODE = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -147,8 +149,11 @@ function strings(value: unknown, what: string): string[] {
  * doneAt, checked) are not taken from input: importBoard carries them over.
  */
 export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
-  if (typeof input !== "object" || input === null) throw new Error("A board is a JSON object.");
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("A board is a JSON object with projects and steps.");
   const raw = input as Record<string, unknown>;
+  for (const key of ["projects", "steps"] as const) {
+    if (raw[key] !== undefined && !Array.isArray(raw[key])) throw new Error(`The board's ${key} must be a list.`);
+  }
   const projects = (Array.isArray(raw.projects) ? raw.projects : []).map((value, index): BoardProject => {
     const item = (value ?? {}) as Record<string, unknown>;
     const slug = text(item.slug, `Project ${index + 1} slug`, 63);
@@ -181,6 +186,7 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     };
     if (typeof item.minutes === "number" && Number.isFinite(item.minutes) && item.minutes > 0) step.minutes = Math.round(item.minutes);
     if (kind === "you") {
+      if (Array.isArray(item.instructions) && item.instructions.length > MAX_INSTRUCTIONS) throw new Error(`Step ${code} has more than ${MAX_INSTRUCTIONS} instructions.`);
       const instructions = (Array.isArray(item.instructions) ? item.instructions : []).map((line, n): BoardInstruction => {
         if (typeof line === "string") return { text: text(line, `Step ${code} instruction ${n + 1}`) };
         const entry = (line ?? {}) as Record<string, unknown>;
@@ -323,16 +329,25 @@ export function prepareStepTask(project: LoopProject, step: BoardStep, goal: str
   if (existing) {
     switch (existing.status) {
       case "ready":
-        return existing.id;
+        break;
       case "failed":
       case "skipped": {
         const task = requireTask(project, existing.id);
         task.status = "ready";
         task.openCardId = null;
         task.updatedAt = now.toISOString();
-        return task.id;
+        break;
       }
     }
+    // Relaunch with the step as it reads now (an edited board may add permissions or criteria); attempts stay.
+    const task = requireTask(project, existing.id);
+    task.title = `${step.code}: ${step.title}`;
+    task.acceptance = step.acceptance?.length ? step.acceptance : [step.detail || step.title];
+    if (step.persona) task.persona = step.persona;
+    const allow = cleanAllowTools(step.allowTools);
+    if (allow.length > 0) task.allowTools = allow;
+    else delete task.allowTools;
+    return task.id;
   }
   const plan = ensureBoardPlan(project, goal, now);
   const acceptance = step.acceptance?.length ? step.acceptance : [step.detail || step.title];

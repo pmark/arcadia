@@ -25,7 +25,7 @@ import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { launchRefusal, launchTask, pollWorkers, runTick, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -328,31 +328,34 @@ export class LoopApi {
    * project's paused "Focus Board" plan, then that one task starts now.
    */
   async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
-    const board = readBoard(this.store.stateDir);
-    const step = findStep(board, code);
-    if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
-    const project = this.store.readProject(step.project);
-    if (!project) {
-      const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
-      throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
-    }
-    if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
-    // Refuse before creating anything, so a refused press leaves the board as it was.
-    const refusal = stepBusyReason(project, step) ?? launchRefusal({ ...deps, store: this.store }, project, this.clock());
-    if (refusal) throw new Error(refusal);
-    const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
-    const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
-    if (step.taskId !== taskId) {
-      // Link the step before starting, so a crash in between still shows the task on the board.
-      const latest = readBoard(this.store.stateDir)!;
-      findStep(latest, code).taskId = taskId;
-      latest.updatedAt = this.clock().toISOString();
-      writeBoard(this.store.stateDir, latest);
-      step.taskId = taskId;
-    }
-    const launch = await this.launchTask(step.project, taskId, deps);
-    return { step, launch };
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    // One hold of the tick lock covers the read, the checks, the task, the link and the start.
+    return withLaunchLock(full, async () => {
+      const board = readBoard(this.store.stateDir);
+      const step = findStep(board, code);
+      if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
+      const project = this.store.readProject(step.project);
+      if (!project) {
+        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
+        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+      }
+      if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
+      // Refuse before creating anything, so a refused press leaves the board as it was.
+      const refusal = stepBusyReason(project, step) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
+      const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
+      if (step.taskId !== taskId) {
+        // Link the step before starting, so a crash in between still shows the task on the board.
+        board!.updatedAt = this.clock().toISOString();
+        step.taskId = taskId;
+        writeBoard(this.store.stateDir, board!);
+      }
+      const launch = await launchTaskLocked(full, step.project, taskId);
+      return { step, launch };
+    });
   }
+
 
   // ---- internals ----
 

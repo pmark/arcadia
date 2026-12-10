@@ -95,6 +95,14 @@ describe("Focus Board file", () => {
     });
   });
 
+  it("refuses a board that isn't one, instead of wiping the stored board", () => {
+    const { api } = setup();
+    expect(() => api.importBoard([])).toThrow(/JSON object/);
+    expect(() => api.importBoard({ projects: {}, steps: [] })).toThrow(/projects must be a list/);
+    expect(api.board().steps).toHaveLength(3);
+    expect(api.importBoard({ projects: [], steps: [] }).removed).toHaveLength(3);
+  });
+
   it("normalises instructions and drops unsafe permission rules", () => {
     const board = parseBoard(BOARD);
     expect(board.steps[1].instructions).toEqual([
@@ -154,6 +162,28 @@ describe("launching a board step", () => {
     expect(allow).toContain("Bash(xcodebuild:*)");
     expect(command[command.indexOf("--disallowedTools") + 1]).toBe(DEFAULT_WORKER_DENY.join(","));
     expect(command).toContain("acceptEdits");
+  });
+
+  it("relaunches with the step as it reads now, keeping the task and its attempts", async () => {
+    const { api, deps, launcher } = setup();
+    api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: tempDir() });
+    await api.launchBoardStep("MO-1", deps);
+    launcher.finish(1, { kind: "failed", summary: "xcrun was refused", retryable: true });
+    await api.pollWorkers(deps);
+    api.answerCard(api.listCards({ open: true })[0].id, { optionId: "retry" });
+    api.importBoard({ ...BOARD, steps: BOARD.steps.map((s) => (s.code === "MO-1" ? { ...s, allowTools: ["Bash(xcrun:*)"], acceptance: ["Archive validates"] } : s)) });
+    await api.launchBoardStep("MO-1", deps);
+    expect(launcher.started[1].task.id).toBe(launcher.started[0].task.id);
+    expect(launcher.started[1].task).toMatchObject({ allowTools: ["Bash(xcrun:*)"], acceptance: ["Archive validates"] });
+    expect(api.getProject("midi").tasks[0].attempts).toHaveLength(2);
+  });
+
+  it("starts one worker when two presses race", async () => {
+    const { api, deps, launcher } = setup();
+    const results = await Promise.allSettled([api.launchBoardStep("PPN-1", deps), api.launchBoardStep("PPN-1", deps)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(launcher.started).toHaveLength(1);
+    expect(api.getProject("ppn").tasks).toHaveLength(1);
   });
 
   it("puts a hand launch's first failure in front of the operator, and Try again plus Launch runs it again", async () => {

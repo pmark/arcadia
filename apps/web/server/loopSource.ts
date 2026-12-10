@@ -212,14 +212,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     launchStep: async (code) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
+      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
       try {
-        await opts.launch(code);
+        launched = (await opts.launch(code)) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
         throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
       }
-      return stepOf(code);
+      try {
+        return stepOf(code);
+      } catch {
+        // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
+        if (launched?.step) return { ...launched.step, task: null };
+        throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
+      }
     },
 
     markStep: (code, patch) =>
