@@ -13,3 +13,13 @@ export function linkLabel(url: string): string {
     return url.split("/").filter(Boolean).at(-1) ?? url;
   }
 }
+
+/** Only web links leave the app; anything else (data:, file:, app schemes) renders as text. */
+export function safeHref(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}

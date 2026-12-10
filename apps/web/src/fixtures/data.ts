@@ -268,11 +268,8 @@ export function fixtureCards(): DecisionCard[] {
       title: "Levels 31 to 40 are ready",
       body: "All ten pass the solver. Ready to go into the next TestFlight build.",
       links: ["https://example.invalid/numbertrek/notes"],
-      options: [
-        { id: "ok", label: "Got it", consequence: "Closes the plan." },
-        { id: "testflight", label: "Ship to TestFlight", consequence: "Queues a TestFlight build task." }
-      ],
-      recommended: "ok",
+      options: [],
+      recommended: null,
       createdAt: t(9),
       batchId: null,
       answer: null

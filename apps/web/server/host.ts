@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OperatorSource } from "../src/contract/operator.ts";
-import { createOperatorHandler } from "./handler.ts";
+import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -24,16 +24,27 @@ const TYPES: Record<string, string> = {
   ".json": "application/json"
 };
 
-export function operatorAppHandler(opts: { source: OperatorSource; distDir?: string }) {
+export function operatorAppHandler(opts: { source: OperatorSource; distDir?: string } & OperatorHandlerOptions) {
   const dist = opts.distDir ?? fileURLToPath(new URL("../dist/", import.meta.url));
-  const api = createOperatorHandler(opts.source);
+  const api = createOperatorHandler(opts.source, opts);
   return (req: IncomingMessage, res: ServerResponse): void => {
-    void api(req, res, () => void serveStatic(dist, req, res));
+    void api(req, res, () => {
+      serveStatic(dist, req, res).catch(() => {
+        if (!res.headersSent) res.statusCode = 500;
+        res.end();
+      });
+    });
   };
 }
 
 async function serveStatic(dist: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const rel = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://l").pathname)).replace(/^([/\\])+/, "");
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(new URL(req.url ?? "/", "http://l").pathname);
+  } catch {
+    decoded = "/";
+  }
+  const rel = normalize(decoded).replace(/^([/\\])+/, "");
   const file = rel === "" || rel.split(/[/\\]/).includes("..") ? "index.html" : rel;
   try {
     const body = await readFile(join(dist, file));

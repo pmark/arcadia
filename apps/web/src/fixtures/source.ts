@@ -5,6 +5,7 @@
  */
 import {
   OperatorError,
+  isOpenCard,
   type Brand,
   type ConversationMessage,
   type LoopProject,
@@ -13,6 +14,7 @@ import {
   type TaskStatus
 } from "../contract/operator.ts";
 import { projectHealth } from "../design/status.ts";
+import { withCards } from "../contract/conversation.ts";
 import {
   BRANDS,
   FIXTURE_NOW,
@@ -55,7 +57,7 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
   function summary(p: LoopProject): ProjectSummary {
     const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 } as Record<TaskStatus, number>;
     for (const task of p.tasks) counts[task.status] += 1;
-    const open = cards.filter((c) => c.project === p.slug && !c.answer);
+    const open = cards.filter((c) => c.project === p.slug && isOpenCard(c));
     const health = open.some((c) => c.kind === "needs-you") ? "attention" : projectHealth(p);
     const active = p.plans.find((pl) => pl.status === "approved");
     const times = p.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? a.startedAt));
@@ -74,11 +76,11 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
 
   return {
     weather: () => {
-      const open = cards.filter((c) => !c.answer);
+      const open = cards.filter((c) => isOpenCard(c) && c.kind === "needs-you");
       const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed").length;
       return wait({
         health: open.length ? ("attention" as const) : failed ? ("failed" as const) : ("working" as const),
-        line: open.length ? `${open.length} cards wait for you.` : "Everything is moving.",
+        line: open.length ? `${open.length} ${open.length === 1 ? "card waits" : "cards wait"} for you.` : "Everything is moving.",
         reasons: [`${open.length} open cards`, `${failed} failed tasks`],
         at: FIXTURE_NOW
       });
@@ -88,7 +90,7 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
     project: (slug) => wait({ ...get(slug), brand: brand(slug) }),
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {
-      let list = convo(slug);
+      let list = withCards(convo(slug), cards.filter((c) => c.project === slug), slug);
       if (o?.before) {
         const i = list.findIndex((m) => m.id === o.before);
         if (i >= 0) list = list.slice(0, i);
@@ -113,15 +115,16 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
       wait(
         cards
           .filter((c) => (o?.project ? c.project === o.project : true))
-          .filter((c) => (o?.open === undefined ? true : o.open ? !c.answer : !!c.answer))
+          .filter((c) => (o?.open === undefined ? true : o.open ? isOpenCard(c) : !!c.answer))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       ),
     answerCard: (cardId, input) => {
       const card = cards.find((c) => c.id === cardId);
       if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
       if (card.answer) throw new OperatorError("conflict", "Card already answered");
-      if (!card.options.some((o) => o.id === input.optionId)) throw new OperatorError("invalid", "Unknown option");
-      card.answer = { optionId: input.optionId, note: input.note ?? null, answeredAt: now(), by: "operator" };
+      const optionId = card.options.length ? input.optionId : null;
+      if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
+      card.answer = { optionId, note: input.note ?? null, answeredAt: now(), by: "operator" };
       const task = card.taskId ? projects.get(card.project)?.tasks.find((t) => t.id === card.taskId) : undefined;
       if (task && task.openCardId === card.id) {
         task.openCardId = null;

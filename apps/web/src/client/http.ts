@@ -9,11 +9,12 @@ export function createHttpSource(base = ""): OperatorSource {
     const def = ROUTES[name];
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
-    const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.size ? `?${qs.toString()}` : ""}`;
+    const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.toString() ? `?${qs.toString()}` : ""}`;
     const res = await fetch(url, {
       method: def.method,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body)
+      // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
+      headers: def.method === "POST" ? { "content-type": "application/json" } : undefined,
+      body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined
     });
     const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
     if (!res.ok) {

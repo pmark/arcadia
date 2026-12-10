@@ -84,7 +84,14 @@ function Weather() {
 
 type Scheme = "auto" | "light" | "dark";
 function SchemeSwitch() {
-  const [scheme, setScheme] = useState<Scheme>(() => (localStorage.getItem("scheme") as Scheme | null) ?? "auto");
+  const [scheme, setScheme] = useState<Scheme>(() => {
+    try {
+      const saved = localStorage.getItem("scheme");
+      return saved === "light" || saved === "dark" ? saved : "auto";
+    } catch {
+      return "auto";
+    }
+  });
   useEffect(() => {
     const root = document.documentElement;
     if (scheme === "auto") delete root.dataset.scheme;

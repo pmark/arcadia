@@ -261,7 +261,8 @@ export interface ProposalDraft {
 }
 
 export interface CardAnswerInput {
-  optionId: string;
+  /** null acknowledges an informational card that has no options. */
+  optionId: string | null;
   note?: string;
 }
 
@@ -290,6 +291,11 @@ export interface OperatorSource {
 
   docs(slug: string): Promise<DocsIndex>;
   doc(slug: string, path: string): Promise<DocBody>;
+}
+
+/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */
+export function isOpenCard(card: Pick<DecisionCard, "answer" | "options">): boolean {
+  return card.answer === null && card.options.length > 0;
 }
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */

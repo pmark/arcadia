@@ -4,7 +4,7 @@ import { useWrite } from "../client/data.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
-import { linkLabel } from "../design/links.ts";
+import { ExtLink } from "./ExtLink.tsx";
 
 /**
  * DESIGN.md §6.4: only a Card asks for anything. One question, up to four
@@ -28,7 +28,13 @@ export function DecisionCardView({
   const [noting, setNoting] = useState(false);
   const sealed = !!card.answer;
   const status = sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
-  const options = card.options.slice(0, 4);
+  // DESIGN.md §6.4: up to four options. If the loop sends more, keep the
+  // recommended one in view; the rest stay reachable behind "More".
+  const [more, setMore] = useState(false);
+  const recommended = card.options.find((o) => o.id === card.recommended);
+  const firstFour = card.options.slice(0, 4);
+  const shown = more ? card.options : recommended && !firstFour.includes(recommended) ? [...card.options.slice(0, 3), recommended] : firstFour;
+  const info = card.options.length === 0;
   const qid = `card-q-${card.id}`;
 
   const body = (
@@ -46,8 +52,9 @@ export function DecisionCardView({
         <Sealed card={card} />
       ) : (
         <>
+          {!info && (
           <div className="options" role="radiogroup" aria-label="Options">
-            {options.map((o) => (
+            {shown.map((o) => (
               <button
                 key={o.id}
                 type="button"
@@ -70,16 +77,20 @@ export function DecisionCardView({
                 <span className="option-consequence">{o.consequence}</span>
               </button>
             ))}
+            {card.options.length > shown.length && (
+              <button type="button" className="btn btn-quiet" onClick={() => setMore(true)}>
+                {card.options.length - shown.length} more
+              </button>
+            )}
           </div>
+          )}
           {noting && (
             <textarea className="field" rows={2} placeholder="Add a note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
           )}
           <div className="spread">
             <div className="row-tight">
               {card.links.map((url) => (
-                <a key={url} className="btn btn-quiet" href={url} target="_blank" rel="noreferrer">
-                  {linkLabel(url)}
-                </a>
+                <ExtLink key={url} url={url} className="btn btn-quiet" />
               ))}
               {!noting && (
                 <button type="button" className="btn btn-quiet" onClick={() => setNoting(true)}>
@@ -90,10 +101,10 @@ export function DecisionCardView({
             <button
               type="button"
               className="btn btn-answer"
-              disabled={!choice || busy}
-              onClick={() => void run((s) => s.answerCard(card.id, { optionId: choice!, note: note.trim() || undefined }))}
+              disabled={(!info && !choice) || busy}
+              onClick={() => void run((s) => s.answerCard(card.id, { optionId: info ? null : choice, note: note.trim() || undefined }))}
             >
-              {busy ? "Sending…" : "Answer"}
+              {busy ? "Sending…" : info ? "Seen" : "Answer"}
             </button>
           </div>
           {error && (

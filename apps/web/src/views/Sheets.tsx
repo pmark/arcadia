@@ -9,19 +9,26 @@ import { Route } from "../components/Route.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
-import { linkLabel } from "../design/links.ts";
+import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
 export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
   const close = () => go({ name: "project", slug: project.slug, tab: sheet.kind === "doc" ? "docs" : "map", sheet: null });
   const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // Focus the sheet when a record opens, not on every refresh; give focus back on close.
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    return () => opener?.focus?.();
+  }, [sheet.kind, sheet.id]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
@@ -66,7 +73,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
           <StatusPair status={status} size="sm" />
         </div>
       </div>
-      {open && <DecisionCardView card={open} />}
+      {open && <DecisionCardView key={open.id} card={open} />}
       <section className="stack" aria-label="Acceptance criteria">
         <h3 className="t-label" style={{ margin: 0 }}>
           Done when
@@ -123,9 +130,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
                 </span>
                 <span className="row-tight">
                   {a.links.map((url) => (
-                    <a key={url} href={url} target="_blank" rel="noreferrer" className="t-small">
-                      {linkLabel(url)}
-                    </a>
+                    <ExtLink key={url} url={url} className="t-small" />
                   ))}
                 </span>
               </div>

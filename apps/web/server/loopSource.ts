@@ -30,6 +30,9 @@ import {
   type TaskStatus
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
+import { withCards } from "../src/contract/conversation.ts";
+
+export { withCards };
 
 /** The slice of src/loop/api.ts LoopApi this adapter uses. */
 export interface LoopApiLike {
@@ -161,8 +164,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const card = api.listCards().find((c) => c.id === cardId);
         if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
         if (card.answer) throw new OperatorError("conflict", "Card already answered");
-        if (card.options.length && !card.options.some((o) => o.id === input.optionId)) throw new OperatorError("invalid", "Unknown option");
-        return guard(() => api.answerCard(cardId, { optionId: input.optionId, note: input.note ?? null }));
+        const optionId = card.options.length ? input.optionId : null;
+        if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
+        return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
       }),
 
     addTask: (slug, oneLine) => Promise.resolve().then(() => guard(() => api.addQuickTask(slug, oneLine).task)),
@@ -211,24 +215,6 @@ function guard<T>(fn: () => T): T {
 
 function firstSentence(text: string): string {
   return /^[^.!?]+[.!?]/.exec(text)?.[0] ?? text;
-}
-
-/**
- * A card raised for a Project appears in its conversation at the moment it
- * was raised, from Rowan, unless a stored message already shows it.
- */
-export function withCards(messages: ConversationMessage[], cards: DecisionCard[], slug: string): ConversationMessage[] {
-  const shown = new Set(messages.flatMap((m) => m.parts.flatMap((p) => (p.kind === "card" ? [p.cardId] : []))));
-  const raised: ConversationMessage[] = cards
-    .filter((c) => !shown.has(c.id))
-    .map((c) => ({
-      id: `card-msg-${c.id}`,
-      project: slug,
-      at: c.createdAt,
-      from: { kind: "persona", persona: "rowan" },
-      parts: [{ kind: "card", cardId: c.id }]
-    }));
-  return [...messages, ...raised].sort((a, b) => a.at.localeCompare(b.at));
 }
 
 /** Append-only JSON lines, one file per Project. The coordinator appends here too. */

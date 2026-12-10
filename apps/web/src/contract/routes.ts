@@ -28,6 +28,13 @@ function optStr(body: unknown, key: string, max = 4000): string | undefined {
   return value;
 }
 
+function positiveInt(v: string | null): number | undefined {
+  if (v === null || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 1000) throw new OperatorError("invalid", "limit must be 1 to 1000");
+  return n;
+}
+
 function p(params: Params, key: string): string {
   const value = params[key];
   if (!value) throw new OperatorError("invalid", `${key} is required`);
@@ -45,7 +52,7 @@ export const ROUTES = {
     call: (s, pr, q) =>
       s.conversation(p(pr, "slug"), {
         before: q.get("before") ?? undefined,
-        limit: q.get("limit") ? Number(q.get("limit")) : undefined
+        limit: positiveInt(q.get("limit"))
       })
   },
   say: { method: "POST", path: "/projects/:slug/conversation", call: (s, pr, _q, b) => s.say(p(pr, "slug"), str(b, "text")) },
@@ -58,7 +65,7 @@ export const ROUTES = {
   answerCard: {
     method: "POST",
     path: "/cards/:id/answer",
-    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: str(b, "optionId", 64), note: optStr(b, "note", 2000) })
+    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000) })
   },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {

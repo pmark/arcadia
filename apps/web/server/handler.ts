@@ -10,28 +10,78 @@ import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 
 const MAX_BODY = 64 * 1024;
 
-export function createOperatorHandler(source: OperatorSource) {
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+export interface OperatorHandlerOptions {
+  /**
+   * Host names (without port) the API answers to. Default: loopback only, so a
+   * DNS-rebinding page can't reach it. The host widens this when it serves the
+   * app over its tailnet.
+   */
+  allowedHosts?: string[];
+}
+
+/**
+ * Never throws and never rejects: an error becomes a response, so a bad
+ * request can't take down the host process that mounts this.
+ */
+export function createOperatorHandler(source: OperatorSource, opts: OperatorHandlerOptions = {}) {
+  const hosts = new Set(opts.allowedHosts ?? LOOPBACK);
   return async function handle(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> {
+    try {
+      await route(req, res, next);
+    } catch (error) {
+      if (!res.headersSent) send(res, 500, { error: "internal", message: error instanceof Error ? error.message : String(error) });
+      else res.end();
+    }
+  };
+
+  async function route(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> {
     const url = new URL(req.url ?? "/", "http://local");
     if (!url.pathname.startsWith(OPERATOR_API_PREFIX + "/")) {
       if (next) return next();
       return send(res, 404, { error: "not_found", message: "Not an operator API path" });
     }
+    const refusal = crossSite(req, hosts);
+    if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
-    const hit = matchRoute(req.method ?? "GET", path);
-    if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
     try {
+      const hit = matchRoute(req.method ?? "GET", path);
+      if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       const body = req.method === "POST" ? await readJson(req) : undefined;
       const result = await ROUTES[hit.name].call(source, hit.params, url.searchParams, body);
       send(res, 200, result);
     } catch (error) {
+      if (error instanceof URIError) return send(res, 400, { error: "invalid", message: "Malformed URL" });
       if (error instanceof OperatorError) {
         const status = { not_found: 404, invalid: 400, conflict: 409, unavailable: 503 }[error.code];
         return send(res, status, { error: error.code, message: error.message });
       }
       send(res, 500, { error: "internal", message: error instanceof Error ? error.message : String(error) });
     }
-  };
+  }
+}
+
+/**
+ * CSRF and DNS-rebinding guard. A write must be JSON (which a cross-site
+ * page can only send after a CORS preflight this server never grants), a
+ * browser Origin must be this server's own, and Host must be allowed.
+ */
+function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
+  const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+  if (!hosts.has(host)) return `Host ${host || "(none)"} is not allowed`;
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      if (new URL(origin).host !== req.headers.host) return "Cross-origin requests are refused";
+    } catch {
+      return "Bad Origin";
+    }
+  }
+  if (req.method === "POST" && !(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+    return "Writes must be application/json";
+  }
+  return null;
 }
 
 function send(res: ServerResponse, status: number, value: unknown): void {

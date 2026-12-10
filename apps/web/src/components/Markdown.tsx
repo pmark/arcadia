@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
  */
 export function Markdown({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const lines = text.replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n");
   let i = 0;
   let key = 0;
   while (i < lines.length) {
@@ -24,7 +24,7 @@ export function Markdown({ text }: { text: string }) {
       );
       continue;
     }
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    const h = /^(#{1,6})\s+([\s\S]*)$/.exec(line);
     if (h) {
       const cls = h[1].length <= 2 ? "t-title" : "t-heading";
       blocks.push(
@@ -65,6 +65,10 @@ export function Markdown({ text }: { text: string }) {
     }
     const para: string[] = [];
     while (i < lines.length && lines[i].trim() !== "" && !/^(#{1,6}\s|```|>|\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
+    if (para.length === 0) {
+      i += 1; // never stall on a line no rule claims
+      continue;
+    }
     blocks.push(<p key={key++}>{inline(para.join(" "))}</p>);
   }
   return <div className="md">{blocks}</div>;

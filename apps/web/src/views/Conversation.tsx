@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConversationMessage, DecisionCard, MessagePart, Persona, RecordRef } from "../contract/operator.ts";
+import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type RecordRef } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
@@ -8,7 +8,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
-import { linkLabel } from "../design/links.ts";
+import { ExtLink } from "../components/ExtLink.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -33,8 +33,8 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   if (!messages.data) return messages.state === "error" ? <Failed error={messages.error} /> : <Reading what="the conversation" />;
   const byId = new Map((cards.data ?? []).map((c) => [c.id, c]));
-  const inline = new Set(messages.data.flatMap((m) => m.parts.filter((x) => x.kind === "card").map((x) => (x as { cardId: string }).cardId)));
-  const pinned = (cards.data ?? []).find((c) => !c.answer && c.kind === "needs-you" && !inline.has(c.id));
+  // The newest open question is pinned above the thread; where it was raised, it shows as a chip.
+  const pinned = (cards.data ?? []).filter((c) => isOpenCard(c) && c.kind === "needs-you").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
   const send = async () => {
     const t = text.trim();
@@ -46,10 +46,10 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   return (
     <div className="convo">
-      {pinned && <DecisionCardView card={pinned} />}
+      {pinned && <DecisionCardView key={pinned.id} card={pinned} />}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data.map((m) => (
-          <Message key={m.id} message={m} project={project} people={people} cards={byId} />
+          <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
         ))}
       </ol>
       <div ref={end} />
@@ -87,7 +87,19 @@ export function Conversation({ project, people }: { project: FullProject; people
   );
 }
 
-function Message({ message, project, people, cards }: { message: ConversationMessage; project: FullProject; people: Persona[]; cards: Map<string, DecisionCard> }) {
+function Message({
+  message,
+  project,
+  people,
+  cards,
+  pinnedId
+}: {
+  message: ConversationMessage;
+  project: FullProject;
+  people: Persona[];
+  cards: Map<string, DecisionCard>;
+  pinnedId?: string;
+}) {
   const from = message.from;
   const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
   const at = new Date(message.at);
@@ -109,7 +121,7 @@ function Message({ message, project, people, cards }: { message: ConversationMes
           </div>
         )}
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} />
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -120,19 +132,27 @@ function Message({ message, project, people, cards }: { message: ConversationMes
   );
 }
 
-function Part({ part, project, cards }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard> }) {
+function Part({ part, project, cards, pinnedId }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string }) {
   switch (part.kind) {
     case "card": {
       const card = cards.get(part.cardId);
-      return card ? <DecisionCardView card={card} /> : null;
+      if (!card) return null;
+      if (card.id === pinnedId) {
+        return (
+          <button type="button" className="ref" style={{ alignSelf: "flex-start" }} onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+            <StatusGlyph status="attention" size="md" />
+            <span className="t-label">Card</span>
+            <span>{card.title}</span>
+          </button>
+        );
+      }
+      return <DecisionCardView key={card.id} card={card} compact />;
     }
     case "ref":
       return <RefChip refTo={part.ref} project={project} />;
     case "link":
       return (
-        <a className="ref" href={part.url} target="_blank" rel="noreferrer">
-          {linkLabel(part.url)}
-        </a>
+        <ExtLink url={part.url} className="ref" />
       );
     default:
       return null;

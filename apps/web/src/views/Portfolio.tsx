@@ -62,7 +62,7 @@ function NeedsYou({ cards, portfolio }: { cards: DecisionCard[]; portfolio: Port
           {cards.length}
         </span>
       </div>
-      <DecisionCardView card={first} project={projectOf(first.project)} />
+      <DecisionCardView key={first.id} card={first} project={projectOf(first.project)} />
       {rest.length > 0 && (
         <div className="row panel" style={{ flexWrap: "wrap", paddingBlock: "var(--space-gap-related)" }}>
           <span className="t-label">Next</span>
