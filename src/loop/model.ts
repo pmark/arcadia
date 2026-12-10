@@ -3,6 +3,7 @@
  * anything; the store and the tick call these.
  */
 import { randomBytes } from "node:crypto";
+import { inferPersona } from "./personas.js";
 import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
   LOOP_SCHEMA,
@@ -146,6 +147,7 @@ export interface NewTaskInput {
   acceptance: string[];
   persona?: PersonaId;
   dependsOn?: string[];
+  sourceId?: string | null;
 }
 
 export function addTask(project: LoopProject, input: NewTaskInput, now: Date = new Date()): LoopTask {
@@ -160,13 +162,15 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     planId: plan.id,
     title: requireText(input.title, "Task title"),
     acceptance: input.acceptance.map((line) => line.trim()).filter(Boolean),
-    persona: input.persona ?? "ellis",
+    persona: input.persona ?? inferPersona(input.title, input.acceptance),
     status: "ready",
     dependsOn: input.dependsOn ?? [],
     order: siblings.reduce((max, task) => Math.max(max, task.order), 0) + 1,
     attempts: [],
     openCardId: null,
     askedKeys: [],
+    pendingMerges: [],
+    sourceId: input.sourceId ?? null,
     createdAt: stamp,
     updatedAt: stamp
   };
@@ -265,7 +269,7 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
     const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
     for (const task of tasks) {
       if (task.status !== "ready" || task.acceptance.length === 0) continue;
-      const blocked = task.dependsOn.some((dep) => tasks.find((other) => other.id === dep)?.status !== "done");
+      const blocked = task.dependsOn.some((dep) => !isSettled(tasks.find((other) => other.id === dep)));
       if (!blocked) return { plan, task };
     }
   }
@@ -277,10 +281,15 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
   const plan = requirePlan(project, planId);
   if (plan.status !== "approved") return false;
   const tasks = project.tasks.filter((task) => task.planId === planId);
-  if (tasks.length === 0 || !tasks.every((task) => task.status === "done" || task.status === "skipped")) return false;
+  if (tasks.length === 0 || !tasks.every((task) => isSettled(task) || task.status === "skipped")) return false;
   plan.status = "done";
   plan.updatedAt = now.toISOString();
   return true;
+}
+
+/** Done and, if the worker opened pull requests, all of them merged. */
+export function isSettled(task: LoopTask | undefined): boolean {
+  return task !== undefined && task.status === "done" && (task.pendingMerges ?? []).length === 0;
 }
 
 export function requirePlan(project: LoopProject, planId: string): LoopPlan {

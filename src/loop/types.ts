@@ -50,6 +50,8 @@ export interface LoopPlan {
   proposalId: string | null;
   /** Lower runs first among approved plans. */
   priority: number;
+  /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
+  source?: { kind: "governed-plan"; path: string; slug: string } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -85,6 +87,13 @@ export interface LoopTask {
   openCardId: string | null;
   /** Question keys this task's workers have asked; their stored answers go into its briefs. */
   askedKeys?: string[];
+  /**
+   * Pull requests the worker opened that have not merged yet. A done task with
+   * pending merges does not unblock its dependents or close its plan.
+   */
+  pendingMerges?: string[];
+  /** The governed Action id this task was imported from, if any. */
+  sourceId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -100,6 +109,8 @@ export interface LoopProjectSettings {
   maxRunMinutes: number;
   /** A project-level pause, separate from the global kill switch. */
   paused: boolean;
+  /** IANA time zone for the daily cap's day boundary. */
+  timeZone: string;
 }
 
 export interface LoopProject {

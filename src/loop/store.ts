@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxStartsPerDay: 6,
   maxAttempts: 2,
   maxRunMinutes: 120,
+  timeZone: "America/Los_Angeles",
   paused: false
 };
 
@@ -30,6 +31,8 @@ export interface CardsFile {
 export interface LoopConfig {
   /** Second switch beside the env flag. Both must be on for a tick to act. */
   enabled: boolean;
+  /** New cards wait for one digest per window; 0 sends one per tick. */
+  digestEveryMinutes: number;
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -119,7 +122,7 @@ export class LoopStore {
   }
 
   readConfig(): LoopConfig {
-    return { enabled: false, ...(readJson<Partial<LoopConfig>>(this.configFile) ?? {}) };
+    return { enabled: false, digestEveryMinutes: 60, ...(readJson<Partial<LoopConfig>>(this.configFile) ?? {}) };
   }
 
   writeConfig(config: LoopConfig): void {

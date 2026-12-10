@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { isPersona } from "../loop/model.js";
+import { githubMergeCheck } from "../loop/github.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
@@ -55,6 +56,16 @@ export function registerLoopCommands(program: Command): void {
         `${p.next ? `; next "${p.next.title}" (${p.next.persona})` : ""}${p.blockedBy ? `; waiting: ${p.blockedBy}` : ""}`)
     ]);
   })());
+
+  common(loop.command("import <slug> <planFile>").description("Import a governed plan (docs/plans/<slug>.md) as a draft loop plan, or refresh one").option("--module <module>"))
+    .action((slug: string, planFile: string, options: Opts & { module?: string }) => run(() => {
+      const report = api(options).importGovernedPlan(slug, planFile, { module: options.module });
+      print(options, report, () => [
+        `${report.created ? "Imported" : "Refreshed"} "${report.plan.title}" as plan ${report.plan.id} (${report.plan.status}): ${report.added.length} added, ${report.updated.length} updated.`,
+        ...report.skipped.map((item) => `  left out ${item.id}: ${item.reason}`),
+        ...(report.plan.status === "approved" ? [] : [`Approve it to queue it: arcadia loop plan ${slug} ${report.plan.id} approved`])
+      ]);
+    })());
 
   common(loop.command("register <slug> <repoPath>").description("Register a project for the loop").option("--title <title>"))
     .action((slug: string, repoPath: string, options: Opts & { title?: string }) => run(() => {
@@ -141,7 +152,7 @@ export function registerLoopCommands(program: Command): void {
       const loopApi = api(options);
       const command = options.worker ? ["sh", "-c", options.worker] : undefined;
       const launcher = new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command });
-      const report = await loopApi.tick({ launcher, provider: options.provider });
+      const report = await loopApi.tick({ launcher, provider: options.provider, mergeCheck: githubMergeCheck });
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),

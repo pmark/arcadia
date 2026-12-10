@@ -12,7 +12,7 @@
 import { answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { buildPersonaBrief } from "./personas.js";
-import { defaultSpendCheck, loopGate, projectCap, utcDay, type SpendCheck } from "./rails.js";
+import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome } from "./types.js";
 
@@ -23,10 +23,23 @@ export interface TickDeps {
   provider: string;
   model?: string;
   spendCheck?: SpendCheck;
-  /** Called once per tick with any new batch. Keep it short: a line and links. */
+  /** Called with each digest of new cards. Keep it short: a line and links. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  /**
+   * Reports a pull request's state. Without it, PRs a worker opened stay
+   * pending: dependents never start on an unmerged change.
+   */
+  mergeCheck?: MergeCheck;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+}
+
+export type MergeState = "merged" | "open" | "closed" | "unknown";
+export type MergeCheck = (url: string) => Promise<MergeState>;
+
+/** GitHub pull request URLs in a worker's links. */
+export function pullRequestLinks(links: readonly string[]): string[] {
+  return [...new Set(links.filter((link) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\/?$/.test(link)).map((link) => link.replace(/\/$/, "")))];
 }
 
 export interface ProjectTickReport {
@@ -58,6 +71,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now);
+        await resolveMerges(deps, slug, report, now);
         if (gate.state === "killed") {
           report.skipped = gate.reason;
           continue;
@@ -68,7 +82,12 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
-    batch = deps.store.updateCards((file) => batchPending(file, now()));
+    const window = deps.store.readConfig().digestEveryMinutes;
+    batch = deps.store.updateCards((file) => {
+      const last = file.batches.at(-1);
+      if (last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
+      return batchPending(file, now());
+    });
   } finally {
     release();
   }
@@ -139,11 +158,14 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     recommended
   }, at)).card.id;
 
+  const prs = outcome.kind === "done" ? pullRequestLinks(links) : [];
   if (outcome.kind === "done") {
     nextStatus = "done";
     store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: `Done: ${task.title}`, body: outcome.summary, links
+      title: prs.length > 0 ? `Ready to merge: ${task.title}` : `Done: ${task.title}`,
+      body: prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary,
+      links
     }, at));
   } else if (outcome.kind === "needs-you") {
     const raised = store.updateCards((file) => raiseCard(file, {
@@ -182,8 +204,56 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     target.openCardId = cardId;
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
-    if (nextStatus === "done") settlePlanIfComplete(fresh, target.planId, at);
+    if (nextStatus === "done") {
+      target.pendingMerges = prs;
+      settlePlanIfComplete(fresh, target.planId, at);
+    }
   }, at);
+}
+
+/**
+ * Clears merged pull requests from done tasks. A PR closed without merging
+ * puts the task back in front of the operator with a failed card.
+ */
+async function resolveMerges(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date): Promise<void> {
+  if (!deps.mergeCheck) return;
+  const project = deps.store.requireProject(slug);
+  for (const task of project.tasks.filter((item) => item.status === "done" && (item.pendingMerges ?? []).length > 0)) {
+    const states = new Map<string, MergeState>();
+    for (const url of task.pendingMerges ?? []) {
+      try {
+        states.set(url, await deps.mergeCheck(url));
+      } catch {
+        states.set(url, "unknown");
+      }
+    }
+    const closed = [...states].filter(([, state]) => state === "closed").map(([url]) => url);
+    const at = now();
+    let cardId: string | null = null;
+    if (closed.length > 0) {
+      cardId = deps.store.updateCards((file) => raiseCard(file, {
+        project: slug, taskId: task.id, kind: "failed", questionKey: `task:${task.id}:closed:${closed.join(",")}`,
+        title: `Closed without merging: ${task.title}`, body: "The pull request was closed, so tasks that depend on this cannot start.", links: closed,
+        options: [
+          { id: "retry", label: "Try again", consequence: "A fresh worker redoes the task and opens a new pull request." },
+          { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
+        ],
+        recommended: "retry"
+      }, at)).card.id;
+    }
+    deps.store.updateProject(slug, (fresh) => {
+      const target = fresh.tasks.find((item) => item.id === task.id);
+      if (!target) return;
+      target.pendingMerges = (target.pendingMerges ?? []).filter((url) => states.get(url) !== "merged" && states.get(url) !== "closed");
+      if (cardId) {
+        target.status = "needs-you";
+        target.openCardId = cardId;
+      }
+      target.updatedAt = at.toISOString();
+      settlePlanIfComplete(fresh, target.planId, at);
+    }, at);
+    if (closed.length > 0) report.polled.push({ taskId: task.id, outcome: "failed" });
+  }
 }
 
 function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): void {
@@ -255,7 +325,7 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   task.status = "running";
   task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [] });
   task.updatedAt = at.toISOString();
-  const day = utcDay(at);
+  const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };
 }
 

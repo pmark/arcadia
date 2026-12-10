@@ -20,6 +20,7 @@ import {
   type NewProjectInput,
   type NewTaskInput
 } from "./model.js";
+import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -170,6 +171,17 @@ export class LoopApi {
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
     return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+  }
+
+  /**
+   * Imports a governed plan document (docs/plans/<slug>.md) as a loop draft,
+   * or refreshes one imported before. A relative path is read from the
+   * project's repository. Approval stays the operator's act.
+   */
+  importGovernedPlan(slug: string, file: string, options: { module?: string | null } = {}): ImportReport {
+    const project = this.store.requireProject(slug);
+    const absolute = path.isAbsolute(file) ? file : path.join(project.repoPath, file);
+    return this.mutate(slug, (fresh) => importGovernedPlan(fresh, absolute, options, this.clock()));
   }
 
   addTask(slug: string, input: NewTaskInput): LoopTask {
