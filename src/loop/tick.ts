@@ -39,7 +39,7 @@ export type MergeCheck = (url: string) => Promise<MergeState>;
 
 /** GitHub pull request URLs in a worker's links. */
 export function pullRequestLinks(links: readonly string[]): string[] {
-  return [...new Set(links.filter((link) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\/?$/.test(link)).map((link) => link.replace(/\/$/, "")))];
+  return [...new Set(links.filter((link) => /^https:\/\/github\.com\/(?!\.{1,2}\/)[A-Za-z0-9_.-]+\/(?!\.{1,2}\/)[A-Za-z0-9_.-]+\/pull\/\d+\/?$/.test(link)).map((link) => link.replace(/\/$/, "")))];
 }
 
 export interface ProjectTickReport {

@@ -269,7 +269,11 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
     const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
     for (const task of tasks) {
       if (task.status !== "ready" || task.acceptance.length === 0) continue;
-      const blocked = task.dependsOn.some((dep) => !isSettled(tasks.find((other) => other.id === dep)));
+      // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
+      const blocked = task.dependsOn.some((dep) => {
+        const other = tasks.find((item) => item.id === dep);
+        return !(isSettled(other) || other?.status === "skipped");
+      });
       if (!blocked) return { plan, task };
     }
   }

@@ -43,6 +43,8 @@ export interface ImportReport {
   updated: string[];
   /** Action ids left out, with why. */
   skipped: { id: string; reason: string }[];
+  /** True when the import changed an approved or paused plan, which therefore went back to draft. */
+  returnedToDraft: boolean;
 }
 
 export function readGovernedPlan(file: string): { slug: string; title: string; status: string; actions: GovernedAction[] } {
@@ -71,7 +73,7 @@ function taskStatus(status: string): TaskStatus | null {
 export function importGovernedPlan(project: LoopProject, file: string, options: { module?: string | null } = {}, now: Date = new Date()): ImportReport {
   const doc = readGovernedPlan(file);
   const relative = path.relative(project.repoPath, file) || file;
-  const report: Omit<ImportReport, "plan" | "created"> = { added: [], updated: [], skipped: [] };
+  const report: Omit<ImportReport, "plan" | "created" | "returnedToDraft"> = { added: [], updated: [], skipped: [] };
   if (doc.status === "complete" || doc.status === "superseded") throw new Error(`Plan ${doc.slug} is ${doc.status}; there is nothing to run.`);
 
   let plan = project.plans.find((item) => item.source?.kind === "governed-plan" && item.source.slug === doc.slug);
@@ -81,6 +83,9 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
     plan.source = { kind: "governed-plan", path: relative, slug: doc.slug };
   }
   const planId = plan.id;
+  const before = snapshot(project, planId);
+  const leftOut = new Set<string>();
+  const seen = new Set<string>();
 
   // Pass 1: create or update tasks. Pass 2: wire dependencies, once every id has a task.
   const byAction = new Map<string, string>();
@@ -89,20 +94,24 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
   for (const action of doc.actions) {
     const id = typeof action.id === "string" ? action.id : null;
     if (!id) continue;
+    seen.add(id);
     const title = typeof action.title === "string" ? action.title : id;
     const responsibility = typeof action.responsibility === "string" ? action.responsibility : "agent";
     if (responsibility === "operator") {
       report.skipped.push({ id, reason: "the operator owns it" });
+      leftOut.add(id);
       continue;
     }
     const status = taskStatus(typeof action.status === "string" ? action.status : "open");
     if (status === null) {
       report.skipped.push({ id, reason: `unknown status ${String(action.status)}` });
+      leftOut.add(id);
       continue;
     }
     const acceptance = strings(action.acceptance_criteria);
     if (acceptance.length === 0 && status === "ready") {
       report.skipped.push({ id, reason: "no acceptance criteria" });
+      leftOut.add(id);
       continue;
     }
     const persona = typeof action.role === "string" && ROLE_PERSONA[action.role] ? ROLE_PERSONA[action.role] : inferPersona(title, acceptance);
@@ -113,7 +122,8 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
       const changed = existing.title !== title || existing.acceptance.join("\n") !== acceptance.join("\n") || (status === "done" && existing.status !== "done");
       existing.title = title;
       existing.acceptance = acceptance.length > 0 ? acceptance : existing.acceptance;
-      if (status !== "ready" || existing.status === "skipped") existing.status = status;
+      // A task the operator skipped stays skipped; only the document marking it done changes that.
+      if (status !== "ready" && !(existing.status === "skipped" && status !== "done")) existing.status = status;
       existing.updatedAt = now.toISOString();
       if (changed) report.updated.push(id);
     } else {
@@ -124,21 +134,55 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
     }
   }
 
-  for (const action of doc.actions) {
-    const id = typeof action.id === "string" ? action.id : null;
-    const taskId = id ? byAction.get(id) : undefined;
-    const task = taskId ? project.tasks.find((item) => item.id === taskId) : undefined;
-    if (!task || task.status === "running") continue;
-    const deps = strings(action.depends_on);
-    const resolved = deps.map((dep) => byAction.get(dep)).filter((dep): dep is string => dep !== undefined);
-    const missing = deps.filter((dep) => !byAction.has(dep));
-    task.dependsOn = resolved;
-    // An Action whose dependency the loop cannot run waits for the operator rather than starting early.
-    if (missing.length > 0 && task.status === "ready") {
+  // A task whose Action is now left out, or gone from the document, must not run.
+  for (const [actionId, taskId] of byAction) {
+    if (seen.has(actionId) && !leftOut.has(actionId)) continue;
+    const task = project.tasks.find((item) => item.id === taskId);
+    if (task && task.status === "ready") {
       task.status = "skipped";
-      report.skipped.push({ id: id as string, reason: `depends on ${missing.join(", ")}, which the loop does not run` });
+      task.updatedAt = now.toISOString();
+      if (!seen.has(actionId)) report.skipped.push({ id: actionId, reason: "no longer in the plan document" });
+    }
+    byAction.delete(actionId);
+  }
+
+  const depsOf = new Map<string, string[]>();
+  for (const action of doc.actions) if (typeof action.id === "string") depsOf.set(action.id, strings(action.depends_on));
+  for (const [actionId, taskId] of byAction) {
+    const task = project.tasks.find((item) => item.id === taskId);
+    if (task && task.status !== "running") task.dependsOn = (depsOf.get(actionId) ?? []).map((dep) => byAction.get(dep)).filter((dep): dep is string => dep !== undefined);
+  }
+  // An Action whose dependency the loop will not run is set aside rather than started early. Repeat until stable, so it cascades.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [actionId, taskId] of byAction) {
+      const task = project.tasks.find((item) => item.id === taskId);
+      if (!task || task.status !== "ready") continue;
+      const blockers = (depsOf.get(actionId) ?? []).filter((dep) => {
+        const depTaskId = byAction.get(dep);
+        return depTaskId === undefined || project.tasks.find((item) => item.id === depTaskId)?.status === "skipped";
+      });
+      if (blockers.length > 0) {
+        task.status = "skipped";
+        report.skipped.push({ id: actionId, reason: `depends on ${blockers.join(", ")}, which the loop does not run` });
+        changed = true;
+      }
     }
   }
 
-  return { plan: requirePlan(project, planId), created, ...report };
+  // An import never approves: a plan it changed goes back to draft for the operator to approve again.
+  const current = requirePlan(project, planId);
+  const returnedToDraft = !created && current.status !== "draft" && current.status !== "done" && snapshot(project, planId) !== before;
+  if (returnedToDraft) {
+    current.status = "draft";
+    current.updatedAt = now.toISOString();
+  }
+
+  return { plan: requirePlan(project, planId), created, returnedToDraft, ...report };
+}
+
+/** What the operator approved: every task's title, criteria, persona, status and dependencies. */
+function snapshot(project: LoopProject, planId: string): string {
+  return JSON.stringify(project.tasks.filter((task) => task.planId === planId).map((task) => [task.id, task.title, task.acceptance, task.persona, task.status, task.dependsOn]));
 }

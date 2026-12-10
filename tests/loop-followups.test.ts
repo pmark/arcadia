@@ -258,10 +258,66 @@ actions:
     expect(api.getProject("ppn").tasks.filter((task) => task.sourceId === "export")[0].title).toBe("Add CSV and PDF export for invoices.");
   });
 
+
+  it("sends a changed approved plan back to draft, so an import never queues unapproved work", () => {
+    const { api, repo } = setup();
+    const file = path.join(repo, "billing-v1.md");
+    writeFileSync(file, PLAN);
+    const first = api.importGovernedPlan("ppn", file);
+    api.setPlanStatus("ppn", first.plan.id, "approved");
+    expect(api.importGovernedPlan("ppn", file).returnedToDraft).toBe(false);
+    expect(api.getProject("ppn").plans[0].status).toBe("approved");
+    writeFileSync(file, PLAN.replace("  - id: approve-pricing", "  - id: extra\n    title: Add an extra step.\n    status: open\n    responsibility: agent\n    acceptance_criteria: [Extra done]\n    depends_on: []\n  - id: approve-pricing"));
+    const again = api.importGovernedPlan("ppn", file);
+    expect(again.added).toEqual(["extra"]);
+    expect(again.returnedToDraft).toBe(true);
+    expect(api.getProject("ppn").plans[0].status).toBe("draft");
+  });
+
+  it("sets aside a task whose Action became operator-owned or was removed, and keeps an operator skip", async () => {
+    const { api, repo } = setup();
+    const file = path.join(repo, "billing-v1.md");
+    writeFileSync(file, PLAN);
+    api.importGovernedPlan("ppn", file);
+    const reviewTask = api.getProject("ppn").tasks.find((task) => task.sourceId === "review-export");
+    await api.resetTask("ppn", reviewTask?.id ?? "", "skipped");
+    const edited = PLAN
+      .replace("title: Add CSV export for invoices.\n    status: open\n    responsibility: agent", "title: Add CSV export for invoices.\n    status: open\n    responsibility: operator");
+    writeFileSync(file, edited);
+    const report = api.importGovernedPlan("ppn", file);
+    const byId = Object.fromEntries(api.getProject("ppn").tasks.map((task) => [task.sourceId, task]));
+    expect(byId.export.status).toBe("skipped");
+    expect(byId["review-export"].status).toBe("skipped");
+    expect(report.skipped.map((item) => item.id)).toContain("export");
+  });
+
   it("refuses a complete plan", () => {
     const { api, repo } = setup();
     const file = path.join(repo, "done.md");
     writeFileSync(file, PLAN.replace("status: draft", "status: complete"));
     expect(() => api.importGovernedPlan("ppn", file)).toThrow(/is complete/);
+  });
+});
+
+describe("skipping", () => {
+  it("lets dependents of a skipped task go ahead and the plan finish", async () => {
+    const { api, launcher, tick } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const first = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"], dependsOn: [first.id] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "failed", summary: "no", retryable: false });
+    await tick();
+    api.answerCard(api.listCards({ open: true })[0].id, { optionId: "skip" });
+    await tick();
+    expect(launcher.started.map((request) => request.task.title)).toEqual(["Build A", "Build B"]);
+    launcher.finish(2, { kind: "done", summary: "ok" });
+    await tick();
+    expect(api.getProject("ppn").plans[0].status).toBe("done");
+  });
+
+  it("ignores pull request links with dot segments", () => {
+    expect(pullRequestLinks(["https://github.com/../x/pull/1", "https://github.com/a/../pull/2"])).toEqual([]);
   });
 });

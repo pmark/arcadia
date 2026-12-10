@@ -63,6 +63,7 @@ export function registerLoopCommands(program: Command): void {
       print(options, report, () => [
         `${report.created ? "Imported" : "Refreshed"} "${report.plan.title}" as plan ${report.plan.id} (${report.plan.status}): ${report.added.length} added, ${report.updated.length} updated.`,
         ...report.skipped.map((item) => `  left out ${item.id}: ${item.reason}`),
+        ...(report.returnedToDraft ? ["The plan changed, so it went back to draft. Nothing new runs until you approve it again."] : []),
         ...(report.plan.status === "approved" ? [] : [`Approve it to queue it: arcadia loop plan ${slug} ${report.plan.id} approved`])
       ]);
     })());
