@@ -65,3 +65,11 @@ State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_
 ## For the web app
 
 Import `LoopApi` from `src/loop/index.ts`. Every method returns plain JSON-safe types from `src/loop/types.ts`.
+
+## Dry run
+
+```sh
+arcadia loop dry-run --state <dir> [--ticks 8] [--every 30] [--outcome done|failed|needs-you] [--briefs] [--json]
+```
+
+Reports the real switches and the spend guard's verdict, then runs real ticks on a scratch copy of the state with a simulated worker that reports the chosen outcome at the next tick. It prints each pick, its persona and (with `--briefs`) the brief, every skip reason, every notification headline and every card. It starts no worker and never writes the state folder (a symlinked state folder is copied, not shared); the scratch copy is deleted afterwards. A task that is really running is kept running in the simulation, past its deadline too, so the preview can be pessimistic about a worker that has really finished. Only cards the simulation raised are listed. Pending pull requests copied from the state are checked read-only on GitHub, as a real tick does; simulated completions open no pull request, so their dependents start at the next simulated tick. The spend reading runs the same read-only sign-in probes as every launcher.

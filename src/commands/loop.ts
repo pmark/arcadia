@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
+import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck } from "../loop/github.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
@@ -147,6 +148,44 @@ export function registerLoopCommands(program: Command): void {
   common(loop.command("on").description("Clear the kill switch")).action((options: Opts) => run(() => {
     print(options, api(options).turnOn().gate, () => ["Kill switch cleared."]);
   })());
+
+  common(loop.command("dry-run").description("Show what the next ticks would do, on a scratch copy of the state; starts no worker and never writes the state")
+    .option("--ticks <n>", "Ticks to simulate", "8")
+    .option("--every <minutes>", "Simulated minutes between ticks", "30")
+    .option("--outcome <kind>", "What each simulated worker reports: done, failed or needs-you", "done")
+    .option("--provider <provider>", "Provider for the real spend-guard reading", "claude")
+    .option("--model <model>")
+    .option("--briefs", "Print each persona brief in full"))
+    .action((options: Opts & { ticks: string; every: string; outcome: string; provider: string; model?: string; briefs?: boolean }) => run(async () => {
+      if (!["done", "failed", "needs-you"].includes(options.outcome)) throw new Error("--outcome must be done, failed or needs-you.");
+      const report = await dryRunLoop({
+        stateDir: resolveLoopStateDir(options.state),
+        ticks: Number(options.ticks),
+        tickMinutes: Number(options.every),
+        outcome: options.outcome as SimulatedOutcome,
+        provider: options.provider,
+        model: options.model,
+        mergeCheck: githubMergeCheck
+      });
+      print(options, report, () => [
+        `DRY RUN: no worker was started and the state folder was not written.`,
+        `Real switches: ${report.realGate.state}${"reason" in report.realGate ? ` (${report.realGate.reason})` : ""}; spend guard ${report.realSpend.ok ? "clear" : `refuses (${report.realSpend.reason})`}.`,
+        `The switches and spend guard ${report.switchesAllowStarts ? "allow" : "block"} real starts now.`,
+        ...report.inFlight.map((task) => `  Really running (kept running here): ${task.project} / ${task.task} (${task.persona})`),
+        `Simulating ${report.simulated.ticks} tick(s) every ${report.simulated.tickMinutes} min with workers reporting "${report.simulated.outcome}":`,
+        ...report.ticks.flatMap((tick) => [
+          `  Tick ${tick.tick} (${tick.at})${tick.batchHeadline ? `: notify "${tick.batchHeadline}"` : ""}`,
+          ...tick.projects.map((p) => `    ${p.project}: ${p.polled.length ? `polled ${p.polled.join(", ")}; ` : ""}${p.started ? `start ${p.started}` : `start nothing (${p.skipped ?? "no reason"})`}`)
+        ]),
+        `Starts (${report.starts.length}):`,
+        ...report.starts.flatMap((start) => [
+          `  ${start.tick}. ${start.project} / ${start.plan} / ${start.task} -> ${start.persona}`,
+          ...(options.briefs ? start.brief.split("\n").map((line) => `      ${line}`) : [])
+        ]),
+        `Cards (${report.cards.length}):`,
+        ...report.cards.map((card) => `  [${card.kind}] ${card.project}: ${card.title}`)
+      ]);
+    })());
 
   common(loop.command("tick").description("Run one pass: record finished workers, start the next ready tasks, batch cards")
     .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against, checked by the spend guard", "claude")

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -428,5 +428,96 @@ describe("review fixes", () => {
     const report = await api.tick({ launcher, provider: "claude", spendCheck: clear });
     expect(report.reason).toBe("Another tick is still running.");
     expect(launcher.started).toHaveLength(0);
+  });
+});
+
+describe("loop dry run", () => {
+  it("reports picks, personas and cards without touching the real state or starting anything", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const state = tempDir();
+    const repo = tempDir();
+    const api = new LoopApi(state, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: repo });
+    const first = api.addQuickTask("arcadia", "Core: Pin a helper -- test passes @ellis");
+    api.addQuickTask("arcadia", "Core: Review it -- findings listed @nadia");
+    api.setPlanStatus("arcadia", first.plan.id, "approved");
+    const before = readFileSync(path.join(state, "projects", "arcadia.json"), "utf8");
+    const filesBefore = readdirSync(state, { recursive: true }).map(String).sort();
+
+    const report = await dryRunLoop({
+      stateDir: state, ticks: 4, env: {}, now: new Date("2026-12-10T12:00:00Z"),
+      spendCheck: () => ({ ok: false, reason: "spend unknown" })
+    });
+
+    expect(report.realGate.state).toBe("disabled");
+    expect(report.realSpend.ok).toBe(false);
+    expect(report.switchesAllowStarts).toBe(false);
+    expect(report.starts.map((start) => start.persona)).toEqual(["ellis", "nadia"]);
+    expect(report.starts[0]?.brief).toContain("Pin a helper");
+    expect(report.cards.filter((card) => card.kind === "done")).toHaveLength(2);
+    expect(readFileSync(path.join(state, "projects", "arcadia.json"), "utf8")).toBe(before);
+    expect(api.store.readConfig().enabled).toBe(false);
+    expect(readdirSync(state, { recursive: true }).map(String).sort()).toEqual(filesBefore);
+  });
+
+  it("keeps a really running worker running and starts nothing beside it", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const { state, api, tick, launcher } = setup();
+    const added = api.addQuickTask("ppn", "Core: First -- passes");
+    api.addQuickTask("ppn", "Core: Second -- passes");
+    api.setPlanStatus("ppn", added.plan.id, "approved");
+    await tick();
+    expect(launcher.started).toHaveLength(1);
+
+    const report = await dryRunLoop({ stateDir: state, ticks: 8, tickMinutes: 30, env: {}, now: new Date("2026-12-10T12:05:00Z"), spendCheck: clear });
+    expect(report.inFlight.map((task) => task.task)).toEqual(["First"]);
+    expect(report.starts).toHaveLength(0);
+    expect(report.cards).toHaveLength(0);
+    expect(report.ticks.at(-1)?.projects[0]?.polled[0]).toMatch(/: running$/);
+  });
+
+  it("copies a symlinked projects folder instead of writing through it", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const real = tempDir();
+    const api = new LoopApi(real, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: tempDir() });
+    const added = api.addQuickTask("arcadia", "Core: Pin -- passes");
+    api.setPlanStatus("arcadia", added.plan.id, "approved");
+    const linked = tempDir();
+    symlinkSync(path.join(real, "projects"), path.join(linked, "projects"));
+    const before = readFileSync(path.join(real, "projects", "arcadia.json"), "utf8");
+
+    const report = await dryRunLoop({ stateDir: linked, ticks: 2, env: {}, spendCheck: clear });
+    expect(report.starts).toHaveLength(1);
+    expect(readFileSync(path.join(real, "projects", "arcadia.json"), "utf8")).toBe(before);
+  });
+
+  it("resolves a copied pending merge through the injected merge check, and keeps an open one blocking", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    const state = tempDir();
+    const api = new LoopApi(state, {}, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: tempDir() });
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const first = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"], dependsOn: [first.id] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    const pr = "https://github.com/acme/ppn/pull/7";
+    api.store.updateProject("ppn", (project) => {
+      const task = project.tasks.find((item) => item.id === first.id)!;
+      task.status = "done";
+      task.pendingMerges = [pr];
+    });
+
+    const open = await dryRunLoop({ stateDir: state, ticks: 1, env: {}, spendCheck: clear, mergeCheck: async () => "open" });
+    expect(open.starts).toHaveLength(0);
+    const merged = await dryRunLoop({ stateDir: state, ticks: 1, env: {}, spendCheck: clear, mergeCheck: async () => "merged" });
+    expect(merged.starts.map((start) => start.task)).toEqual(["Build B"]);
+    expect(api.getProject("ppn").tasks.find((item) => item.id === first.id)?.pendingMerges).toEqual([pr]);
+  });
+
+  it("refuses ticks or minutes that are not usable numbers", async () => {
+    const { dryRunLoop } = await import("../src/loop/dryRun.js");
+    await expect(dryRunLoop({ stateDir: tempDir(), ticks: Number.NaN, env: {}, spendCheck: clear })).rejects.toThrow(/ticks/);
+    await expect(dryRunLoop({ stateDir: tempDir(), tickMinutes: -5, env: {}, spendCheck: clear })).rejects.toThrow(/tickMinutes/);
   });
 });
