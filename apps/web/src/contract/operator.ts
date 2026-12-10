@@ -1,0 +1,312 @@
+/**
+ * The operator app's seam to Arcadia.
+ *
+ * The app reads and writes only through `OperatorSource`. Today a fixture
+ * source backs it; the host process will back it with the simplified loop
+ * (`src/loop/api.ts`, LoopApi) plus a conversation store. The loop shapes
+ * below mirror `src/loop/types.ts` field for field, so the host adapter is a
+ * thin pass-through: when the loop renames a field, rename it here too.
+ *
+ * Rules for this file: plain JSON shapes only (no Date, Map, class or Node
+ * type), so the same values cross HTTP unchanged. Nothing here grants
+ * authority: an answered card is a record of the operator's choice, and the
+ * loop decides what it permits.
+ */
+
+/* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
+
+export type PersonaId = "rowan" | "ellis" | "mira" | "nadia" | "iris" | "sage" | "quinn" | "clara" | "vida";
+
+export interface LoopSettings {
+  maxConcurrent: number;
+  maxStartsPerDay: number;
+  maxAttempts: number;
+  paused: boolean;
+}
+
+export interface LoopModule {
+  id: string;
+  title: string;
+  /** Repo-relative path of the module's doc, if any. */
+  doc?: string;
+}
+
+export type ProposalStatus = "exploring" | "promoted" | "dropped";
+
+export interface LoopProposal {
+  id: string;
+  /** null: not filed under a module yet. */
+  moduleId: string | null;
+  title: string;
+  body: string;
+  status: ProposalStatus;
+  planId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PlanStatus = "draft" | "approved" | "paused" | "done";
+
+export interface LoopPlan {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  outcome: string;
+  status: PlanStatus;
+  proposalId: string | null;
+  priority: number;
+  approvedAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
+
+export interface TaskAttempt {
+  id: string;
+  persona: PersonaId;
+  workerId?: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: "done" | "needs-you" | "failed" | null;
+  summary: string | null;
+  /** URLs the worker produced: PRs, artifacts, logs. */
+  links: string[];
+}
+
+export interface LoopTask {
+  id: string;
+  planId: string;
+  title: string;
+  acceptance: string[];
+  persona: PersonaId;
+  status: TaskStatus;
+  dependsOn: string[];
+  order: number;
+  attempts: TaskAttempt[];
+  openCardId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LoopProject {
+  slug: string;
+  title: string;
+  repoPath: string;
+  /** Repo-relative path of the docs index, normally docs/INDEX.md. */
+  memoryIndex: string;
+  settings: LoopSettings;
+  modules: LoopModule[];
+  proposals: LoopProposal[];
+  plans: LoopPlan[];
+  tasks: LoopTask[];
+}
+
+export type CardKind = "needs-you" | "done" | "failed";
+
+export interface CardOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface CardAnswer {
+  /** null when an informational card is acknowledged without an option. */
+  optionId: string | null;
+  note: string | null;
+  answeredAt: string;
+  by: "operator";
+}
+
+export interface DecisionCard {
+  id: string;
+  project: string;
+  taskId: string | null;
+  kind: CardKind;
+  questionKey: string;
+  title: string;
+  body: string;
+  /** URLs; the UI names them (see src/design/links.ts). */
+  links: string[];
+  /** Empty for informational done/failed cards. */
+  options: CardOption[];
+  recommended: string | null;
+  createdAt: string;
+  batchId: string | null;
+  answer: CardAnswer | null;
+}
+
+export interface CardBatch {
+  id: string;
+  createdAt: string;
+  cardIds: string[];
+  headline: string;
+}
+
+/* ---------- App-owned shapes (not in the loop) ---------- */
+
+/**
+ * A brand layer for a portfolio or Project. DESIGN.md §4: only the accent,
+ * tint, mark and name are themeable. accent-ink / accent-text are derived.
+ */
+export interface Brand {
+  name: string;
+  /** sRGB hex, #rrggbb. */
+  accent: string;
+  /** Alpha 0..0.08 for the panel cast; the hue is the accent's. Omit for none. */
+  tintAlpha?: number;
+  /** A single emoji or an inline SVG path (24x24 viewBox, one colour). */
+  mark: { kind: "emoji"; value: string } | { kind: "path"; d: string };
+}
+
+export interface Portfolio {
+  id: string;
+  title: string;
+  brand: Brand | null;
+  projects: ProjectSummary[];
+}
+
+/** Derived, cheap to list. The app never computes status from raw records. */
+export interface ProjectSummary {
+  slug: string;
+  title: string;
+  brand: Brand | null;
+  /** The one-sentence summary DESIGN.md §5 allows a screen. */
+  summary: string;
+  health: Status;
+  openCards: number;
+  counts: Record<TaskStatus, number>;
+  paused: boolean;
+  lastActivityAt: string | null;
+}
+
+/** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
+export type Status = "done" | "working" | "waiting" | "attention" | "blocked" | "failed" | "idle" | "unknown";
+
+/** One conversation per Project, with its coordinator (Signal, later Relay). */
+export type Speaker = { kind: "operator" } | { kind: "persona"; persona: PersonaId } | { kind: "system" };
+
+export type MessagePart =
+  | { kind: "text"; text: string }
+  /** A Card shown inline at the point it was raised. */
+  | { kind: "card"; cardId: string }
+  /** A reference to a record the operator can open. */
+  | { kind: "ref"; ref: RecordRef }
+  | { kind: "link"; url: string };
+
+export type RecordRef =
+  | { kind: "module"; id: string }
+  | { kind: "proposal"; id: string }
+  | { kind: "plan"; id: string }
+  | { kind: "task"; id: string }
+  | { kind: "doc"; path: string };
+
+export interface ConversationMessage {
+  id: string;
+  project: string;
+  at: string;
+  from: Speaker;
+  parts: MessagePart[];
+}
+
+export interface Persona {
+  id: PersonaId;
+  name: string;
+  /** Registered role: lead, planner, plan-critic, implementer, code-reviewer, qa, researcher. */
+  role: string;
+  /** Plain-language job, e.g. "Investigator". */
+  title: string;
+  /** What the operator should expect from them, one sentence. */
+  purpose: string;
+}
+
+export interface DocEntry {
+  /** Repo-relative path. */
+  path: string;
+  title: string;
+  /** From the index line, one sentence. */
+  description: string;
+  /** Grouping from the index's headings. */
+  section: string;
+  updatedAt: string | null;
+}
+
+export interface DocsIndex {
+  project: string;
+  indexPath: string;
+  entries: DocEntry[];
+}
+
+export interface DocBody {
+  path: string;
+  title: string;
+  markdown: string;
+}
+
+/** System weather for the sky and status line (DESIGN.md §5, "Health overall"). */
+export interface SystemWeather {
+  health: Status;
+  /** One plain sentence. */
+  line: string;
+  reasons: string[];
+  at: string;
+}
+
+/* ---------- The source ---------- */
+
+export interface ProposalDraft {
+  moduleId: string | null;
+  title: string;
+  body: string;
+}
+
+export interface CardAnswerInput {
+  /** null acknowledges an informational card that has no options. */
+  optionId: string | null;
+  note?: string;
+}
+
+/**
+ * Everything the app can read or ask for. Each verb maps to one LoopApi call
+ * or to the conversation store; the host adapter must not add authority.
+ */
+export interface OperatorSource {
+  weather(): Promise<SystemWeather>;
+  portfolio(): Promise<Portfolio>;
+  project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
+  personas(): Promise<Persona[]>;
+
+  conversation(slug: string, opts?: { before?: string; limit?: number }): Promise<ConversationMessage[]>;
+  /** Operator speaks in the Project's one conversation. Returns the stored message. */
+  say(slug: string, text: string): Promise<ConversationMessage>;
+
+  cards(opts?: { project?: string; open?: boolean }): Promise<DecisionCard[]>;
+  answerCard(cardId: string, input: CardAnswerInput): Promise<DecisionCard>;
+
+  addTask(slug: string, oneLine: string): Promise<LoopTask>;
+  addProposal(slug: string, draft: ProposalDraft): Promise<LoopProposal>;
+  promoteProposal(slug: string, proposalId: string): Promise<LoopPlan>;
+  approvePlan(slug: string, planId: string): Promise<LoopPlan>;
+  setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+
+  docs(slug: string): Promise<DocsIndex>;
+  doc(slug: string, path: string): Promise<DocBody>;
+}
+
+/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */
+export function isOpenCard(card: Pick<DecisionCard, "answer" | "options">): boolean {
+  return card.answer === null && card.options.length > 0;
+}
+
+/** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */
+export const OPERATOR_API_PREFIX = "/api/v1" as const;
+
+export class OperatorError extends Error {
+  constructor(
+    readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
+    message: string
+  ) {
+    super(message);
+    this.name = "OperatorError";
+  }
+}

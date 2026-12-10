@@ -1,0 +1,219 @@
+import { useEffect, useRef, useState } from "react";
+import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type RecordRef } from "../contract/operator.ts";
+import { useRead, useWrite } from "../client/data.tsx";
+import { href } from "../client/router.ts";
+import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
+import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { Insignia } from "../components/Insignia.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { Reading, Failed } from "../components/Reading.tsx";
+import type { FullProject } from "./Project.tsx";
+import { ExtLink } from "../components/ExtLink.tsx";
+
+/**
+ * The Project's one conversation with its coordinator (Signal, later Relay).
+ * Cards appear inline where they were raised; the open one is also pinned
+ * above the thread, since at most one thing calls for the operator at a time.
+ */
+export function Conversation({ project, people }: { project: FullProject; people: Persona[] }) {
+  const slug = project.slug;
+  const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
+  const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
+  const { run, busy, error } = useWrite();
+  const [text, setText] = useState("");
+  const end = useRef<HTMLDivElement>(null);
+  const count = messages.data?.length ?? 0;
+
+  const seen = useRef(0);
+  useEffect(() => {
+    // Follow new messages, but don't yank the page on first arrival.
+    if (seen.current && count > seen.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    seen.current = count;
+  }, [count]);
+
+  if (!messages.data) return messages.state === "error" ? <Failed error={messages.error} /> : <Reading what="the conversation" />;
+  const byId = new Map((cards.data ?? []).map((c) => [c.id, c]));
+  // The newest open question is pinned above the thread; where it was raised, it shows as a chip.
+  const pinned = (cards.data ?? []).filter((c) => isOpenCard(c) && c.kind === "needs-you").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
+  const send = async () => {
+    const t = text.trim();
+    if (!t) return;
+    setText("");
+    const ok = await run((s) => s.say(slug, t));
+    if (!ok) setText(t);
+  };
+
+  return (
+    <div className="convo">
+      {pinned && (
+        <div id={`pinned-${pinned.id}`} tabIndex={-1}>
+          <DecisionCardView key={pinned.id} card={pinned} />
+        </div>
+      )}
+      <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
+        {messages.data.map((m) => (
+          <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
+        ))}
+      </ol>
+      <div ref={end} />
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <label className="sr-only" htmlFor={`say-${slug}`}>
+          Message {project.title}
+        </label>
+        <textarea
+          id={`say-${slug}`}
+          rows={1}
+          value={text}
+          placeholder={`Talk to ${project.title}…`}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+        />
+        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()} aria-label="Send">
+          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
+          </svg>
+        </button>
+      </form>
+      {error && <Failed error={error} />}
+    </div>
+  );
+}
+
+function Message({
+  message,
+  project,
+  people,
+  cards,
+  pinnedId
+}: {
+  message: ConversationMessage;
+  project: FullProject;
+  people: Persona[];
+  cards: Map<string, DecisionCard>;
+  pinnedId?: string;
+}) {
+  const from = message.from;
+  const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
+  const at = new Date(message.at);
+  const text = message.parts.filter((p) => p.kind === "text");
+  const rest = message.parts.filter((p) => p.kind !== "text");
+  return (
+    <li className="msg" data-from={from.kind}>
+      {from.kind === "persona" && (
+        <span title={who ? `${who.name}, ${who.title}` : from.persona}>
+          <Insignia persona={from.persona} size="lg" plate people={people} />
+        </span>
+      )}
+      <div className="stack">
+        {text.length > 0 && (
+          <div className="bubble">
+            {text.map((p, i) => (
+              <p key={i}>{(p as { text: string }).text}</p>
+            ))}
+          </div>
+        )}
+        {rest.map((part, i) => (
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} />
+        ))}
+        <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
+          {who ? `${who.name} · ` : ""}
+          {at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+        </time>
+      </div>
+    </li>
+  );
+}
+
+function Part({ part, project, cards, pinnedId }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string }) {
+  switch (part.kind) {
+    case "card": {
+      const card = cards.get(part.cardId);
+      if (!card) return null;
+      if (card.id === pinnedId) {
+        return (
+          <button type="button" className="ref" style={{ alignSelf: "flex-start" }} onClick={() => {
+              const el = document.getElementById(`pinned-${card.id}`);
+              el?.scrollIntoView({ behavior: "smooth", block: "start" });
+              el?.focus({ preventScroll: true });
+            }}>
+            <StatusGlyph status="attention" size="md" />
+            <span className="t-label">Card</span>
+            <span>{card.title}</span>
+          </button>
+        );
+      }
+      return <DecisionCardView key={card.id} card={card} compact />;
+    }
+    case "ref":
+      return <RefChip refTo={part.ref} project={project} />;
+    case "link":
+      return (
+        <ExtLink url={part.url} className="ref" />
+      );
+    default:
+      return null;
+  }
+}
+
+/** A record, drawn as itself: its status glyph and title, opening its sheet. */
+export function RefChip({ refTo, project }: { refTo: RecordRef; project: FullProject }) {
+  const slug = project.slug;
+  let status: ReturnType<typeof taskStatus> | undefined;
+  let title: string;
+  let kindWord: string;
+  let to = href({ name: "project", slug, tab: "map", sheet: null });
+  if (refTo.kind === "task") {
+    const t = project.tasks.find((x) => x.id === refTo.id);
+    status = t ? taskStatus(t.status) : "unknown";
+    title = t?.title ?? refTo.id;
+    kindWord = "Task";
+    to = href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: refTo.id } });
+  } else if (refTo.kind === "plan") {
+    const pl = project.plans.find((x) => x.id === refTo.id);
+    status = pl ? planStatus(pl.status, project.tasks.filter((t) => t.planId === pl.id)) : "unknown";
+    title = pl?.title ?? refTo.id;
+    kindWord = "Plan";
+    to = href({ name: "project", slug, tab: "map", sheet: { kind: "plan", id: refTo.id } });
+  } else if (refTo.kind === "proposal") {
+    const pr = project.proposals.find((x) => x.id === refTo.id);
+    status = pr ? proposalStatus(pr.status) : "unknown";
+    title = pr?.title ?? refTo.id;
+    kindWord = "Proposal";
+    to = href({ name: "project", slug, tab: "map", sheet: { kind: "proposal", id: refTo.id } });
+  } else if (refTo.kind === "module") {
+    title = project.modules.find((x) => x.id === refTo.id)?.title ?? refTo.id;
+    kindWord = "Module";
+  } else {
+    title = refTo.path;
+    kindWord = "Doc";
+    to = href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: refTo.path } });
+  }
+  return (
+    <a className="ref" href={to} style={{ alignSelf: "flex-start" }}>
+      {status ? <StatusGlyph status={status} size="md" /> : <DocGlyph />}
+      <span className="t-label">{kindWord}</span>
+      <span>{title}</span>
+    </a>
+  );
+}
+
+export function DocGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3.5 1.5 H9.5 L12.5 4.5 V14.5 H3.5 Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M5.5 8 H10.5 M5.5 11 H9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}

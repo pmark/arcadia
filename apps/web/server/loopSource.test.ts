@@ -1,0 +1,153 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
+import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
+import type { DecisionCard, LoopProject } from "../src/contract/operator.ts";
+
+/** A LoopApi stand-in with the loop's error style (plain Error messages). */
+function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards: DecisionCard[] } {
+  const projects = fixtureProjects().map((p) => ({ ...p, repoPath: repo }));
+  const cards = fixtureCards();
+  const get = (slug: string) => {
+    const p = projects.find((x) => x.slug === slug);
+    if (!p) throw new Error(`No registered loop project "${slug}".`);
+    return p;
+  };
+  return {
+    projects,
+    cards,
+    status: () => ({ gate: { state: "disabled", reason: "ARCADIA_LOOP is not set to 1." }, openCards: cards.filter((c) => !c.answer).length }),
+    listProjects: () =>
+      projects.map((p) => {
+        const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
+        for (const t of p.tasks) counts[t.status] += 1;
+        return { slug: p.slug, title: p.title, counts, openCards: cards.filter((c) => c.project === p.slug && !c.answer).length, blockedBy: null };
+      }),
+    getProject: get,
+    personas: () => [{ id: "rowan", name: "Rowan", role: "Coordinator", stance: "Establish what matters. Then more." }],
+    listCards: (q = {}) => cards.filter((c) => (!q.project || c.project === q.project) && (!q.open || !c.answer)),
+    answerCard: (id, input) => {
+      const c = cards.find((x) => x.id === id)!;
+      c.answer = { optionId: input.optionId ?? null, note: input.note ?? null, answeredAt: "2026-12-10T07:00:00Z", by: "operator" };
+      return c;
+    },
+    addQuickTask: (slug, line) => {
+      const task = { ...get(slug).tasks[0], id: "new", title: line, status: "ready" as const, attempts: [] };
+      get(slug).tasks.push(task);
+      return { task };
+    },
+    addProposal: (slug, input) => {
+      const proposal = { id: "p-new", moduleId: input.module ?? null, title: input.title, body: input.body ?? "", status: "exploring" as const, planId: null };
+      get(slug).proposals.push(proposal);
+      return proposal;
+    },
+    promoteProposal: (slug, id) => {
+      const pr = get(slug).proposals.find((p) => p.id === id);
+      if (!pr) throw new Error(`No proposal ${id}.`);
+      if (pr.status !== "exploring") throw new Error(`Proposal ${id} is already ${pr.status}.`);
+      return { id: "plan-new", moduleId: pr.moduleId, title: pr.title, outcome: pr.body, status: "draft", proposalId: id, priority: 9, approvedAt: null };
+    },
+    setPlanStatus: (slug, id, status) => ({ ...get(slug).plans.find((p) => p.id === id)!, status }),
+    updateSettings: (slug, s) => Object.assign(get(slug).settings, s)
+  };
+}
+
+describe("loop source", () => {
+  let repo: string;
+  let convDir: string;
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "arcadia-web-repo-"));
+    convDir = mkdtempSync(join(tmpdir(), "arcadia-web-conv-"));
+    mkdirSync(join(repo, "docs", "modules"), { recursive: true });
+    writeFileSync(
+      join(repo, "docs", "INDEX.md"),
+      "# Index\n\n## Start\n- [Decisions](decisions.md): Choices made.\n\n## Modules\n- [Billing](modules/billing.md) — Stripe and invoices.\n- [Site](https://example.com): external, skipped\n"
+    );
+    writeFileSync(join(repo, "docs", "decisions.md"), "# Decisions\n\nNone yet.\n");
+  });
+
+  it("builds the portfolio from LoopApi with needs-you first-class", async () => {
+    const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    const p = await source.portfolio();
+    expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
+    expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
+    const w = await source.weather();
+    expect(w).toMatchObject({ health: "attention", line: "2 cards wait for you." });
+  });
+
+  it("keeps the conversation on disk and shows cards where they were raised", async () => {
+    const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    await source.say("midi", "Retry with the right size.");
+    const again = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    const convo = await again.conversation("midi");
+    expect(convo.map((m) => m.parts[0].kind)).toEqual(["card", "text"]);
+    expect(convo[1].from).toEqual({ kind: "operator" });
+  });
+
+  it("answers through the loop and refuses what the loop refuses", async () => {
+    const loop = fakeLoop(repo);
+    const source = createLoopSource(loop, { conversationsDir: convDir });
+    await expect(source.answerCard("card-ppn-email", { optionId: "nope" })).rejects.toMatchObject({ code: "invalid" });
+    const card = await source.answerCard("card-ppn-email", { optionId: "short" });
+    expect(card.answer?.optionId).toBe("short");
+    await expect(source.answerCard("card-ppn-email", { optionId: "short" })).rejects.toMatchObject({ code: "conflict" });
+    await expect(source.project("ghost")).rejects.toMatchObject({ code: "not_found" });
+    await expect(source.promoteProposal("ppn", "p-intake-v2")).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("maps personas to registered roles and one-sentence purposes", async () => {
+    const [rowan] = await createLoopSource(fakeLoop(repo), { conversationsDir: convDir }).personas();
+    expect(rowan).toEqual({ id: "rowan", name: "Rowan", role: "lead", title: "Coordinator", purpose: "Establish what matters." });
+  });
+
+  it("reads the docs index and docs, and only inside the repo", async () => {
+    const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    const docs = await source.docs("ppn");
+    expect(docs.entries.map((e) => [e.section, e.path])).toEqual([
+      ["Start", "docs/decisions.md"],
+      ["Modules", "docs/modules/billing.md"]
+    ]);
+    expect((await source.doc("ppn", "docs/decisions.md")).title).toBe("Decisions");
+    await expect(source.doc("ppn", "../../etc/passwd.md")).rejects.toMatchObject({ code: "not_found" });
+    await expect(source.doc("ppn", "package.json")).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("helpers", () => {
+  it("refuses paths and links that leave the repo", () => {
+    const repo = mkdtempSync(join(tmpdir(), "arcadia-web-safe-"));
+    const outside = mkdtempSync(join(tmpdir(), "arcadia-web-out-"));
+    writeFileSync(join(outside, "secret.md"), "x");
+    symlinkSync(join(outside, "secret.md"), join(repo, "link.md"));
+    expect(safePath(repo, "link.md")).toBeNull();
+    expect(safePath(repo, "/etc/x.md")).toBeNull();
+    expect(safePath(repo, "a/../../x.md")).toBeNull();
+    expect(safePath(repo, "docs/ok.md")).toBe(join(repo, "docs/ok.md"));
+  });
+
+  it("parses index lines with either separator and skips external links", () => {
+    expect(parseIndex("- [A](a.md): one\n- [B](../b.md) — two\n- [C](http://x)", "docs/INDEX.md").map((e) => e.path)).toEqual(["docs/a.md", "b.md"]);
+  });
+
+  it("drops a section anchor so the link opens its document", () => {
+    expect(parseIndex("- [R](modules/billing.md#retry): r\n- [S](#top)", "docs/INDEX.md").map((e) => e.path)).toEqual(["docs/modules/billing.md"]);
+  });
+
+  it("keeps later messages readable after a torn last line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "convo-"));
+    const store = new ConversationStore(dir);
+    const msg = (id: string) => ({ id, project: "ppn", at: "2026-12-10T00:00:00Z", from: { kind: "operator" as const }, parts: [{ kind: "text" as const, text: id }] });
+    store.append(msg("a"));
+    appendFileSync(join(dir, "ppn.jsonl"), '{"id":"torn","proj');
+    store.append(msg("b"));
+    expect(store.read("ppn").map((m) => m.id)).toEqual(["a", "b"]);
+  });
+
+  it("does not show a card twice when a message already carries it", () => {
+    const card = fixtureCards()[0];
+    const msg = { id: "m", project: "ppn", at: card.createdAt, from: { kind: "operator" as const }, parts: [{ kind: "card" as const, cardId: card.id }] };
+    expect(withCards([msg], [card], "ppn")).toHaveLength(1);
+  });
+});
