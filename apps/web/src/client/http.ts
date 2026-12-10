@@ -1,0 +1,51 @@
+/** Browser OperatorSource over the host's operator API. */
+import { OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../contract/operator.ts";
+import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+export function createHttpSource(base = ""): OperatorSource {
+  async function call<T>(name: RouteName, params: Record<string, string> = {}, query: Query = {}, body?: unknown): Promise<T> {
+    const def = ROUTES[name];
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
+    const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.toString() ? `?${qs.toString()}` : ""}`;
+    const res = await fetch(url, {
+      method: def.method,
+      // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
+      headers: def.method === "POST" ? { "content-type": "application/json" } : undefined,
+      body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined
+    });
+    let json: { error?: string; message?: string };
+    try {
+      json = (await res.json()) as { error?: string; message?: string };
+    } catch {
+      // A success with an unreadable body is a failure, never an empty answer.
+      if (res.ok) throw new OperatorError("unavailable", `Unreadable reply from ${def.path}`);
+      json = {};
+    }
+    if (!res.ok) {
+      const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === json.error) ?? "unavailable";
+      throw new OperatorError(code, json.message ?? res.statusText);
+    }
+    return json as T;
+  }
+
+  return {
+    weather: () => call("weather"),
+    portfolio: () => call("portfolio"),
+    personas: () => call("personas"),
+    project: (slug) => call("project", { slug }),
+    conversation: (slug, opts) => call("conversation", { slug }, { before: opts?.before, limit: opts?.limit }),
+    say: (slug, text) => call("say", { slug }, {}, { text }),
+    cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
+    answerCard: (id, input) => call("answerCard", { id }, {}, input),
+    addTask: (slug, oneLine) => call("addTask", { slug }, {}, { oneLine }),
+    addProposal: (slug, draft) => call("addProposal", { slug }, {}, draft),
+    promoteProposal: (slug, id) => call("promoteProposal", { slug, id }),
+    approvePlan: (slug, id) => call("approvePlan", { slug, id }),
+    setPaused: (slug, paused) => call("setPaused", { slug }, {}, { paused }),
+    docs: (slug) => call("docs", { slug }),
+    doc: (slug, path) => call("doc", { slug }, { path })
+  };
+}

@@ -1,6 +1,7 @@
 packages:
   - apps/discord-bot
   - apps/dashboard
+  - apps/web
 
 # No dependency preflight before a script; it cannot be trusted in this repo.
 #

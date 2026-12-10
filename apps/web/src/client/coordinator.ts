@@ -1,0 +1,49 @@
+/** Browser side of the live coordinator stream (src/contract/coordinator.ts). */
+import { useEffect, useState } from "react";
+import { OPERATOR_API_PREFIX, OperatorError } from "../contract/operator.ts";
+import {
+  COORDINATOR_STATUS_PATH,
+  coordinatorStreamPath,
+  readCoordinatorEvents,
+  type CoordinatorEvent,
+  type CoordinatorStatus
+} from "../contract/coordinator.ts";
+
+const OFF: CoordinatorStatus = { live: false, persona: null };
+let cached: Promise<CoordinatorStatus> | null = null;
+
+/** Asked once per page. Any failure (fixtures in the browser, an older host) reads as off. */
+export function coordinatorStatus(base = ""): Promise<CoordinatorStatus> {
+  return (cached ??= fetch(`${base}${OPERATOR_API_PREFIX}${COORDINATOR_STATUS_PATH}`)
+    .then((r) => (r.ok ? (r.json() as Promise<CoordinatorStatus>) : OFF))
+    .catch(() => OFF));
+}
+
+export function useCoordinatorStatus(enabled: boolean): CoordinatorStatus {
+  const [status, setStatus] = useState<CoordinatorStatus>(OFF);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void coordinatorStatus().then((s) => live && setStatus(s));
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
+  return status;
+}
+
+/** One turn: posts the operator's words and yields the coordinator's events as they arrive. */
+export async function* streamTurn(slug: string, text: string, signal?: AbortSignal, base = ""): AsyncGenerator<CoordinatorEvent> {
+  const res = await fetch(`${base}${OPERATOR_API_PREFIX}${coordinatorStreamPath(slug)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    body: JSON.stringify({ text }),
+    signal
+  });
+  if (!res.ok || !res.body) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === json.error) ?? "unavailable";
+    throw new OperatorError(code, json.message ?? res.statusText);
+  }
+  yield* readCoordinatorEvents(res.body);
+}
