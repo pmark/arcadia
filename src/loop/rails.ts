@@ -27,8 +27,13 @@ export function loopGate(store: LoopStore, env: NodeJS.ProcessEnv = process.env)
   return { state: "on" };
 }
 
-export function utcDay(now: Date): string {
-  return now.toISOString().slice(0, 10);
+/** The calendar day (YYYY-MM-DD) in a time zone; the daily cap resets at that zone's midnight. */
+export function localDay(now: Date, timeZone = "America/Los_Angeles"): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
 }
 
 export type CapResult = { ok: true } | { ok: false; reason: string };
@@ -38,7 +43,7 @@ export function projectCap(project: LoopProject, now: Date): CapResult {
   if (settings.paused) return { ok: false, reason: "project is paused" };
   const running = project.tasks.filter((task) => task.status === "running").length;
   if (running >= settings.maxConcurrent) return { ok: false, reason: `${running} of ${settings.maxConcurrent} workers running` };
-  const started = project.startsByDay[utcDay(now)] ?? 0;
+  const started = project.startsByDay[localDay(now, settings.timeZone)] ?? 0;
   if (started >= settings.maxStartsPerDay) return { ok: false, reason: `daily cap reached (${started} of ${settings.maxStartsPerDay} starts)` };
   return { ok: true };
 }

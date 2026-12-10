@@ -20,6 +20,7 @@ import {
   type NewProjectInput,
   type NewTaskInput
 } from "./model.js";
+import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -172,6 +173,17 @@ export class LoopApi {
     return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
   }
 
+  /**
+   * Imports a governed plan document (docs/plans/<slug>.md) as a loop draft,
+   * or refreshes one imported before. A relative path is read from the
+   * project's repository. Approval stays the operator's act.
+   */
+  importGovernedPlan(slug: string, file: string, options: { module?: string | null } = {}): ImportReport {
+    const project = this.store.requireProject(slug);
+    const absolute = path.isAbsolute(file) ? file : path.join(project.repoPath, file);
+    return this.mutate(slug, (fresh) => importGovernedPlan(fresh, absolute, options, this.clock()));
+  }
+
   addTask(slug: string, input: NewTaskInput): LoopTask {
     return this.mutate(slug, (project) => addTask(project, input, this.clock()));
   }
@@ -236,7 +248,7 @@ export class LoopApi {
         // Every task waiting on this card moves on, including tasks that asked the same question.
         for (const task of project.tasks.filter((item) => item.openCardId === card.id)) {
           task.openCardId = null;
-          task.status = card.kind === "failed" && card.answer?.optionId === "skip" ? "skipped" : "ready";
+          task.status = (card.kind === "failed" && card.answer?.optionId === "skip") || task.withdrawn ? "skipped" : "ready";
           task.updatedAt = at.toISOString();
           if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
         }
