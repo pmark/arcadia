@@ -146,14 +146,14 @@ describe("Agent SDK runtime", () => {
       },
       dir
     );
-    expect(calls[0].options).toMatchObject({ tools: ["Read", "Grep", "Glob"], permissionMode: "default", settingSources: [], mcpServers: {}, strictMcpConfig: true, includePartialMessages: true });
+    expect(calls[0].options).toMatchObject({ tools: ["Read", "Grep", "Glob"], permissionMode: "default", settings: { permissions: { blockReadsOutsideWorkingDirectories: true } }, settingSources: [], mcpServers: {}, strictMcpConfig: true, includePartialMessages: true });
     expect(calls[0].options.allowedTools).toBeUndefined(); // listed tools would skip the path check
     expect(calls[0].options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "Write", "Edit", "WebFetch"]));
     expect(calls[0].options.resume).toBeUndefined();
     expect(calls[0].prompt).toContain("Status?");
     expect(calls[1].options.resume).toBe("sess-1");
     expect(calls[1].prompt).toBe("And tests?");
-    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^msg-/) });
+    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^coord-/) });
   });
 
   it("tells a resumed session what was added to the thread since its last reply", async () => {
@@ -173,6 +173,7 @@ describe("Agent SDK runtime", () => {
     expect(calls[1].prompt).toContain("Operator: Also check the invoices.");
     expect(calls[1].prompt).toMatch(/Operator answered the card ".+": .+ \(note: ship it\)\./);
     expect(calls[1].prompt).not.toContain("Status?");
+    expect(calls[1].prompt).not.toContain("Billing is on track."); // its own reply is already in its session
     expect(calls[1].prompt.endsWith("The operator now says:\nAnd tests?")).toBe(true);
     // Nothing new between the second and third turns.
     expect(calls[2].prompt).toBe("Thanks.");
@@ -201,6 +202,11 @@ describe("coordinator read scope", () => {
     expect((await can("Read", { file_path: join(root, "..", "elsewhere") })).behavior).toBe("deny");
     expect((await can("Glob", { pattern: "*", path: tmpdir() })).behavior).toBe("deny");
     expect((await can("Bash", { command: "ls" })).behavior).toBe("deny");
+    expect((await can("Glob", { pattern: "/etc/*" })).behavior).toBe("deny");
+    expect((await can("Glob", { pattern: "../**/*.md" })).behavior).toBe("deny");
+    expect((await can("Grep", { pattern: "../x", glob: "../*" })).behavior).toBe("deny");
+    expect((await can("Grep", { pattern: "../x" })).behavior).toBe("allow"); // a regex, not a path
+    expect((await can("Glob", { pattern: "docs/**/*.md" })).behavior).toBe("allow");
     expect((await can("Write", { file_path: join(root, "a") })).behavior).toBe("deny");
   });
 

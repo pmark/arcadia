@@ -8,8 +8,10 @@
  *
  * The coordinator is read-only: Read, Grep and Glob inside the Project's
  * repository, nothing else. No settings files are loaded (so no hooks,
- * permission rules or MCP servers from the repo or the host user), and every
- * tool use passes through canReadInside, which refuses paths outside the repo.
+ * permission rules or MCP servers from the repo or the host user). Two guards
+ * keep reads inside the repo: Claude Code's blockReadsOutsideWorkingDirectories
+ * (no allow rule lifts it), and canReadInside for any use Claude Code asks
+ * about, which also refuses absolute or `..` patterns.
  */
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -40,6 +42,12 @@ export function canReadInside(root: string) {
   return async (toolName: string, input: Record<string, unknown>): Promise<Permission> => {
     const field = PATH_FIELD[toolName];
     if (!field) return { behavior: "deny", message: `The coordinator can only read this Project (${toolName} is not allowed).` };
+    for (const key of ["pattern", "glob"]) {
+      const pat = toolName === "Grep" && key === "pattern" ? undefined : input[key];
+      if (typeof pat === "string" && (isAbsolute(pat) || pat.startsWith("~") || pat.split(/[/\\]/).includes(".."))) {
+        return { behavior: "deny", message: "Patterns must stay inside this Project's repository." };
+      }
+    }
     const raw = input[field];
     if (raw !== undefined && typeof raw !== "string") return { behavior: "deny", message: `${field} must be a path` };
     const target = real(resolve(base, raw ?? "."));
@@ -103,8 +111,9 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         abortController,
         tools: READ_ONLY_TOOLS,
         disallowedTools: NEVER,
-        // Not allowedTools: a listed tool skips canUseTool, and every read must be checked.
+        // Not allowedTools: a listed tool would skip canUseTool for reads Claude Code asks about.
         permissionMode: "default",
+        settings: { permissions: { blockReadsOutsideWorkingDirectories: true } },
         canUseTool: canReadInside(input.cwd),
         settingSources: [],
         mcpServers: {},

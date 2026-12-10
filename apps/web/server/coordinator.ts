@@ -72,7 +72,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   const sessions = new SessionMap(opts.stateDir);
   const busy = new Set<string>();
   let seq = 0;
-  const id = () => `msg-${now().getTime().toString(36)}-c${(seq += 1).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  /** Messages this chat writes carry the coord- prefix, so a resumed turn can leave out the coordinator's own replies. */
+  const id = () => `coord-${now().getTime().toString(36)}-${(seq += 1).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
   return {
     status: () => ({ live: true, persona }),
@@ -92,7 +93,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
         const resume = sessions.get(slug);
         const seenId = resume ? sessions.seen(slug) : undefined;
-        const fresh = unseen(thread, seenId, limit);
+        // On resume, its own replies are already in its session.
+        const fresh = unseen(thread, seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
         const context = fresh.flatMap((m) => describe(m, cards));
         // A card raised before the last reply but answered after it is news too.
         const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
@@ -124,8 +126,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           else if (ev.kind === "done") final = ev.text || final;
           else if (ev.kind === "error") failed = ev.message;
         }
-        if (abort.signal.aborted && !final.trim()) return;
-        if (failed && resume) sessions.delete(slug); // a lost session starts fresh next time
+        if (abort.signal.aborted && !final.trim()) {
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }] });
+          return;
+        }
+        if (failed && !final.trim()) sessions.delete(slug); // a failed or lost session starts fresh next time
 
         const reply: ConversationMessage = {
           id: id(),
@@ -135,7 +140,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           parts: [{ kind: "text", text: final.trim() || `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }]
         };
         await opts.log.append(reply);
-        if (sessions.get(slug)) sessions.markSeen(slug, reply.id);
+        // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
+        if (sessions.get(slug)) sessions.markSeen(slug, said.id);
         if (!res.writableEnded) {
           emit(res, failed && !final.trim() ? { kind: "error", message: failed, reply } : { kind: "reply", message: reply });
           res.end();
