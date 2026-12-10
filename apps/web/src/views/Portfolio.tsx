@@ -27,6 +27,7 @@ export function Portfolio() {
   return (
     <div className="stack-group">
       <Stale read={portfolio} />
+      <Stale read={cards} />
       {cards.data ? <NeedsYou cards={open} portfolio={p} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
       <section aria-label="Projects">
         <div className="portfolio-grid">

@@ -75,8 +75,9 @@ export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): 
       inFlight.current = true;
       again.current = false;
       const settle = (next: (prev: Read<T>) => Read<T>) => {
-        if (!mounted.current || mine !== seq.current) return;
-        inFlight.current = false;
+        if (mine !== seq.current) return;
+        inFlight.current = false; // cleared even when unmounted, so a remount reads again
+        if (!mounted.current) return;
         setTagged((prev) => ({ key, source, read: next(prev.key === key && prev.source === source ? prev.read : { state: "reading" }) }));
         if (again.current) start();
       };

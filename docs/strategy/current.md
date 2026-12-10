@@ -452,6 +452,18 @@ The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:2
 - **Labelling note.** #3401 was labelled by the Claude Code session that built #3399, on the operator's tap above, not by Rowan or Signal.
 - **When the admission closes:** #3399 has merged or been dropped.
 
+## Admission (Thu 2026-12-10, night): "You can admit any PR through the engine freeze" on #3400
+
+The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:22 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai, relayed to #3400's thread as covering it after #3398 and #3399 land. At 06:43:24Z (10:43 PM Pacific) he wrote, verbatim: "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please."
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze:** one PR, #3400 (the operator web app), citing `Phase-cause: #3410`. Its engine paths are `apps/web/**`, the `- apps/web` line in `pnpm-workspace.yaml`, the `apps/web` entries in the root `package.json` lint scripts, and the matching `pnpm-lock.yaml` changes.
+- **Only this is admitted.** A PR citing #3410 that changes any other engine path is not admitted. Every other held engine PR stays held.
+- **Live wiring stays off.** No runtime path imports the web app's `operatorAppHandler`; mounting it in the host is later work, not part of this admission. `apps/dashboard` and `src/production/` are untouched.
+- **How it merges.** Independent review of the final change set with no unresolved blocking finding, green required checks, and a clean merge.
+- **Labelling note.** #3410 was labelled by the Claude Code session that built #3400, on the operator's words above, not by Rowan or Signal.
+- **When the admission closes:** #3400 has merged or been dropped.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
