@@ -22,6 +22,8 @@ export const OPERATOR_QUESTION_MAX_OPTIONS = 4;
 export const OPERATOR_QUESTION_MIN_OPTIONS = 2;
 export const OPERATOR_QUESTION_STATUSES = ["open", "answered", "withdrawn"] as const;
 export type OperatorQuestionStatus = (typeof OPERATOR_QUESTION_STATUSES)[number];
+/** Where a selection was made. `desk` is the Desk press; the CLI refuses it (see commands/question.ts), so a press cannot be forged from a terminal. */
+export const OPERATOR_QUESTION_CHANNELS = ["cli", "chat", "discord", "desk"] as const;
 export const OPERATOR_QUESTION_CONFIDENCE = ["low", "medium", "high"] as const;
 export type OperatorQuestionConfidence = (typeof OPERATOR_QUESTION_CONFIDENCE)[number];
 
@@ -116,7 +118,7 @@ export function askOperatorQuestion(db: Database.Database, input: unknown, now: 
   refuseUnknown(body, QUESTION_FIELDS, "question");
 
   const asker = text(body.asker, "asker", LIMITS.asker);
-  const kind = text(body.kind, "kind", LIMITS.kind).toLowerCase();
+  const kind = text(body.kind, "kind", LIMITS.kind).toLowerCase().replace(/[_\s]+/g, "-");
   if (DECISION_CARD_EXCLUDED_KINDS.has(kind)) {
     throw validationError(`A question of kind "${kind}" is refused: that kind never goes through the question record, because it carries its own authority gate.`, { kind });
   }
@@ -167,7 +169,10 @@ export function answerOperatorQuestion(
     throw validationError("--expect-revision must be the question's current revision, a whole number of 1 or more.", { expectRevision: input.expectRevision });
   }
   const letter = input.letter.trim().toUpperCase();
-  const channel = text(input.channel ?? "cli", "channel", 64);
+  const channel = (input.channel ?? "cli").trim().toLowerCase();
+  if (!(OPERATOR_QUESTION_CHANNELS as readonly string[]).includes(channel)) {
+    throw validationError(`channel must be one of ${OPERATOR_QUESTION_CHANNELS.join(", ")}.`, { channel });
+  }
   const timestamp = (input.now ?? new Date()).toISOString();
   const existing = getOperatorQuestion(db, input.id);
   if (!existing) throw validationError(`Question ${input.id} does not exist.`, { id: input.id });
@@ -195,7 +200,7 @@ export function withdrawOperatorQuestion(db: Database.Database, id: string, now:
 }
 
 /**
- * The asking session records that it saw the answer. Writes only the ack column
+ * The asking session (and only it) records that it saw the answer. Writes only the ack column
  * (and the row's updated_at); an already acknowledged answer is returned as it is.
  */
 export function acknowledgeOperatorQuestion(
@@ -208,6 +213,9 @@ export function acknowledgeOperatorQuestion(
   if (!existing) throw validationError(`Question ${input.id} does not exist.`, { id: input.id });
   if (existing.status !== "answered") {
     throw validationError(`Question ${input.id} is ${existing.status}; only an answered question is acknowledged.`, { id: input.id, status: existing.status });
+  }
+  if (session !== existing.asker) {
+    throw validationError(`Question ${input.id} was asked by ${existing.asker}; only that session acknowledges its answer. Nothing was written.`, { id: input.id, asker: existing.asker, session });
   }
   const ack: OperatorQuestionAck = { session, at: timestamp };
   const result = db.prepare(

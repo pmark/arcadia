@@ -1410,7 +1410,7 @@ the fingerprint hashes them, so any change between preview and apply is refused.
     .argument("<id>", "Question id")
     .argument("<letter>", "The selected option letter")
     .requiredOption("--expect-revision <n>", "The revision shown by `question show`; a stale revision is refused and writes nothing")
-    .option("--channel <name>", "Where the selection was made", "cli")
+    .option("--channel <name>", "Where the selection was made: cli, chat or discord", "cli")
     .option("--workspace <path>", "Workspace path", defaultWorkspace())
   ).action((id: string, letter: string, options: { workspace: string; expectRevision: string; channel?: string; json?: boolean }) =>
     runCliAction("question.answer", options, () => runQuestionAnswerCommand({ ...options, id, letter }), renderQuestionSuccess)

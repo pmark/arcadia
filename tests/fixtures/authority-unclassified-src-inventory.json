@@ -147,10 +147,6 @@
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []
     },
-    "src/commands/question.ts": {
-      "reason": "Operator question record commands; record-only, they create no Action, Ask, Run or review item and grant nothing.",
-      "gateScanPatterns": []
-    },
     "src/commands/report.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []
@@ -393,10 +389,6 @@
     },
     "src/northStar/types.ts": {
       "reason": "North Star computation and narrative; read-only (document.ts is classified).",
-      "gateScanPatterns": []
-    },
-    "src/operatorQuestions/store.ts": {
-      "reason": "Operator question store; records a selection only, refuses defaults and gated kinds, and no review, approve or dispatch path reads it.",
       "gateScanPatterns": []
     },
     "src/orientation/composer.ts": {

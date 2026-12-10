@@ -112,6 +112,8 @@ describe("question ask", () => {
     for (const kind of DECISION_CARD_EXCLUDED_KINDS) {
       expect(() => ask(question({ kind }))).toThrow(/is refused/);
       expect(() => ask(question({ kind: kind.toUpperCase() }))).toThrow(/is refused/);
+      expect(() => ask(question({ kind: kind.replaceAll("-", "_") }))).toThrow(/is refused/);
+      expect(() => ask(question({ kind: ` ${kind.replaceAll("-", " ")} ` }))).toThrow(/is refused/);
     }
     expect(questionRows()).toEqual([]);
   });
@@ -132,11 +134,24 @@ describe("question ask", () => {
 describe("question answer", () => {
   it("records only the selection, bumps the revision and refuses a second answer", () => {
     const filed = ask(question());
-    const answered = runQuestionAnswerCommand({ workspace, id: filed.id, letter: "b", expectRevision: "1", channel: "desk", now: NOW }).data.question;
-    expect(answered).toMatchObject({ status: "answered", revision: 2, answer: { letter: "B", channel: "desk", at: NOW.toISOString() } });
+    const answered = runQuestionAnswerCommand({ workspace, id: filed.id, letter: "b", expectRevision: "1", channel: "chat", now: NOW }).data.question;
+    expect(answered).toMatchObject({ status: "answered", revision: 2, answer: { letter: "B", channel: "chat", at: NOW.toISOString() } });
     expect(() => runQuestionAnswerCommand({ workspace, id: filed.id, letter: "A", expectRevision: "2" })).toThrow(/already answered/);
     expect(() => runQuestionAnswerCommand({ workspace, id: filed.id, letter: "A", expectRevision: "1" })).toThrow(/already answered/);
     expect(runQuestionShowCommand({ workspace, id: filed.id }).data.questions[0].answer?.letter).toBe("B");
+  });
+
+  it("refuses the desk channels and any unknown channel from the CLI, writing nothing", () => {
+    const filed = ask(question());
+    const before = JSON.stringify(questionRows());
+    for (const channel of ["desk", "desk-press", "Desk", "carrier-pigeon"]) {
+      expect(() => runQuestionAnswerCommand({ workspace, id: filed.id, letter: "A", expectRevision: "1", channel })).toThrow(/--channel must be one of cli, chat, discord/);
+    }
+    expect(JSON.stringify(questionRows())).toBe(before);
+    for (const channel of ["cli", "chat", "discord"]) {
+      const other = ask(question());
+      expect(runQuestionAnswerCommand({ workspace, id: other.id, letter: "A", expectRevision: "1", channel }).data.question.answer?.channel).toBe(channel);
+    }
   });
 
   it("refuses a stale revision, an unknown letter and an unknown id, writing nothing", () => {
@@ -149,22 +164,22 @@ describe("question answer", () => {
     expect(JSON.stringify(questionRows())).toBe(before);
   });
 
-  it("lets exactly one of two answers win when both hold the same revision on separate connections", () => {
+  it("refuses the second of two answers that both hold revision 1, on separate connections", () => {
     const filed = ask(question());
     const first = openDatabase(workspace);
     const second = openDatabase(workspace);
     try {
-      // Both callers read revision 1 before either writes; the conditional UPDATE decides.
+      // Both callers hold revision 1; the conditional UPDATE lets the first through and refuses the stale second. The real race is the CLI test below.
       const outcomes = [
-        () => answerOperatorQuestion(first, { id: filed.id, letter: "A", expectRevision: 1, channel: "first", now: NOW }),
-        () => answerOperatorQuestion(second, { id: filed.id, letter: "B", expectRevision: 1, channel: "second", now: NOW })
+        () => answerOperatorQuestion(first, { id: filed.id, letter: "A", expectRevision: 1, channel: "cli", now: NOW }),
+        () => answerOperatorQuestion(second, { id: filed.id, letter: "B", expectRevision: 1, channel: "chat", now: NOW })
       ].map((attempt) => { try { return attempt(); } catch (error) { return error as Error; } });
       const winners = outcomes.filter((o) => !(o instanceof Error));
       expect(winners).toHaveLength(1);
       expect(outcomes.filter((o) => o instanceof Error)).toHaveLength(1);
       const stored = runQuestionShowCommand({ workspace, id: filed.id }).data.questions[0];
       expect(stored.revision).toBe(2);
-      expect(stored.answer?.channel).toBe("first");
+      expect(stored.answer?.channel).toBe("cli");
     } finally {
       first.close();
       second.close();
@@ -217,9 +232,17 @@ describe("question ack", () => {
     const { ack: _before, updatedAt: _beforeUpdated, ...answeredFields } = answered;
     expect(unchanged).toEqual(answeredFields);
 
-    const again = runQuestionAckCommand({ workspace, id: filed.id, session: "someone else", now: new Date("2026-12-10T14:00:00.000Z") }).data;
+    const again = runQuestionAckCommand({ workspace, id: filed.id, session: "Rowan g49", now: new Date("2026-12-10T14:00:00.000Z") }).data;
     expect(again.created).toBe(false);
-    expect(again.question.ack?.session).toBe("Rowan g49");
+    expect(again.question.ack?.at).toBe("2026-12-10T13:00:00.000Z");
+  });
+
+  it("refuses an acknowledgement from any session but the asker and writes nothing", () => {
+    const filed = ask(question());
+    runQuestionAnswerCommand({ workspace, id: filed.id, letter: "A", expectRevision: "1" });
+    const before = JSON.stringify(questionRows());
+    expect(() => runQuestionAckCommand({ workspace, id: filed.id, session: "someone else" })).toThrow(/only that session acknowledges/);
+    expect(JSON.stringify(questionRows())).toBe(before);
   });
 
   it("refuses to acknowledge a withdrawn question", () => {
@@ -248,11 +271,6 @@ describe("record only", () => {
     const b = ask(question());
     runQuestionWithdrawCommand({ workspace, id: b.id });
     expect(otherTableCounts()).toEqual(before);
-    const tables = Object.keys(otherTableCounts());
-    // Whichever of these tables a workspace has, none gained a row.
-    for (const name of ["work_items", "ask_requests", "agent_ask_proposals", "execution_runs", "review_items", "operator_interactions"]) {
-      if (tables.includes(name)) expect(otherTableCounts()[name]).toBe(before[name]);
-    }
     expect(withDatabase(workspace, (db) => db.prepare("SELECT COUNT(*) AS n FROM operator_questions").get())).toEqual({ n: 2 });
   });
 

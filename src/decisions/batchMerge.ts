@@ -177,6 +177,7 @@ const EXACT: Record<string, AuthorityBoundary> = {
   "src/commands/ingressservice.ts": "operator_authority",
   "src/commands/operatoraction.ts": "operator_authority",
   "src/commands/operatorinteraction.ts": "operator_authority",
+  "src/commands/question.ts": "operator_authority",
   "src/commands/operatortasks.ts": "operator_authority",
   "src/commands/qa.ts": "operator_authority",
   "src/commands/prcodereview.ts": "operator_authority",
@@ -252,6 +253,7 @@ const PREFIXES: ReadonlyArray<[string, AuthorityBoundary]> = [
   [".github/", "ci_and_gates"],
   ["artifacts/generated/operator-scripts/", "operator_authority"],
   ["src/operatoractions/", "operator_authority"],
+  ["src/operatorquestions/", "operator_authority"],
   ["src/decisions/", "operator_authority"],
   // Classifier-coverage audit (Decision 0214 A): spend, paid-route and review-proof gates.
   ["src/spend/", "operator_authority"],

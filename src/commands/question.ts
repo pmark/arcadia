@@ -16,6 +16,9 @@ import {
 
 /** The `arcadia question` commands: a record of what an agent asked the operator and what he selected. Authorize nothing. */
 
+/** Channels a terminal may claim. `desk` and `desk-press` belong to the Desk's own press route, never the CLI. */
+const CLI_ANSWER_CHANNELS = ["cli", "chat", "discord"];
+
 type Workspace = { workspace: string; now?: Date };
 
 function withQuestionDatabase<T>(workspace: string, command: string, run: (db: ReturnType<typeof openDatabase>) => T): CommandSuccess<T> {
@@ -73,12 +76,16 @@ export function runQuestionAnswerCommand(options: QuestionAnswerOptions): Comman
   if (!/^\d+$/.test(options.expectRevision)) {
     throw validationError("--expect-revision must be the question's current revision, a whole number.", { expectRevision: options.expectRevision });
   }
+  const channel = (options.channel ?? "cli").trim().toLowerCase();
+  if (!CLI_ANSWER_CHANNELS.includes(channel)) {
+    throw validationError(`--channel must be one of ${CLI_ANSWER_CHANNELS.join(", ")}; "${channel}" is refused because a Desk press cannot be recorded from the CLI.`, { channel });
+  }
   return withQuestionDatabase(options.workspace, "question.answer", (db) => ({
     question: answerOperatorQuestion(db, {
       id: options.id,
       letter: options.letter,
       expectRevision: Number(options.expectRevision),
-      channel: options.channel,
+      channel,
       now: options.now
     })
   }));
