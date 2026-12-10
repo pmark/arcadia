@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
-import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
+import { coordinatorFromEnv, operatorAppHandler, sessionFromEnv } from "./host.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 
@@ -33,6 +33,8 @@ export interface Served {
   url: string;
   /** "off", or the runtime named by ARCADIA_COORDINATOR_CHAT. */
   coordinator: string;
+  /** True when ARCADIA_OPERATOR_SESSION=1 turned on the shared phone-and-screen session. */
+  session: boolean;
   built: boolean;
 }
 
@@ -47,7 +49,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const source = createLoopSource(opts.api, { conversationsDir });
   const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir: join(opts.stateDir, "web"), env });
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
-  const server = createServer(operatorAppHandler({ source, coordinator, distDir, allowedHosts: opts.allowedHosts }));
+  const session = sessionFromEnv(env);
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -59,6 +62,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server,
     url: `http://${host}:${port}/`,
     coordinator: coordinator ? (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() : "off",
+    session: !!session,
     built: existsSync(join(distDir, "index.html"))
   };
 }

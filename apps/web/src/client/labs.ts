@@ -1,0 +1,52 @@
+/**
+ * The voice preview's switch (docs/design/UX-VISION.md §9, stages 1 to 4).
+ * Off by default. `?voice=1` turns it on for this browser and remembers it;
+ * `?voice=0` turns it off again. With it off, none of the voice, switcher,
+ * activity or remote code runs and the app is exactly as before.
+ */
+const KEY = "arcadia.voice";
+
+export function voiceLabsOn(): boolean {
+  try {
+    const flag = new URLSearchParams(window.location.search).get("voice");
+    if (flag === "1") localStorage.setItem(KEY, "1");
+    if (flag === "0") localStorage.removeItem(KEY);
+    return localStorage.getItem(KEY) === "1";
+  } catch {
+    return new URLSearchParams(window.location.search).get("voice") === "1";
+  }
+}
+
+/** A stable id for this browser tab, so the shared session can tell devices apart. */
+export function deviceId(): string {
+  try {
+    const have = sessionStorage.getItem("arcadia.device");
+    if (have) return have;
+    const id = `d-${Math.random().toString(36).slice(2, 10)}`;
+    sessionStorage.setItem("arcadia.device", id);
+    return id;
+  } catch {
+    return `d-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+/** Reads and remembers a boolean preference. */
+export function pref(name: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(`arcadia.${name}`);
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
+  }
+}
+
+export function setPref(name: string, value: boolean): void {
+  try {
+    localStorage.setItem(`arcadia.${name}`, value ? "1" : "0");
+  } catch {
+    /* storage off: the choice lasts this page */
+  }
+}
+
+/** The phone breakpoint, the same one app.css uses. */
+export const PHONE_QUERY = "(max-width: 700px)";

@@ -1,0 +1,153 @@
+import { useEffect } from "react";
+import type { DecisionCard } from "../contract/operator.ts";
+import { useRead } from "../client/data.tsx";
+import { href } from "../client/router.ts";
+import { useSession } from "../client/session.tsx";
+import { useVoice } from "../voice/VoiceProvider.tsx";
+import { earcon } from "../voice/speech.ts";
+import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { Mark } from "../components/Mark.tsx";
+import { Scope } from "../components/Scope.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { MicGlyph } from "../components/VoiceDock.tsx";
+import { Failed, Reading } from "../components/Reading.tsx";
+
+/**
+ * The phone as the remote (UX-VISION.md §7): the big screen is the stage, this
+ * is the mic, the thumbs and the haptics. Voice handles the easy things ("what's
+ * new", "option two", "yes"); the phone's buttons handle what is hard to say:
+ * picking from a list, reading a Card's detail, adding a note, and choosing
+ * what the big screen shows.
+ */
+export function Remote() {
+  const voice = useVoice();
+  const session = useSession();
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+
+  // When the stage focuses a Card, the remote holds the same one.
+  const theirCard = session?.theirFocus?.focus.cardId ?? null;
+  const setFocus = voice?.setFocusCardId;
+  useEffect(() => {
+    if (theirCard && setFocus) setFocus(theirCard);
+  }, [theirCard, setFocus]);
+
+  if (!voice) {
+    return (
+      <section className="panel stack">
+        <h1 className="t-title">Remote</h1>
+        <p className="t-small">The remote is part of the voice preview. Open this page with ?voice=1 to turn it on for this device.</p>
+      </section>
+    );
+  }
+  if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
+  const p = portfolio.data;
+  const list: DecisionCard[] = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const index = Math.max(0, list.findIndex((c) => c.id === voice.focusCardId));
+  const card = list[index];
+  const projectOf = (slug: string) => p.projects.find((x) => x.slug === slug) ?? null;
+
+  const stages = (session?.devices ?? []).filter((d) => d.role === "stage");
+  const onStage = session?.theirFocus?.role === "stage" ? session.theirFocus.focus.label : null;
+  const connection = !session?.live
+    ? { status: "idle" as const, text: "Working alone. The shared session is off on this host." }
+    : !session.connected
+      ? { status: "waiting" as const, text: "Connecting to the host…" }
+      : stages.length === 0
+        ? { status: "waiting" as const, text: "No big screen yet. Open Arcadia on your laptop or iPad with the voice preview on." }
+        : { status: "done" as const, text: onStage ? `On the big screen: ${onStage}.` : `${stages.length === 1 ? "A big screen is" : `${stages.length} big screens are`} connected.` };
+
+  const show = (hash: string, label: string, cardId: string | null = null) => {
+    session?.publishFocus({ hash, cardId, label }, true);
+    earcon("heard", voice.sounds);
+    voice.say(`Showing ${label} on the big screen.`);
+  };
+  const step = (by: number) => {
+    if (list.length === 0) return;
+    const next = list[(index + by + list.length) % list.length];
+    voice.setFocusCardId(next.id);
+    earcon("heard", voice.sounds);
+  };
+
+  return (
+    <div className="remote stack-group">
+      <section className="panel row" aria-label="Connection">
+        <StatusGlyph status={connection.status} size="lg" label={connection.text} />
+        <p className="t-small grow" style={{ margin: 0 }} aria-hidden="true">
+          {connection.text}
+        </p>
+      </section>
+
+      <section className="panel stack remote-talk" aria-label="Talk">
+        <button type="button" className="btn talk-big" data-state={voice.listening ? "listening" : voice.speaking ? "speaking" : "ready"} aria-pressed={voice.listening} onClick={voice.toggleListen}>
+          <MicGlyph />
+          <span>{voice.listening ? "Listening… tap to stop" : "Tap and talk"}</span>
+        </button>
+        <div className="remote-quick">
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>
+            What's new
+          </button>
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "read-card" })} disabled={!card}>
+            Read the card
+          </button>
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "help" })}>
+            What can I say
+          </button>
+        </div>
+      </section>
+
+      <section className="stack" aria-label="Card">
+        {card ? (
+          <>
+            <div className="spread panel">
+              <button type="button" className="btn" onClick={() => step(-1)} disabled={list.length < 2} aria-label="Previous card">
+                ‹
+              </button>
+              <span className="t-label">
+                Card {index + 1} of {list.length}
+              </span>
+              <button type="button" className="btn" onClick={() => step(1)} disabled={list.length < 2} aria-label="Next card">
+                ›
+              </button>
+            </div>
+            <DecisionCardView key={card.id} card={card} project={projectOf(card.project)} />
+            {session?.live && (
+              <button type="button" className="btn" onClick={() => show(href({ name: "project", slug: card.project, tab: "map", sheet: null }), projectOf(card.project)?.title ?? card.project, card.id)}>
+                Show this card's project on the big screen
+              </button>
+            )}
+          </>
+        ) : cards.data ? (
+          <div className="panel row">
+            <StatusGlyph status="done" size="lg" />
+            <p className="t-heading" style={{ margin: 0 }}>
+              Nothing needs you.
+            </p>
+          </div>
+        ) : (
+          <Reading what="what needs you" />
+        )}
+      </section>
+
+      {session?.live && (
+        <section className="panel stack" aria-label="Show on the big screen">
+          <h2 className="t-heading">Show on the big screen</h2>
+          <div className="remote-places">
+            <button type="button" className="btn" onClick={() => show("#/", "the portfolio")}>
+              Portfolio
+            </button>
+            {p.projects.map((proj) => (
+              <Scope key={proj.slug} kind="project" brand={proj.brand}>
+                <button type="button" className="btn remote-place" onClick={() => show(href({ name: "project", slug: proj.slug, tab: "map", sheet: null }), proj.title)}>
+                  <Mark brand={proj.brand} size="md" fallback={proj.title} />
+                  <span className="grow">{proj.title}</span>
+                  <StatusGlyph status={proj.health} size="sm" />
+                </button>
+              </Scope>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

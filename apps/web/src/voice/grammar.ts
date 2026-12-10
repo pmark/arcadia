@@ -1,0 +1,189 @@
+/**
+ * The spoken command grammar (docs/design/UX-VISION.md §5): a small set of
+ * phrases over the operator's existing verbs. Pure and synchronous, so it can
+ * be tested without a browser, and the same parser serves the mic and the
+ * typed command line.
+ *
+ * Parsing grants nothing. Anything that seals a record (answering a Card,
+ * adding a task, sending words to the coordinator) is only *proposed* here;
+ * the voice controller reads it back and waits for "yes".
+ */
+
+export type Target = { kind: "portfolio" } | { kind: "project"; slug: string } | { kind: "tab"; tab: "map" | "docs" | "crew" | "talk" } | { kind: "remote" };
+
+export type OptionRef = { index: number } | { label: string } | { recommended: true };
+
+export type Command =
+  | { kind: "summary" }
+  | { kind: "project-summary"; slug: string | null }
+  | { kind: "read-card" }
+  | { kind: "next-card" }
+  | { kind: "previous-card" }
+  | { kind: "choose"; option: OptionRef }
+  | { kind: "seen" }
+  | { kind: "confirm" }
+  | { kind: "cancel" }
+  | { kind: "undo" }
+  | { kind: "stop" }
+  | { kind: "repeat" }
+  | { kind: "help" }
+  | { kind: "pause"; slug: string | null }
+  | { kind: "resume"; slug: string | null }
+  | { kind: "add-task"; text: string }
+  | { kind: "tell"; text: string }
+  | { kind: "go"; target: Target }
+  | { kind: "unknown"; text: string };
+
+export interface ProjectName {
+  slug: string;
+  title: string;
+}
+
+/** Lower case, no punctuation (apostrophes dropped), single spaces, no "please". */
+export function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’']/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\bplease\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Recognisers hear "option to", "option for" and "won"; accept them.
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1, won: 1, first: 1, "1": 1, "1st": 1,
+  two: 2, to: 2, too: 2, second: 2, "2": 2, "2nd": 2,
+  three: 3, third: 3, "3": 3, "3rd": 3,
+  four: 4, for: 4, fourth: 4, "4": 4, "4th": 4,
+  five: 5, fifth: 5, "5": 5, six: 6, sixth: 6, "6": 6
+};
+
+export function numberWord(word: string): number | null {
+  return NUMBER_WORDS[word] ?? null;
+}
+
+/**
+ * Finds the project a phrase names: its slug, its title, a prefix of its
+ * title, or its initials ("ppn" for Private Practice Now). Null when none, or
+ * when two match equally (the caller asks which).
+ */
+export function matchProject(phrase: string, projects: ProjectName[]): string | null {
+  const p = normalize(phrase).replace(/^the /, "").replace(/ (project|room)$/, "");
+  if (!p) return null;
+  const scored = projects.map((proj) => {
+    const title = normalize(proj.title);
+    const slug = normalize(proj.slug.replace(/[-_]/g, " "));
+    const initials = title.split(" ").map((w) => w[0]).join("");
+    const squashed = title.replace(/ /g, "");
+    let score = 0;
+    if (p === title || p === slug || p === proj.slug.toLowerCase() || p === squashed || p.replace(/ /g, "") === squashed) score = 4;
+    else if (p === initials || p.replace(/ /g, "") === initials) score = 3;
+    else if (title.startsWith(p + " ") || slug.startsWith(p)) score = 2;
+    else {
+      const words = new Set(title.split(" "));
+      const hits = p.split(" ").filter((w) => w.length > 2 && words.has(w)).length;
+      if (hits > 0 && hits >= Math.ceil(p.split(" ").length / 2)) score = 1;
+    }
+    return { slug: proj.slug, score };
+  });
+  const best = Math.max(0, ...scored.map((s) => s.score));
+  if (best === 0) return null;
+  const top = scored.filter((s) => s.score === best);
+  return top.length === 1 ? top[0].slug : null;
+}
+
+const SUMMARY = /^(whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
+const READ = /^(read( me)?( the| this| that)? (card|question)|read it|whats the question|what is the question|read)$/;
+const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it)$/;
+const CANCEL = /^(cancel|no|nope|never mind|nevermind|forget it|dont)$/;
+const STOP = /^(stop|quiet|be quiet|shush|hush|silence|stop talking|enough)$/;
+const NAV = /^(?:go to|go|open|show|show me|switch to|take me to|jump to|bring up)\s+(.+)$/;
+
+export function parse(utterance: string, projects: ProjectName[]): Command {
+  const raw = utterance.trim();
+  const t = normalize(raw);
+  if (!t) return { kind: "unknown", text: raw };
+
+  if (STOP.test(t)) return { kind: "stop" };
+  if (CANCEL.test(t)) return { kind: "cancel" };
+  if (CONFIRM.test(t)) return { kind: "confirm" };
+  if (/^undo( that)?$/.test(t)) return { kind: "undo" };
+  if (/^(help|what can i say|commands|what can you do)$/.test(t)) return { kind: "help" };
+  if (/^(repeat|repeat that|say that again|again|what did you say)$/.test(t)) return { kind: "repeat" };
+  if (SUMMARY.test(t)) return { kind: "summary" };
+  if (READ.test(t)) return { kind: "read-card" };
+  if (/^(next|next card|next one|skip)$/.test(t)) return { kind: "next-card" };
+  if (/^(previous|previous card|last card|prev)$/.test(t)) return { kind: "previous-card" };
+  if (/^(seen|mark (it )?seen|got it|dismiss|clear it)$/.test(t)) return { kind: "seen" };
+
+  // "how is PPN", "status of PPN", "how's this project"
+  const how = /^(?:how is|hows|how are things (?:in|with|on)|status (?:of|for)|whats happening (?:in|with|on))\s+(.+)$/.exec(t);
+  if (how) {
+    const here = /^(this|this project|here|it)$/.test(how[1]);
+    const slug = here ? null : matchProject(how[1], projects);
+    if (here || slug) return { kind: "project-summary", slug };
+  }
+
+  // "option two", "choose option 2", "pick the second", "approve ship it", "the recommended one"
+  if (/^(?:choose |pick |take |go with |answer )?(?:the )?recommend(?:ed|ation)(?: one| option)?$/.test(t)) return { kind: "choose", option: { recommended: true } };
+  const opt = /^(?:(?:choose|pick|select|take|answer|go with)\s+)?(?:option|number|choice)\s+(\S+)$/.exec(t) ?? /^(?:choose|pick|select|take|go with)\s+(?:the\s+)?(\S+)(?: one| option)?$/.exec(t);
+  if (opt) {
+    const n = numberWord(opt[1]);
+    if (n) return { kind: "choose", option: { index: n } };
+  }
+  const labelled = /^(?:choose|pick|select|go with|approve|answer)\s+(.+)$/.exec(t);
+  if (labelled) return { kind: "choose", option: { label: labelled[1] } };
+
+  const pause = /^(pause|resume|unpause|continue)(?:\s+(.+))?$/.exec(t);
+  if (pause) {
+    const rest = pause[2]?.trim();
+    const here = !rest || /^(this|this project|it|here|work|everything here)$/.test(rest);
+    const slug = here ? null : matchProject(rest, projects);
+    if (here || slug) return { kind: pause[1] === "pause" ? "pause" : "resume", slug };
+  }
+
+  const task = /^(?:add|new|create)(?: a)? task(?: to do)?\s*(?:called|named|to|:)?\s+(.+)$/.exec(t);
+  if (task) {
+    // Keep the operator's own casing for the stored words.
+    const m = /task\s*(?:called|named|to|:)?\s+(.+)$/i.exec(raw);
+    return { kind: "add-task", text: (m?.[1] ?? task[1]).trim() };
+  }
+
+  if (/^(?:tell|ask|message|say to)\s+(?:rowan|signal|relay|the coordinator|coordinator)\b/.test(t)) return { kind: "tell", text: raw };
+
+  const nav = NAV.exec(t);
+  const where = nav ? nav[1] : t;
+  const target = place(where, projects);
+  if (target) return { kind: "go", target };
+
+  return { kind: "unknown", text: raw };
+}
+
+function place(phrase: string, projects: ProjectName[]): Target | null {
+  const p = phrase.replace(/^the /, "");
+  if (/^(home|portfolio|everything|all projects|projects|overview|the hall|hall)$/.test(p)) return { kind: "portfolio" };
+  if (/^(map|the map|plans|plan map)$/.test(p)) return { kind: "tab", tab: "map" };
+  if (/^(docs|documents|notes)$/.test(p)) return { kind: "tab", tab: "docs" };
+  if (/^(crew|team|people|personas)$/.test(p)) return { kind: "tab", tab: "crew" };
+  if (/^(talk|chat|conversation)$/.test(p)) return { kind: "tab", tab: "talk" };
+  if (/^(remote|phone remote)$/.test(p)) return { kind: "remote" };
+  const slug = matchProject(p, projects);
+  return slug ? { kind: "project", slug } : null;
+}
+
+/** Resolves an option reference against a Card's options. Index is 1-based. */
+export function resolveOption<T extends { id: string; label: string }>(ref: OptionRef, options: T[], recommended: string | null): T | null {
+  if ("recommended" in ref) return options.find((o) => o.id === recommended) ?? null;
+  if ("index" in ref) return options[ref.index - 1] ?? null;
+  const want = normalize(ref.label);
+  const exact = options.find((o) => normalize(o.label) === want);
+  if (exact) return exact;
+  const n = numberWord(want);
+  if (n) return options[n - 1] ?? null;
+  const partial = options.filter((o) => normalize(o.label).includes(want) || want.includes(normalize(o.label)));
+  return partial.length === 1 ? partial[0] : null;
+}
+
+export const HELP_SENTENCE =
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. Tell Rowan, then your message. Stop.";

@@ -7,6 +7,7 @@ import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
+import { useVoice } from "../voice/VoiceProvider.tsx";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
 
@@ -18,11 +19,14 @@ const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting",
 export function Portfolio() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  // With the voice preview on, the Card the operator is talking about comes to the front.
+  const focusId = useVoice()?.focusCardId ?? null;
 
   if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
-  const open = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const asking = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const open = [...asking.filter((c) => c.id === focusId), ...asking.filter((c) => c.id !== focusId)];
 
   return (
     <div className="stack-group">

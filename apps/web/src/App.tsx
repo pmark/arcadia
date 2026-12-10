@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
-import type { Brand } from "./contract/operator.ts";
+import { useEffect, useRef, useState } from "react";
+import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useRead } from "./client/data.tsx";
-import { href, usePlace } from "./client/router.ts";
+import { href, usePlace, type Place } from "./client/router.ts";
+import { SessionProvider, useSession } from "./client/session.tsx";
+import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
+import { ActivityTicker } from "./components/Activity.tsx";
+import { Switcher } from "./components/Switcher.tsx";
+import { CaptionDock, VoiceButtons } from "./components/VoiceDock.tsx";
+import { Remote } from "./views/Remote.tsx";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark } from "./components/Mark.tsx";
 import { Scope } from "./components/Scope.tsx";
@@ -10,10 +16,25 @@ import { Portfolio } from "./views/Portfolio.tsx";
 import { Project } from "./views/Project.tsx";
 
 /**
+ * `labs` is the voice preview (src/client/labs.ts), off by default. With it
+ * off, the providers below render their children and nothing else.
+ */
+export function App({ labs = false }: { labs?: boolean }) {
+  const place = usePlace();
+  return (
+    <SessionProvider enabled={labs} role={place.name === "remote" ? "remote" : "stage"}>
+      <VoiceProvider enabled={labs}>
+        <Shell labs={labs} />
+      </VoiceProvider>
+    </SessionProvider>
+  );
+}
+
+/**
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-export function App() {
+function Shell({ labs }: { labs: boolean }) {
   const place = usePlace();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const projectBrand: Brand | null =
@@ -27,15 +48,20 @@ export function App() {
         <Scope kind="project" brand={brand} as="header" className="chrome">
           <Places />
           <div className="chrome-tools">
+            {labs && <ActivityTicker />}
             <Weather />
+            {labs && <Switcher />}
+            {labs && <VoiceButtons />}
             <SchemeSwitch />
           </div>
         </Scope>
         <Scope kind="project" brand={brand} className="main">
-          <main key={place.name === "project" ? place.slug : "portfolio"}>
-            {place.name === "portfolio" ? <Portfolio /> : <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />}
+          <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
+            {place.name === "portfolio" ? <Portfolio /> : place.name === "remote" ? <Remote /> : <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />}
           </main>
         </Scope>
+        {labs && <CaptionDock />}
+        {labs && <StageSync portfolio={portfolio.data ?? null} />}
       </Scope>
     </>
   );
@@ -54,6 +80,16 @@ function Places() {
         </Scope>
         <span className="wordmark">arcadia</span>
       </a>
+      {place.name === "remote" && (
+        <>
+          <span className="place-sep crumb-remote" aria-hidden="true">
+            /
+          </span>
+          <a className="place crumb-remote" href={href({ name: "remote" })} aria-current="page">
+            <span>Remote</span>
+          </a>
+        </>
+      )}
       {place.name === "project" && (
         <>
           <span className="place-sep" aria-hidden="true">
@@ -120,4 +156,48 @@ function SchemeSwitch() {
       </svg>
     </button>
   );
+}
+
+/** Where a device is, in words, for the other devices in the session. */
+function placeLabel(place: Place, portfolio: PortfolioT | null): string {
+  if (place.name === "portfolio") return "the portfolio";
+  if (place.name === "remote") return "the remote";
+  const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
+  if (place.sheet) return `${title}, a ${place.sheet.kind}`;
+  return place.tab === "map" ? title : `${title}, ${place.tab}`;
+}
+
+/**
+ * The stage's half of the shared session (UX-VISION.md §7): tell the other
+ * devices what this screen shows, and go where the phone asks ("Show on the
+ * big screen"). Focus is ephemeral and grants nothing.
+ */
+function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
+  const session = useSession();
+  const voice = useVoice();
+  const place = usePlace();
+  const live = !!session?.live;
+  const hash = href(place);
+  const label = placeLabel(place, portfolio);
+  const focusCard = voice?.focusCardId ?? null;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+
+  useEffect(() => {
+    if (!live || place.name === "remote") return;
+    sessionRef.current?.publishFocus({ hash, cardId: focusCard, label }, false);
+  }, [live, hash, focusCard, label, place.name]);
+
+  const isRemote = place.name === "remote";
+  useEffect(() => {
+    if (!live || isRemote) return;
+    return sessionRef.current?.onEvent((ev) => {
+      if (ev.kind !== "focus" || !ev.follow || ev.role !== "remote") return;
+      if (ev.focus.cardId) voiceRef.current?.setFocusCardId(ev.focus.cardId);
+      if (window.location.hash !== ev.focus.hash) window.location.hash = ev.focus.hash.slice(1);
+    });
+  }, [live, isRemote]);
+  return null;
 }

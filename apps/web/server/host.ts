@@ -22,6 +22,7 @@ import type { OperatorSource } from "../src/contract/operator.ts";
 import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+export { sessionFromEnv } from "./session.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",

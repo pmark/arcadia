@@ -202,7 +202,7 @@ export function registerLoopCommands(program: Command): void {
       ]);
     })());
 
-  common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT)")
+  common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT, the phone-and-screen session ARCADIA_OPERATOR_SESSION=1)")
     .option("--port <port>", "Port", "3031")
     .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
     .action((options: Opts & { port: string; allowHost?: string[] }) => run(async () => {
@@ -213,12 +213,16 @@ export function registerLoopCommands(program: Command): void {
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const served = await web.serveOperatorApp({ api: loopApi, stateDir: loopApi.store.stateDir, port, allowedHosts: options.allowHost });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; shared session: ${served.session ? "on" : "off"})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
         "Ctrl-C stops it. The loop itself is unchanged: this neither ticks nor enables it."
       ].join("\n") + "\n");
       await new Promise<void>((resolve) => {
-        const stop = () => served.server.close(() => resolve());
+        // Open event streams (coordinator turns, the shared session) would hold close() forever.
+        const stop = () => {
+          served.server.close(() => resolve());
+          served.server.closeAllConnections?.();
+        };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
       });
@@ -228,9 +232,10 @@ export function registerLoopCommands(program: Command): void {
 /** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */
 interface OperatorAppModule {
   serveOperatorApp(opts: { api: LoopApi; stateDir: string; port: number; allowedHosts?: string[] }): Promise<{
-    server: { close(cb: () => void): void };
+    server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;
     coordinator: string;
+    session?: boolean;
     built: boolean;
   }>;
 }
