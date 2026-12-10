@@ -2615,3 +2615,32 @@ configuration or GitHub lookup errors explicitly:
 pnpm arcadia work prs --workspace "$WORKSPACE"
 pnpm arcadia work prs --workspace "$WORKSPACE" --json
 ```
+
+## Loop
+
+`arcadia loop` runs the simplified production loop beside the frozen engine.
+It is off by default: a tick does nothing until `ARCADIA_LOOP=1` is set and
+`arcadia loop enable` has been run. Every verb takes `--state <dir>` (default
+`$ARCADIA_LOOP_STATE` or `<workspace>/loop`) and `--json`. For the loop's
+shape, rails, personas and dry run, read [loop.md](loop.md).
+
+| Verb | Purpose |
+| --- | --- |
+| `status` | Show the switches and each project's queue. |
+| `register <slug> <repoPath>` | Register a project for the loop (`--title`). |
+| `import <slug> <planFile>` | Import a governed plan from `docs/plans/` as a draft loop plan, or refresh one (`--module`). |
+| `add <slug> <line...>` | Add a task in one line: `"[module/][plan:] Title -- criterion; criterion @persona"`. |
+| `propose <slug> <title>` | Capture an idea as a proposal (`--body`, `--module`). |
+| `promote <slug> <proposalId>` | Promote a proposal to a draft plan (`--outcome`). |
+| `plan <slug> <planId> <status>` | Set a plan's status: `draft`, `approved`, `paused` or `done`. |
+| `task <slug> <planId> <title>` | Add a task to a plan (`--accept` criteria, required; `--persona`, `--after`). |
+| `cards` | List open decision cards (`--all` includes answered and informational ones; `--project`). |
+| `answer <cardId> [optionId]` | Answer a decision card (`--note`). |
+| `reset <slug> <taskId> <to>` | Move a stuck, running or failed task back to `ready`, or mark it `skipped`. |
+| `enable` | Set the config to enabled (a tick still needs `ARCADIA_LOOP=1`). |
+| `disable` | Set the config to disabled. |
+| `off [reason...]` | Kill switch: start nothing new; running workers finish. |
+| `on` | Clear the kill switch. |
+| `dry-run` | Show what the next ticks would do on a scratch copy of the state; starts no worker and never writes the state. |
+| `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--provider`, `--worker`). |
+| `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; `--port`, `--allow-host`). |
