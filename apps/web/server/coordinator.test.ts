@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ConversationMessage } from "../src/contract/operator.ts";
+import { readCoordinatorEvents, type CoordinatorEvent } from "../src/contract/coordinator.ts";
+import { createFixtureSource } from "../src/fixtures/source.ts";
+import { createCoordinatorChat, createEchoRuntime, type CoordinatorRuntime } from "./coordinator.ts";
+import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
+
+const SLUG = "ppn";
+
+function setup(runtime?: CoordinatorRuntime, stateDir?: string) {
+  let append: (m: ConversationMessage) => void = () => {};
+  const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+  const coordinator = runtime ? createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime, stateDir }) : undefined;
+  return { source, coordinator };
+}
+
+async function withServer(runtime: CoordinatorRuntime | undefined, fn: (port: number, s: ReturnType<typeof setup>) => Promise<void>, stateDir?: string) {
+  const s = setup(runtime, stateDir);
+  const server = createServer(operatorAppHandler({ source: s.source, coordinator: s.coordinator, distDir: "/nonexistent-dist" }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    await fn((server.address() as AddressInfo).port, s);
+  } finally {
+    server.close();
+  }
+}
+
+async function turn(port: number, text: string, headers: Record<string, string> = { "content-type": "application/json" }) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/projects/${SLUG}/conversation/stream`, { method: "POST", headers, body: JSON.stringify({ text }) });
+  const events: CoordinatorEvent[] = [];
+  if (res.ok && res.body) for await (const ev of readCoordinatorEvents(res.body)) events.push(ev);
+  return { status: res.status, type: res.headers.get("content-type"), events };
+}
+
+describe("live coordinator, off by default", () => {
+  it("reports off and refuses the stream", async () => {
+    await withServer(undefined, async (port) => {
+      const status = await (await fetch(`http://127.0.0.1:${port}/api/v1/coordinator`)).json();
+      expect(status).toEqual({ live: false, persona: null });
+      expect((await turn(port, "hi")).status).toBe(503);
+    });
+  });
+
+  it("stays off unless the flag names a runtime", () => {
+    const { source } = setup();
+    const log = { append: () => {} };
+    expect(coordinatorFromEnv({ source, log, env: {} })).toBeUndefined();
+    expect(coordinatorFromEnv({ source, log, env: { ARCADIA_COORDINATOR_CHAT: "off" } })).toBeUndefined();
+    expect(coordinatorFromEnv({ source, log, env: { ARCADIA_COORDINATOR_CHAT: "echo" } })?.status().live).toBe(true);
+    expect(() => coordinatorFromEnv({ source, log, env: { ARCADIA_COORDINATOR_CHAT: "yes please" } })).toThrow(/agent-sdk, echo or off/);
+  });
+});
+
+describe("live coordinator stream", () => {
+  it("stores the operator's words, streams the reply and stores it", async () => {
+    await withServer(createEchoRuntime({ delayMs: 0 }), async (port, { source }) => {
+      const before = (await source.conversation(SLUG)).length;
+      const { status, type, events } = await turn(port, "How is billing going?");
+      expect(status).toBe(200);
+      expect(type).toMatch(/text\/event-stream/);
+      expect(events[0]).toMatchObject({ kind: "said", message: { from: { kind: "operator" } } });
+      expect(events.some((e) => e.kind === "tool" && e.name === "Read")).toBe(true);
+      const streamed = events.flatMap((e) => (e.kind === "delta" ? [e.text] : [])).join("");
+      const last = events.at(-1)!;
+      expect(last.kind).toBe("reply");
+      const reply = (last as Extract<CoordinatorEvent, { kind: "reply" }>).message;
+      expect(reply.from).toEqual({ kind: "persona", persona: "rowan" });
+      expect(reply.parts[0]).toEqual({ kind: "text", text: streamed.trim() });
+
+      const after = await source.conversation(SLUG);
+      expect(after.length).toBe(before + 2);
+      expect(after.at(-1)!.id).toBe(reply.id);
+    });
+  });
+
+  it("refuses a second turn while one is running, and cross-site writes", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: CoordinatorRuntime = {
+      async *turn() {
+        yield { kind: "delta", text: "thinking " };
+        await gate;
+        yield { kind: "done", text: "thinking done" };
+      }
+    };
+    await withServer(slow, async (port) => {
+      const first = turn(port, "one");
+      await new Promise((r) => setTimeout(r, 50));
+      expect((await turn(port, "two")).status).toBe(409);
+      release();
+      expect((await first).status).toBe(200);
+      expect((await turn(port, "three", { "content-type": "text/plain" })).status).toBe(403);
+    });
+  });
+
+  it("writes a system note when the runtime fails", async () => {
+    const broken: CoordinatorRuntime = {
+      async *turn() {
+        yield { kind: "error", message: "not signed in" };
+      }
+    };
+    await withServer(broken, async (port, { source }) => {
+      const { events } = await turn(port, "hello");
+      const last = events.at(-1)!;
+      expect(last).toMatchObject({ kind: "error", message: "not signed in", reply: { from: { kind: "system" } } });
+      expect((await source.conversation(SLUG)).at(-1)!.from).toEqual({ kind: "system" });
+    });
+  });
+});
+
+describe("Agent SDK runtime", () => {
+  type Call = { prompt: string; options: Record<string, unknown> };
+  function fakeQuery(calls: Call[]) {
+    return async function* (params: Call) {
+      calls.push(params);
+      yield { type: "system", subtype: "init", session_id: "sess-1" };
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start" } };
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: "Let me look." } } };
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", content_block: { type: "tool_use", name: "Read" } } };
+      // A subagent's text is not the coordinator's reply.
+      yield { type: "stream_event", parent_tool_use_id: "tu-1", event: { type: "content_block_delta", delta: { type: "text_delta", text: "IGNORED" } } };
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start" } };
+      yield { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: "Billing is on track." } } };
+      yield { type: "result", subtype: "success", result: "Billing is on track.", session_id: "sess-1" };
+    };
+  }
+
+  it("is read-only, streams text, and resumes its session on the next turn", async () => {
+    const calls: Call[] = [];
+    const dir = mkdtempSync(join(tmpdir(), "coord-"));
+    const runtime = createAgentSdkRuntime({ query: fakeQuery(calls) as never });
+    await withServer(
+      runtime,
+      async (port) => {
+        const { events } = await turn(port, "Status?");
+        const streamed = events.flatMap((e) => (e.kind === "delta" ? [e.text] : [])).join("");
+        expect(streamed).toBe("Let me look.\n\nBilling is on track.");
+        expect(events.some((e) => e.kind === "tool" && e.name === "Read")).toBe(true);
+        await turn(port, "And tests?");
+      },
+      dir
+    );
+    expect(calls[0].options).toMatchObject({ tools: ["Read", "Grep", "Glob"], allowedTools: ["Read", "Grep", "Glob"], permissionMode: "dontAsk", includePartialMessages: true });
+    expect(calls[0].options.resume).toBeUndefined();
+    expect(calls[0].prompt).toContain("Status?");
+    expect(calls[1].options.resume).toBe("sess-1");
+    expect(calls[1].prompt).toBe("And tests?");
+    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))).toEqual({ [SLUG]: "sess-1" });
+  });
+
+  it("reports a failed turn and a missing SDK as errors", async () => {
+    const failing = createAgentSdkRuntime({
+      query: (async function* () {
+        yield { type: "result", subtype: "error_max_turns", errors: [] };
+      }) as never
+    });
+    const events = [];
+    for await (const e of failing.turn({ slug: SLUG, projectTitle: "P", cwd: "/", text: "x", history: [], signal: new AbortController().signal })) events.push(e);
+    expect(events).toContainEqual({ kind: "error", message: "error_max_turns" });
+  });
+});
+
+describe("event stream parsing", () => {
+  it("reassembles events split across chunks", async () => {
+    const wire = 'event: delta\ndata: {"text":"Hel"}\n\nevent: delta\ndata: {"text":"lo"}\n\nevent: nope\ndata: {}\n\n';
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < wire.length; i += 7) c.enqueue(enc.encode(wire.slice(i, i + 7)));
+        c.close();
+      }
+    });
+    const out = [];
+    for await (const e of readCoordinatorEvents(body)) out.push(e);
+    expect(out).toEqual([
+      { kind: "delta", text: "Hel" },
+      { kind: "delta", text: "lo" }
+    ]);
+  });
+});

@@ -29,7 +29,14 @@ import {
 
 const clone = <T>(v: T): T => structuredClone(v);
 
-export function createFixtureSource(opts: { latencyMs?: number; now?: () => string } = {}): OperatorSource {
+export interface FixtureSourceOptions {
+  latencyMs?: number;
+  now?: () => string;
+  /** Receives a function that appends to the in-memory conversations (the live coordinator's log). */
+  exposeLog?: (append: (message: ConversationMessage) => void) => void;
+}
+
+export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSource {
   const projects = new Map(fixtureProjects().map((p) => [p.slug, p]));
   const cards = fixtureCards();
   const conversations = new Map<string, ConversationMessage[]>();
@@ -53,6 +60,7 @@ export function createFixtureSource(opts: { latencyMs?: number; now?: () => stri
     return list;
   };
   const brand = (slug: string): Brand | null => BRANDS[slug] ?? null;
+  opts.exposeLog?.((message) => void convo(message.project).push(message));
 
   function summary(p: LoopProject): ProjectSummary {
     const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 } as Record<TaskStatus, number>;

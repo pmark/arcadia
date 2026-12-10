@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type RecordRef } from "../contract/operator.ts";
-import { useRead, useWrite } from "../client/data.tsx";
+import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type PersonaId, type RecordRef } from "../contract/operator.ts";
+import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
+import { streamTurn, useCoordinatorStatus } from "../client/coordinator.ts";
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
@@ -14,15 +15,21 @@ import { ExtLink } from "../components/ExtLink.tsx";
  * The Project's one conversation with its coordinator (Signal, later Relay).
  * Cards appear inline where they were raised; the open one is also pinned
  * above the thread, since at most one thing calls for the operator at a time.
+ *
+ * When the host runs the live coordinator, the operator's words go to it and
+ * its reply streams into the thread as it is written; otherwise they are
+ * stored with the plain say verb.
  */
 export function Conversation({ project, people }: { project: FullProject; people: Persona[] }) {
   const slug = project.slug;
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
   const { run, busy, error } = useWrite();
+  const coordinator = useCoordinatorStatus(useOverHttp());
+  const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const count = messages.data?.length ?? 0;
+  const count = (messages.data?.length ?? 0) + (pending ? 1 + Math.floor(pending.text.length / 200) : 0);
 
   const seen = useRef(0);
   useEffect(() => {
@@ -38,10 +45,32 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   const send = async () => {
     const t = text.trim();
-    if (!t) return;
+    if (!t || busy) return;
     setText("");
-    const ok = await run((s) => s.say(slug, t));
-    if (!ok) setText(t);
+    if (!coordinator.live) {
+      const ok = await run((s) => s.say(slug, t));
+      if (!ok) setText(t);
+      return;
+    }
+    setPending({ said: null, text: "", tool: null });
+    await run(async () => {
+      let said = false;
+      try {
+        for await (const ev of streamTurn(slug, t)) {
+          if (ev.kind === "said") {
+            said = true;
+            setPending((p) => p && { ...p, said: ev.message });
+          } else if (ev.kind === "delta") setPending((p) => p && { ...p, text: p.text + ev.text, tool: null });
+          else if (ev.kind === "tool") setPending((p) => p && { ...p, tool: ev.name });
+          else if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
+        }
+      } catch (e) {
+        if (!said) setText(t); // nothing was stored, so the words go back in the composer
+        throw e;
+      }
+      return true;
+    });
+    setPending(null);
   };
 
   return (
@@ -52,9 +81,13 @@ export function Conversation({ project, people }: { project: FullProject; people
         </div>
       )}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
-        {messages.data.map((m) => (
-          <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
-        ))}
+        {messages.data
+          .filter((m) => m.id !== pending?.said?.id)
+          .map((m) => (
+            <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
+          ))}
+        {pending?.said && <Message message={pending.said} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
+        {pending && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
       <div ref={end} />
       <form
@@ -71,7 +104,7 @@ export function Conversation({ project, people }: { project: FullProject; people
           id={`say-${slug}`}
           rows={1}
           value={text}
-          placeholder={`Talk to ${project.title}…`}
+          placeholder={coordinator.live ? "Talk to the coordinator…" : `Talk to ${project.title}…`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -88,6 +121,43 @@ export function Conversation({ project, people }: { project: FullProject; people
       </form>
       {error && <Failed error={error} />}
     </div>
+  );
+}
+
+interface Pending {
+  /** The operator's stored message, once the host confirms it. */
+  said: ConversationMessage | null;
+  /** The coordinator's reply so far. */
+  text: string;
+  /** A tool the coordinator is using right now, e.g. Read. */
+  tool: string | null;
+}
+
+const TOOL_WORDS: Record<string, string> = { Read: "Reading", Grep: "Searching", Glob: "Looking through files" };
+
+/** The coordinator's reply while it is being written: its insignia, the text so far, and what it is doing. */
+function Streaming({ pending, persona, people }: { pending: Pending; persona: PersonaId; people: Persona[] }) {
+  const who = people.find((p) => p.id === persona);
+  const doing = pending.tool ? (TOOL_WORDS[pending.tool] ?? "Working") : pending.text ? null : "Thinking";
+  return (
+    <li className="msg" data-from="persona" aria-busy="true">
+      <span title={who ? `${who.name}, ${who.title}` : persona}>
+        <Insignia persona={persona} size="lg" plate people={people} />
+      </span>
+      <div className="stack">
+        {pending.text && (
+          <div className="bubble" data-streaming="true">
+            <p>{pending.text}</p>
+          </div>
+        )}
+        {doing && (
+          <span className="t-label on-sky streaming-status">
+            <StatusGlyph status="working" size="md" />
+            {doing}
+          </span>
+        )}
+      </div>
+    </li>
   );
 }
 

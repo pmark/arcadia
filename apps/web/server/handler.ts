@@ -7,6 +7,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
+import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
+import type { CoordinatorChat } from "./coordinator.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -19,7 +21,11 @@ export interface OperatorHandlerOptions {
    * loopback names (e.g. the host's tailnet name), compared case-insensitively.
    */
   allowedHosts?: string[];
+  /** The live coordinator conversation. Absent (the default), the room uses the plain say verb. */
+  coordinator?: CoordinatorChat;
 }
+
+const MAX_SAY = 4000;
 
 /**
  * Never throws and never rejects: an error becomes a response, so a bad
@@ -51,6 +57,19 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
     try {
+      if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
+        const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
+        return send(res, 200, status);
+      }
+      const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
+      if (streamed) {
+        if (!opts.coordinator) return send(res, 503, { error: "unavailable", message: "The live coordinator is off on this host" });
+        const body = (await readJson(req)) as Record<string, unknown> | null;
+        const text = body?.text;
+        if (typeof text !== "string" || !text.trim()) throw new OperatorError("invalid", "text is required");
+        if (text.length > MAX_SAY) throw new OperatorError("invalid", "text is too long");
+        return await opts.coordinator.stream(decodeURIComponent(streamed[1]), text, req, res);
+      }
       const hit = matchRoute(req.method ?? "GET", path);
       if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -58,6 +77,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       send(res, 200, result);
     } catch (error) {
       if (error instanceof URIError) return send(res, 400, { error: "invalid", message: "Malformed URL" });
+      if (res.headersSent) return void res.end();
       if (error instanceof OperatorError) {
         const status = { not_found: 404, invalid: 400, conflict: 409, unavailable: 503 }[error.code];
         return send(res, status, { error: error.code, message: error.message });

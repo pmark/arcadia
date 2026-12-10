@@ -52,6 +52,28 @@ http.createServer(operatorAppHandler({ source })).listen(3031, "127.0.0.1");
 - reads the docs index (`## Section` + `- [Title](path): description`) and serves only `.md` files inside the repo, symlinks included;
 - reads a Project's brand from `<repo>/docs/design/theme.json` (DTCG, DESIGN.md §4).
 
+## Live coordinator (off by default)
+
+The project room can talk to a live coordinator (the Signal-to-Relay role) and stream its reply as it is written. It is off unless the host process sets `ARCADIA_COORDINATOR_CHAT`:
+
+| Value | What answers |
+|---|---|
+| unset, `off` | nobody: the room stores the operator's words with the plain `say` verb, as before |
+| `echo` | a canned stream, no model (dev and demos) |
+| `agent-sdk` | the Claude Agent SDK, signed in the way Claude Code is on the host; `ARCADIA_COORDINATOR_MODEL` picks the model |
+
+```ts
+import { ConversationStore } from "./apps/web/server/loopSource.ts";
+import { coordinatorFromEnv, operatorAppHandler } from "./apps/web/server/host.ts";
+const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir });
+http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127.0.0.1");
+```
+
+- `src/contract/coordinator.ts`: `GET /api/v1/coordinator` says whether it is live; `POST /api/v1/projects/:slug/conversation/stream` answers with server-sent events (`said`, `tool`, `delta`, then `reply` or `error`). The same Host/Origin/JSON guard as every other write applies.
+- `server/coordinator.ts`: stores both sides in the conversation log, allows one turn per Project at a time, and keeps each Project's SDK session id in `<stateDir>/coordinator-sessions.json` so the conversation resumes across turns and restarts. A failed turn leaves a system note in the thread.
+- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository (`Read`, `Grep`, `Glob`, with `dontAsk` refusing anything else). It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK is imported on the first turn, so it is needed only on a host that turns this on: `pnpm --filter arcadia-web add @anthropic-ai/claude-agent-sdk`.
+- Try it on fixtures: `ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web dev`, open a Project, and talk.
+
 ## Design system in code
 
 - `scripts/build-tokens.mjs` turns `docs/design/tokens/*.json` into `src/styles/tokens.css` and a typed `src/design/tokens.ts`, and fails on any WCAG AA miss in DESIGN.md §3's allowed pairs (translucent surfaces composited over the canvas; the worst-case sky check is still owed).
@@ -63,6 +85,7 @@ http.createServer(operatorAppHandler({ source })).listen(3031, "127.0.0.1");
 
 ## Owed next
 
-- Wire `operatorAppHandler` into the host process once #3399 merges, and have the coordinator write to the conversation store.
+- Wire `operatorAppHandler` into the host process once #3399 merges, then try `ARCADIA_COORDINATOR_CHAT=agent-sdk` on one Project with the SDK installed.
+- Let the coordinator raise cards and record proposals through the operator's verbs, behind the same review as any new authority.
 - SVG marks from theme files (emoji and inline paths work now).
 - The worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).

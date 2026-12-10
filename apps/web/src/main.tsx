@@ -8,11 +8,12 @@ import { createFixtureSource } from "./fixtures/source.ts";
 
 // ?source=fixtures runs entirely in the browser (no server), e.g. a static preview.
 const params = new URLSearchParams(window.location.search);
-const source = params.get("source") === "fixtures" ? createFixtureSource({ latencyMs: 120 }) : createHttpSource();
+const inBrowser = params.get("source") === "fixtures";
+const source = inBrowser ? createFixtureSource({ latencyMs: 120 }) : createHttpSource();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <SourceProvider source={source} pollMs={15_000}>
+    <SourceProvider source={source} pollMs={15_000} overHttp={!inBrowser}>
       <App />
     </SourceProvider>
   </StrictMode>
