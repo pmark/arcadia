@@ -153,7 +153,29 @@ describe("Agent SDK runtime", () => {
     expect(calls[0].prompt).toContain("Status?");
     expect(calls[1].options.resume).toBe("sess-1");
     expect(calls[1].prompt).toBe("And tests?");
-    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))).toEqual({ [SLUG]: "sess-1" });
+    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^msg-/) });
+  });
+
+  it("tells a resumed session what was added to the thread since its last reply", async () => {
+    const calls: Call[] = [];
+    const runtime = createAgentSdkRuntime({ query: fakeQuery(calls) as never });
+    await withServer(runtime, async (port, { source }) => {
+      await turn(port, "Status?");
+      await source.say(SLUG, "Also check the invoices.");
+      const open = (await source.cards({ project: SLUG, open: true }))[0];
+      await source.answerCard(open.id, { optionId: open.options[0].id, note: "ship it" });
+      await turn(port, "And tests?");
+      await turn(port, "Thanks.");
+    });
+    expect(calls[0].prompt).toContain("Earlier in this conversation:");
+    expect(calls[1].options.resume).toBe("sess-1");
+    expect(calls[1].prompt).toContain("Since your last reply");
+    expect(calls[1].prompt).toContain("Operator: Also check the invoices.");
+    expect(calls[1].prompt).toMatch(/Operator answered the card ".+": .+ \(note: ship it\)\./);
+    expect(calls[1].prompt).not.toContain("Status?");
+    expect(calls[1].prompt.endsWith("The operator now says:\nAnd tests?")).toBe(true);
+    // Nothing new between the second and third turns.
+    expect(calls[2].prompt).toBe("Thanks.");
   });
 
   it("reports a failed turn and a missing SDK as errors", async () => {
@@ -163,7 +185,7 @@ describe("Agent SDK runtime", () => {
       }) as never
     });
     const events = [];
-    for await (const e of failing.turn({ slug: SLUG, projectTitle: "P", cwd: "/", text: "x", history: [], signal: new AbortController().signal })) events.push(e);
+    for await (const e of failing.turn({ slug: SLUG, projectTitle: "P", cwd: "/", text: "x", context: [], signal: new AbortController().signal })) events.push(e);
     expect(events).toContainEqual({ kind: "error", message: "error_max_turns" });
   });
 });

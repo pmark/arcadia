@@ -10,7 +10,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OperatorError, type ConversationMessage, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, type ConversationMessage, type DecisionCard, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
@@ -24,8 +24,12 @@ export interface CoordinatorTurnInput {
   /** Where the coordinator may read. */
   cwd: string;
   text: string;
-  /** Recent conversation, oldest first, for a fresh session. */
-  history: ConversationMessage[];
+  /**
+   * What the coordinator hasn't seen, as plain lines, oldest first: the recent
+   * conversation for a fresh session, or what was added since its last reply
+   * (cards, answers, plain-say messages) when resuming.
+   */
+  context: string[];
   /** The runtime's own session id from an earlier turn, to resume. */
   resume?: string;
   signal: AbortSignal;
@@ -84,7 +88,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       };
       res.on("close", onClose);
       try {
-        const history = (await opts.source.conversation(slug, { limit: opts.historyLimit ?? 30 })).filter((m) => m.parts.some((p) => p.kind === "text"));
+        const limit = opts.historyLimit ?? 30;
+        const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
+        const resume = sessions.get(slug);
+        const seenId = resume ? sessions.seen(slug) : undefined;
+        const fresh = unseen(thread, seenId, limit);
+        const context = fresh.flatMap((m) => describe(m, cards));
+        // A card raised before the last reply but answered after it is news too.
+        const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
+        if (seenAt) {
+          const shown = new Set(fresh.flatMap((m) => m.parts.flatMap((p) => (p.kind === "card" ? [p.cardId] : []))));
+          for (const card of cards) {
+            if (card.answer && card.answer.answeredAt >= seenAt && !shown.has(card.id)) context.push(answeredLine(card));
+          }
+        }
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
         await opts.log.append(said);
 
@@ -97,8 +114,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         let final = "";
         let failed: string | null = null;
-        const resume = sessions.get(slug);
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, history, resume, signal: abort.signal })) {
+        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal })) {
           if (abort.signal.aborted) break;
           if (ev.kind === "session") sessions.set(slug, ev.id);
           else if (ev.kind === "delta") {
@@ -119,6 +135,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           parts: [{ kind: "text", text: final.trim() || `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }]
         };
         await opts.log.append(reply);
+        if (sessions.get(slug)) sessions.markSeen(slug, reply.id);
         if (!res.writableEnded) {
           emit(res, failed && !final.trim() ? { kind: "error", message: failed, reply } : { kind: "reply", message: reply });
           res.end();
@@ -137,9 +154,49 @@ function emit(res: ServerResponse, ev: CoordinatorEvent): void {
   res.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-/** Project slug to the runtime's session id, so a conversation resumes across turns and restarts. */
+/** What happened in the thread after `seenId` (all of the recent window if it isn't there), at most `limit` messages. */
+export function unseen(thread: ConversationMessage[], seenId: string | undefined, limit: number): ConversationMessage[] {
+  const i = seenId ? thread.findIndex((m) => m.id === seenId) : -1;
+  return (i >= 0 ? thread.slice(i + 1) : thread).slice(-limit);
+}
+
+/** One conversation message as plain lines for the coordinator; a card says what it asks and how it was answered. */
+export function describe(message: ConversationMessage, cards: DecisionCard[]): string[] {
+  const who = message.from.kind === "operator" ? "Operator" : message.from.kind === "persona" ? `Coordinator (${message.from.persona})` : "System";
+  const lines: string[] = [];
+  const words = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").trim();
+  if (words) lines.push(`${who}: ${words}`);
+  for (const part of message.parts) {
+    if (part.kind === "card") {
+      const card = cards.find((c) => c.id === part.cardId);
+      if (!card) continue;
+      const options = card.options.map((o) => o.label).join(" / ");
+      const answer = card.answer
+        ? `answered: ${card.options.find((o) => o.id === card.answer!.optionId)?.label ?? "acknowledged"}${card.answer.note ? ` (note: ${card.answer.note})` : ""}`
+        : options
+          ? "still open"
+          : "for information";
+      lines.push(`Card raised: "${card.title}"${options ? `, options ${options}` : ""}; ${answer}.`);
+    } else if (part.kind === "ref") {
+      const ref = part.ref;
+      lines.push(`${who} pointed to ${ref.kind} ${ref.kind === "doc" ? ref.path : ref.id}.`);
+    } else if (part.kind === "link") lines.push(`${who} linked ${part.url}.`);
+  }
+  return lines;
+}
+
+function answeredLine(card: DecisionCard): string {
+  const label = card.options.find((o) => o.id === card.answer?.optionId)?.label ?? "acknowledged";
+  return `Operator answered the card "${card.title}": ${label}${card.answer?.note ? ` (note: ${card.answer.note})` : ""}.`;
+}
+
+/**
+ * Per Project: the runtime's session id, so the conversation resumes across
+ * turns and restarts, and the last message it saw, so a resumed turn is told
+ * what was added since.
+ */
 class SessionMap {
-  private readonly map = new Map<string, string>();
+  private readonly map = new Map<string, { session: string; seen?: string }>();
   private readonly file: string | null;
 
   constructor(dir?: string) {
@@ -147,7 +204,11 @@ class SessionMap {
     if (this.file && existsSync(this.file)) {
       try {
         for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>)) {
-          if (typeof v === "string") this.map.set(k, v);
+          if (typeof v === "string") this.map.set(k, { session: v });
+          else if (v && typeof (v as { session?: unknown }).session === "string") {
+            const seen = (v as { seen?: unknown }).seen;
+            this.map.set(k, { session: (v as { session: string }).session, seen: typeof seen === "string" ? seen : undefined });
+          }
         }
       } catch {
         // A damaged file only costs resumption; conversations start fresh.
@@ -156,11 +217,22 @@ class SessionMap {
   }
 
   get(slug: string): string | undefined {
-    return this.map.get(slug);
+    return this.map.get(slug)?.session;
   }
-  set(slug: string, id: string): void {
-    if (this.map.get(slug) === id) return;
-    this.map.set(slug, id);
+  seen(slug: string): string | undefined {
+    return this.map.get(slug)?.seen;
+  }
+  set(slug: string, session: string): void {
+    const cur = this.map.get(slug);
+    if (cur?.session === session) return;
+    // A new session hasn't seen anything yet; markSeen follows its first reply.
+    this.map.set(slug, { session });
+    this.save();
+  }
+  markSeen(slug: string, id: string): void {
+    const cur = this.map.get(slug);
+    if (!cur) return;
+    this.map.set(slug, { ...cur, seen: id });
     this.save();
   }
   delete(slug: string): void {

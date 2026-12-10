@@ -13,7 +13,6 @@
  */
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { ConversationMessage } from "../src/contract/operator.ts";
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
@@ -115,7 +114,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         ...(opts.model ? { model: opts.model } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
-      const prompt = input.resume ? input.text : withHistory(input.history, input.text);
+      const prompt = withContext(input.context, input.text, !!input.resume);
 
       let text = "";
       let blockHadText = false;
@@ -168,13 +167,9 @@ export function coordinatorBrief(projectTitle: string): string {
   ].join("\n");
 }
 
-function withHistory(history: ConversationMessage[], text: string): string {
-  const lines = history.flatMap((m) => {
-    const said = m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
-    if (!said) return [];
-    const who = m.from.kind === "operator" ? "Operator" : m.from.kind === "persona" ? "Coordinator" : "System";
-    return [`${who}: ${said}`];
-  });
-  if (lines.length === 0) return text;
-  return `Earlier in this conversation:\n${lines.join("\n")}\n\nThe operator now says:\n${text}`;
+/** The operator's words, after what the coordinator hasn't seen yet. */
+export function withContext(context: string[], text: string, resumed: boolean): string {
+  if (context.length === 0) return text;
+  const heading = resumed ? "Since your last reply, this was added to the conversation:" : "Earlier in this conversation:";
+  return `${heading}\n${context.join("\n")}\n\nThe operator now says:\n${text}`;
 }
