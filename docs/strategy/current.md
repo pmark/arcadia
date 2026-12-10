@@ -452,6 +452,17 @@ The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:2
 - **Labelling note.** #3401 was labelled by the Claude Code session that built #3399, on the operator's tap above, not by Rowan or Signal.
 - **When the admission closes:** #3399 has merged or been dropped.
 
+## Admission (Thu 2026-12-10, night): "Yes, admit it" on #3403
+
+At 2026-12-10T06:42:49Z (10:42 PM Pacific on 12-09), in the Arcadia Relay project on claude.ai, the operator was asked "Let the dry-run PR 3403 through the engine freeze too?" and tapped "Yes, admit it". The consequence he read: open an admission Issue quoting his answer, cite it in PR 3403, and it can merge after 3399 once checks pass; the loop stays off.
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze:** one PR, #3403 (`arcadia loop dry-run`), citing `Phase-cause: #3405`. Its engine paths are `src/loop/dryRun.ts`, `src/loop/index.ts`, the `loop dry-run` verb in `src/commands/loop.ts` and its row in `src/workspace/experimentGuard.ts`, and their tests and docs.
+- **Only this is admitted.** A PR citing #3405 that changes any other engine path is not admitted.
+- **The loop stays off.** The dry run simulates on a scratch copy with a launcher that spawns nothing and never writes the loop's state folder.
+- **Labelling note.** #3405 was labelled by the Claude Code session that built #3403, on the operator's tap above, not by Rowan or Signal.
+- **When the admission closes:** #3403 has merged or been dropped.
+
 ## How it is enforced
 
 | Guard | Where | What it does |
