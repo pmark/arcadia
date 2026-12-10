@@ -34,10 +34,22 @@
           "components": [0.7, 0.01, 250.0]
         }
       },
+      "450": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.6, 0.011, 250]
+        }
+      },
       "500": {
         "$value": {
           "colorSpace": "oklch",
           "components": [0.54, 0.012, 250.0]
+        }
+      },
+      "550": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.5, 0.012, 250]
         }
       },
       "700": {
@@ -136,7 +148,7 @@
         "$value": "{primitive.neutral.700}"
       },
       "muted": {
-        "$value": "{primitive.neutral.500}"
+        "$value": "{primitive.neutral.550}"
       },
       "inverse": {
         "$value": "{primitive.neutral.0}"
@@ -147,7 +159,7 @@
         "$value": "{primitive.neutral.200}"
       },
       "strong": {
-        "$value": "{primitive.neutral.400}"
+        "$value": "{primitive.neutral.450}"
       },
       "focus": {
         "$value": {
