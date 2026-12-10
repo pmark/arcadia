@@ -1,0 +1,10 @@
+{
+  "$description": "Example Project theme. A theme may set only these four brand tokens; everything else comes from base.tokens.json. Resolution: base -> portfolio -> Project.",
+  "scope": "project",
+  "brand": {
+    "accent": { "$type": "color", "$value": "oklch(0.52 0.16 340)" },
+    "tint": { "$type": "color", "$value": "oklch(0.975 0.012 340)", "$description": "Chroma capped at 0.02" },
+    "mark": { "$type": "asset", "$value": "marks/numbertrek.svg" },
+    "name": { "$type": "string", "$value": "NumberTrek" }
+  }
+}
