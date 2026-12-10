@@ -196,4 +196,9 @@ export interface WorkerLauncher {
   start(request: WorkerStartRequest): Promise<WorkerHandle>;
   /** null while still running. */
   poll(handle: WorkerHandle): Promise<WorkerOutcome | null>;
+  /**
+   * Stops a worker. True once it is stopped or already gone. A launcher
+   * without stop never has a worker failed by the run deadline.
+   */
+  stop?(handle: WorkerHandle): Promise<boolean>;
 }

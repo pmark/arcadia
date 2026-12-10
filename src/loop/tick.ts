@@ -51,6 +51,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   const reports: ProjectTickReport[] = [];
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
+  let batch: CardBatch | null;
   try {
     for (const slug of deps.store.listProjectSlugs()) {
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
@@ -67,14 +68,15 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
+    batch = deps.store.updateCards((file) => batchPending(file, now()));
   } finally {
     release();
   }
 
-  const batch = deps.store.updateCards((file) => batchPending(file, now()));
   if (batch && deps.notify) {
-    const cards = deps.store.readCards().cards.filter((card) => batch.cardIds.includes(card.id));
-    await deps.notify(batch, cards);
+    const delivered = batch;
+    const cards = deps.store.readCards().cards.filter((card) => delivered.cardIds.includes(card.id));
+    await deps.notify(delivered, cards);
   }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
@@ -94,7 +96,19 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       }
     }
     if (outcome === null && attempt && minutesSince(attempt.startedAt, now()) > project.settings.maxRunMinutes) {
-      outcome = { kind: "failed", summary: `The worker ran past ${project.settings.maxRunMinutes} minutes without finishing.`, retryable: true };
+      // Stop it first: a retry must never run beside a worker that is still spending.
+      let stopped: boolean;
+      try {
+        stopped = attempt.workerId !== null && deps.launcher.stop !== undefined && await deps.launcher.stop({ id: attempt.workerId });
+      } catch {
+        stopped = false;
+      }
+      if (!stopped) {
+        report.polled.push({ taskId: task.id, outcome: "running" });
+        report.skipped = `worker for ${task.id} is past its deadline and could not be stopped; it stays running`;
+        continue;
+      }
+      outcome = { kind: "failed", summary: `The worker ran past ${project.settings.maxRunMinutes} minutes and was stopped.`, retryable: true };
     }
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
     if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now());

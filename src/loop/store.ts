@@ -150,9 +150,13 @@ export class LoopStore {
     } catch {
       return null;
     }
-    writeFileSync(fd, `${process.pid} ${now.toISOString()}\n`);
+    const token = `${process.pid} ${now.toISOString()} ${Math.random().toString(36).slice(2)}\n`;
+    writeFileSync(fd, token);
     closeSync(fd);
-    return () => rmSync(file, { force: true });
+    // Release only our own lock: a later tick may have broken it as stale and taken it.
+    return () => {
+      if (existsSync(file) && readFileSync(file, "utf8") === token) rmSync(file, { force: true });
+    };
   }
 
   unkill(): void {

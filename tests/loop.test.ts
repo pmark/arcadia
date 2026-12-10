@@ -24,6 +24,13 @@ class FakeLauncher implements WorkerLauncher {
   started: WorkerStartRequest[] = [];
   results = new Map<string, WorkerOutcome | null>();
   failStart = false;
+  stoppable = true;
+  stopped: string[] = [];
+  async stop(handle: WorkerHandle): Promise<boolean> {
+    if (!this.stoppable) return false;
+    this.stopped.push(handle.id);
+    return true;
+  }
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     if (this.failStart) throw new Error("no agent");
     this.started.push(request);
@@ -312,8 +319,28 @@ describe("review fixes", () => {
     advance(31);
     await tick();
     const [slow] = api.getProject("ppn").tasks;
-    expect(slow.attempts[0]).toMatchObject({ outcome: "failed", summary: "The worker ran past 30 minutes without finishing." });
+    expect(slow.attempts[0]).toMatchObject({ outcome: "failed", summary: "The worker ran past 30 minutes and was stopped." });
+    expect(launcher.stopped).toEqual(["w1"]);
     expect(launcher.started).toHaveLength(2);
+  });
+
+  it("keeps a past-deadline worker running, and starts nothing beside it, when it cannot be stopped", async () => {
+    const { api, launcher, tick, advance } = setup();
+    approvedPlanWithTasks(api, ["Slow", "Next"]);
+    api.updateSettings("ppn", { maxRunMinutes: 30 });
+    launcher.stoppable = false;
+    await tick();
+    advance(31);
+    const report = await tick();
+    expect(report.projects[0].polled[0].outcome).toBe("running");
+    expect(report.projects[0].skipped).toMatch(/1 of 1 workers running/);
+    expect(api.getProject("ppn").tasks[0].status).toBe("running");
+    expect(launcher.started).toHaveLength(1);
+  });
+
+  it("rejects a cap below 1", () => {
+    const { api } = setup();
+    expect(() => api.updateSettings("ppn", { maxRunMinutes: 0 })).toThrow(/at least 1/);
   });
 
   it("lets the operator reset a running task", async () => {

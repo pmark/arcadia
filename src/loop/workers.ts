@@ -101,6 +101,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     return { id };
   }
 
+  async stop(handle: WorkerHandle): Promise<boolean> {
+    const pidFile = path.join(this.options.runsDir, handle.id, "pid");
+    if (!existsSync(pidFile)) return !existsSync(path.join(this.options.runsDir, handle.id));
+    return stopProcessGroup(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10));
+  }
+
   async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
     const dir = path.join(this.options.runsDir, handle.id);
     if (!existsSync(dir)) return { kind: "failed", summary: `Worker ${handle.id} has no run folder.`, retryable: true };
@@ -121,6 +127,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
   }
+}
+
+export function stopProcessGroup(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    // The worker shell is spawned detached, so it leads its own process group.
+    process.kill(-pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+  }
+  return true;
 }
 
 function isAlive(pid: number): boolean {
