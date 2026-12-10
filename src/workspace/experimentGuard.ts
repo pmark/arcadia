@@ -120,6 +120,10 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   ...Object.fromEntries(
     ["status", "register", "add", "propose", "promote", "plan", "task", "cards", "answer", "reset", "enable", "disable", "off", "on"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
+  "loop serve": guarded(
+    "Serves the operator app over the loop's state; with ARCADIA_COORDINATOR_CHAT set, its coordinator runs Claude Code (model usage) in registered project repositories.",
+    "Run it from the live host, or exercise serveOperatorApp in a test with --state <disposable dir> semantics and the echo coordinator."
+  ),
   "loop tick": guarded(
     "Starts coding-agent workers in registered project repositories, which may be live checkouts.",
     "Run the loop from the live host, or exercise it through LoopApi in a test with a fake launcher."

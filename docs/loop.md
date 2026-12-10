@@ -50,6 +50,7 @@ arcadia loop cards
 arcadia loop answer <cardId> <optionId> --note "…"
 ARCADIA_LOOP=1 arcadia loop tick          # e.g. from a timer; does nothing until enabled
 arcadia loop off "going to bed"
+ARCADIA_OPERATOR_APP=1 arcadia loop serve # the operator web app on 127.0.0.1:3031; add ARCADIA_COORDINATOR_CHAT=agent-sdk for the live coordinator
 ```
 
 State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_LOOP_STATE`): `projects/<slug>.json`, `cards.json`, `config.json`, `OFF`, and `runs/<worker>/` (brief, log, exit code, git worktree).

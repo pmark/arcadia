@@ -35,7 +35,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 - `src/client/http.ts`: the browser's `OperatorSource` over that API.
 - `src/fixtures/`: an in-memory `OperatorSource` with a realistic portfolio. Every state in it is invented.
 
-To go live, the host mounts `server/host.ts`:
+To go live, `ARCADIA_OPERATOR_APP=1 arcadia loop serve` runs `server/serve.ts`, which mounts `server/host.ts` on the loop (steps below). In code:
 
 ```ts
 import { LoopApi } from "./src/loop/index.ts";            // #3399
@@ -70,9 +70,27 @@ http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127
 ```
 
 - `src/contract/coordinator.ts`: `GET /api/v1/coordinator` says whether it is live; `POST /api/v1/projects/:slug/conversation/stream` answers with server-sent events (`said`, `tool`, `delta`, then `reply` or `error`). The same Host/Origin/JSON guard as every other write applies.
-- `server/coordinator.ts`: stores both sides in the conversation log, allows one turn per Project at a time, and keeps each Project's SDK session id and the last message it saw in `<stateDir>/coordinator-sessions.json`, so the conversation resumes across turns and restarts and a resumed turn is told what was added since (messages, cards raised, cards answered). A failed turn leaves a system note in the thread.
-- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository. Its tools are `Read`, `Grep` and `Glob`; every use goes through `canReadInside`, which refuses any path outside the repo (symlinks resolved); no settings files load, so the repo's hooks, permission rules and MCP servers don't run. It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK is imported on the first turn, so it is needed only on a host that turns this on: `pnpm --filter arcadia-web add @anthropic-ai/claude-agent-sdk`.
+- `server/coordinator.ts`: stores both sides in the conversation log, allows one turn per Project at a time, and keeps each Project's SDK session id and the last message it saw in `<stateDir>/coordinator-sessions.<runtime>.json` (one file per runtime, so an echo session id never reaches the SDK), so the conversation resumes across turns and restarts and a resumed turn is told what was added since (messages, cards raised, cards answered). A failed turn leaves a system note in the thread.
+- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository. Its tools are `Read`, `Grep` and `Glob`; every use goes through `canReadInside`, which refuses any path outside the repo (symlinks resolved); no settings files load, so the repo's hooks, permission rules and MCP servers don't run. It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK (`@anthropic-ai/claude-agent-sdk`, a dependency of this app) is imported on the first turn, so a process with the flag off never loads it.
 - Try it on fixtures: `ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web dev`, open a Project, and talk.
+
+## Turn it on (first real test on the Mac)
+
+Both switches are off until you set them, and only for the process you start. Nothing here ticks, enables or launches the loop.
+
+1. Update and install: `git pull && pnpm install` in the Arcadia checkout.
+2. Check Claude Code is signed in on the Mac: `claude auth status`. The coordinator uses that sign-in.
+3. Build the app: `pnpm --filter arcadia-web build`.
+4. See what the loop knows: `pnpm arcadia loop status`. If no project is listed, register one, e.g. `pnpm arcadia loop register arcadia "$PWD" --title Arcadia`.
+5. Start it:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_COORDINATOR_CHAT=agent-sdk pnpm arcadia loop serve
+   ```
+   It prints `Operator app on http://127.0.0.1:3031/ (coordinator chat: agent-sdk)`.
+6. Open http://127.0.0.1:3031/, open the project and ask something only the repo knows, e.g. "What does docs/INDEX.md say we're working on?". Expected: a working glyph with "Reading", then an answer streaming in that cites files. Reload: both messages are still there.
+7. Optional, from the phone over Tailscale: in a second terminal `tailscale serve 3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net`.
+
+Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the live coordinator (messages are stored, nobody answers); leave out both to keep everything off. If a turn fails (for example, not signed in), the thread shows a system note saying why, and the next turn starts a fresh session.
 
 ## Design system in code
 
@@ -85,7 +103,7 @@ http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127
 
 ## Owed next
 
-- Wire `operatorAppHandler` into the host process once #3399 merges, then try `ARCADIA_COORDINATOR_CHAT=agent-sdk` on one Project with the SDK installed.
+- The first real test above, on the Mac.
 - Let the coordinator raise cards and record proposals through the operator's verbs, behind the same review as any new authority.
 - SVG marks from theme files (emoji and inline paths work now).
 - The worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).

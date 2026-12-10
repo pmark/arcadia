@@ -4,6 +4,8 @@
  * `arcadia loop enable` have both been set; `arcadia loop off` stops starts.
  */
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { isPersona } from "../loop/model.js";
@@ -148,4 +150,46 @@ export function registerLoopCommands(program: Command): void {
         ...(report.batch ? [report.batch.headline] : [])
       ]);
     })());
+
+  common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT)")
+    .option("--port <port>", "Port", "3031")
+    .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
+    .action((options: Opts & { port: string; allowHost?: string[] }) => run(async () => {
+      if (process.env.ARCADIA_OPERATOR_APP !== "1") throw new Error("The operator app is off. Set ARCADIA_OPERATOR_APP=1 to serve it.");
+      const port = Number(options.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid --port ${options.port}`);
+      const loopApi = api(options);
+      const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
+      const served = await web.serveOperatorApp({ api: loopApi, stateDir: loopApi.store.stateDir, port, allowedHosts: options.allowHost });
+      process.stdout.write([
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator})`,
+        ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
+        "Ctrl-C stops it. The loop itself is unchanged: this neither ticks nor enables it."
+      ].join("\n") + "\n");
+      await new Promise<void>((resolve) => {
+        const stop = () => served.server.close(() => resolve());
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
+    })());
+}
+
+/** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */
+interface OperatorAppModule {
+  serveOperatorApp(opts: { api: LoopApi; stateDir: string; port: number; allowedHosts?: string[] }): Promise<{
+    server: { close(cb: () => void): void };
+    url: string;
+    coordinator: string;
+    built: boolean;
+  }>;
+}
+
+/** apps/web is TypeScript run through tsx (as `pnpm arcadia` does), from src/ or from dist/src/. */
+function operatorAppServeModule(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const up of ["../..", "../../.."]) {
+    const file = path.resolve(here, up, "apps/web/server/serve.ts");
+    if (existsSync(file)) return file;
+  }
+  throw new Error("apps/web/server/serve.ts not found next to this checkout");
 }
