@@ -9,7 +9,7 @@
  *   <stateDir>/OFF            (kill switch; present = loop does nothing)
  *   <stateDir>/config.json    ({ "enabled": boolean })
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LOOP_SCHEMA, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
 
@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
   maxStartsPerDay: 6,
   maxAttempts: 2,
+  maxRunMinutes: 120,
   paused: false
 };
 
@@ -133,6 +134,25 @@ export class LoopStore {
   kill(reason: string, now: Date = new Date()): void {
     mkdirSync(this.stateDir, { recursive: true });
     writeFileSync(this.killSwitchFile, `${now.toISOString()} ${reason}\n`, "utf8");
+  }
+
+  /**
+   * One tick at a time. Returns a release function, or null when another tick
+   * holds the lock. A lock older than staleMinutes of wall-clock time is treated as abandoned.
+   */
+  acquireTickLock(now: Date = new Date(), staleMinutes = 30): (() => void) | null {
+    mkdirSync(this.stateDir, { recursive: true });
+    const file = path.join(this.stateDir, "tick.lock");
+    if (existsSync(file) && Date.now() - statSync(file).mtimeMs > staleMinutes * 60_000) rmSync(file, { force: true });
+    let fd: number;
+    try {
+      fd = openSync(file, "wx");
+    } catch {
+      return null;
+    }
+    writeFileSync(fd, `${process.pid} ${now.toISOString()}\n`);
+    closeSync(fd);
+    return () => rmSync(file, { force: true });
   }
 
   unkill(): void {

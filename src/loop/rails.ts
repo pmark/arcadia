@@ -9,7 +9,7 @@
  * 4. Spend guard: the same check every Arcadia launcher uses; risk or
  *    unknown refuses.
  */
-import { evaluateLaunchSpend, spendRefusalMessage } from "../spend/spendGuard.js";
+import { evaluateLaunchSpend, spendProviderFor, spendRefusalMessage } from "../spend/spendGuard.js";
 import type { LoopStore } from "./store.js";
 import type { LoopProject } from "./types.js";
 
@@ -46,6 +46,8 @@ export function projectCap(project: LoopProject, now: Date): CapResult {
 export type SpendCheck = (provider: string, model?: string) => CapResult;
 
 export const defaultSpendCheck: SpendCheck = (provider, model) => {
+  // The shared guard treats a provider it does not know as clear; the loop refuses instead.
+  if (spendProviderFor(provider) === null) return { ok: false, reason: `Unknown provider "${provider}": the loop only launches claude, codex or opencode, which the spend guard covers.` };
   const result = evaluateLaunchSpend(provider, model);
   const refusal = spendRefusalMessage(result, "This loop worker");
   return refusal === null ? { ok: true } : { ok: false, reason: refusal };

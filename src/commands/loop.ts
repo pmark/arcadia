@@ -113,6 +113,13 @@ export function registerLoopCommands(program: Command): void {
       print(options, card, () => [`Answered ${card.id}.`]);
     })());
 
+  common(loop.command("reset <slug> <taskId> <to>").description("Move a stuck, running or failed task back to ready, or skip it (to: ready or skipped)"))
+    .action((slug: string, taskId: string, to: string, options: Opts) => run(() => {
+      if (to !== "ready" && to !== "skipped") throw new Error("to must be ready or skipped.");
+      const task = api(options).resetTask(slug, taskId, to);
+      print(options, task, () => [`Task ${task.id} is ${task.status}.`]);
+    })());
+
   common(loop.command("enable").description("Set config enabled (still needs ARCADIA_LOOP=1)")).action((options: Opts) => run(() => {
     print(options, api(options).setEnabled(true).gate, () => ["Loop config enabled."]);
   })());
@@ -127,7 +134,7 @@ export function registerLoopCommands(program: Command): void {
   })());
 
   common(loop.command("tick").description("Run one pass: record finished workers, start the next ready tasks, batch cards")
-    .option("--provider <provider>", "Provider id for the spend guard", "claude")
+    .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against, checked by the spend guard", "claude")
     .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
     .action((options: Opts & { provider: string; worker?: string }) => run(async () => {
       const loopApi = api(options);

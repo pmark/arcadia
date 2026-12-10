@@ -111,9 +111,11 @@ function headline(cards: DecisionCard[]): string {
 }
 
 /** Answered needs-you cards for a task, as brief history lines. */
-export function answersForTask(file: CardsFile, project: string, taskId: string): string[] {
+export function answersForTask(file: CardsFile, project: string, taskId: string, askedKeys: readonly string[] = []): string[] {
+  const asked = new Set(askedKeys.map((key) => questionScope(project, key)));
   return file.cards
-    .filter((card) => card.project === project && card.taskId === taskId && card.kind === "needs-you" && card.answer)
+    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer
+      && (card.taskId === taskId || asked.has(questionScope(card.project, card.questionKey))))
     .map((card) => {
       const option = card.options.find((item) => item.id === card.answer?.optionId);
       const note = card.answer?.note ? ` Note: ${card.answer.note}` : "";

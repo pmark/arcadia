@@ -186,6 +186,29 @@ export class LoopApi {
     });
   }
 
+  /**
+   * The operator's way out for a task: a running task's attempt is closed as
+   * cancelled (its worker is not killed), and the task goes back to ready or is
+   * set aside. Also moves a failed task.
+   */
+  resetTask(slug: string, taskId: string, to: "ready" | "skipped"): LoopTask {
+    const at = this.clock();
+    return this.mutate(slug, (project) => {
+      const task = requireTask(project, taskId);
+      const attempt = task.attempts.at(-1);
+      if (task.status === "running" && attempt && attempt.endedAt === null) {
+        attempt.endedAt = at.toISOString();
+        attempt.outcome = "failed";
+        attempt.summary = "Cancelled by the operator.";
+      }
+      task.status = to;
+      task.openCardId = null;
+      task.updatedAt = at.toISOString();
+      if (to === "skipped") settlePlanIfComplete(project, task.planId, at);
+      return task;
+    });
+  }
+
   // ---- cards ----
 
   /**
@@ -198,12 +221,13 @@ export class LoopApi {
     const card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
     if (card.taskId && card.kind !== "done") {
       this.mutate(card.project, (project) => {
-        const task = project.tasks.find((item) => item.id === card.taskId);
-        if (!task || task.openCardId !== card.id) return;
-        task.openCardId = null;
-        task.status = card.kind === "failed" && card.answer?.optionId === "skip" ? "skipped" : "ready";
-        task.updatedAt = at.toISOString();
-        if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
+        // Every task waiting on this card moves on, including tasks that asked the same question.
+        for (const task of project.tasks.filter((item) => item.openCardId === card.id)) {
+          task.openCardId = null;
+          task.status = card.kind === "failed" && card.answer?.optionId === "skip" ? "skipped" : "ready";
+          task.updatedAt = at.toISOString();
+          if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
+        }
       });
     }
     return card;

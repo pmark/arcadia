@@ -83,6 +83,8 @@ export interface LoopTask {
   attempts: TaskAttempt[];
   /** The open decision card blocking this task, if any. */
   openCardId: string | null;
+  /** Question keys this task's workers have asked; their stored answers go into its briefs. */
+  askedKeys?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -94,6 +96,8 @@ export interface LoopProjectSettings {
   maxStartsPerDay: number;
   /** Attempts before a task is marked failed. */
   maxAttempts: number;
+  /** A worker still running after this many minutes is failed (retryable). */
+  maxRunMinutes: number;
   /** A project-level pause, separate from the global kill switch. */
   paused: boolean;
 }

@@ -302,3 +302,98 @@ describe("store", () => {
     expect(() => api.registerProject({ slug: "Bad Slug", title: "x", repoPath: "/tmp" })).toThrow(/Invalid project slug/);
   });
 });
+
+describe("review fixes", () => {
+  it("fails a worker that runs past maxRunMinutes, so the project is not blocked forever", async () => {
+    const { api, launcher, tick, advance } = setup();
+    approvedPlanWithTasks(api, ["Slow", "Next"]);
+    api.updateSettings("ppn", { maxRunMinutes: 30 });
+    await tick();
+    advance(31);
+    await tick();
+    const [slow] = api.getProject("ppn").tasks;
+    expect(slow.attempts[0]).toMatchObject({ outcome: "failed", summary: "The worker ran past 30 minutes without finishing." });
+    expect(launcher.started).toHaveLength(2);
+  });
+
+  it("lets the operator reset a running task", async () => {
+    const { api, tick } = setup();
+    const { tasks } = approvedPlanWithTasks(api, ["Stuck"]);
+    await tick();
+    const reset = api.resetTask("ppn", tasks[0].id, "skipped");
+    expect(reset.status).toBe("skipped");
+    expect(reset.attempts[0].summary).toBe("Cancelled by the operator.");
+    expect(api.getProject("ppn").plans[0].status).toBe("done");
+  });
+
+  it("refuses a provider the spend guard does not cover", async () => {
+    const { api, launcher } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    const report = await api.tick({ launcher, provider: "foo" });
+    expect(report.projects[0].skipped).toMatch(/Unknown provider "foo"/);
+    expect(launcher.started).toHaveLength(0);
+  });
+
+  const ask = (key: string): WorkerOutcome => ({
+    kind: "needs-you", summary: "s", question: `Question ${key}?`, questionKey: key,
+    options: [{ id: "a", label: "Alpha", consequence: "x" }, { id: "b", label: "Beta", consequence: "y" }]
+  });
+
+  it("gives another task's stored answer to a task that asks the same question", async () => {
+    const { api, launcher, tick } = setup();
+    approvedPlanWithTasks(api, ["First", "Second"]);
+    api.updateSettings("ppn", { maxConcurrent: 2 });
+    await tick();
+    launcher.finish(1, ask("colour"));
+    await tick();
+    api.answerCard(api.listCards({ open: true })[0].id, { optionId: "b" });
+    launcher.finish(2, ask("colour"));
+    await tick();
+    await tick();
+    const second = launcher.started.find((request, index) => index > 1 && request.task.title === "Second");
+    expect(second?.brief).toContain('Operator answered "Question colour?": Beta.');
+  });
+
+  it("frees every task waiting on a shared open card when it is answered", async () => {
+    const { api, launcher, tick } = setup();
+    approvedPlanWithTasks(api, ["First", "Second"]);
+    api.updateSettings("ppn", { maxConcurrent: 2 });
+    await tick();
+    await tick();
+    launcher.finish(1, ask("size"));
+    launcher.finish(2, ask("size"));
+    await tick();
+    const open = api.listCards({ open: true });
+    expect(open).toHaveLength(1);
+    api.answerCard(open[0].id, { optionId: "a" });
+    expect(api.getProject("ppn").tasks.map((task) => task.status)).toEqual(["ready", "ready"]);
+  });
+
+  it("raises a failed card, not a dead end, when a worker keeps asking an answered question", async () => {
+    const { api, launcher, tick } = setup();
+    approvedPlanWithTasks(api, ["Loop"]);
+    api.updateSettings("ppn", { maxAttempts: 1 });
+    await tick();
+    launcher.finish(1, ask("same"));
+    await tick();
+    api.answerCard(api.listCards({ open: true })[0].id, { optionId: "a" });
+    for (let index = 2; index <= 3; index += 1) {
+      await tick();
+      launcher.finish(index, ask("same"));
+    }
+    await tick();
+    const [card] = api.listCards({ open: true });
+    expect(card.kind).toBe("failed");
+    expect(card.recommended).toBe("skip");
+    expect(api.getProject("ppn").tasks[0].status).toBe("needs-you");
+  });
+
+  it("runs one tick at a time", async () => {
+    const { api, launcher, state } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    writeFileSync(path.join(state, "tick.lock"), "1 now\n");
+    const report = await api.tick({ launcher, provider: "claude", spendCheck: clear });
+    expect(report.reason).toBe("Another tick is still running.");
+    expect(launcher.started).toHaveLength(0);
+  });
+});

@@ -90,7 +90,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const quoted = this.command.map(shellQuote).join(" ");
-    const script = `${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
+    const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     const child = spawn("env", [...billingUnsetArgs(this.options.env ?? process.env), "sh", "-c", script], {
       cwd,
       env: this.options.env ?? process.env,
@@ -105,7 +105,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const dir = path.join(this.options.runsDir, handle.id);
     if (!existsSync(dir)) return { kind: "failed", summary: `Worker ${handle.id} has no run folder.`, retryable: true };
     const exitFile = path.join(dir, "exit");
-    if (!existsSync(exitFile)) return null;
+    if (!existsSync(exitFile)) {
+      // No exit code yet: still running, unless its shell is gone (reboot, kill) without writing one.
+      const pidFile = path.join(dir, "pid");
+      if (existsSync(pidFile) && !isAlive(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10))) {
+        return { kind: "failed", summary: `Worker ${handle.id} stopped without an exit code (killed or the host restarted).`, retryable: true };
+      }
+      return null;
+    }
     const code = Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10);
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
@@ -113,6 +120,16 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (outcome) return outcome;
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
+  }
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 

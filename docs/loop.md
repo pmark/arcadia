@@ -23,7 +23,9 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 | Flag | `ARCADIA_LOOP=1` **and** `arcadia loop enable` | off |
 | Kill switch | `arcadia loop off` (an `OFF` file in the state folder). Running workers finish; nothing new starts. | clear |
 | Per-project cap | `maxConcurrent`, `maxStartsPerDay`, `maxAttempts`, `paused` | 1, 6, 2, false |
-| Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk or unknown refuses. | on, no bypass |
+| Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. `--provider` must name what `--worker` really runs. | on, no bypass |
+| Run deadline | A worker still running after `maxRunMinutes`, or whose shell died without an exit code, is failed (retryable). `arcadia loop reset` frees a task by hand. | 120 min |
+| One tick at a time | `tick.lock` in the state folder; a lock older than 30 minutes is treated as abandoned. | on |
 
 Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
 

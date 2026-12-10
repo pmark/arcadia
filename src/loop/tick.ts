@@ -49,16 +49,26 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   if (gate.state === "disabled") return { gate: "disabled", reason: gate.reason, projects: [], batch: null };
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
   const reports: ProjectTickReport[] = [];
-
-  for (const slug of deps.store.listProjectSlugs()) {
-    const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
-    reports.push(report);
-    await pollRunning(deps, slug, report, now);
-    if (gate.state === "killed") {
-      report.skipped = gate.reason;
-      continue;
+  const release = deps.store.acquireTickLock(now());
+  if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
+  try {
+    for (const slug of deps.store.listProjectSlugs()) {
+      const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
+      reports.push(report);
+      try {
+        await pollRunning(deps, slug, report, now);
+        if (gate.state === "killed") {
+          report.skipped = gate.reason;
+          continue;
+        }
+        await maybeStart(deps, slug, report, spendCheck, now);
+      } catch (error) {
+        // One project's problem never stops the others or the card batch.
+        report.skipped = `error: ${(error as Error).message}`;
+      }
     }
-    await maybeStart(deps, slug, report, spendCheck, now);
+  } finally {
+    release();
   }
 
   const batch = deps.store.updateCards((file) => batchPending(file, now()));
@@ -83,6 +93,9 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
         outcome = { kind: "failed", summary: `Polling the worker failed: ${(error as Error).message}`, retryable: true };
       }
     }
+    if (outcome === null && attempt && minutesSince(attempt.startedAt, now()) > project.settings.maxRunMinutes) {
+      outcome = { kind: "failed", summary: `The worker ran past ${project.settings.maxRunMinutes} minutes without finishing.`, retryable: true };
+    }
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
     if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now());
   }
@@ -101,6 +114,16 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
 
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
+  const capReached = task.attempts.length >= totalCap;
+  const raiseFailed = (summary: string, recommended: "retry" | "skip") => store.updateCards((file) => raiseCard(file, {
+    project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
+    title: `Failed: ${task.title}`, body: summary, links,
+    options: [
+      { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
+      { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
+    ],
+    recommended
+  }, at)).card.id;
 
   if (outcome.kind === "done") {
     nextStatus = "done";
@@ -116,25 +139,21 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     }, at));
     if (raised.kind === "already-answered") {
       // Answered before: hand the stored answer to the next worker instead of asking again.
-      nextStatus = task.attempts.length >= totalCap ? "failed" : "ready";
+      if (capReached) {
+        nextStatus = "needs-you";
+        cardId = raiseFailed(`${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, "skip");
+      } else {
+        nextStatus = "ready";
+      }
     } else {
       nextStatus = "needs-you";
       cardId = raised.card.id;
     }
   } else {
-    const giveUp = outcome.retryable === false || failedSince >= project.settings.maxAttempts || task.attempts.length >= totalCap;
+    const giveUp = outcome.retryable === false || failedSince >= project.settings.maxAttempts || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      const raised = store.updateCards((file) => raiseCard(file, {
-        project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
-        title: `Failed: ${task.title}`, body: outcome.summary, links,
-        options: [
-          { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
-          { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
-        ],
-        recommended: outcome.retryable === false ? "skip" : "retry"
-      }, at));
-      cardId = raised.card.id;
+      cardId = raiseFailed(outcome.summary, outcome.retryable === false ? "skip" : "retry");
     } else {
       nextStatus = "ready";
     }
@@ -147,6 +166,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (attempt) closeAttempt(attempt, outcome, at);
     target.status = nextStatus;
     target.openCardId = cardId;
+    if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") settlePlanIfComplete(fresh, target.planId, at);
   }, at);
@@ -189,12 +209,17 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   const attemptId = newId("att");
   const history = [
     ...next.task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
-    ...answersForTask(deps.store.readCards(), slug, next.task.id)
+    ...answersForTask(deps.store.readCards(), slug, next.task.id, next.task.askedKeys)
   ];
   const brief = buildPersonaBrief({ project, plan: next.plan, task: next.task, attemptId, history });
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
-  deps.store.updateProject(slug, (fresh) => claim(fresh, next.task.id, attemptId, at), at);
+  try {
+    deps.store.updateProject(slug, (fresh) => claim(fresh, next.task.id, attemptId, at), at);
+  } catch (error) {
+    report.skipped = (error as Error).message;
+    return;
+  }
   let workerId: string;
   try {
     workerId = (await deps.launcher.start({ project, plan: next.plan, task: next.task, attemptId, brief })).id;
@@ -218,4 +243,8 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   task.updatedAt = at.toISOString();
   const day = utcDay(at);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };
+}
+
+function minutesSince(iso: string, now: Date): number {
+  return (now.getTime() - Date.parse(iso)) / 60_000;
 }

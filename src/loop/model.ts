@@ -166,6 +166,7 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     order: siblings.reduce((max, task) => Math.max(max, task.order), 0) + 1,
     attempts: [],
     openCardId: null,
+    askedKeys: [],
     createdAt: stamp,
     updatedAt: stamp
   };
