@@ -1,0 +1,225 @@
+# DESIGN.md
+
+**Status:** proposal for the operator's review, 2026-12-10. It grants no authority and changes no gate. Once merged, it governs the Arcadia web app (TypeScript, Vite + React, served by the host; later wrapped for iOS with Capacitor). Where a component and this file disagree, this file wins and the component is the bug.
+
+The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json) (light) and [`base.dark.tokens.json`](docs/design/tokens/base.dark.tokens.json) (dark), in the Design Tokens Community Group format, version 2025.10.
+
+**Look and feel come from Mission Control.** The app adopts the approved visual language of [arcadiamissioncontrol.com](https://arcadiamissioncontrol.com): the Mars sol sky behind everything, neutral translucent panels the sky shows through, one rust accent, and the "Quiet engineering" type pack. Values are taken from the site's `src/styles/global.css` and its theme plan (`docs/design/mars-mission-control-theme.md`), both at commit `fd845e7` of the `mission-control-site` repository. Section 10 lists where this file departs from the site and why. This file says what the tokens mean and the rules for using them. The token files move into the app's package when the app exists; their contents don't change.
+
+## 1. Five rules
+
+1. **Tokens or nothing.** A component never contains a raw colour, size, duration, shadow or font. It uses a semantic token. Lint rejects hex, `rgb()`, `px` and `ms` literals outside the token build.
+2. **Semantic names only.** Components ask for a *role* (`color.status.blocked`, `space.gap.related`), never a *value* (`red-600`, `space-4`). Primitives exist only to feed semantic tokens.
+3. **Brand orients, status informs.** A portfolio or Project may restyle its brand tokens and nothing else. Status, type, spacing, motion and accessibility never change between Projects, so the same state looks the same everywhere.
+4. **Show before you say.** If a fact can be a shape, a position, a colour role, a mark or a fill, draw it. Text is the explanation behind it, available on request and always to assistive technology.
+5. **Never colour alone.** Every state has a shape and an accessible name as well as a colour. A screenshot in greyscale must still be readable.
+
+## 2. Token tiers
+
+```
+value  →  semantic  →  component (rare)
+#c43f16   color.brand.accent   button.fill
+```
+
+- **Value:** raw colours and sizes, written only inside the token files.
+- **Semantic:** the only tier components may use. Named by role, not appearance.
+- **Component:** allowed only when a component needs a named exception, and it must alias a semantic token.
+
+Colours are sRGB with their hex, matching the site. Light is the base file; dark overrides only the colour group. The scheme follows the system unless the operator picks Light or Dark (the site's Auto / Light / Dark switch, applied before first paint). The build emits CSS custom properties (`--color-status-blocked`) and a typed TS map, so a misspelt token fails to compile.
+
+## 3. Semantic tokens
+
+### Colour roles
+
+| Group | Roles | Use |
+|---|---|---|
+| `surface` | `canvas`, `panel`, `raised`, `sunken`, `scrim`, `bubble` | `canvas` is the fallback behind the sky. `panel` is translucent (80% light, 82% dark) and never blurred, so the sky and stars show through. `raised` is the near-solid version for sheets. `bubble` is the operator's own messages, in sunset blue |
+| `ink` | `primary`, `secondary`, `muted`, `inverse` | Text and glyphs on surfaces |
+| `line` | `subtle`, `strong`, `focus`, `bubble` | Hairlines, outlines, the blue focus ring, the bubble edge |
+| `status` | `done`, `working`, `waiting`, `attention`, `blocked`, `failed`, `idle`, `unknown` | State of an object. Never brand-tinted |
+| `intent` | `primary`, `danger`, `neutral` | What an action will do |
+| `brand` | `accent`, `accent-ink`, `accent-text`, `tint` | Where you are. Rust in the base theme. `accent-ink` is text on an accent fill; `accent-text` is accent-coloured text on a panel. The only themeable group, with the brand mark and name |
+
+Only these pairings are allowed, and the token build checks each one in light and dark against WCAG 2.2 AA (4.5:1 for text, 3:1 for glyphs and edges), failing on any miss:
+
+- `ink.primary`, `ink.secondary` and `ink.muted` on `surface.canvas`, `surface.panel`, `surface.raised` and `surface.sunken`. Translucent surfaces are checked over the worst-case sky (dawn, day, dusk and night, sun included), as the site does.
+- `brand.accent-text` on any surface.
+- `ink.inverse` on filled `intent.*`, and `brand.accent-ink` on `brand.accent`. Never on a surface.
+- `ink.inverse` glyphs (not text) on filled `status.*`, at 3:1.
+- `status.*`, `line.strong` and `line.focus` as glyphs or edges on any surface.
+
+### Status vocabulary
+
+Status is the most important thing the app draws, so it has one fixed encoding everywhere.
+
+| Status | Colour role | Shape | Motion |
+|---|---|---|---|
+| `done` | green (site `ok`) | filled circle | none |
+| `working` | blue (site `explore`) | ring with a moving arc | slow rotation (stops under reduced motion) |
+| `waiting` | warm grey (site `later`) | ring with a gap | none |
+| `attention` | amber (site `busy`) | upward triangle | one arrival pulse, then still |
+| `blocked` | violet | square | none |
+| `failed` | crimson | circle with a cross | none |
+| `idle` | warm grey | dashed ring | none |
+| `unknown` | faint ink | hollow diamond | none; never shown as calm |
+
+`attention` means *the operator is needed*. Only an open Card may produce it. Next to a status glyph, the status word is set in `type.label`, the way the site's status board pairs a dot with a mono word. Rust is never a status colour: it means "Arcadia" or "this Project", not "something is wrong".
+
+### Type
+
+The site's "Quiet engineering" pack, self-hosted as variable woff2 files, so the app makes no third-party font requests:
+
+| Family | Token | Job |
+|---|---|---|
+| Instrument Sans | `font.display` | Headings and buttons, tight tracking |
+| Public Sans | `font.text` | Everything read at length |
+| JetBrains Mono | `font.mono` | Labels, status words and ids, uppercase and tracked |
+
+Six sizes, named by job: `type.display` (fluid, 30 to 48 px), `type.title` (fluid, 22 to 28 px), `type.heading`, `type.body` (17 px, line height 1.6), `type.small` and `type.label` (11 px mono, uppercase). Line height and tracking belong to the token. No other sizes. A heading may set one phrase in `brand.accent-text`, the site's two-tone heading, and never more than one.
+
+### Space, size and radius
+
+- Space is a 4-pixel scale exposed by relationship: `space.gap.tight`, `space.gap.related`, `space.gap.group`, `space.gap.section`, plus `space.inset.*` for padding. Closeness means relatedness, so the name says which.
+- `size.target.min` is 44, and nothing tappable is smaller.
+- Radius: `radius.control` (10), `radius.card` (20, the site's panel), `radius.sheet` (24) and `radius.round` for pills. Message bubbles use `radius.card` with one `radius.bubble-tail` corner.
+- Wide gaps between panels are windows onto the sky. Don't fill them.
+- `blur.chrome` (16 px) is for the sticky header and the open overlay only.
+
+### Elevation = layer
+
+Elevation matches the Workspace's approved three layers ([workspace-layers.md](docs/design/relay/workspace-layers.md)), not decoration.
+
+| Token | Layer | Holds |
+|---|---|---|
+| `elevation.scene` | Scene | The Mission Control sol sky and stars (two canvases, reused verbatim), weather, status at a glance |
+| `elevation.view` | View | The current context: routes, Plans, artifacts |
+| `elevation.overlay` | Overlay | Relay, Cards, sheets, the composer |
+| `elevation.alert` | Above all | Stop and urgent banners only |
+
+Each step pairs a z-index with, above the View, a shadow and a scrim. View panels carry no shadow: they sit flat over the sky, as on the site. Stars show faintly through panels and never in front of them. Components pick a layer, never a z-index.
+
+### Motion
+
+| Token | Duration | Use |
+|---|---|---|
+| `motion.duration.instant` | 80 ms | Press feedback |
+| `motion.duration.quick` | 160 ms | Small state changes |
+| `motion.duration.settle` | 320 ms | Objects moving between places |
+| `motion.duration.arrival` | about 5 s | A change landing vividly, then fading (weather rhythm) |
+| `motion.duration.ambient` | long, looping | Breath of a settled state |
+
+`motion.duration.sol` (10 minutes) is one simulated Martian day in the sky, which continues across pages and never restarts. Easing is `motion.ease.standard`, `.enter` and `.exit`. Motion only animates `transform`, `opacity` and `filter`. Under `prefers-reduced-motion`, `arrival` and `ambient` become a single static change and `settle` becomes a cross-fade.
+
+### Interaction states
+
+`state.hover`, `state.pressed`, `state.selected`, `state.disabled` and `state.stale` are overlays expressed as opacity tokens, applied the same way to every control. Focus is always visible and uses `line.focus`, never the brand accent. Stale dims the object and adds a "changed" mark; it never just greys out.
+
+## 4. Theming: portfolio and Project
+
+Theming exists so the operator knows *where they are* without reading. The sky is shared by every Project and is never themed: it belongs to Arcadia and carries system weather. It is resolved in three layers, each overriding only the brand group:
+
+```
+base (Arcadia)  →  portfolio  →  Project
+```
+
+A theme file sets at most these. The two colours are tokens (`color.brand.*`); the mark and name are metadata under `$extensions` → `com.arcadia.brand`, because the token format has no type for them.
+
+| Token | What it is | Limits |
+|---|---|---|
+| `color.brand.accent` | One colour | `accent-ink`, `accent-text` and the dark-scheme variants are derived, not chosen, so text on and in the accent passes AA |
+| mark | An SVG glyph or a single emoji | Shown at 16, 24 and 48 px; must read in one colour |
+| `color.brand.tint` | A low-alpha cast over `surface.panel` | Alpha capped at 0.08, so panels stay neutral, the sky still carries the colour, and contrast holds. The base theme has none |
+| name | Short display name | Used in the accessible name of the mark |
+
+Where brand appears: the Project's mark and name, a thin accent edge on the frame, selection, the primary button and the Project's routes in the portfolio view. Where it never appears: status, warnings, focus and Cards' answer buttons.
+
+The build warns when an accent sits within 20° of hue of a status colour and is saturated, and suggests the nearest safe hue. Status shapes keep it unambiguous either way.
+
+Crossing from one Project to another transitions the tint and mark over `motion.duration.settle`. That transition is the orientation cue: it should feel like walking into a different room of the same house.
+
+Implementation: themes are applied as CSS custom properties on a `data-scope` container (portfolio, then Project), so nested views inherit the nearest brand and nothing else.
+
+## 5. Show, don't tell
+
+Each kind of fact has a default visual form. Use it before writing a sentence.
+
+| Fact | Visual form | Text behind it |
+|---|---|---|
+| State | Status glyph (shape + colour role) | The status word, in the accessible name and on hover or long-press |
+| Progress | A route with stops: done stops filled, the current one ringed, ahead ones outlined | "3 of 5 stops", on request |
+| Containment | Nesting and spatial grouping: portfolio → Project → module → Plan → Action | Breadcrumb, on request |
+| Sequence and time | Position along a route, left to right or near to far | Timestamps, on request |
+| Who | Persona insignia ([agent insignia](docs/design/arcadia-agent-insignia-prompts.md)) | Name |
+| Where | Brand mark and tint | Project name |
+| How much | Fill, length or count badge | The number |
+| Needs you | The Card at the top, and an `attention` glyph on its object | The Card's one question |
+| Health overall | The sky's weather | The status line, with reasons |
+
+A screen's own words are capped at one plain sentence of summary. Records written for agents (Plans, Actions, logs) stay behind "Read the full record". A label that repeats what a glyph already says is removed, unless the glyph stands alone where no hover or long-press exists, in which case the word is shown at `type.label`.
+
+## 6. Interaction principles
+
+These are written without screens, so they hold on a phone, a desk or in XR.
+
+1. **Objects.** Everything the operator deals with is an object with an identity, a kind, a place and a state. One object looks like itself everywhere: as a node in the sky, a row in a list, or a Card. It never gets a second icon or name in another view.
+2. **Places.** Context is a place. Zooming out reaches the parent, zooming in reaches detail, and relationships keep their positions so the operator can learn where things live. Moving between portfolios and Projects is moving between places, marked by brand.
+3. **States.** Each kind of object declares its finite states, and every state has an encoding from §3. Appearance follows the recorded state only. Animation can show a change that happened; it never implies approval or progress that hasn't. Mission Control's rule holds here too: every status on screen is real, and nothing pretends to be a readout.
+4. **Decisions.** Only a Card asks for anything. One question, up to four options with a one-line consequence each, a marked recommendation, and the answer given in place. An answered Card is sealed with who, where and when. Nothing else, including a chat message, asks for a choice.
+5. **Attention.** Attention is spent, not grabbed. Three levels: *ambient* (the sky; the default), *notice* (a badge or arrival pulse) and *interrupt* (Stop and urgent banners only). At most one thing calls for the operator at a time. Everything else waits in its place.
+6. **Never wait.** Every input gets a response within `motion.duration.instant`: the place changes at once and the data fills in, with a line saying what it is reading.
+7. **Reversible by default.** Where a step can be undone, do it and offer undo. Where it can't, say so on the option itself.
+
+### Mapping to other media
+
+| Principle | Phone and web | XR |
+|---|---|---|
+| Layers | Scene, View, Overlay as z-order | Far field, working plane, near field at hand |
+| Places | Routes and nesting, zoom | Rooms and anchored positions in space |
+| Brand | Tint, mark, accent edge | Ambient light and a marker at the room's threshold |
+| Status | Glyph shape + colour | Glyph form on the object, plus a spatial sound |
+| Attention | Ambient, notice, interrupt | Periphery, glance-at, in front of you |
+| Decisions | Card in the overlay | Card brought to hand; answered by touch, gaze or voice |
+
+## 7. Accessibility floor
+
+WCAG 2.2 AA contrast, verified by the token build. 44-pixel targets. Visible focus. Every glyph, mark and route has an accessible name. Reduced motion and reduced transparency are honoured. Light and dark are both first-class. Nothing depends on hover alone.
+
+## 8. Changing the design
+
+- A design change is a PR that edits the token file and, when meaning changes, this file. Components should rarely change for a design change; if many do, a token is missing.
+- The app's visual tests screenshot a reference screen under the base theme and two sample Project themes, in light and dark.
+- New semantic tokens need a role that no existing token covers. Prefer reusing a role over adding one.
+
+## 9. From the current dashboard
+
+The Next.js dashboard's palette maps onto roles, so nothing learned there is lost:
+
+| Dashboard | Role |
+|---|---|
+| `canvas`, `panel`, `line` | `surface.canvas`, `surface.panel`, `line.subtle` |
+| `ink`, `muted` | `ink.primary`, `ink.muted` |
+| `moss` | `status.done`, and `intent.primary` in the base theme only |
+| `steel` | `status.working` |
+| `gold` | `status.attention` |
+| `clay` | `status.failed` |
+
+The dashboard's colours are superseded by the Mission Control values. The sol sky and weather are reused as the Scene ([mission-control-sky-react-reuse.md](docs/design/mission-control-sky-react-reuse.md)); the sky keeps its own keyframe tables (`sol-phase.ts`) and is not driven by these tokens.
+
+## 10. Where this departs from Mission Control
+
+The site is a marketing page that measures demand; the app is a control surface. These are the deliberate differences:
+
+| Mission Control site | This app | Why |
+|---|---|---|
+| Amber (`busy`) means "in progress" | Amber means "needs you" (`attention`); in progress is blue | The operator's attention is the scarcest thing, so the warmest status colour is reserved for it |
+| Four statuses: ok, busy, explore, later | Eight, adding violet `blocked` and crimson `failed` | The app must show stuck and broken work. Both hues sit at least 20° from rust so they never read as brand |
+| Status is a dot plus a mono word | Status is a shape plus colour plus word | Never colour alone, and the shape must survive without the word in dense views |
+| One file, "a few tokens", no design system (site PRD §21 #12) | Strict semantic tokens with a lint rule | The app is large, themed per Project and must change from one place |
+| Theme is the site's only one | Portfolio and Project can set accent, tint, mark and name | Orientation across many Projects |
+| Rust everywhere a brand moment appears | Rust only in the base theme; a Project's accent replaces it inside that Project | Each Project's room needs its own light |
+
+## 11. Open
+
+- The lowercase **arcadia** wordmark and the final Arcadia mark.
+- Whether `waiting` and `idle` need different colours, not just different shapes.
+- Dark-scheme values for a Project accent are derived; the derivation rule (likely lighten in OKLCH until 4.5:1 on the dark panel) needs a test.
