@@ -61,7 +61,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
       </nav>
 
       <section aria-label="Conversation" className="pane-talk">
-        <Conversation project={p} people={crew} />
+        <Conversation key={p.slug} project={p} people={crew} />
       </section>
 
       <aside className="panel side stack pane-map" aria-label="Project map">

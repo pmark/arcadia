@@ -27,6 +27,13 @@ export function Conversation({ project, people }: { project: FullProject; people
   const { run, busy, error } = useWrite();
   const coordinator = useCoordinatorStatus(useOverHttp());
   const [pending, setPending] = useState<Pending | null>(null);
+  const turn = useRef<AbortController | null>(null);
+  useEffect(() => () => turn.current?.abort(), []);
+  const replyId = pending?.reply?.id;
+  const arrived = !!replyId && !!messages.data?.some((m) => m.id === replyId);
+  useEffect(() => {
+    if (arrived) setPending(null);
+  }, [arrived]);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const count = (messages.data?.length ?? 0) + (pending ? 1 + Math.floor(pending.text.length / 200) : 0);
@@ -52,25 +59,35 @@ export function Conversation({ project, people }: { project: FullProject; people
       if (!ok) setText(t);
       return;
     }
-    setPending({ said: null, text: "", tool: null });
+    const abort = new AbortController();
+    turn.current = abort;
+    setPending({ said: null, text: "", tool: null, reply: null });
+    let stored: ConversationMessage | null = null;
     await run(async () => {
       let said = false;
       try {
-        for await (const ev of streamTurn(slug, t)) {
+        for await (const ev of streamTurn(slug, t, abort.signal)) {
           if (ev.kind === "said") {
             said = true;
             setPending((p) => p && { ...p, said: ev.message });
           } else if (ev.kind === "delta") setPending((p) => p && { ...p, text: p.text + ev.text, tool: null });
           else if (ev.kind === "tool") setPending((p) => p && { ...p, tool: ev.name });
-          else if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
+          else if (ev.kind === "reply" || (ev.kind === "error" && ev.reply)) {
+            stored = ev.kind === "reply" ? ev.message : ev.reply!;
+            const message = stored;
+            setPending((p) => p && { ...p, reply: message, tool: null });
+          }
+          if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
         }
       } catch (e) {
         if (!said) setText(t); // nothing was stored, so the words go back in the composer
+        if (abort.signal.aborted) return false;
         throw e;
       }
       return true;
     });
-    setPending(null);
+    // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
+    if (!stored) setPending(null);
   };
 
   return (
@@ -82,12 +99,13 @@ export function Conversation({ project, people }: { project: FullProject; people
       )}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data
-          .filter((m) => m.id !== pending?.said?.id)
+          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId)
           .map((m) => (
             <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
           ))}
         {pending?.said && <Message message={pending.said} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
-        {pending && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
+        {pending?.reply && <Message message={pending.reply} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
+        {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
       <div ref={end} />
       <form
@@ -131,6 +149,8 @@ interface Pending {
   text: string;
   /** A tool the coordinator is using right now, e.g. Read. */
   tool: string | null;
+  /** The stored reply, held until the refetched thread carries it. */
+  reply: ConversationMessage | null;
 }
 
 const TOOL_WORDS: Record<string, string> = { Read: "Reading", Grep: "Searching", Glob: "Looking through files" };

@@ -6,14 +6,49 @@
  *   pnpm --filter arcadia-web add @anthropic-ai/claude-agent-sdk
  * It signs in the way Claude Code on the host does.
  *
- * The coordinator is read-only: Read, Grep and Glob in the Project's
- * repository, nothing else, and `dontAsk` refuses any tool not listed.
+ * The coordinator is read-only: Read, Grep and Glob inside the Project's
+ * repository, nothing else. No settings files are loaded (so no hooks,
+ * permission rules or MCP servers from the repo or the host user), and every
+ * tool use passes through canReadInside, which refuses paths outside the repo.
  */
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
+/** A backstop: refused even if a future SDK default turned one on. */
+const NEVER = ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"];
+/** Which input field names a path, per tool. Grep and Glob default to cwd when it is absent. */
+const PATH_FIELD: Record<string, string> = { Read: "file_path", Grep: "path", Glob: "path" };
+
+type Permission = { behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string };
+
+/** Allows only the read-only tools, and only on paths inside root (symlinks resolved). */
+export function canReadInside(root: string) {
+  // Resolve symlinks through the nearest existing ancestor, so a missing file under a link is judged by where the link goes.
+  const real = (p: string): string => {
+    const abs = resolve(p);
+    try {
+      return realpathSync(abs);
+    } catch {
+      const parent = dirname(abs);
+      return parent === abs ? abs : join(real(parent), basename(abs));
+    }
+  };
+  const base = real(root);
+  return async (toolName: string, input: Record<string, unknown>): Promise<Permission> => {
+    const field = PATH_FIELD[toolName];
+    if (!field) return { behavior: "deny", message: `The coordinator can only read this Project (${toolName} is not allowed).` };
+    const raw = input[field];
+    if (raw !== undefined && typeof raw !== "string") return { behavior: "deny", message: `${field} must be a path` };
+    const target = real(resolve(base, raw ?? "."));
+    const rel = relative(base, target);
+    if (rel.startsWith("..") || isAbsolute(rel)) return { behavior: "deny", message: "The coordinator can only read inside this Project's repository." };
+    return { behavior: "allow", updatedInput: input };
+  };
+}
 
 /** The few SDK message fields this adapter reads, kept structural so the SDK stays optional. */
 interface SdkMessage {
@@ -61,15 +96,20 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         return;
       }
       const abortController = new AbortController();
-      input.signal.addEventListener("abort", () => abortController.abort(), { once: true });
+      const onAbort = () => abortController.abort();
+      input.signal.addEventListener("abort", onAbort, { once: true });
       const options: Record<string, unknown> = {
         cwd: input.cwd,
         includePartialMessages: true,
         abortController,
         tools: READ_ONLY_TOOLS,
-        allowedTools: READ_ONLY_TOOLS,
-        permissionMode: "dontAsk",
-        settingSources: ["project"],
+        disallowedTools: NEVER,
+        // Not allowedTools: a listed tool skips canUseTool, and every read must be checked.
+        permissionMode: "default",
+        canUseTool: canReadInside(input.cwd),
+        settingSources: [],
+        mcpServers: {},
+        strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
         systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle) },
         ...(opts.model ? { model: opts.model } : {}),
@@ -111,6 +151,8 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         if (input.signal.aborted) return;
         yield { kind: "error", message: error instanceof Error ? error.message : String(error) };
         return;
+      } finally {
+        input.signal.removeEventListener("abort", onAbort);
       }
       yield { kind: "done", text };
     }
@@ -121,7 +163,7 @@ export function coordinatorBrief(projectTitle: string): string {
   return [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
-    "You can read this Project's repository (Read, Grep, Glob) to answer accurately. You cannot change files, run commands, approve plans, answer cards or start work.",
+    "You can read this Project's repository (Read, Grep, Glob) to answer accurately; start from its CLAUDE.md or AGENTS.md and docs index when you need context. You cannot change files, run commands, approve plans, answer cards or start work.",
     "If the operator asks for a change, say what you would propose and that they can add it as a task or proposal in the app; don't claim you did it."
   ].join("\n");
 }

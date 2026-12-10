@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { readCoordinatorEvents, type CoordinatorEvent } from "../src/contract/coordinator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorRuntime } from "./coordinator.ts";
-import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+import { canReadInside, createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
 
 const SLUG = "ppn";
@@ -146,7 +146,9 @@ describe("Agent SDK runtime", () => {
       },
       dir
     );
-    expect(calls[0].options).toMatchObject({ tools: ["Read", "Grep", "Glob"], allowedTools: ["Read", "Grep", "Glob"], permissionMode: "dontAsk", includePartialMessages: true });
+    expect(calls[0].options).toMatchObject({ tools: ["Read", "Grep", "Glob"], permissionMode: "default", settingSources: [], mcpServers: {}, strictMcpConfig: true, includePartialMessages: true });
+    expect(calls[0].options.allowedTools).toBeUndefined(); // listed tools would skip the path check
+    expect(calls[0].options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "Write", "Edit", "WebFetch"]));
     expect(calls[0].options.resume).toBeUndefined();
     expect(calls[0].prompt).toContain("Status?");
     expect(calls[1].options.resume).toBe("sess-1");
@@ -163,6 +165,28 @@ describe("Agent SDK runtime", () => {
     const events = [];
     for await (const e of failing.turn({ slug: SLUG, projectTitle: "P", cwd: "/", text: "x", history: [], signal: new AbortController().signal })) events.push(e);
     expect(events).toContainEqual({ kind: "error", message: "error_max_turns" });
+  });
+});
+
+describe("coordinator read scope", () => {
+  it("allows reads inside the repo and refuses everything else", async () => {
+    const root = mkdtempSync(join(tmpdir(), "repo-"));
+    const can = canReadInside(root);
+    expect((await can("Read", { file_path: join(root, "README.md") })).behavior).toBe("allow");
+    expect((await can("Read", { file_path: "docs/INDEX.md" })).behavior).toBe("allow");
+    expect((await can("Grep", { pattern: "x" })).behavior).toBe("allow");
+    expect((await can("Read", { file_path: "/etc/passwd" })).behavior).toBe("deny");
+    expect((await can("Read", { file_path: join(root, "..", "elsewhere") })).behavior).toBe("deny");
+    expect((await can("Glob", { pattern: "*", path: tmpdir() })).behavior).toBe("deny");
+    expect((await can("Bash", { command: "ls" })).behavior).toBe("deny");
+    expect((await can("Write", { file_path: join(root, "a") })).behavior).toBe("deny");
+  });
+
+  it("refuses a symlink that leaves the repo", async () => {
+    const root = mkdtempSync(join(tmpdir(), "repo-"));
+    const outside = mkdtempSync(join(tmpdir(), "out-"));
+    symlinkSync(outside, join(root, "escape"));
+    expect((await canReadInside(root)("Read", { file_path: join(root, "escape", "secret") })).behavior).toBe("deny");
   });
 });
 

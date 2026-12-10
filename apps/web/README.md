@@ -71,7 +71,7 @@ http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127
 
 - `src/contract/coordinator.ts`: `GET /api/v1/coordinator` says whether it is live; `POST /api/v1/projects/:slug/conversation/stream` answers with server-sent events (`said`, `tool`, `delta`, then `reply` or `error`). The same Host/Origin/JSON guard as every other write applies.
 - `server/coordinator.ts`: stores both sides in the conversation log, allows one turn per Project at a time, and keeps each Project's SDK session id in `<stateDir>/coordinator-sessions.json` so the conversation resumes across turns and restarts. A failed turn leaves a system note in the thread.
-- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository (`Read`, `Grep`, `Glob`, with `dontAsk` refusing anything else). It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK is imported on the first turn, so it is needed only on a host that turns this on: `pnpm --filter arcadia-web add @anthropic-ai/claude-agent-sdk`.
+- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository. Its tools are `Read`, `Grep` and `Glob`; every use goes through `canReadInside`, which refuses any path outside the repo (symlinks resolved); no settings files load, so the repo's hooks, permission rules and MCP servers don't run. It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK is imported on the first turn, so it is needed only on a host that turns this on: `pnpm --filter arcadia-web add @anthropic-ai/claude-agent-sdk`.
 - Try it on fixtures: `ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web dev`, open a Project, and talk.
 
 ## Design system in code
@@ -86,6 +86,7 @@ http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127
 ## Owed next
 
 - Wire `operatorAppHandler` into the host process once #3399 merges, then try `ARCADIA_COORDINATOR_CHAT=agent-sdk` on one Project with the SDK installed.
+- A resumed session sees only the new message; feed it what was added to the thread since its last turn (cards, plain-say messages).
 - Let the coordinator raise cards and record proposals through the operator's verbs, behind the same review as any new authority.
 - SVG marks from theme files (emoji and inline paths work now).
 - The worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).
