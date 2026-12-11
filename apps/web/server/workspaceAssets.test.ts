@@ -16,6 +16,9 @@ function store() {
   writeFileSync(join(assets, "arcadia", "design", "x", "notes.txt"), "text");
   writeFileSync(join(root, "secret.png"), "SECRET");
   symlinkSync(join(root, "secret.png"), join(assets, "arcadia", "design", "x", "link.png"));
+  mkdirSync(join(assets, "other"), { recursive: true });
+  writeFileSync(join(assets, "other", "private.png"), "OTHER");
+  symlinkSync(join(assets, "other", "private.png"), join(assets, "arcadia", "design", "x", "cross.png"));
   return assets;
 }
 
@@ -40,6 +43,9 @@ describe("workspace assets", () => {
     expect(reader.read("arcadia", "design/../../secret.png")).toBeNull();
     expect(reader.read("arcadia", "design/x/missing.png")).toBeNull();
     expect(reader.read("other", "design/x/1-shot.png")).toBeNull();
+    // A link in one project's folder never serves another project's file.
+    expect(reader.read("arcadia", "design/x/cross.png")).toBeNull();
+    expect(reader.read("other", "private.png")?.bytes.toString()).toBe("OTHER");
   });
 
   it("serves them at /api/v1/assets/<project>/<key>, and nothing when off", async () => {
@@ -60,6 +66,7 @@ describe("workspace assets", () => {
         expect(ok.csp).toContain("sandbox");
         expect((await get(port, "/api/v1/assets/arcadia/design/x/..%2F..%2F..%2Fsecret.png")).status).toBe(404);
         expect((await get(port, "/api/v1/assets/arcadia/design/x/link.png")).status).toBe(404);
+        expect((await get(port, "/api/v1/assets/arcadia/design/x/cross.png")).status).toBe(404);
         expect((await get(port, "/api/v1/assets/Arcadia/design/x/1-shot.png")).status).toBe(404);
         expect((await get(port, "/api/v1/assets/arcadia/design/x/1-shot.png", "evil.example")).status).toBe(403);
       } finally {

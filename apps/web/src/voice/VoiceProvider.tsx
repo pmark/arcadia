@@ -404,12 +404,15 @@ function Voice({ children }: { children: ReactNode }) {
         e.preventDefault();
         toggleRef.current();
       } else if (e.key === "Escape" && (window.speechSynthesis?.speaking || listener.current)) {
+        // Claimed here, so the Focus Board's own Escape (back to the board's pick) leaves the stage alone.
+        e.preventDefault();
         stopSpeaking();
         listener.current?.stop();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture phase: runs before page-level key handlers, which check defaultPrevented.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   useEffect(() => () => stopSpeaking(), []);

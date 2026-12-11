@@ -52,7 +52,8 @@ export function workspaceAssetReader(assetsDir: string): AssetReader {
       let root: string;
       let real: string;
       try {
-        root = realpathSync(assetsDir);
+        // The project's own folder, so a link in one project can't serve another's file.
+        root = realpathSync(join(assetsDir, project));
         real = realpathSync(file);
       } catch {
         return null;
