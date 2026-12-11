@@ -28,11 +28,21 @@ export interface CardsFile {
   batches: CardBatch[];
 }
 
+export interface LoopDiscordConfig {
+  /** Off by default. When on, each digest becomes one short Discord ping with one link. */
+  enabled: boolean;
+  /** A channel alias from the bot's DISCORD_PING_CHANNELS, or null for its default channel. */
+  channel?: string | null;
+}
+
 export interface LoopConfig {
   /** Second switch beside the env flag. Both must be on for a tick to act. */
   enabled: boolean;
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  discord: LoopDiscordConfig;
+  /** Base URL of the operator web app, used for digest links, e.g. http://arcadia.local:5173 */
+  appUrl: string | null;
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -122,7 +132,8 @@ export class LoopStore {
   }
 
   readConfig(): LoopConfig {
-    return { enabled: false, digestEveryMinutes: 60, ...(readJson<Partial<LoopConfig>>(this.configFile) ?? {}) };
+    const stored = readJson<Partial<LoopConfig>>(this.configFile) ?? {};
+    return { enabled: false, digestEveryMinutes: 60, appUrl: null, ...stored, discord: { enabled: false, channel: null, ...(stored.discord ?? {}) } };
   }
 
   writeConfig(config: LoopConfig): void {
