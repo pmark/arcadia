@@ -161,16 +161,19 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
   );
 }
 
-/** The files one pull request changes (first 300), for deciding who merges it. Read-only. */
+/**
+ * Every file one pull request changes, for deciding who merges it. Read-only. Throws rather than
+ * return part of a list (GitHub lists at most 3,000), so an unseen file can't let a merge through.
+ */
 export async function githubPrFiles(repo: string, number: number): Promise<PrFile[]> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
   const out: PrFile[] = [];
-  for (let page = 1; page <= 3; page += 1) {
+  for (let page = 1; page <= 30; page += 1) {
     const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; additions?: number; deletions?: number }[];
     out.push(...batch.map((f) => ({ filename: String(f.filename ?? ""), additions: Number(f.additions ?? 0), deletions: Number(f.deletions ?? 0) })));
-    if (batch.length < 100) break;
+    if (batch.length < 100) return out;
   }
-  return out;
+  throw new Error(`${repo}#${number} changes more files than GitHub lists (3,000).`);
 }
 
 /** Maps with at most `limit` running at once, in order. */
