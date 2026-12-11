@@ -138,6 +138,24 @@ export interface LoopProjectSettings {
   paused: boolean;
   /** IANA time zone for the daily cap's day boundary. */
   timeZone: string;
+  /**
+   * The code review every pull request must pass before the coordinator
+   * merges it: "auto" (unset; the coding agent's own code-review skill, else
+   * Arcadia's arcadia-code-review), a skill name, or a repo-relative path to a
+   * .md procedure. Swapping it changes which review runs, never whether one runs.
+   */
+  reviewSkill?: string;
+}
+
+export const REVIEW_SKILL_AUTO = "auto";
+
+/** null when a reviewSkill setting is usable; otherwise why not. */
+export function reviewSkillProblem(value: string): string | null {
+  const v = value.trim();
+  if (v === REVIEW_SKILL_AUTO) return null;
+  if (/^[a-z0-9]+(?:[-:][a-z0-9]+)*$/.test(v) && v.length <= 64) return null;
+  if (/\.md$/.test(v) && !v.startsWith("/") && !v.split(/[/\\]/).includes("..") && v.length <= 200) return null;
+  return 'reviewSkill must be "auto", a skill name like code-review, or a repo-relative path to a .md procedure.';
 }
 
 export interface LoopProject {

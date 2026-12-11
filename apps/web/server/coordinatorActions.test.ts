@@ -6,6 +6,38 @@ import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { checkQuote, createCoordinatorActions, githubRepoOf, type CoordinatorAction, type PullRequests, type PullState } from "./coordinatorActions.ts";
 import { ACTIONS_SERVER, canUseCoordinatorTools, coordinatorBrief, createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
+
+/** A review gate whose verdicts the test sets; "pass" reviews head abc123 by default. */
+function fakeReviews(verdicts: Record<string, ReviewReceipt["verdict"] | "running"> = { abc123: "pass" }) {
+  const started: ReviewRequest[] = [];
+  const receipt = (r: ReviewRequest, verdict: ReviewReceipt["verdict"]): ReviewReceipt => ({
+    repo: r.repo,
+    number: r.number,
+    headSha: r.headSha,
+    verdict,
+    findings: verdict === "blocking" ? [{ severity: "blocking", file: "src/a.ts", line: 3, summary: "drops the last row" }] : [],
+    skill: "code-review",
+    setting: "auto",
+    model: "sonnet",
+    sessionId: "rev-1",
+    startedAt: "t0",
+    endedAt: "t1",
+    ...(verdict === "failed" ? { reason: "timed out" } : {})
+  });
+  const reviews: ReviewGate = {
+    status: (r): ReviewStatus => {
+      const v = verdicts[r.headSha];
+      return !v ? { state: "none" } : v === "running" ? { state: "running", startedAt: "t0" } : { state: "done", receipt: receipt(r, v) };
+    },
+    start: (r) => {
+      started.push(r);
+      verdicts[r.headSha] = "running";
+      return { state: "running", startedAt: "t0" };
+    }
+  };
+  return { reviews, started };
+}
 
 function fakePulls(initial: Partial<PullState> = {}) {
   const calls: string[] = [];
@@ -27,12 +59,13 @@ function fakePulls(initial: Partial<PullState> = {}) {
   return { pulls, calls };
 }
 
-function setup(words: string, pullOpts: Partial<PullState> = {}) {
+function setup(words: string, pullOpts: Partial<PullState> = {}, verdicts?: Parameters<typeof fakeReviews>[0]) {
   const notes: ConversationMessage[] = [];
   const source = createFixtureSource();
   const { pulls, calls } = fakePulls(pullOpts);
+  const { reviews, started } = fakeReviews(verdicts);
   const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
-  const factory = createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 });
+  const factory = createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls, reviews, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 });
   const verbs = factory({ slug: "ppn", operatorWords: words });
   const verb = (name: string) => verbs.find((v) => v.name === name) as CoordinatorAction;
   const log = () =>
@@ -40,7 +73,7 @@ function setup(words: string, pullOpts: Partial<PullState> = {}) {
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { source, verb, calls, notes, log };
+  return { source, verb, calls, notes, log, started };
 }
 
 describe("the quote gate", () => {
@@ -78,7 +111,7 @@ describe("merge_pull_request", () => {
   it("marks a draft ready, merges at the head sha, logs it and notes it in the conversation", async () => {
     const s = setup("They look right. Mark it ready and merge #1009.", { draft: true, mergeableState: "draft" });
     const out = await s.verb("merge_pull_request").run({ url: "https://github.com/Acme/PPN/pull/1009", quote: "mark it ready and merge #1009" });
-    expect(out).toMatch(/^Merged acme\/ppn#1009 .* \(marked ready first\)\.$/);
+    expect(out).toMatch(/^Merged acme\/ppn#1009 .* \(marked ready first\), reviewed at abc123\.$/);
     expect(s.calls).toEqual(["read acme/ppn#1009", "ready acme/ppn#1009", "read acme/ppn#1009", "merge acme/ppn#1009@abc123"]);
     expect(s.log()).toEqual([expect.objectContaining({ outcome: "attempt" }), expect.objectContaining({ project: "ppn", verb: "merge_pull_request", outcome: "done", quote: "mark it ready and merge #1009" })]);
     expect(s.notes).toHaveLength(1);
@@ -108,11 +141,55 @@ describe("merge_pull_request", () => {
   });
 });
 
+describe("the review gate on merge_pull_request", () => {
+  const url = "https://github.com/acme/ppn/pull/7";
+  it("starts an independent review and refuses to merge a head nobody has reviewed, even on the operator's word", async () => {
+    const s = setup("merge #7", {}, {});
+    const out = await s.verb("merge_pull_request").run({ url, quote: "merge #7" });
+    expect(out).toMatch(/^Not done\. #7 at abc123 hasn't had an independent code review yet.*One has started/);
+    expect(s.calls.some((c) => c.startsWith("merge"))).toBe(false);
+    expect(s.started).toEqual([expect.objectContaining({ slug: "ppn", repo: "acme/ppn", number: 7, headSha: "abc123" })]);
+    // Asked again while it runs: still no merge, and no second review.
+    expect(await s.verb("merge_pull_request").run({ url, quote: "merge #7" })).toMatch(/still in its independent code review/);
+    expect(s.started).toHaveLength(1);
+  });
+
+  it("refuses a head whose review found a blocking issue, and names it", async () => {
+    const s = setup("merge #7", {}, { abc123: "blocking" });
+    expect(await s.verb("merge_pull_request").run({ url, quote: "merge #7" })).toMatch(/found 1 blocking issue: src\/a\.ts:3: drops the last row/);
+    expect(s.calls.some((c) => c.startsWith("merge"))).toBe(false);
+    expect(s.started).toEqual([]);
+  });
+
+  it("counts a review only for the head it read: a push needs a new one", async () => {
+    const s = setup("merge #7", { headSha: "def456" }, { abc123: "pass" });
+    expect(await s.verb("merge_pull_request").run({ url, quote: "merge #7" })).toMatch(/def456 hasn't had an independent code review/);
+    expect(s.started.map((r) => r.headSha)).toEqual(["def456"]);
+    expect(s.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
+  it("starts again after a review that didn't finish", async () => {
+    const s = setup("merge #7", {}, { abc123: "failed" });
+    expect(await s.verb("merge_pull_request").run({ url, quote: "merge #7" })).toMatch(/didn't finish \(timed out\), so another has started/);
+    expect(s.started).toHaveLength(1);
+  });
+
+  it("review_pull_request starts a review on the operator's word, or reports the one it has", async () => {
+    const fresh = setup("please review #7", {}, {});
+    expect(await fresh.verb("review_pull_request").run({ url, quote: "review #7" })).toMatch(/^Independent review of acme\/ppn#7 at abc123 started/);
+    expect(fresh.started).toHaveLength(1);
+    expect(await fresh.verb("review_pull_request").run({ url, quote: "something else" })).toMatch(/^Not done/);
+    const done = setup("review #7", {}, { abc123: "pass" });
+    expect(await done.verb("review_pull_request").run({ url, quote: "review #7" })).toMatch(/passed, by code-review on sonnet/);
+    expect(done.started).toEqual([]);
+  });
+});
+
 describe("the record", () => {
   it("runs nothing when the log can't be written", async () => {
     const { pulls, calls } = fakePulls();
     const dir = mkdtempSync(join(tmpdir(), "acts-"));
-    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls, allowedRepos: async () => ["acme/ppn"], logFile: dir, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls, reviews: fakeReviews().reviews, allowedRepos: async () => ["acme/ppn"], logFile: dir, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
     expect(await verbs[0].run({ url: "https://github.com/acme/ppn/pull/1", quote: "merge it" })).toMatch(/log couldn't be written/);
     expect(calls).toEqual([]);
   });
@@ -120,7 +197,7 @@ describe("the record", () => {
   it("keeps a done action done when the conversation note fails", async () => {
     const { pulls } = fakePulls();
     const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "a.jsonl");
-    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => { throw new Error("disk"); } }, pulls, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => { throw new Error("disk"); } }, pulls, reviews: fakeReviews().reviews, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
     const out = await verbs[0].run({ url: "https://github.com/acme/ppn/pull/1", quote: "merge it" });
     expect(out).toMatch(/^Merged .*Done, but its note couldn't be added/);
     expect(readFileSync(logFile, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { outcome: string }).outcome)).toEqual(["attempt", "done"]);

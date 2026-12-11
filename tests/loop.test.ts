@@ -151,6 +151,15 @@ describe("rails", () => {
     expect((await tick()).projects[0].skipped).toBe("project is paused");
   });
 
+  it("keeps a per-project review skill, checked, defaulting to auto", () => {
+    const { api } = setup();
+    expect(api.getProject("ppn").settings.reviewSkill).toBeUndefined();
+    expect(api.updateSettings("ppn", { reviewSkill: " code-review " }).reviewSkill).toBe("code-review");
+    expect(api.updateSettings("ppn", { reviewSkill: "docs/review.md" }).reviewSkill).toBe("docs/review.md");
+    expect(() => api.updateSettings("ppn", { reviewSkill: "../outside.md" })).toThrow(/reviewSkill must be/);
+    expect(api.getProject("ppn").settings.reviewSkill).toBe("docs/review.md");
+  });
+
   it("refuses to start when the spend guard refuses", async () => {
     const { api, launcher } = setup();
     approvedPlanWithTasks(api, ["A"]);

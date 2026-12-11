@@ -22,6 +22,8 @@ export interface LoopSettings {
   maxStartsPerDay: number;
   maxAttempts: number;
   paused: boolean;
+  /** The review every PR passes before the coordinator merges it; unset means "auto". */
+  reviewSkill?: string;
 }
 
 export interface LoopModule {
