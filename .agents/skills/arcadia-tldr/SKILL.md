@@ -31,9 +31,10 @@ kept between one day and one week back (the last day when there was none):
 - tasks that failed in the window, with the worker's own summary.
 
 Each task appears once: when a card tells it, the task's own line is left out.
-A "Ready to merge" card the operator hasn't acknowledged counts as waiting on
-them, and an acknowledged result still counts as done. Times arrive already
-written in the operator's time zone ("Thu 9:18 PM"). The snapshot is its own
+A "Ready to merge" card counts as waiting on them while the board shows its
+pull requests unmerged (or, without board facts, until they acknowledge it), and an acknowledged result still counts as done. Times arrive already
+written in the operator's time zone, which is the host's, since the host is
+their own machine ("Thu 9:18 PM"). The snapshot is its own
 block in the prompt, apart from the conversation.
 
 Anything else (the recent conversation, the repository) is context, read only

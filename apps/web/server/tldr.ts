@@ -67,6 +67,14 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
   const when = (iso: string) => spoken(iso, timeZone);
   /** Tasks already told through a card, so a task never shows twice. */
   const told = new Set<string>();
+  /** What the board knows of each launched task's unmerged pull requests; the surest sign a merge still waits. */
+  const pending = new Map((board?.steps ?? []).flatMap((st) => (st.task ? [[st.task.id, st.task.pendingMerges ?? []] as const] : [])));
+
+  // A ready-to-merge card waits while its pull requests are unmerged; without board facts, until the operator acknowledges it.
+  const waitsOnMerge = (card: DecisionCard) => {
+    const prs = card.taskId ? pending.get(card.taskId) : undefined;
+    return prs ? prs.length > 0 : !card.answer;
+  };
 
   for (const card of cards) {
     if (card.project !== project.slug) continue;
@@ -76,7 +84,7 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
       if (card.taskId) told.add(card.taskId);
       const gist = `${oneLine(card.body)}${links(card.links)}`;
       if (card.kind === "failed") stuck.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
-      else if (card.title.startsWith("Ready to merge") && !card.answer) needs.push(`Ready to merge, not yet acknowledged, so it may still need the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
+      else if (card.title.startsWith("Ready to merge") && waitsOnMerge(card)) needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
       else done.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
       continue;
     }
@@ -115,7 +123,7 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
 
   const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
   return [
-    `TLDR snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${when(since.toISOString())}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
+    `TLDR snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
     ...list("Waiting on the operator:", needs),
     ...list("Finished in the window:", done),
     ...list("Failed or stuck:", stuck)
@@ -123,10 +131,16 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
 }
 
 /** A time as a voice reads it, in the operator's zone: "Thu 9:18 PM". */
-export function spoken(iso: string, timeZone?: string): string {
+export function spoken(iso: string, timeZone?: string, withDate = false): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(d);
+  const fmt = (zone?: string) =>
+    new Intl.DateTimeFormat("en-US", { weekday: "short", ...(withDate ? { month: "short", day: "numeric" } : {}), hour: "numeric", minute: "2-digit", ...(zone ? { timeZone: zone } : {}) }).format(d);
+  try {
+    return fmt(timeZone);
+  } catch {
+    return fmt(); // an unknown zone name: the host's zone rather than a failed reply
+  }
 }
 
 function oneLine(text: string, max = 240): string {

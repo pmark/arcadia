@@ -153,9 +153,17 @@ describe("cards about finished work", () => {
     expect(text.split("Finished in the window:")[1]).toContain("Done: Tool shed");
   });
 
+  it("goes by the board's unmerged pull requests when it knows them", () => {
+    const merged = { steps: [{ code: "GC-9", project: "garden", kind: "agent", title: "x", detail: "", task: { id: "t9", pendingMerges: [] } }], killed: false } as unknown as Board;
+    const text = tldrSnapshot({ project, cards: [info({ id: "m", taskId: "t9", title: "Ready to merge: Seed page" })], board: merged, since, now: NOW }).join("\n");
+    expect(text.split("Finished in the window:")[1]).toContain("Ready to merge: Seed page");
+  });
+
   it("gives times in the operator's zone, as a voice reads them", () => {
     expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
     expect(snap([])).toContain("(America/Los_Angeles)");
+    expect(snap([])).toContain("window since Thu, Mar 5, 8:00 AM");
+    expect(() => spoken("2026-03-06T05:18:00Z", "Not/AZone")).not.toThrow();
   });
 });
 
