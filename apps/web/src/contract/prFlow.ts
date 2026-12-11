@@ -103,6 +103,22 @@ export const STAGE_WORD: Record<FlowStage, string> = {
   draft: "draft"
 };
 
+/**
+ * Who moves next, in one spoken line that always ends with who merges.
+ * Arcadia never merges on its own: every road ends at the operator's Merge.
+ */
+export function nextStep(pr: FlowPr): string {
+  if (pr.stage === "ready") return "Next: your Merge.";
+  if (pr.stage === "stale") return "Next: your Merge or Archive.";
+  if (pr.stage === "draft") return "Next: its author marks it ready. Then review, then your Merge.";
+  if (pr.stage === "checking") return "Next: GitHub finishes its checks. Then your Merge.";
+  if (pr.stage === "reviewing") return "Next: Sage finishes the review. Then your Merge.";
+  if (pr.stage === "needs-review") return "Next: an independent review starts. Then your Merge.";
+  if (pr.fixing) return "Next: Ellis finishes the fix. Then review again, then your Merge.";
+  if (pr.owner === "author") return "Next: its author fixes it. Then review, then your Merge.";
+  return "Next: a fix (press Fix to send Ellis). Then review, then your Merge.";
+}
+
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
 export function mergeAllWords(count: number, armed = false): string {
   const which = count === 2 ? "both" : `all ${count}`;
