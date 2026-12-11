@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Persona } from "../contract/operator.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
-import { href } from "../client/router.ts";
+import { go, href, parse, type BoardFocus } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -11,7 +11,6 @@ import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
-import { NeedsYou } from "./Portfolio.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
@@ -20,11 +19,13 @@ import { LoopSwitch } from "../components/LoopSwitch.tsx";
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
 
 /**
- * The Focus Board: everything on the operator's plate, one obvious next
- * step first, then each project's steps in order. Agent steps launch with
- * one press; the operator's own steps open as step-by-step instructions.
+ * The Focus Board, built for one focus (Iris's design, 2026-12-11): a stage
+ * at the top holds the one expanded thing, the board's own pick unless the
+ * operator chose another. Everything below is an index of one-line rows:
+ * cards waiting, then each project folded to a single line. Choosing a row
+ * puts it on the stage; nothing in the index ever expands in place.
  */
-export function Focus({ step }: { step: string | null }) {
+export function Focus({ step, focus = null }: { step: string | null; focus?: BoardFocus | null }) {
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -35,13 +36,14 @@ export function Focus({ step }: { step: string | null }) {
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const allOpen = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
   const live = b.steps.filter((s) => !isStepDone(s));
-  // The hero is something the operator can act on: a card first, then the first step that isn't just running.
-  const next = live.find((s) => s.task?.status === "needs-you") ?? live.find((s) => s.task?.status !== "running") ?? null;
+  const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
-  // The hero's own card is answered in the hero, so it isn't shown twice.
-  const heroCard = next?.task?.openCardId ? (cards.data ?? []).find((c) => c.id === next.task?.openCardId) : undefined;
-  const open = allOpen.filter((c) => c.id !== heroCard?.id);
+  const stage = stageFor(focus, b, allOpen, pick);
+  // What the stage shows is not repeated in the index below it.
+  const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
+  const open = allOpen.filter((c) => c.id !== stageCardId);
+  const focusedStep = stage.kind === "step" ? stage.step.code : null;
 
   return (
     <div className="stack-group focus">
@@ -51,51 +53,311 @@ export function Focus({ step }: { step: string | null }) {
       {cards.state === "error" && !cards.data && <Failed error={new Error(`Cards waiting for you couldn't be read: ${cards.error.message}`)} />}
       {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read, so cards waiting for you can't be shown: ${portfolio.error.message}`)} />}
       {(cards.state === "reading" && !cards.data) || (portfolio.state === "reading" && !portfolio.data) ? <Reading what="cards waiting for you" /> : null}
-      <header className="panel row" style={{ paddingBlock: "var(--space-gap-related)", flexWrap: "wrap" }}>
+      <header className="panel row focus-header">
         <h1 className="t-title">
           <span className="t-accent">Focus</span>
         </h1>
         <p className="t-small grow" style={{ margin: 0 }}>
-          {b.steps.length === 0
-            ? "Nothing is on the board yet."
-            : `${live.length} open ${live.length === 1 ? "step" : "steps"}: ${yours} yours, ${working} ${working === 1 ? "agent" : "agents"} working.`}
+          {b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}
         </p>
+        <LoopSwitch compact />
         <AsOf board={b} />
       </header>
 
-      <LoopSwitch />
+      <Notices board={b} />
 
-      {b.killed && (
-        <div className="panel row" role="status">
-          <StatusGlyph status="blocked" size="lg" />
-          <p className="grow" style={{ margin: 0 }}>
-            The loop's OFF switch is set, so nothing launches. Turning the loop on above clears it, or run the command beside this.
-          </p>
-          <CopyBlock text="pnpm arcadia loop on" />
-        </div>
-      )}
-      {!b.launch.on && b.steps.some((s) => s.kind !== "you") && (
-        <div className="panel stack" role="status">
-          <div className="row">
-            <StatusGlyph status="idle" size="lg" />
-            <p className="grow" style={{ margin: 0 }}>
-              Launching is off here, so agent steps show their status but can't start. To turn it on, stop the app and start it with:
-            </p>
-          </div>
-          <CopyBlock text={LAUNCH_COMMAND} />
-        </div>
+      {b.steps.length === 0 ? (
+        <EmptyBoard />
+      ) : (
+        <Stage stage={stage} chosen={focus !== null} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
 
-      {b.steps.length === 0 ? <EmptyBoard /> : next && <NextUp step={next} board={b} brand={brandOf(next.project)} people={people.data ?? []} card={heroCard} />}
-
-      {open.length > 0 && portfolio.data && <NeedsYou cards={open} portfolio={portfolio.data} />}
+      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
 
       {b.projects.map((project) => (
-        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} />
+        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} />
       ))}
+
+      <FocusKeys board={b} cards={allOpen} stage={stage} />
 
       {step && <StepSheet code={step} board={b} brand={brandOf(b.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
     </div>
+  );
+}
+
+/** The board's own pick for the stage: a step waiting on an answer first, then the first step that isn't just running. */
+export function boardPick(board: Board): BoardStep | null {
+  const live = board.steps.filter((s) => !isStepDone(s));
+  return live.find((s) => s.task?.status === "needs-you") ?? live.find((s) => s.task?.status !== "running") ?? null;
+}
+
+type StageState =
+  | { kind: "step"; step: BoardStep; card?: DecisionCard }
+  | { kind: "card"; card: DecisionCard }
+  | { kind: "gone"; what: string }
+  | { kind: "empty" };
+
+/** What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping. */
+export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null): StageState {
+  const withCard = (step: BoardStep): StageState => {
+    const card = step.task?.openCardId ? cards.find((c) => c.id === step.task?.openCardId) : undefined;
+    return card ? { kind: "step", step, card } : { kind: "step", step };
+  };
+  if (focus?.kind === "step") {
+    const step = board.steps.find((s) => s.code === focus.id);
+    return step ? withCard(step) : { kind: "gone", what: `${focus.id} is no longer on the board.` };
+  }
+  if (focus?.kind === "card") {
+    const card = cards.find((c) => c.id === focus.id);
+    return card ? { kind: "card", card } : { kind: "gone", what: "That card is answered." };
+  }
+  return pick ? withCard(pick) : { kind: "empty" };
+}
+
+/** The order "n" walks: cards waiting, then each open step the operator can act on, board order. */
+export function focusOrder(board: Board, cards: DecisionCard[]): BoardFocus[] {
+  const stepCards = new Set(board.steps.flatMap((s) => (s.task?.openCardId ? [s.task.openCardId] : [])));
+  return [
+    ...cards.filter((c) => !stepCards.has(c.id)).map((c): BoardFocus => ({ kind: "card", id: c.id })),
+    ...board.steps.filter((s) => !isStepDone(s) && s.task?.status !== "running").map((s): BoardFocus => ({ kind: "step", id: s.code }))
+  ];
+}
+
+/** "n" puts the next thing on the stage, Escape hands the stage back to the board. Typing in a field, or a sheet open, wins. */
+function FocusKeys({ board, cards, stage }: { board: Board; cards: DecisionCard[]; stage: StageState }) {
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector("dialog[open], [role='dialog']")) return;
+      if (e.key === "n") {
+        const order = focusOrder(board, cards);
+        if (order.length === 0) return;
+        const at = order.findIndex((f) => (stage.kind === "card" ? f.kind === "card" && f.id === stage.card.id : stage.kind === "step" && f.kind === "step" && f.id === stage.step.code));
+        e.preventDefault();
+        go({ name: "board", step: null, focus: order[(at + 1) % order.length] });
+      } else if (e.key === "Escape" && parse(window.location.hash).name === "board" && window.location.hash.startsWith("#/focus/")) {
+        e.preventDefault();
+        go({ name: "board", step: null });
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [board, cards, stage]);
+  return null;
+}
+
+/** The off-switch and launching-off notices, folded to one line; the commands wait behind it. */
+function Notices({ board }: { board: Board }) {
+  const launchOff = !board.launch.on && board.steps.some((s) => s.kind !== "you");
+  if (!board.killed && !launchOff) return null;
+  const reason = board.killed ? "the loop's OFF switch is set" : (board.launch.reason?.replace(/\.$/, "") ?? "launching is off on this host");
+  return (
+    <details className="panel notice-line" role="status">
+      <summary className="row-tight">
+        <StatusGlyph status={board.killed ? "blocked" : "idle"} size="md" />
+        <span className="grow">Agent steps can't launch: {reason}.</span>
+        <span className="t-small">How to turn it on</span>
+      </summary>
+      <div className="stack" style={{ gap: "var(--space-gap-tight)", paddingTop: "var(--space-gap-tight)" }}>
+        {board.killed && (
+          <>
+            <p className="t-small" style={{ margin: 0 }}>
+              Turning the loop on in the header clears the OFF switch, or run:
+            </p>
+            <CopyBlock text="pnpm arcadia loop on" />
+          </>
+        )}
+        {launchOff && (
+          <>
+            <p className="t-small" style={{ margin: 0 }}>
+              Launching is off here, so agent steps show their status but can't start. Stop the app and start it with:
+            </p>
+            <CopyBlock text={LAUNCH_COMMAND} />
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** The one expanded thing on the page. */
+function Stage({
+  stage,
+  chosen,
+  board,
+  brandOf,
+  people,
+  portfolio,
+  pick
+}: {
+  stage: StageState;
+  chosen: boolean;
+  board: Board;
+  brandOf: (slug: string) => Brand | null;
+  people: Persona[];
+  portfolio: PortfolioT | null;
+  pick: BoardStep | null;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const key = stage.kind === "step" ? `s:${stage.step.code}` : stage.kind === "card" ? `c:${stage.card.id}` : stage.kind;
+  const shown = useRef(key);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    // The first paint is the page arriving; after that, a change of focus moves the reader to the stage and says what's on it once.
+    if (shown.current === key) return;
+    shown.current = key;
+    heading.current?.focus();
+    setSaid(heading.current ? `In focus: ${heading.current.textContent ?? ""}` : "");
+  }, [key]);
+
+  const label = chosen ? "In focus" : "Do this next";
+  const live = (
+    <p className="sr-only" aria-live="polite">
+      {said}
+    </p>
+  );
+  const nextButton = pick && !(stage.kind === "step" && stage.step.code === pick.code) && (
+    <a className="btn" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
+      Next: {pick.code} {pick.title}
+    </a>
+  );
+  const foot = (
+    <div className="row stage-foot">
+      <span className="t-small grow" aria-hidden="true">
+        <kbd>n</kbd> next{chosen ? <> · <kbd>Esc</kbd> back to the board's pick</> : null}
+      </span>
+      {chosen && (
+        <a className="btn btn-quiet" href="#/">
+          Back to the board's pick
+        </a>
+      )}
+    </div>
+  );
+
+  if (stage.kind === "empty" || stage.kind === "gone") {
+    return (
+      <section className="panel next-up stack" aria-labelledby="stage-title">
+        {live}
+        <div className="row">
+          <StatusGlyph status="done" size="lg" />
+          <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-heading grow">
+            {stage.kind === "gone" ? stage.what : "Nothing open to act on: every step is done or running."}
+          </h2>
+        </div>
+        {nextButton && <div className="row" style={{ justifyContent: "flex-end" }}>{nextButton}</div>}
+        {foot}
+      </section>
+    );
+  }
+
+  if (stage.kind === "card") {
+    const proj = portfolio?.projects.find((p) => p.slug === stage.card.project) ?? null;
+    return (
+      <Scope kind="project" brand={proj?.brand ?? null}>
+        <section className="panel next-up stack" aria-labelledby="stage-title">
+          {live}
+          <div className="row">
+            <span className="t-label grow">{label}</span>
+            {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} />}
+            {proj && <span className="t-label">{proj.title}</span>}
+          </div>
+          <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
+            {stage.card.title}
+          </h2>
+          <DecisionCardView key={stage.card.id} card={stage.card} />
+          {foot}
+        </section>
+      </Scope>
+    );
+  }
+
+  const { step, card } = stage;
+  const project = board.projects.find((p) => p.slug === step.project);
+  const brand = brandOf(step.project);
+  const done = isStepDone(step);
+  return (
+    <Scope kind="project" brand={brand}>
+      <section className="panel next-up stack" aria-labelledby="stage-title">
+        {live}
+        <div className="row">
+          <span className="t-label grow">{label}</span>
+          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
+          <span className="t-label">{project?.title}</span>
+        </div>
+        <div className="row" style={{ alignItems: "flex-start" }}>
+          <StepGlyph step={step} size="xl" />
+          <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
+            <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-title">
+              {step.title}
+            </h2>
+            {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
+            {step.detail && !card && !done && <p style={{ margin: 0 }}>{step.detail}</p>}
+            <span className="row-tight" style={{ flexWrap: "wrap" }}>
+              <span className="t-label step-code">{step.code}</span>
+              <KindTag step={step} />
+              <span className="t-small">{card ? "Waiting for your answer." : latestLine(step, board, people)}</span>
+            </span>
+          </div>
+        </div>
+        {card ? (
+          <DecisionCardView key={card.id} card={card} />
+        ) : done ? (
+          nextButton && <div className="row" style={{ justifyContent: "flex-end" }}>{nextButton}</div>
+        ) : (
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            {step.kind !== "you" && (
+              <a className="btn btn-quiet" href={href({ name: "board", step: step.code })}>
+                Details
+              </a>
+            )}
+            <StepAction step={step} board={board} large />
+          </div>
+        )}
+        {foot}
+      </section>
+    </Scope>
+  );
+}
+
+/** Cards waiting for the operator, one line each; Answer puts the card on the stage. */
+function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT | null }) {
+  const projectOf = (slug: string) => portfolio?.projects.find((x) => x.slug === slug) ?? null;
+  return (
+    <section className="panel stack index-section" aria-labelledby="waiting-title">
+      <div className="row">
+        <StatusGlyph status="attention" size="md" />
+        <h2 id="waiting-title" className="t-heading grow">
+          Needs <span className="t-accent">you</span> ({cards.length})
+        </h2>
+      </div>
+      <ul className="steps">
+        {cards.map((c) => {
+          const proj = projectOf(c.project);
+          const to = href({ name: "board", step: null, focus: { kind: "card", id: c.id } });
+          return (
+            <li key={c.id} className="step-row compact">
+              <StatusGlyph status={c.kind === "failed" ? "failed" : "attention"} size="md" />
+              <a className="step-main" href={to} aria-label={`Focus: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+                <span className="step-line">
+                  {proj && (
+                    <Scope kind="project" brand={proj.brand}>
+                      <Mark brand={proj.brand} size="md" fallback={proj.title} />
+                    </Scope>
+                  )}
+                  <span className="step-title">{c.title}</span>
+                  {proj && <span className="t-small step-latest">{proj.title}</span>}
+                </span>
+              </a>
+              <a className="btn btn-answer" href={to}>
+                Answer
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -152,113 +414,135 @@ function EmptyBoard() {
   );
 }
 
-function NextUp({ step, board, brand, people, card }: { step: BoardStep; board: Board; brand: Brand | null; people: Persona[]; card?: DecisionCard }) {
-  const project = board.projects.find((p) => p.slug === step.project);
-  return (
-    <Scope kind="project" brand={brand}>
-      <section className="panel next-up stack" aria-labelledby="next-up-title">
-        <div className="row">
-          <span className="t-label grow">Do this next</span>
-          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
-          <span className="t-label">{project?.title}</span>
-        </div>
-        <div className="row" style={{ alignItems: "flex-start" }}>
-          <StepGlyph step={step} size="xl" />
-          <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
-            <h2 id="next-up-title" className="t-title">
-              {step.title}
-            </h2>
-            {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
-            {step.detail && !card && <p style={{ margin: 0 }}>{step.detail}</p>}
-            <span className="row-tight" style={{ flexWrap: "wrap" }}>
-              <span className="t-label step-code">{step.code}</span>
-              <KindTag step={step} />
-              <span className="t-small">{card ? "Waiting for your answer." : latestLine(step, board, people)}</span>
-            </span>
-          </div>
-        </div>
-        {card ? (
-          <DecisionCardView key={card.id} card={card} />
-        ) : (
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <StepAction step={step} board={board} large />
-          </div>
-        )}
-      </section>
-    </Scope>
-  );
+/** Words for the steps a folded project must not hide: anything waiting on the operator or failed. */
+export function attentionWords(steps: BoardStep[]): string[] {
+  const live = steps.filter((s) => !isStepDone(s));
+  const needs = live.filter((s) => s.task?.status === "needs-you").length;
+  const failed = live.filter((s) => s.task?.status === "failed").length;
+  const running = live.filter((s) => s.task?.status === "running").length;
+  return [needs ? `${needs} needs you` : "", failed ? `${failed} failed` : "", running ? `${running} working` : ""].filter(Boolean);
 }
 
-function ProjectSection({ project, board, brand, people }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[] }) {
+/** One project, folded to a single line until opened. Opening one never closes another; nothing is remembered across reloads. */
+function ProjectSection({ project, board, brand, people, focused }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[]; focused: string | null }) {
+  const [expanded, setExpanded] = useState(false);
   const steps = board.steps.filter((s) => s.project === project.slug);
-  const groups = [...new Set(steps.map((s) => s.group))];
+  const live = steps.filter((s) => !isStepDone(s));
+  const done = steps.filter((s) => isStepDone(s));
+  const groups = [...new Set(live.map((s) => s.group))];
   const id = `board-${project.slug}`;
+  const attention = attentionWords(steps);
+  const hasFocus = focused !== null && steps.some((s) => s.code === focused);
   return (
     <Scope kind="project" brand={brand}>
-      <section className="panel stack board-project" aria-labelledby={id}>
-        <div className="row">
-          <Mark brand={brand} size="xl" fallback={project.title} />
-          <div className="grow stack" style={{ gap: 0 }}>
-            <h2 id={id} className="t-heading">
+      <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
+        <h2 className="board-project-head" style={{ margin: 0 }}>
+          <button type="button" className="project-toggle" aria-expanded={expanded} aria-controls={`${id}-body`} onClick={() => setExpanded((v) => !v)}>
+            <Mark brand={brand} size="md" fallback={project.title} />
+            <span id={id} className="t-heading project-name">
               {project.title}
-            </h2>
-            {project.goal && <span className="t-small">{project.goal}</span>}
-          </div>
-          {project.registered && (
-            <a className="btn btn-quiet" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}>
-              Open project
-            </a>
+            </span>
+            <span className="project-route" aria-hidden="true">
+              <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
+            </span>
+            <span className="t-small project-sum">
+              {done.length} of {steps.length} done
+              {attention.length > 0 && (
+                <>
+                  {" · "}
+                  <strong className="project-attention">{attention.join(", ")}</strong>
+                </>
+              )}
+              {hasFocus && !expanded ? " · in focus" : ""}
+            </span>
+            <span className="chevron" aria-hidden="true" />
+          </button>
+        </h2>
+        <div id={`${id}-body`} className="stack" hidden={!expanded} style={{ gap: "var(--space-gap-related)", display: expanded ? undefined : "none" }}>
+          {(project.goal || project.registered) && (
+            <div className="row">
+              <span className="t-small grow">{project.goal}</span>
+              {project.registered && (
+                <a className="btn btn-quiet" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}>
+                  Open project
+                </a>
+              )}
+            </div>
+          )}
+          {project.stand.length > 0 && (
+            <details className="stand">
+              <summary className="t-small">
+                Where it stands ({project.stand.length} {project.stand.length === 1 ? "note" : "notes"}
+                {board.asOf ? `, written ${clock(board.asOf)}` : ""})
+              </summary>
+              <ul className="t-small">
+                {project.stand.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {groups.map((group) => (
+            <div key={group} className="stack" style={{ gap: "var(--space-gap-tight)" }}>
+              <h3 className="t-label" style={{ margin: 0 }}>
+                {group}
+              </h3>
+              <ol className="steps">
+                {live
+                  .filter((s) => s.group === group)
+                  .map((s) => (
+                    <StepRow key={s.code} step={s} board={board} people={people} focused={s.code === focused} />
+                  ))}
+              </ol>
+            </div>
+          ))}
+          {done.length > 0 && (
+            <details className="done-list">
+              <summary className="t-small">
+                <StatusGlyph status="done" size="sm" /> {done.length} done
+              </summary>
+              <ul className="done-lines">
+                {done.map((s) => (
+                  <li key={s.code} className="done-line">
+                    <StepGlyph step={s} size="sm" />
+                    <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${s.code}, ${s.title}, done`}>
+                      <span className="t-label step-code">{s.code}</span> {s.title}
+                    </a>
+                    <span className="t-small step-latest">{latestLine(s, board, people)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
         </div>
-        <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
-        {project.stand.length > 0 && (
-          <details className="stand">
-            <summary className="t-small">Where it stands{board.asOf ? `, written ${clock(board.asOf)}` : ""}</summary>
-            <ul className="t-small">
-              {project.stand.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          </details>
-        )}
-        {groups.map((group) => (
-          <div key={group} className="stack" style={{ gap: "var(--space-gap-tight)" }}>
-            <h3 className="t-label" style={{ margin: 0 }}>
-              {group}
-            </h3>
-            <ol className="steps">
-              {steps
-                .filter((s) => s.group === group)
-                .map((s) => (
-                  <StepRow key={s.code} step={s} board={board} people={people} />
-                ))}
-            </ol>
-          </div>
-        ))}
       </section>
     </Scope>
   );
 }
 
-function StepRow({ step, board, people }: { step: BoardStep; board: Board; people: Persona[] }) {
-  const done = isStepDone(step);
+/** One step on one line: choosing the row puts it on the stage; its button still acts directly. */
+function StepRow({ step, board, people, focused }: { step: BoardStep; board: Board; people: Persona[]; focused: boolean }) {
+  const { status, word } = boardStepStatus(step);
+  const loud = step.task?.status === "needs-you" || step.task?.status === "failed";
   return (
-    <li className="step-row" data-done={done ? "" : undefined}>
-      <StepGlyph step={step} size="lg" />
-      <a className="step-main" href={href({ name: "board", step: step.code })}>
-        <span className="row-tight">
+    <li className="step-row compact" aria-current={focused ? "true" : undefined}>
+      <StepGlyph step={step} size="md" />
+      <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${step.code}, ${step.title}, ${word}`}>
+        <span className="step-line">
           <span className="t-label step-code">{step.code}</span>
           <KindTag step={step} />
+          <span className="step-title">{step.title}</span>
+          {loud && <span className="t-small step-word" data-status={status}>{word}</span>}
+          {focused && <span className="t-small step-word">In focus</span>}
+          <span className="t-small step-latest">{latestLine(step, board, people)}</span>
         </span>
-        <span className="step-title">{step.title}</span>
-        <span className="t-small">{latestLine(step, board, people)}</span>
       </a>
       <StepAction step={step} board={board} />
     </li>
   );
 }
 
-export function StepGlyph({ step, size }: { step: BoardStep; size: "md" | "lg" | "xl" }) {
+export function StepGlyph({ step, size }: { step: BoardStep; size: "sm" | "md" | "lg" | "xl" }) {
   const { status, word } = boardStepStatus(step);
   return <StatusGlyph status={status} size={size} label={word} />;
 }

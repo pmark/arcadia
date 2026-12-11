@@ -60,7 +60,7 @@ function Shell({ labs }: { labs: boolean }) {
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
             {place.name === "board" ? (
-              <Focus step={place.step} />
+              <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (
               <Portfolio />
             ) : place.name === "remote" ? (

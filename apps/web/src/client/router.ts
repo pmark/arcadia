@@ -3,6 +3,8 @@
  * host or a Capacitor shell with no server routing.
  *   #/                         Focus Board (home)
  *   #/board/:code              a board step opened over the board
+ *   #/focus/:code              a board step on the Focus Board's stage
+ *   #/focus/card/:id           a decision card on the Focus Board's stage
  *   #/projects                 portfolio
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew
@@ -17,7 +19,9 @@ import { useEffect, useState } from "react";
 
 export type Tab = "map" | "docs" | "crew";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | null;
-export type Place = { name: "board"; step: string | null } | { name: "portfolio" } | { name: "remote" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+/** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
+export type BoardFocus = { kind: "step" | "card"; id: string };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "remote" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -38,12 +42,18 @@ export function parse(hash: string): Place {
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };
+  if (parts[0] === "focus" && parts[1] === "card" && parts[2]) return { name: "board", step: null, focus: { kind: "card", id: parts[2] } };
+  if (parts[0] === "focus" && parts[1] && parts[1] !== "card") return { name: "board", step: null, focus: { kind: "step", id: parts[1] } };
   if (parts[0] === "board" && parts[1]) return { name: "board", step: parts[1] };
   return { name: "board", step: null };
 }
 
 export function href(place: Place): string {
-  if (place.name === "board") return place.step ? `#/board/${encodeURIComponent(place.step)}` : "#/";
+  if (place.name === "board") {
+    if (place.step) return `#/board/${encodeURIComponent(place.step)}`;
+    if (place.focus) return place.focus.kind === "card" ? `#/focus/card/${encodeURIComponent(place.focus.id)}` : `#/focus/${encodeURIComponent(place.focus.id)}`;
+    return "#/";
+  }
   if (place.name === "portfolio") return "#/projects";
   if (place.name === "remote") return "#/remote";
   const base = `#/p/${encodeURIComponent(place.slug)}`;

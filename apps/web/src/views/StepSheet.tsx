@@ -38,7 +38,8 @@ export function StepSheet({
   portfolio: Portfolio | null;
 }) {
   const step = board.steps.find((s) => s.code === code);
-  const close = () => go({ name: "board", step: null });
+  // Closing leaves the step on the Focus Board's stage, so the operator comes back to what they were looking at.
+  const close = () => go({ name: "board", step: null, focus: step ? { kind: "step", id: code } : null });
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
