@@ -10,13 +10,15 @@ import type { OperatorSource } from "./operator.ts";
 describe("operator routes", () => {
   it("matches every route by its own path and fills it back", () => {
     for (const [name, def] of Object.entries(ROUTES)) {
-      const path = fillPath(def.path, { slug: "ppn", id: "x 1" });
+      const path = fillPath(def.path, { slug: "ppn", id: "x 1", code: "PPN-1" });
       expect(matchRoute(def.method, path)?.name).toBe(name);
     }
   });
 
   it("covers every OperatorSource verb exactly once", () => {
-    const verbs = Object.keys(createFixtureSource()).sort();
+    // A picture's address and bytes are served outside the JSON route table (handler.ts, ARTIFACT_PATH).
+    const notRoutes = new Set(["artifactUrl", "readArtifact"]);
+    const verbs = Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)).sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
 

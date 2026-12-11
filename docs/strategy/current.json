@@ -1,14 +1,29 @@
 {
   "schema": "arcadia-strategy-v1",
-  "name": "Run what works, prove what's next",
-  "phase": "freeze-and-prove",
-  "adopted": "2026-11-22",
+  "name": "Engine work paused, no freeze",
+  "phase": "paused",
+  "adopted": "2026-12-10",
   "explanation": "docs/strategy/current.md",
+  "paused": {
+    "since": "2026-12-10T18:11:41Z",
+    "cause": "operator, Arcadia Relay project chat: pause the engine work indefinitely while the new direction (simplified loop, operator app, voice/a11y) is evaluated; no freeze unless something real depends on it; keep Signal's and Rowan's work",
+    "revisit": "when the operator has judged the new direction, or on his word"
+  },
+  "previous": {
+    "name": "Run what works, prove what's next",
+    "phase": "freeze-and-prove",
+    "adopted": "2026-11-22"
+  },
   "freeze": {
     "engineRevision": "a5f041066b1d50b4cfc1c4cad82290eb101d7b68",
     "causeLabel": "phase-cause",
     "workerBranchPattern": "^(claude|codex|opencode)/[a-z0-9-]+-[0-9]{8}T[0-9]{9}Z$",
-    "extraPaths": ["mise.toml", "mise.lock", "pnpm-workspace.yaml", "schemas"]
+    "extraPaths": [
+      "mise.toml",
+      "mise.lock",
+      "pnpm-workspace.yaml",
+      "schemas"
+    ]
   },
   "nights": {
     "timeZone": "America/Los_Angeles",

@@ -72,6 +72,35 @@ export interface TaskAttempt {
   summary: string | null;
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
+  launchedBy?: "loop" | "operator";
+  /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
+}
+
+/** One entry of a worker's session (copies src/loop/session.ts). */
+export type SessionEntry =
+  | { kind: "brief"; text: string; at: string | null }
+  | { kind: "said"; text: string; at: string | null }
+  | { kind: "text"; text: string; at: string | null }
+  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
+
+/** A task's worker session, read from the agent's own transcript. */
+export interface TaskSession {
+  project: string;
+  taskId: string;
+  persona: PersonaId;
+  attemptId: string;
+  sessionId: string;
+  running: boolean;
+  /** False when the transcript can't be found on this host. */
+  found: boolean;
+  entries: SessionEntry[];
+  truncated: boolean;
+  /** Why Resume is refused right now, or null when it would start. */
+  resumeRefusal: string | null;
 }
 
 export interface LoopTask {
@@ -118,6 +147,23 @@ export interface CardAnswer {
   by: "operator";
 }
 
+/**
+ * Evidence a card shows, so the operator sees what it is about (mirror
+ * src/loop/types.ts CardArtifact). Files are names the card owns; get a
+ * picture's address with OperatorSource.artifactUrl.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  label: string;
+  file: string;
+  alt: string;
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -128,6 +174,8 @@ export interface DecisionCard {
   body: string;
   /** URLs; the UI names them (see src/design/links.ts). */
   links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
@@ -141,6 +189,72 @@ export interface CardBatch {
   createdAt: string;
   cardIds: string[];
   headline: string;
+}
+
+/* ---------- The Focus Board (mirror src/loop/board.ts) ---------- */
+
+/** agent: a worker can do it. agent-mac: it needs the Mac's own tools. you: only the operator can. */
+export type BoardStepKind = "agent" | "agent-mac" | "you";
+
+/** One line of a "you" step's instructions. */
+export interface BoardInstruction {
+  text: string;
+  /** Something to type or paste, shown with a Copy button. */
+  command?: string;
+  /** https URL of where to do it. */
+  link?: string;
+}
+
+export interface BoardTaskState {
+  id: string;
+  status: TaskStatus;
+  persona: PersonaId;
+  /** PR URLs opened and not merged yet. */
+  pendingMerges: string[];
+  openCardId: string | null;
+  attempts: number;
+  last: TaskAttempt | null;
+}
+
+export interface BoardStep {
+  code: string;
+  project: string;
+  group: string;
+  kind: BoardStepKind;
+  title: string;
+  detail: string;
+  minutes?: number;
+  acceptance?: string[];
+  persona?: PersonaId;
+  allowTools?: string[];
+  instructions?: BoardInstruction[];
+  taskId?: string | null;
+  doneAt?: string | null;
+  checked?: number[];
+  /** The launched task, read live from the loop; null until launched. */
+  task: BoardTaskState | null;
+}
+
+export interface BoardProject {
+  slug: string;
+  title: string;
+  goal: string;
+  stand: string[];
+  /** Registered with the loop, so its agent steps can launch. */
+  registered: boolean;
+}
+
+export interface Board {
+  title: string;
+  /** When the board's facts were last read from the repos. */
+  asOf: string | null;
+  updatedAt: string | null;
+  projects: BoardProject[];
+  steps: BoardStep[];
+  /** The loop's OFF switch is set: nothing launches. */
+  killed: boolean;
+  /** Whether this host lets Launch start workers (ARCADIA_BOARD_LAUNCH=1), and why not. */
+  launch: { on: boolean; reason: string | null };
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */
@@ -291,6 +405,42 @@ export interface OperatorSource {
 
   docs(slug: string): Promise<DocsIndex>;
   doc(slug: string, path: string): Promise<DocBody>;
+
+  /** The Focus Board, joined with the live tasks. */
+  board(): Promise<Board>;
+  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
+  launchStep(code: string): Promise<BoardStep>;
+  /** Ticks a "you" step's instructions, or marks any step done or not done. */
+  markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
+
+  /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
+  taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
+  /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
+  resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
+  artifactUrl(cardId: string, file: string): string;
+  /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
+  readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+}
+
+/** Every picture file an artifact names (mirror src/loop/artifacts.ts). */
+export function artifactFiles(artifact: CardArtifact): string[] {
+  switch (artifact.kind) {
+    case "image":
+      return [artifact.file];
+    case "compare":
+      return [artifact.before, artifact.after];
+    case "icons":
+      return artifact.items.map((item) => item.file);
+    case "link":
+      return [];
+  }
+}
+
+/** The API path of a card's picture. One place, for the server route and the browser. */
+export const ARTIFACT_PATH = /^\/cards\/([^/]+)\/artifacts\/([^/]+)$/;
+export function artifactPath(cardId: string, file: string): string {
+  return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
 /** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */

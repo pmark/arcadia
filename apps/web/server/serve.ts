@@ -5,7 +5,9 @@
  * ARCADIA_OPERATOR_APP=1. Loopback only unless allowedHosts names more.
  *
  * Starting it changes nothing in the loop: it answers the operator's own verbs
- * (each one LoopApi call), and does not tick, enable or launch anything.
+ * (each one LoopApi call), and does not tick or enable anything. With
+ * `launch` (ARCADIA_BOARD_LAUNCH=1) the board's Launch button starts one
+ * worker per press, and the process polls running workers to record results.
  */
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
@@ -15,6 +17,28 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
+/** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
+export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
+
+/** The slice of LoopApi that launching and watching workers needs. */
+export interface LaunchApiLike {
+  launchBoardStep(code: string, deps: LaunchDeps): Promise<unknown>;
+  pollWorkers(deps: LaunchDeps): Promise<unknown>;
+  /** Optional, so an older loop still launches; without it Resume stays off. */
+  resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
+}
+
+/** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
+export interface LaunchDeps {
+  launcher: unknown;
+  provider: string;
+  mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
+}
+
+/** How often the app polls running workers while launching is on. */
+export const WATCH_EVERY_MS = 30_000;
+/** Pull request merges are checked on every Nth poll, to spare GitHub. */
+export const MERGE_CHECK_EVERY = 10;
 
 export interface ServeOptions {
   /** The loop's LoopApi, constructed by the caller on its state folder. */
@@ -26,6 +50,14 @@ export interface ServeOptions {
   allowedHosts?: string[];
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
+  /**
+   * Turns the Focus Board's Launch buttons on, and has this process watch
+   * running workers (poll only; it never starts anything by itself).
+   * The CLI passes it only when ARCADIA_BOARD_LAUNCH=1.
+   */
+  launch?: LaunchDeps;
+  /** Poll interval while launching is on (tests shorten it). */
+  watchEveryMs?: number;
 }
 
 export interface Served {
@@ -33,6 +65,8 @@ export interface Served {
   url: string;
   /** "off", or the runtime named by ARCADIA_COORDINATOR_CHAT. */
   coordinator: string;
+  /** "off", "read" (sessions only) or "resume" (sessions and launching). */
+  sessions: "off" | "read" | "resume";
   built: boolean;
 }
 
@@ -44,7 +78,17 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const env = opts.env ?? process.env;
   if (!operatorAppEnabled(env)) throw new Error(`The operator app is off. Set ${OPERATOR_APP_ENV}=1 to serve it.`);
   const conversationsDir = join(opts.stateDir, "conversations");
-  const source = createLoopSource(opts.api, { conversationsDir });
+  const launchApi = opts.launch ? (opts.api as unknown as Partial<LaunchApiLike>) : null;
+  if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
+    throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
+  }
+  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, opts.launch!) : undefined;
+  const sessions = env[TASK_SESSIONS_ENV] === "1";
+  const resume =
+    sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
+      ? (slug: string, taskId: string, message: string) => launchApi.resumeTask!(slug, taskId, message, opts.launch!)
+      : undefined;
+  const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume });
   const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir: join(opts.stateDir, "web"), env });
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const server = createServer(operatorAppHandler({ source, coordinator, distDir, allowedHosts: opts.allowedHosts }));
@@ -53,12 +97,33 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  if (opts.launch && launchApi) {
+    // Watch hand-launched workers so the board shows their results. Poll only: this never starts work.
+    const deps = opts.launch;
+    let polls = 0;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      polls += 1;
+      const withMerges = polls % MERGE_CHECK_EVERY === 1;
+      launchApi
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined })
+        .catch((error: unknown) => (opts.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          busy = false;
+        });
+    }, opts.watchEveryMs ?? WATCH_EVERY_MS);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 3031;
   return {
     server,
     url: `http://${host}:${port}/`,
     coordinator: coordinator ? (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() : "off",
+    sessions: !sessions ? "off" : resume ? "resume" : "read",
     built: existsSync(join(distDir, "index.html"))
   };
 }

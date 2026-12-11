@@ -15,7 +15,7 @@ describe("links", () => {
 
 describe("router", () => {
   it("falls back to the portfolio on a malformed hash", () => {
-    expect(parse("#/p/%E0")).toEqual({ name: "portfolio" });
+    expect(parse("#/p/%E0")).toEqual({ name: "board", step: null });
     expect(parse("#/p/ppn/task/a%20b")).toMatchObject({ slug: "ppn", sheet: { kind: "task", id: "a b" } });
   });
 });
