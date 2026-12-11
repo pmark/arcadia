@@ -74,6 +74,8 @@ export interface PrFlowOptions {
   maxReviews?: number;
   /** Start Ellis on a pull request that can't merge without waiting for a press (one per sweep). */
   autoFix?: boolean;
+  /** How long to wait for GitHub to settle after republishing a review status (tests shorten it). */
+  settleMs?: number;
   now?: () => Date;
   onLog?: (line: string) => void;
 }
@@ -92,6 +94,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoReviewed = new Set<string>();
   /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
   const autoFixed = new Set<string>();
+  /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
+  const republished = new Set<string>();
   let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch };
   let inFlight: Promise<PrFlowView> | null = null;
   let seq = 0;
@@ -179,6 +183,22 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     }
     if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings, unread);
 
+    // A pass from before review statuses were published leaves a required review check unmet: send it once per head.
+    for (const pr of prs) {
+      const slug = slugOf.get(prKey(pr));
+      const once = `${prKey(pr)}@${pr.headSha}`;
+      if (pr.review.state !== "pass" || pr.mergeableState !== "blocked" || !slug || republished.has(once)) continue;
+      republished.add(once);
+      void opts.reviews.republish(requestFor(slug, pr)).then(
+        (sent) => {
+          if (sent) opts.onLog?.(`PR flow: republished the passing review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
+          // Not sent (GitHub refused, or statuses are off): a later sweep tries again.
+          else republished.delete(once);
+        },
+        () => republished.delete(once)
+      );
+    }
+
     // Optionally keep fixes moving too: one fix worker per sweep.
     if (opts.autoFix && opts.launch) {
       // Once per head: a failed, finished or refused fix waits for a new head or the operator's press.
@@ -255,9 +275,20 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
           if (pr.draft) return refuse(`#${number} is still a draft.`);
           if (!slug) return refuse(`${repo} has no registered Project checkout on this host, so it can't be reviewed here, and nothing merges unreviewed.`);
-          const unreviewed = reviewBlocks(opts.reviews, requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" }));
+          const reviewed = requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" });
+          const unreviewed = reviewBlocks(opts.reviews, reviewed);
           if (unreviewed) return refuse(unreviewed);
-          if (pr.mergeableState !== "clean") return refuse(`#${number} can't merge yet: GitHub says ${pr.mergeableState}.`);
+          let mergeable = pr.mergeableState;
+          // The pass may predate published statuses: send it again, so a required review check sees it.
+          if (mergeable !== "clean" && (await opts.reviews.republish(reviewed).catch(() => false))) {
+            for (let i = 0; i < 4 && mergeable !== "clean"; i += 1) {
+              await new Promise((r) => setTimeout(r, opts.settleMs ?? 2000));
+              const again = await opts.pulls.read(repo, number);
+              if (again.headSha !== pr.headSha) return refuse(`#${number} changed since you looked (now ${again.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
+              mergeable = again.mergeableState;
+            }
+          }
+          if (mergeable !== "clean") return refuse(`#${number} can't merge yet: GitHub says ${mergeable}.`);
           await opts.pulls.merge(repo, number, pr.headSha);
           const line = `Merged ${repo}#${number} “${pr.title}” at ${pr.headSha.slice(0, 7)}.`;
           record({ move: "merge", repo, number, headSha, outcome: "done" });

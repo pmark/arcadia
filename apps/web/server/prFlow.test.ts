@@ -29,9 +29,10 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
+  const republished: string[] = [];
   const reviews: ReviewGate = {
     status: (r): ReviewStatus => {
       const v = verdicts[r.headSha];
@@ -43,6 +44,11 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       started.push(r);
       verdicts[r.headSha] = "running";
       return { state: "running", startedAt: "t0" };
+    },
+    republish: async (r) => {
+      republished.push(`${r.repo}#${r.number}@${r.headSha}`);
+      if (opts.afterRepublish) pull.mergeableState = opts.afterRepublish;
+      return opts.republishSends ?? true;
     }
   };
   const calls: string[] = [];
@@ -85,6 +91,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     },
     launch: opts.launch ? {} : undefined,
     autoFix: opts.autoFix,
+    settleMs: 1,
     ping: (p) => {
       pings.push(p);
     },
@@ -92,7 +99,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     logFile: join(dir, "log.jsonl"),
     now: () => clock
   });
-  return { flow, calls, started, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, calls, started, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -143,7 +150,7 @@ describe("PR flow sweep", () => {
       },
       repos: async () => ["acme/gone"],
       projectOf: async () => null,
-      reviews: { status: () => ({ state: "none" }), start: () => ({ state: "running", startedAt: "t" }) },
+      reviews: { status: () => ({ state: "none" }), start: () => ({ state: "running", startedAt: "t" }), republish: async () => false },
       pulls: { read: async () => ({}) as PullState, markReady: async () => {}, merge: async () => {}, close: async () => {} },
       logFile: h.logFile
     });
@@ -178,6 +185,29 @@ describe("PR flow presses", () => {
     expect(result.line).toMatch(/hasn't had an independent code review/);
     expect(h.started).toHaveLength(1);
     expect(h.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
+  it("republishes an old pass when a required review check blocks it, then merges", async () => {
+    const h = harness({ pull: { mergeableState: "blocked" }, afterRepublish: "clean" });
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(true);
+    expect(h.republished).toEqual(["acme/storefront#12@abc1234"]);
+    expect(h.calls).toContain("merge acme/storefront#12@abc1234");
+  });
+
+  it("republishes a blocked pass once per head during sweeps", async () => {
+    const h = harness({ prs: [open({ mergeableState: "blocked" })] });
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.republished).toEqual(["acme/storefront#12@abc1234"]);
+  });
+
+  it("tries the republish again on a later sweep when it wasn't sent", async () => {
+    const h = harness({ prs: [open({ mergeableState: "blocked" })], republishSends: false });
+    await h.flow.sweep();
+    await new Promise((r) => setTimeout(r, 0));
+    await h.flow.sweep();
+    expect(h.republished).toEqual(["acme/storefront#12@abc1234", "acme/storefront#12@abc1234"]);
   });
 
   it("refuses when GitHub won't merge it cleanly", async () => {
