@@ -65,7 +65,7 @@ The evolving [UX design specification](../design/arcadia-conversational-workspac
 
 ## Four moments in the same workspace
 
-![Proposed Arcadia MVP showing capture, proposal review, draft review, and navigation](../../assets/arcadia-conversational-workspace/concept-04-mvp-four-views.png)
+Proposed Arcadia MVP showing capture, proposal review, draft review, and navigation (`asset:arcadia/design/arcadia-conversational-workspace/concept-04-mvp-four-views.png`)
 
 Imagine making a small illustrated website about a garden on Phobos. First, send the idea with a sketch and a voice note. Next, review a proposed Plan with three concrete Actions. Later, open the first draft beside the conversation and ask for a change. Pull back to see how that Action fits into the Plan, Project, and portfolio, while keeping the conversation available.
 
@@ -81,7 +81,7 @@ For example, return to Sketch the page and say “use the version we discussed y
 
 ## Carry the experience with you
 
-![Mobile portfolio navigation and Action conversation](../../assets/arcadia-conversational-workspace/concept-05-iphone-navigation.png)
+Mobile portfolio navigation and Action conversation (`asset:arcadia/design/arcadia-conversational-workspace/concept-05-iphone-navigation.png`)
 
 On a phone, the tree can become a readable vertical branch. Choose an Action, and its conversation and draft come forward. The same idea could carry into a spatial interface: move to the work, understand the context, and talk naturally. Phone, desktop, and future AR or VR experiences should preserve that simple relationship, with layouts and inputs suited to each device. The mobile image is an exploration; spatial support remains an ambition to validate.
 

@@ -120,6 +120,15 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   ...Object.fromEntries(
     ["status", "register", "review-skill", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "notify status", "notify ntfy", "notify pushover", "enable", "disable", "off", "on", "board show", "board import", "board refresh", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
+  ...Object.fromEntries(
+    ["asset add", "asset list", "asset path"].map((verb) => [
+      verb,
+      guarded(
+        "Reads and writes the workspace asset store under the resolved workspace (<workspace>/assets).",
+        "Pass --workspace <disposable workspace> to keep stored assets inside the experiment."
+      )
+    ])
+  ),
   "loop dry-run": guarded(
     "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
     "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",

@@ -119,10 +119,10 @@ Current implementation screenshots use intercepted, hypothetical Moon garden
 records, not live requests. The four viewport assets show top/composer and
 reply/work views on phone and desktop:
 
-![Phone composer](../../assets/arcadia-conversational-workspace/implementation-ask-phone-top.png)
-![Phone reply and work](../../assets/arcadia-conversational-workspace/implementation-ask-phone.png)
-![Desktop composer](../../assets/arcadia-conversational-workspace/implementation-ask-desktop-top.png)
-![Desktop reply and work](../../assets/arcadia-conversational-workspace/implementation-ask-desktop.png)
+Phone composer (`asset:arcadia/design/arcadia-conversational-workspace/implementation-ask-phone-top.png`)
+Phone reply and work (`asset:arcadia/design/arcadia-conversational-workspace/implementation-ask-phone.png`)
+Desktop composer (`asset:arcadia/design/arcadia-conversational-workspace/implementation-ask-desktop-top.png`)
+Desktop reply and work (`asset:arcadia/design/arcadia-conversational-workspace/implementation-ask-desktop.png`)
 
 Parent final production-browser rerun: **passed**, one journey in 5.7s, exit 0
 (`/tmp/workspace-ask-parent-browser-final.log`). The fixture now awaits the

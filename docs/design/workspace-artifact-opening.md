@@ -215,9 +215,9 @@ unverified. No full-MVP, authenticated-access or production-latency claim is mad
 These are actual implementation screenshots of the disposable SVG/text fixture,
 not new concept artwork or live operator output:
 
-![Phone SVG viewer](../../assets/arcadia-conversational-workspace/implementation-artifact-phone.png)
-![Desktop SVG viewer](../../assets/arcadia-conversational-workspace/implementation-artifact-desktop.png)
-![Phone file error](../../assets/arcadia-conversational-workspace/implementation-artifact-error-phone.png)
+Phone SVG viewer (`asset:arcadia/design/arcadia-conversational-workspace/implementation-artifact-phone.png`)
+Desktop SVG viewer (`asset:arcadia/design/arcadia-conversational-workspace/implementation-artifact-desktop.png`)
+Phone file error (`asset:arcadia/design/arcadia-conversational-workspace/implementation-artifact-error-phone.png`)
 
 ## PR #1448 Hacker repair, 2026-10-15
 

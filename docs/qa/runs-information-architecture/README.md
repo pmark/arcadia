@@ -18,7 +18,7 @@ an isolated fixture before polling. Runs: 2; Review: 1; Work Queue: 1; Flight
 Deck: 2. After budgets in the proposal are targets, not measured results.
 Neither request counts nor seeded data measure live Tailscale latency.
 
-![Seeded existing Runs page at 390×844](runs-before-seeded-390.png)
+Seeded existing Runs page at 390×844 (`asset:arcadia/qa/runs-information-architecture/runs-before-seeded-390.png`)
 
 The screenshot is the current overloaded page, with fixture-only approval and
 failed-script data. Reproduce with

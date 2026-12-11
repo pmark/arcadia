@@ -21,6 +21,7 @@ import type { TickDeps } from "../loop/tick.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
+import { assetsRoot } from "../assets/workspaceAssets.js";
 
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
 /** Lets the operator app's Launch buttons start workers. Off unless set to 1. */
@@ -90,6 +91,16 @@ function notifyView(config: LoopConfig) {
     pushover: { enabled: config.push.pushover.enabled },
     appUrl: config.appUrl
   };
+}
+
+/** <workspace>/assets for the app to serve, or undefined when no workspace resolves. */
+function workspaceAssetsDir(): string | undefined {
+  try {
+    const workspace = resolveWorkspace({ env: process.env }).workspacePath;
+    return workspace ? assetsRoot(workspace) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function workerLauncher(loopApi: LoopApi, worker?: string): CliWorkerLauncher {
@@ -475,6 +486,7 @@ export function registerLoopCommands(program: Command): void {
         stateDir: loopApi.store.stateDir,
         port,
         allowedHosts: options.allowHost,
+        assetsDir: workspaceAssetsDir(),
         launch: launching
           ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi) }
@@ -559,6 +571,8 @@ interface OperatorAppModule {
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; notifyOn?: () => boolean };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; extraRepos?: string[] };
+    /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
+    assetsDir?: string;
   }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;
