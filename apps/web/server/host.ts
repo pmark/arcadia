@@ -25,7 +25,7 @@ import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type Co
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
-import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_STATUS_CONTEXT, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
+import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
 import { createAskRouter, type AskRouter } from "./askRoute.ts";
@@ -153,6 +153,8 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
       return (await opts.source.project(owner)).settings.reviewSkill ?? "auto";
     },
     publish: opts.env.ARCADIA_REVIEW_STATUS === "0" ? undefined : ghReviewStatus,
+    // One comment per pull request, edited as its review is queued, runs and ends (ARCADIA_REVIEW_COMMENTS=1).
+    comment: opts.env.ARCADIA_REVIEW_COMMENTS === "1" ? ghReviewComment : undefined,
     onDone: (request, receipt) =>
       opts.log.append({
         id: `review-${Date.now().toString(36)}-${(seq += 1).toString(36)}`,
@@ -164,8 +166,71 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
   });
 }
 
+/** The signed-in gh account, read once: only its own marked comment is ever edited. */
+let ghLogin: Promise<string> | null = null;
+/** Each pull request's comment id once known, and a chain that keeps its publications in order. */
+const reviewCommentIds = new Map<string, number>();
+const reviewCommentChains = new Map<string, Promise<unknown>>();
+
+/**
+ * Creates the pull request's review comment, or edits the one already there, through the host's gh.
+ * Publications for one pull request run one at a time, so two heads can't both create one; the
+ * comment is found by its marker and the signed-in account as author, never someone else's.
+ */
+export const ghReviewComment: ReviewCommentPublisher = (request, body) => {
+  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !Number.isInteger(request.number) || request.number < 1) {
+    return Promise.reject(new Error("not a pull request gh can address"));
+  }
+  const key = `${request.repo}#${request.number}`;
+  const run = async (): Promise<string | null> => {
+    ghLogin ??= ghText(["api", "user", "--jq", ".login"]).then((login) => login.trim());
+    const login = await ghLogin.catch((error: unknown) => {
+      ghLogin = null;
+      throw error;
+    });
+    const find = async (): Promise<number | null> => {
+      for (let page = 1; ; page += 1) {
+        const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string; user?: { login?: string } }[];
+        const id = batch.find((c) => c.user?.login === login && (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
+        if (id !== null || batch.length < 100) return id;
+      }
+    };
+    const publish = (id: number | null) =>
+      id
+        ? ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${id}`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"])
+        : ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"]);
+    const cached = reviewCommentIds.get(key) ?? null;
+    let out: string;
+    try {
+      out = await publish(cached ?? (await find()));
+    } catch (error) {
+      if (cached === null) throw error;
+      // The remembered comment may be gone (deleted by someone): forget it and look again, creating one if need be.
+      reviewCommentIds.delete(key);
+      out = await publish(await find());
+    }
+    const [id, url] = out.trim().split("\t");
+    if (Number.isInteger(Number(id)) && Number(id) > 0) reviewCommentIds.set(key, Number(id));
+    return url || null;
+  };
+  const next = (reviewCommentChains.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
+  reviewCommentChains.set(key, next);
+  void next.finally(() => {
+    if (reviewCommentChains.get(key) === next) reviewCommentChains.delete(key);
+  }).catch(() => undefined);
+  return next;
+};
+
+function ghText(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) =>
+    execFile("gh", args, { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
+      error ? reject(new Error(`${stderr || error.message}`.trim().split("\n").at(-1))) : resolve(stdout)
+    )
+  );
+}
+
 /** Publishes a review's state as the head commit's status, through the host's signed-in gh. */
-export const ghReviewStatus: ReviewStatusPublisher = (request, state, description) =>
+export const ghReviewStatus: ReviewStatusPublisher = (request, state, description, targetUrl) =>
   new Promise((resolve, reject) => {
     if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !/^[0-9a-f]{7,64}$/i.test(request.headSha)) {
       reject(new Error("not a repository and commit gh can address"));
@@ -173,7 +238,19 @@ export const ghReviewStatus: ReviewStatusPublisher = (request, state, descriptio
     }
     execFile(
       "gh",
-      ["api", "-X", "POST", `repos/${request.repo}/statuses/${request.headSha}`, "-f", `state=${state}`, "-f", `context=${REVIEW_STATUS_CONTEXT}`, "-f", `description=${description}`],
+      [
+        "api",
+        "-X",
+        "POST",
+        `repos/${request.repo}/statuses/${request.headSha}`,
+        "-f",
+        `state=${state}`,
+        "-f",
+        `context=${REVIEW_STATUS_CONTEXT}`,
+        "-f",
+        `description=${description}`,
+        ...(targetUrl && /^https:\/\/github\.com\//.test(targetUrl) ? ["-f", `target_url=${targetUrl}`] : [])
+      ],
       { encoding: "utf8", timeout: 30_000 },
       (error, _stdout, stderr) => (error ? reject(new Error(`${stderr || error.message}`.trim().split("\n").at(-1))) : resolve())
     );

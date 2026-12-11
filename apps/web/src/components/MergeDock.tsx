@@ -15,7 +15,7 @@
  * `#/merge` (the Discord ping's link) opens the sheet over wherever you are.
  */
 import { useEffect, useRef, useState } from "react";
-import { STAGE_WORD, formatWait, mergeAllWords, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
+import { STAGE_WORD, formatWait, mergeAllWords, nextStep, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
 import type { Status } from "../contract/operator.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useBump } from "../client/data.tsx";
@@ -44,7 +44,7 @@ export function MergeDock() {
   if (!view.on) return null;
   return (
     <>
-      {!open && view.waiting > 0 && <MergeFab view={view} onOpen={() => setOpen(true)} />}
+      {!open && view.prs.length > 0 && <MergeFab view={view} onOpen={() => setOpen(true)} />}
       {open && <MergeSheet view={view} act={act} onClose={close} />}
     </>
   );
@@ -101,29 +101,39 @@ function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
     };
   }, []);
 
-  const ready = view.prs.filter((pr) => pr.stage === "ready").length;
-  const words = ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
+  const quiet = view.waiting === 0;
+  const ready = view.prs.filter((pr) => pr.stage === "ready" && pr.owner === "operator").length;
+  const words = quiet
+    ? `${view.prs.length} open`
+    : ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
   const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
-  const label = `${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
+  const label = quiet
+    ? `${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}, none waiting on you. Open to see where each one is.`
+    : `${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
   return (
     <button
       type="button"
       className="merge-fab"
       data-shown={shown ? "" : undefined}
       data-folded={folded ? "" : undefined}
-      data-loud={view.rung >= 3 ? "" : undefined}
+      data-loud={!quiet && view.rung >= 3 ? "" : undefined}
+      data-quiet={quiet ? "" : undefined}
       onClick={onOpen}
       aria-label={label}
       title={label}
       inert={!shown}
     >
       <span key={pulse} className="merge-fab-mark">
-        <StatusGlyph status="attention" size="lg" label="needs you" />
+        {quiet ? (
+          <StatusGlyph status={view.prs.some((pr) => pr.stage !== "draft") ? "working" : "idle"} size="md" label="moving" />
+        ) : (
+          <StatusGlyph status="attention" size="lg" label="needs you" />
+        )}
       </span>
       <span className="merge-fab-label" aria-hidden="true">
         {words}
       </span>
-      {wait && (
+      {!quiet && wait && (
         <span className="merge-fab-wait t-label" aria-hidden="true">
           {wait}
         </span>
@@ -149,6 +159,7 @@ const STAGE_STATUS: Record<FlowStage, Status> = {
 };
 
 function statusOf(pr: FlowPr): Status {
+  if (pr.owner === "arcadia") return "working";
   if (pr.stage === "needs-fix") return pr.fixing ? "working" : pr.checks === "failing" || pr.review.state === "blocking" ? "failed" : "blocked";
   return STAGE_STATUS[pr.stage];
 }
@@ -241,6 +252,11 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
         <p className="t-body" style={{ margin: 0 }}>
           {headline}
         </p>
+        <p className="t-small" style={{ margin: 0 }}>
+          {view.autoMerge
+            ? "Arcadia merges each pull request once it is reviewed, green and merges cleanly. Only consequential ones wait for your Merge."
+            : "Arcadia never merges on its own. It reviews, fixes and checks, then every pull request waits for your Merge."}
+        </p>
         {said && (
           <p className="t-small merge-said" role={said.ok ? "status" : "alert"} data-ok={said.ok ? "" : undefined}>
             {said.line}
@@ -248,7 +264,10 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
         )}
 
         {yours.length > 0 && (
-          <section className="stack" aria-label="Waiting on you">
+          <section className="stack" aria-labelledby="merge-yours">
+            <h3 id="merge-yours" className="t-label" style={{ margin: 0 }}>
+              Needs you
+            </h3>
             {ready.length > 1 && (
               <button
                 type="button"
@@ -265,7 +284,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
             )}
             <ul className="merge-list">
               {yours.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr}>
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
                   {pr.stage === "ready" ? (
                     <button
                       type="button"
@@ -299,11 +318,11 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
         {moving.length > 0 && (
           <section className="stack" aria-labelledby="merge-moving">
             <h3 id="merge-moving" className="t-label" style={{ margin: 0 }}>
-              Moving
+              {view.autoMerge ? "Moving, Arcadia merges" : "Moving, then your Merge"}
             </h3>
             <ul className="merge-list">
               {moving.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr}>
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
                   {pr.move === "fix" && view.canFix ? (
                     <button
                       type="button"
@@ -342,7 +361,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
             </summary>
             <ul className="merge-list">
               {drafts.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} />
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix} />
               ))}
             </ul>
           </details>
@@ -368,11 +387,11 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
   );
 }
 
-function PrRow({ pr, children }: { pr: FlowPr; children?: React.ReactNode }) {
+function PrRow({ pr, autoMerge, canFix, children }: { pr: FlowPr; autoMerge?: boolean; canFix?: boolean; children?: React.ReactNode }) {
   const status = statusOf(pr);
-  const word = pr.fixing ? "being fixed" : STAGE_WORD[pr.stage];
+  const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" && pr.stage === "ready" ? "Arcadia merges it" : pr.owner === "arcadia" && pr.move === "wait" ? "branch updated, waiting for review" : STAGE_WORD[pr.stage];
   return (
-    <li className="merge-row" data-stage={pr.stage}>
+    <li className="merge-row" data-stage={pr.stage} data-owner={pr.owner}>
       <StatusGlyph status={status} size="lg" label={word} />
       <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
         <span className="merge-title">{pr.title}</span>
@@ -380,6 +399,7 @@ function PrRow({ pr, children }: { pr: FlowPr; children?: React.ReactNode }) {
           {pr.repo.split("/")[1]} <ExtLink url={pr.url} /> at <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code> · {pr.why}
           {pr.waitingMinutes >= 15 && pr.owner === "operator" ? ` Waiting ${formatWait(pr.waitingMinutes)}.` : ""}
         </span>
+        <span className="t-small merge-next">{nextStep(pr, autoMerge, canFix ?? true)}</span>
       </div>
       {children}
     </li>

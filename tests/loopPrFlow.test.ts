@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { classifyPr, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
+import { foldChecks } from "../src/loop/github.js";
+import { AUTO_MERGE_LABEL, OPERATOR_MERGE_LABEL, classifyPr, operatorMergeReason, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -44,6 +45,11 @@ describe("classifyPr", () => {
     expect(classifyPr(pr({ mergeableState: "dirty" }), pass, NOW).move).toBe("fix");
     expect(classifyPr(pr({ mergeableState: "behind" }), pass, NOW).owner).toBe("ellis");
     expect(classifyPr(pr(), { state: "blocking", at: "t", summary: "drops a row" }, NOW).why).toContain("drops a row");
+  });
+  it("is never ready until CI has finished green, even when GitHub calls it clean", () => {
+    expect(classifyPr(pr({ checks: "pending", mergeableState: "clean" }), pass, NOW).stage).toBe("checking");
+    expect(classifyPr(pr({ checks: "unknown", mergeableState: "clean" }), pass, NOW).stage).toBe("checking");
+    expect(classifyPr(pr({ checks: "failing", mergeableState: "clean" }), pass, NOW).stage).toBe("needs-fix");
   });
   it("asks for a review when there is none, or the last one didn't finish", () => {
     expect(classifyPr(pr(), { state: "none" }, NOW)).toMatchObject({ stage: "needs-review", move: "review" });
@@ -145,6 +151,8 @@ describe("fix tasks", () => {
     expect(task.persona).toBe("ellis");
     expect(task.sourceId).toBe(fixSourceId(flow));
     expect(task.acceptance.join(" ")).toContain("git push origin HEAD:refs/heads/pdf-export, never force");
+    // Failing CI: the worker may read runs and logs and re-run failed jobs, and nothing broader.
+    expect(task.allowTools).toEqual(["Bash(gh run list:*)", "Bash(gh run view:*)", "Bash(gh run rerun:*)"]);
     expect(() => prepareFixTask(project, { ...flow, headRepo: "someone/fork" }, NOW)).toThrow(/isn't one a worker may push to/);
     const plan = project.plans.find((p) => p.id === task.planId)!;
     expect(plan).toMatchObject({ status: "paused", source: { kind: "pr-flow" } });
@@ -157,5 +165,46 @@ describe("fix tasks", () => {
     ledger.sweptAt = NOW.toISOString();
     writeLedger(loop.store.stateDir, ledger);
     expect(loop.prFlowLedger().sweptAt).toBe(NOW.toISOString());
+  });
+});
+
+describe("operatorMergeReason", () => {
+  const f = (filename: string, lines = 10) => ({ filename, additions: lines, deletions: 0 });
+  it("lets Arcadia merge an ordinary change", () => {
+    expect(operatorMergeReason([f("src/receipt.ts"), f("README.md")])).toBeNull();
+    expect(operatorMergeReason([f("src/author.ts")])).toBeNull();
+  });
+  it("asks the operator for consequential paths", () => {
+    expect(operatorMergeReason([f(".github/workflows/ci.yml")])).toMatch(/CI/);
+    expect(operatorMergeReason([f("CONSTITUTION.md")])).toMatch(/rules agents/);
+    expect(operatorMergeReason([f("db/migrations/0042.sql")])).toMatch(/database/);
+    expect(operatorMergeReason([f("src/billing/invoice.ts")])).toMatch(/payments/);
+    expect(operatorMergeReason([f("app/auth/session.ts")])).toMatch(/sign-in/);
+    expect(operatorMergeReason([f("Dockerfile")])).toMatch(/deploys/);
+    expect(operatorMergeReason([f("ios/App/App.entitlements")])).toMatch(/signing/);
+  });
+  it("asks the operator for a large change or unreadable files", () => {
+    expect(operatorMergeReason([f("src/a.ts", 900), f("src/b.ts", 700)])).toMatch(/large \(1600 lines/);
+    expect(operatorMergeReason(null)).toMatch(/couldn't read/);
+  });
+  it("follows the labels first", () => {
+    expect(operatorMergeReason([f("src/a.ts")], [OPERATOR_MERGE_LABEL])).toMatch(/labelled/);
+    expect(operatorMergeReason([f(".github/workflows/ci.yml")], [AUTO_MERGE_LABEL])).toBeNull();
+    // The label overrides paths only: size and unreadable files still need the operator.
+    expect(operatorMergeReason([f("src/a.ts", 1600)], [AUTO_MERGE_LABEL])).toMatch(/large/);
+    expect(operatorMergeReason(null, [AUTO_MERGE_LABEL])).toMatch(/couldn't read/);
+  });
+  it("holds a rename out of a consequential path for the operator", () => {
+    expect(operatorMergeReason([{ filename: "app/session.ts", previousFilename: "app/auth/session.ts", additions: 0, deletions: 0 }])).toContain("app/auth/session.ts");
+    expect(operatorMergeReason([{ filename: "app/b.ts", previousFilename: "app/a.ts", additions: 1, deletions: 1 }])).toBeNull();
+  });
+});
+
+describe("foldChecks", () => {
+  it("counts a queued workflow run as pending and any failure as failing", () => {
+    expect(foldChecks([{ status: "completed", conclusion: "success" }, { status: "queued" }], [])).toBe("pending");
+    expect(foldChecks([{ status: "completed", conclusion: "failure" }, { status: "queued" }], [])).toBe("failing");
+    expect(foldChecks([{ status: "completed", conclusion: "success" }], [{ state: "success" }])).toBe("passing");
+    expect(foldChecks([], [])).toBe("none");
   });
 });

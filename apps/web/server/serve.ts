@@ -25,8 +25,10 @@ import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
-import type { FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
+import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
+import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
+import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import type { ConversationTaskInput } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
@@ -84,6 +86,12 @@ export interface PrFlowDeps {
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
+  /** Fast-forward each registered checkout's default branch every sweep (on unless ARCADIA_PR_FLOW_PULL=0). */
+  pull?: boolean;
+  /** Merge ready pull requests without the operator unless consequential (ARCADIA_PR_FLOW_AUTO_MERGE=1). */
+  autoMerge?: boolean;
+  /** The files a pull request changes (src/loop/github.ts githubPrFiles). */
+  files?: (repo: string, number: number) => Promise<PrFile[]>;
   /** Extra owner/name repositories to sweep beyond the registered Projects'. */
   extraRepos?: string[];
 }
@@ -190,6 +198,18 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
   if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
+  // Restart to run newly pulled code, only under the supervising `loop serve` (ARCADIA_APP_SELF_RESTART=1).
+  let closeForRestart: () => void = () => process.exit(RESTART_EXIT_CODE);
+  let flowBusy = () => false;
+  const selfRestart =
+    opts.prFlow?.pull && env[SUPERVISED_ENV] === "1"
+      ? createSelfRestart({
+          root: fileURLToPath(new URL("../../../", import.meta.url)),
+          busy: () => (reviews?.active?.() ?? 0) > 0 || flowBusy(),
+          exit: () => closeForRestart(),
+          log
+        })
+      : undefined;
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -203,11 +223,33 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           ping: opts.prFlow.ping,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
+          autoMerge: opts.prFlow.autoMerge,
+          syncCheckouts: opts.prFlow.pull
+            ? async () => {
+                const out: { slug: string; result: SyncResult }[] = [];
+                for (const p of (await source.portfolio()).projects) {
+                  const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
+                  if (!repoPath) continue;
+                  const result = await syncDefaultBranch(repoPath);
+                  out.push({ slug: p.slug, result });
+                  if (result.state === "updated") void selfRestart?.moved(repoPath, result.from, result.to).catch(() => {});
+                }
+                // The app's own checkout is kept current too when it restarts itself, registered or not.
+                if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
+                  const result = await syncDefaultBranch(selfRestart.root);
+                  out.push({ slug: "arcadia-app", result });
+                  if (result.state === "updated") void selfRestart.moved(selfRestart.root, result.from, result.to).catch(() => {});
+                }
+                return out;
+              }
+            : undefined,
+          files: opts.prFlow.files,
           log: conversationLog,
           logFile: join(webState, "pr-flow-actions.jsonl"),
           onLog: log
         })
       : undefined;
+  if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
   const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined }));
@@ -216,6 +258,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  closeForRestart = () => {
+    server.close();
+    // Open event streams keep close() waiting; the supervisor starts the new app either way.
+    // Referenced on purpose: once the server is closed this may be the last handle, and an early exit would be code 0.
+    process.exitCode = RESTART_EXIT_CODE;
+    setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
+  };
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.
@@ -261,7 +310,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

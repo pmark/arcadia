@@ -513,7 +513,7 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 }
 
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
-export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void> } = {
+export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void> } = {
   async read(repo, number) {
     const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
     const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
@@ -527,6 +527,10 @@ export const ghPullRequests: PullRequests & { close(repo: string, number: number
     const method = info.squash ? "squash" : info.merge ? "merge" : info.rebase ? "rebase" : null;
     if (!method) throw new Error(`${repo} allows no merge method gh can use.`);
     await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${headSha}`]);
+  },
+  /** Merges the base branch into the pull request's branch on GitHub; refuses if the head moved or it conflicts. */
+  async updateBranch(repo, number, headSha) {
+    await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/update-branch`, "-f", `expected_head_sha=${headSha}`]);
   },
   /** Closes a pull request and leaves its branch alone (the PR flow's Archive). */
   async close(repo, number) {

@@ -27,7 +27,7 @@ import { addPlan, addTask } from "./model.js";
 import type { LoopProject } from "./types.js";
 
 export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
-export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github";
+export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github" | "arcadia";
 export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
 
 /** One open pull request as GitHub reports it. */
@@ -48,6 +48,8 @@ export interface OpenPr {
   checks: "passing" | "failing" | "pending" | "none" | "unknown";
   /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
   mergeableState: string;
+  /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
+  labels?: string[];
 }
 
 /** The latest independent review of exactly this head. */
@@ -116,14 +118,69 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
   if (review.state === "none" || review.state === "failed") {
     return { stage: "needs-review", owner: "sage", move: "review", why: review.state === "failed" ? "Its last review didn't finish; it needs another." : "No independent review of its current head yet." };
   }
-  if (pr.checks === "pending" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
-    return { stage: "checking", owner: "github", move: "wait", why: "Checks are still running." };
+  // Ready only once CI has finished green: still running, not yet started, or unreadable all wait.
+  // "none" means the repository runs no CI on this head (queued workflow runs count as pending).
+  if (pr.checks === "pending" || pr.checks === "unknown" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
+    const why = pr.checks === "unknown" ? "Arcadia couldn't read its checks; it reads them again next sweep." : "Checks are still running.";
+    return { stage: "checking", owner: "github", move: "wait", why };
   }
   if (pr.mergeableState === "clean") {
     return { stage: "ready", owner: "operator", move: "merge", why: "Reviewed, green and merges cleanly. Only your merge is missing." };
   }
   // blocked (a required rule such as an approval isn't met), has_hooks, or anything new: no code fix will do.
   return { stage: "needs-fix", owner: "author", move: "wait", why: `GitHub won't merge it yet (${pr.mergeableState}): a rule on the repository isn't met.` };
+}
+
+// ---- who merges: Arcadia, unless the merge is consequential ----
+
+/** One changed file of a pull request, as GitHub lists it. */
+export interface PrFile {
+  filename: string;
+  /** For a rename, the path it had before: the rules check both. */
+  previousFilename?: string;
+  additions: number;
+  deletions: number;
+}
+
+/** A label that always leaves the merge to the operator. */
+export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
+/** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
+export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
+
+/** Changed paths whose merge is consequential: the operator merges these himself. */
+const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
+  { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
+  { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
+  { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
+  { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
+  { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
+  { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
+  { test: /\.(entitlements|xcconfig)$|(^|\/)(fastlane\/|ExportOptions\.plist$)/i, why: "it changes app signing or release" }
+];
+
+/** Changed lines past which a merge is consequential by size alone. */
+export const LARGE_PR_LINES = 1500;
+
+/**
+ * Why the operator should merge this pull request himself, or null when
+ * Arcadia may merge it once it is reviewed, green and clean. Deterministic:
+ * labels first, then the paths it changes, then its size. Files that couldn't
+ * be read (null) leave the merge to the operator.
+ */
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = []): string | null {
+  const names = labels.map((l) => l.toLowerCase());
+  if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
+  if (!files) return "Arcadia couldn't read which files it changes";
+  // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
+  for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {
+    for (const f of files) {
+      const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
+      if (path) return `${rule.why} (${path})`;
+    }
+  }
+  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
+  if (lines > LARGE_PR_LINES) return `it is large (${lines} lines changed)`;
+  return null;
 }
 
 /** True when the operator is the one holding this pull request up. */
@@ -273,15 +330,24 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
 export const FLOW_PLAN_TITLE = "PR flow";
 
 /** The task a fix worker gets: fix this pull request on its own branch, never a new one. */
-export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
+/** What a failing-CI fix worker may run beyond the default list: read runs and logs, re-run failed jobs. Never gh api, which reaches merge. */
+export const FIX_CI_ALLOW = ["Bash(gh run list:*)", "Bash(gh run view:*)", "Bash(gh run rerun:*)"];
+
+export function fixTask(pr: FlowPr): { title: string; acceptance: string[]; allowTools?: string[] } {
   return {
     title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
     acceptance: [
       `Work on the pull request's own head: git fetch origin pull/${pr.number}/head && git checkout --detach FETCH_HEAD. Push only with git push origin HEAD:refs/heads/${pr.headRef}, never force; open no new pull request.`,
       `Fix why it can't merge: ${pr.why}`,
+      ...(pr.checks === "failing"
+        ? [
+            `Read why CI fails before changing anything: list the head's runs (gh run list --repo ${pr.repo} --commit ${pr.headSha}) and read each failed run's log (gh run view <run id> --repo ${pr.repo} --log-failed). Fix the cause in the code or tests and run the failing tests locally first. Never skip, weaken or delete a test or check to get green. A job that was only cancelled or failed for infrastructure (runner lost, network) gets a re-run instead: gh run rerun <run id> --repo ${pr.repo} --failed.`
+          ]
+        : []),
       `${pr.url} has passing checks and merges cleanly with ${pr.baseRef} (update it from ${pr.baseRef} with a merge commit when it is behind or conflicts).`,
       "Report the pull request link when done; its new head gets a fresh independent review."
-    ]
+    ],
+    ...(pr.checks === "failing" ? { allowTools: FIX_CI_ALLOW } : {})
   };
 }
 
@@ -314,8 +380,10 @@ export function prepareFixTask(project: LoopProject, pr: FlowPr, now: Date): str
   }
   plan.status = "paused";
   plan.updatedAt = now.toISOString();
-  const { title, acceptance } = fixTask(pr);
-  return addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now).id;
+  const { title, acceptance, allowTools } = fixTask(pr);
+  const task = addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now);
+  if (allowTools) task.allowTools = allowTools;
+  return task.id;
 }
 
 /** True when this head already has a fix task in any state (the sweep starts at most one per head). */

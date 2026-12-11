@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
 import type { MergeCheck, MergeState } from "./tick.js";
-import type { OpenPr } from "./prFlow.js";
+import type { OpenPr, PrFile } from "./prFlow.js";
 
 export const githubMergeCheck: MergeCheck = (url) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -47,6 +47,44 @@ export function foldChecks(runs: Run[], statuses: { state?: string }[]): BoardPr
   return "passing";
 }
 
+/** The commit status Arcadia's own review publishes: the PR flow tracks the review itself, so CI folding leaves it out. */
+const REVIEW_STATUS_CONTEXT = "arcadia/independent-review";
+
+/**
+ * Every check on one head commit, folded into one word: all check runs (paged),
+ * commit statuses other than Arcadia's own review, and the head's workflow runs,
+ * so CI that has been queued but hasn't created its check runs yet still counts
+ * as pending. Never throws: trouble comes back as "unknown", which is never "ready".
+ */
+export async function headChecks(repo: string, sha: string): Promise<BoardPrState["checks"]> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !/^[0-9a-f]{7,64}$/i.test(sha)) return "unknown";
+  const base = `repos/${repo}`;
+  try {
+    const runs: Run[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const batch = (await ghJson(`${base}/commits/${sha}/check-runs?per_page=100&page=${page}`)) as { check_runs?: Run[]; total_count?: number };
+      runs.push(...(batch.check_runs ?? []));
+      if ((batch.check_runs ?? []).length < 100) break;
+      if (page === 10) return "unknown";
+    }
+    const status = (await ghJson(`${base}/commits/${sha}/status?per_page=100`)) as { statuses?: { state?: string; context?: string }[] };
+    const statuses = (status.statuses ?? []).filter((item) => item.context !== REVIEW_STATUS_CONTEXT);
+    const workflows = (await ghJson(`${base}/actions/runs?head_sha=${sha}&per_page=100`)) as { workflow_runs?: (Run & { workflow_id?: number; event?: string; run_number?: number })[] };
+    // Each workflow's newest run for this head counts: unfinished is CI still under way (even before its jobs show up
+    // as check runs), and a finished one keeps its conclusion, so a run that failed to start can't pass as "no CI".
+    // "waiting" is a deployment approval, not CI.
+    const newest = new Map<string, Run & { run_number?: number }>();
+    for (const run of workflows.workflow_runs ?? []) {
+      const key = `${run.workflow_id ?? "?"}:${run.event ?? "?"}`;
+      if ((newest.get(key)?.run_number ?? -1) < (run.run_number ?? 0)) newest.set(key, run);
+    }
+    const workflowRuns = [...newest.values()].filter((run) => run.status !== "waiting").map((run) => ({ status: run.status, conclusion: run.conclusion }));
+    return foldChecks([...runs, ...workflowRuns], statuses);
+  } catch {
+    return "unknown";
+  }
+}
+
 /**
  * The default pull request reader for Focus Board refreshes: state, draft,
  * merge time, mergeability and the head commit's checks, through the gh CLI.
@@ -82,15 +120,7 @@ export const githubPrReader: PrReader = async (url) => {
       out.mergeable = pr.mergeable_state === "dirty" || pr.mergeable === false ? "conflicts" : pr.mergeable === true ? "clean" : "unknown";
       const sha = pr.head?.sha;
       if (sha && /^[0-9a-f]{7,64}$/i.test(sha)) {
-        try {
-          const [runs, status] = (await Promise.all([ghJson(`${base}/commits/${sha}/check-runs?per_page=100`), ghJson(`${base}/commits/${sha}/status`)])) as [
-            { check_runs?: Run[] },
-            { statuses?: { state?: string }[] }
-          ];
-          out.checks = foldChecks(runs.check_runs ?? [], status.statuses ?? []);
-        } catch {
-          out.checks = "unknown";
-        }
+        out.checks = await headChecks(parsed.repo, sha);
       }
     } else {
       out.checks = "none";
@@ -119,6 +149,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     base?: { ref?: string };
     created_at: string;
     updated_at: string;
+    labels?: { name?: string }[];
   };
   const list: Listed[] = [];
   // Paged by hand (gh's --paginate can stop after one page); 500 open pull requests is plenty.
@@ -152,11 +183,35 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         baseRef: item.base?.ref ?? "",
         createdAt: item.created_at,
         updatedAt: item.updated_at,
-        checks: details.checks,
-        mergeableState
+        // Checks of the head this listing names, so checks and head can't come from two different pushes.
+        checks: item.head?.sha ? await headChecks(repo, item.head.sha) : details.checks,
+        mergeableState,
+        labels: (item.labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean)
       } satisfies OpenPr;
     }
   );
+}
+
+/**
+ * Every file one pull request changes, for deciding who merges it. Read-only. Throws rather than
+ * return part of a list (GitHub lists at most 3,000), so an unseen file can't let a merge through.
+ */
+export async function githubPrFiles(repo: string, number: number): Promise<PrFile[]> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
+  const out: PrFile[] = [];
+  for (let page = 1; page <= 30; page += 1) {
+    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number }[];
+    out.push(
+      ...batch.map((f) => ({
+        filename: String(f.filename ?? ""),
+        ...(typeof f.previous_filename === "string" ? { previousFilename: f.previous_filename } : {}),
+        additions: Number(f.additions ?? 0),
+        deletions: Number(f.deletions ?? 0)
+      }))
+    );
+    if (batch.length < 100) return out;
+  }
+  throw new Error(`${repo}#${number} changes more files than GitHub lists (3,000).`);
 }
 
 /** Maps with at most `limit` running at once, in order. */

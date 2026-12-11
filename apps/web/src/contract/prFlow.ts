@@ -10,7 +10,7 @@ export const PR_FLOW_PATH = "/prs" as const;
 export const PR_FLOW_ACT_PATH = "/prs/act" as const;
 
 export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
-export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github";
+export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github" | "arcadia";
 export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
 
 export type FlowReview =
@@ -28,6 +28,7 @@ export interface FlowPr {
   headSha: string;
   headRef: string;
   headRepo: string | null;
+  labels?: string[];
   baseRef: string;
   createdAt: string;
   updatedAt: string;
@@ -56,13 +57,15 @@ export interface PrFlowView {
   rung: number;
   /** The host can start fix workers (ARCADIA_BOARD_LAUNCH=1). */
   canFix: boolean;
+  /** Arcadia merges ready pull requests itself, all but consequential ones (ARCADIA_PR_FLOW_AUTO_MERGE=1). */
+  autoMerge?: boolean;
   /** Repositories it sweeps. */
   repos: string[];
   /** Why the last sweep fell short, e.g. a repository gh couldn't read. */
   problems: string[];
 }
 
-export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, repos: [], problems: [] };
+export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, autoMerge: false, repos: [], problems: [] };
 
 export type PrMove = "merge" | "review" | "fix" | "archive";
 
@@ -97,11 +100,32 @@ export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",
   stale: "stale",
   "needs-fix": "needs a fix",
-  "needs-review": "needs review",
+  "needs-review": "waiting for review",
   reviewing: "in review",
   checking: "checks running",
   draft: "draft"
 };
+
+/**
+ * Who moves next, in one spoken line that ends with who merges. With
+ * `autoMerge` Arcadia merges everything but consequential pull requests;
+ * without it, every road ends at the operator's Merge.
+ */
+export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
+  const then = autoMerge ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
+  if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
+  if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
+  if (pr.stage === "stale") return "Next: your Merge or Archive.";
+  if (pr.stage === "draft") return `Next: its author marks it ready. Then review. ${then}`;
+  if (pr.stage === "checking") return `Next: GitHub finishes its checks. ${then}`;
+  if (pr.stage === "reviewing") return `Next: Sage finishes the review. ${then}`;
+  if (pr.stage === "needs-review") return `Next: an independent review starts. ${then}`;
+  if (pr.fixing) return `Next: Ellis finishes the fix. Then review again. ${then}`;
+  if (pr.owner === "author") return `Next: its author fixes it. Then review. ${then}`;
+  if (pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
+  if (!canFix) return `Next: a fix on its branch (fix workers are off in this app). Then review. ${then}`;
+  return `Next: a fix (press Fix to send Ellis). Then review. ${then}`;
+}
 
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
 export function mergeAllWords(count: number, armed = false): string {

@@ -7,6 +7,9 @@
  *   - starts an independent review (the same review gate the merge verb uses)
  *     of any head that needs one, once per head, at most `maxReviews` at a time;
  *   - with `autoFix`, starts Ellis on one pull request that can't merge;
+ *   - with `autoMerge`, merges each ready pull request itself unless its merge
+ *     is consequential (src/loop/prFlow.ts operatorMergeReason): those, and
+ *     only those, wait for the operator's Merge;
  *   - escalates when the operator is the blocker: the app's floating button
  *     counts them, and a Discord ping climbs a ladder as the oldest waits.
  *
@@ -23,6 +26,8 @@ import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
   escalate,
+  fixable,
+  operatorMergeReason,
   placePrs,
   prKey,
   waitsOnOperator,
@@ -31,8 +36,10 @@ import {
   type FlowPr,
   type FlowReview,
   type FlowSettings,
-  type OpenPr
+  type OpenPr,
+  type PrFile
 } from "../../../src/loop/prFlow.ts";
+import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
 import type { ConversationLog } from "./coordinator.ts";
@@ -58,7 +65,11 @@ export interface PrFlowOptions {
   /** The registered Project whose checkout is this repository, or null. */
   projectOf: (repo: string) => Promise<string | null>;
   reviews: ReviewGate;
-  pulls: PullRequests & { close(repo: string, number: number): Promise<void> };
+  pulls: PullRequests & {
+    close(repo: string, number: number): Promise<void>;
+    /** Merges the base into the head on GitHub (no conflicts), pinned to the head seen; absent means a fix worker does it. */
+    updateBranch?(repo: string, number: number, headSha: string): Promise<void>;
+  };
   /** Launch deps (ARCADIA_BOARD_LAUNCH=1); without them Fix is off. */
   launch?: unknown;
   /** Sends one escalation ping (Discord); absent means no pings. */
@@ -74,6 +85,23 @@ export interface PrFlowOptions {
   maxReviews?: number;
   /** Start Ellis on a pull request that can't merge without waiting for a press (one per sweep). */
   autoFix?: boolean;
+  /**
+   * Merge ready pull requests without the operator, unless the merge is consequential
+   * (ARCADIA_PR_FLOW_AUTO_MERGE=1). Every merge still needs a passing independent review
+   * of exactly its head, green checks and GitHub's clean mergeability.
+   */
+  autoMerge?: boolean;
+  /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
+  files?: (repo: string, number: number) => Promise<PrFile[]>;
+  /**
+   * Keeps each registered checkout's default branch at the latest merged code (fast-forward only,
+   * src/loop/syncMain.ts), at the start of every sweep, so after every merge too.
+   */
+  syncCheckouts?: () => Promise<{ slug: string; result: SyncResult }[]>;
+  /** After the sweep merges something, how soon to read GitHub again (default a minute). */
+  resweepMs?: number;
+  /** Merges the sweep may make at once. */
+  maxAutoMerges?: number;
   /** How long to wait for GitHub to settle after republishing a review status (tests shorten it). */
   settleMs?: number;
   now?: () => Date;
@@ -82,6 +110,8 @@ export interface PrFlowOptions {
 
 export interface PrFlow {
   view(): PrFlowView;
+  /** A sweep is running. */
+  busy(): boolean;
   sweep(): Promise<PrFlowView>;
   act(input: PrActInput): Promise<PrActResult>;
 }
@@ -94,9 +124,18 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoReviewed = new Set<string>();
   /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
   const autoFixed = new Set<string>();
+  /** Pull problems already noted in a conversation. */
+  const toldPull = new Set<string>();
+  /** Heads the sweep has asked GitHub to update from their base. */
+  const updated = new Set<string>();
+  /** Heads the sweep has told GitHub are waiting for a reviewer. */
+  const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
   const republished = new Set<string>();
-  let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch };
+  /** The files each head changes, by repo#number@sha (a head's files are fixed; its labels are read fresh every sweep). */
+  /** Failed automatic merges per head; after three the operator gets it, with the reason. */
+  const autoMergeFailures = new Map<string, number>();
+  let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch, autoMerge: !!opts.autoMerge };
   let inFlight: Promise<PrFlowView> | null = null;
   let seq = 0;
 
@@ -138,6 +177,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       oldestMinutes: waiting.length ? Math.max(...waiting.map((pr) => pr.waitingMinutes)) : 0,
       rung,
       canFix: !!opts.launch,
+      autoMerge: !!opts.autoMerge,
       repos,
       problems
     };
@@ -147,6 +187,26 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const at = now();
     const repos = await opts.repos();
     const problems: string[] = [];
+    if (opts.syncCheckouts) {
+      try {
+        for (const { slug, result } of await opts.syncCheckouts()) {
+          if (result.state === "updated") {
+            record({ move: "pull", by: "arcadia", slug, branch: result.branch, from: result.from, to: result.to, outcome: "done" });
+            opts.onLog?.(`PR flow: ${slug}'s local ${result.branch} moved forward ${result.from.slice(0, 7)} → ${result.to.slice(0, 7)}.`);
+          } else if (result.state === "skipped") {
+            const line = `${slug}: local ${result.branch ?? "default branch"} wasn't updated, because ${result.why}.`;
+            problems.push(line);
+            // Said once in the Project's conversation; the sheet repeats it every sweep until it clears.
+            if (!toldPull.has(line)) {
+              toldPull.add(line);
+              await note(slug, `${line} Arcadia only ever fast-forwards it, so it left it for you.`);
+            }
+          }
+        }
+      } catch (error) {
+        problems.push(`Keeping local branches current failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const unread: string[] = [];
     const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
     for (const repo of repos) {
@@ -181,6 +241,15 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       reviewing += 1;
       opts.onLog?.(`PR flow: started an independent review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
     }
+    // Heads still waiting for a reviewer say so on GitHub, so a green pull request doesn't look ready.
+    for (const pr of prs) {
+      const slug = slugOf.get(prKey(pr));
+      const once = `${prKey(pr)}@${pr.headSha}`;
+      if (pr.stage !== "needs-review" || !slug || autoReviewed.has(once) || announced.has(once) || !opts.reviews.queued) continue;
+      announced.add(once);
+      const why = pr.review.state === "failed" ? "The last review didn't finish; another starts when a reviewer is free." : `${maxReviews} reviews are already running; this one starts when a reviewer is free.`;
+      void opts.reviews.queued(requestFor(slug, pr), why).catch(() => announced.delete(once));
+    }
     if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings, unread);
 
     // A pass from before review statuses were published leaves a required review check unmet: send it once per head.
@@ -197,6 +266,79 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         },
         () => republished.delete(once)
       );
+    }
+
+    let resweepSoon = false;
+    // Who merges: Arcadia merges a ready pull request itself unless the merge is consequential.
+    if (opts.autoMerge) {
+      for (const pr of prs) {
+        if (pr.stage !== "ready") continue;
+        const once = `${prKey(pr)}@${pr.headSha}`;
+        // Files and labels are read afresh every sweep, so a list read while the head moved is never reused
+        // for another head; the merge itself is pinned to pr.headSha, so GitHub refuses it if the head moved.
+        let files: PrFile[] | null = null;
+        if (opts.files) {
+          try {
+            files = await opts.files(pr.repo, pr.number);
+          } catch {
+            files = null;
+          }
+        }
+        const reason = operatorMergeReason(files, pr.labels);
+        const failed = autoMergeFailures.get(once) ?? 0;
+        // Arcadia merges only where it knows the Project; anything else stays the operator's.
+        if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;
+        else if (reason) pr.why = `Reviewed, green and merges cleanly. It needs your merge because ${reason}.`;
+        else if (failed >= 3) pr.why = `Reviewed and green, but Arcadia couldn't merge it ${failed} times. ${pr.why}`;
+        else Object.assign(pr, { owner: "arcadia", move: "merge", why: "Reviewed, green, merges cleanly and nothing in it is consequential. Arcadia merges it." });
+      }
+      let merges = 0;
+
+      for (const pr of [...prs]) {
+        if (pr.owner !== "arcadia" || merges >= (opts.maxAutoMerges ?? 3)) continue;
+        const slug = slugOf.get(prKey(pr));
+        if (!slug) continue;
+        merges += 1;
+        const once = `${prKey(pr)}@${pr.headSha}`;
+        const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha).catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
+        if (outcome.ok) {
+          prs = prs.filter((p) => p !== pr);
+          resweepSoon = true;
+          record({ move: "merge", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+          await note(slug, `${outcome.line} (Arcadia merged it: reviewed, green and nothing in it needed your call.)`);
+          opts.onLog?.(`PR flow: ${outcome.line} (automatic)`);
+        } else {
+          const failed = (autoMergeFailures.get(once) ?? 0) + 1;
+          autoMergeFailures.set(once, failed);
+          record({ move: "merge", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "refused", reason: outcome.line });
+          opts.onLog?.(`PR flow: couldn't merge ${pr.repo}#${pr.number} automatically (${failed}/3): ${outcome.line}`);
+          pr.why = `Arcadia's merge didn't go through: ${outcome.line}`;
+          // Three failures on one head: hand it to the operator rather than retry quietly forever.
+          if (failed >= 3) Object.assign(pr, { owner: "operator", move: "merge" });
+        }
+      }
+    }
+
+    // A merge moves the base under every other pull request: read GitHub again once it has recomputed, rather than show them ready for ten minutes.
+    if (resweepSoon) setTimeout(() => void sweep().catch(() => {}), opts.resweepMs ?? 60_000).unref?.();
+
+    // A branch that is only behind its base needs no worker: GitHub merges the base in, and the new head gets its own review.
+    if (opts.pulls.updateBranch) {
+      for (const pr of prs) {
+        const once = `${prKey(pr)}@${pr.headSha}`;
+        // Never move a head a fix worker is working on: its push would be refused.
+        if (pr.mergeableState !== "behind" || pr.draft || pr.fixing || !fixable(pr) || updated.has(once)) continue;
+        updated.add(once);
+        try {
+          await opts.pulls.updateBranch(pr.repo, pr.number, pr.headSha);
+          Object.assign(pr, { owner: "arcadia", move: "wait", why: `It was behind ${pr.baseRef}; Arcadia merged ${pr.baseRef} into it. Its new head gets a fresh review.` });
+          record({ move: "update-branch", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+          opts.onLog?.(`PR flow: updated ${pr.repo}#${pr.number} from ${pr.baseRef}.`);
+        } catch (error) {
+          // A conflict GitHub can't merge on its own goes to a fix worker, like any other.
+          opts.onLog?.(`PR flow: couldn't update ${pr.repo}#${pr.number} from ${pr.baseRef}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
     }
 
     // Optionally keep fixes moving too: one fix worker per sweep.
@@ -249,6 +391,34 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     return current;
   };
 
+  /**
+   * Merges at exactly headSha through every gate: still open at that head, not a draft, a passing
+   * independent review of that head, and GitHub's clean mergeability (republishing an old pass first).
+   */
+  async function mergeAt(slug: string, repo: string, number: number, headSha: string): Promise<{ ok: boolean; line: string }> {
+    const pr = await opts.pulls.read(repo, number);
+    if (pr.merged) return { ok: false, line: `#${number} is already merged.` };
+    if (pr.state !== "open") return { ok: false, line: `#${number} is closed.` };
+    if (pr.headSha !== headSha && !pr.headSha.startsWith(headSha)) return { ok: false, line: `#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.` };
+    if (pr.draft) return { ok: false, line: `#${number} is still a draft.` };
+    const reviewed = requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" });
+    const unreviewed = reviewBlocks(opts.reviews, reviewed);
+    if (unreviewed) return { ok: false, line: unreviewed };
+    let mergeable = pr.mergeableState;
+    // The pass may predate published statuses: send it again, so a required review check sees it.
+    if (mergeable !== "clean" && (await opts.reviews.republish(reviewed).catch(() => false))) {
+      for (let i = 0; i < 4 && mergeable !== "clean"; i += 1) {
+        await new Promise((r) => setTimeout(r, opts.settleMs ?? 2000));
+        const again = await opts.pulls.read(repo, number);
+        if (again.headSha !== pr.headSha) return { ok: false, line: `#${number} changed since you looked (now ${again.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.` };
+        mergeable = again.mergeableState;
+      }
+    }
+    if (mergeable !== "clean") return { ok: false, line: `#${number} can't merge yet: GitHub says ${mergeable}.` };
+    await opts.pulls.merge(repo, number, pr.headSha);
+    return { ok: true, line: `Merged ${repo}#${number} “${pr.title}” at ${pr.headSha.slice(0, 7)}.` };
+  }
+
   async function act(input: PrActInput): Promise<PrActResult> {
     if (input.move === "sweep") {
       const view = await sweep();
@@ -273,28 +443,13 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       switch (input.move) {
         case "merge": {
           if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
-          if (pr.draft) return refuse(`#${number} is still a draft.`);
           if (!slug) return refuse(`${repo} has no registered Project checkout on this host, so it can't be reviewed here, and nothing merges unreviewed.`);
-          const reviewed = requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" });
-          const unreviewed = reviewBlocks(opts.reviews, reviewed);
-          if (unreviewed) return refuse(unreviewed);
-          let mergeable = pr.mergeableState;
-          // The pass may predate published statuses: send it again, so a required review check sees it.
-          if (mergeable !== "clean" && (await opts.reviews.republish(reviewed).catch(() => false))) {
-            for (let i = 0; i < 4 && mergeable !== "clean"; i += 1) {
-              await new Promise((r) => setTimeout(r, opts.settleMs ?? 2000));
-              const again = await opts.pulls.read(repo, number);
-              if (again.headSha !== pr.headSha) return refuse(`#${number} changed since you looked (now ${again.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
-              mergeable = again.mergeableState;
-            }
-          }
-          if (mergeable !== "clean") return refuse(`#${number} can't merge yet: GitHub says ${mergeable}.`);
-          await opts.pulls.merge(repo, number, pr.headSha);
-          const line = `Merged ${repo}#${number} “${pr.title}” at ${pr.headSha.slice(0, 7)}.`;
+          const outcome = await mergeAt(slug, repo, number, headSha);
+          if (!outcome.ok) return refuse(outcome.line);
           record({ move: "merge", repo, number, headSha, outcome: "done" });
-          await note(slug, `${line} (You pressed Merge.)`);
+          await note(slug, `${outcome.line} (You pressed Merge.)`);
           void sweep().catch(() => {});
-          return { ok: true, line, view: patch(repo, number, null) };
+          return { ok: true, line: outcome.line, view: patch(repo, number, null) };
         }
         case "archive": {
           await opts.pulls.close(repo, number);
@@ -336,7 +491,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     return refuse("Unknown move.");
   }
 
-  return { view: () => current, sweep, act };
+  return { view: () => current, busy: () => inFlight !== null, sweep, act };
 }
 
 function toFlowReview(status: ReviewStatus): FlowReview {

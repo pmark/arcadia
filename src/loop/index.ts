@@ -17,6 +17,7 @@ export { importGovernedPlan, readGovernedPlan, type ImportReport } from "./gover
 export { inferPersona } from "./personas.js";
 export { type MergeCheck, type MergeState } from "./tick.js";
 export { claudeConfigDir, findTranscript, parseTranscript, readTaskSession, type SessionEntry, type TaskSession } from "./session.js";
-export { githubOpenPrs } from "./github.js";
+export { githubOpenPrs, githubPrFiles } from "./github.js";
 export * from "./prFlow.js";
 export * from "./conversation.js";
+export { syncDefaultBranch, type SyncResult } from "./syncMain.js";
