@@ -1,0 +1,309 @@
+/**
+ * The PR flow on the host: sweeps every open pull request in the portfolio's
+ * repositories on a timer, keeps each one moving, and puts the ones waiting
+ * on the operator in front of them (src/loop/prFlow.ts has the stages).
+ *
+ * On a sweep it:
+ *   - starts an independent review (the same review gate the merge verb uses)
+ *     of any head that needs one, once per head, at most `maxReviews` at a time;
+ *   - with `autoFix`, starts Ellis on one pull request that can't merge;
+ *   - escalates when the operator is the blocker: the app's floating button
+ *     counts them, and a Discord ping climbs a ladder as the oldest waits.
+ *
+ * The operator's presses (merge, review, fix, archive) are their own act.
+ * Merge goes through the same gates as the coordinator's merge verb: a
+ * repository the host allows, a passing independent review of exactly the
+ * head the operator saw, GitHub's clean mergeability with the head pinned.
+ * Archive closes the pull request and keeps its branch. Nothing here pushes.
+ *
+ * Off unless the host sets ARCADIA_PR_FLOW=1 (serve.ts).
+ */
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import {
+  DEFAULT_FLOW_SETTINGS,
+  escalate,
+  placePrs,
+  prKey,
+  waitsOnOperator,
+  type FlowLedger,
+  type FlowPing,
+  type FlowPr,
+  type FlowReview,
+  type FlowSettings,
+  type OpenPr
+} from "../../../src/loop/prFlow.ts";
+import type { ConversationMessage } from "../src/contract/operator.ts";
+import { PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
+import type { ConversationLog } from "./coordinator.ts";
+import { reviewBlocks, type PullRequests } from "./coordinatorActions.ts";
+import type { ReviewGate, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
+
+/** The slice of LoopApi the PR flow needs. */
+export interface PrFlowApiLike {
+  prFlowLedger(): FlowLedger;
+  savePrFlowLedger(ledger: FlowLedger): void;
+  prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
+  launchPrFix(slug: string, pr: FlowPr, deps: never): Promise<{ taskId: string; persona: string }>;
+}
+
+export interface PrFlowOptions {
+  api: PrFlowApiLike;
+  /** Every open pull request of one repository (src/loop/github.ts githubOpenPrs). */
+  list: (repo: string) => Promise<OpenPr[]>;
+  /** The repositories to sweep: the registered Projects' own, plus any the host names. */
+  repos: () => Promise<string[]>;
+  /** The registered Project whose checkout is this repository, or null. */
+  projectOf: (repo: string) => Promise<string | null>;
+  reviews: ReviewGate;
+  pulls: PullRequests & { close(repo: string, number: number): Promise<void> };
+  /** Launch deps (ARCADIA_BOARD_LAUNCH=1); without them Fix is off. */
+  launch?: unknown;
+  /** Sends one escalation ping (Discord); absent means no pings. */
+  ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Base URL of the app, for ping links. */
+  appUrl?: string | null;
+  /** Notes merges and archives in the owning Project's conversation. */
+  log?: ConversationLog;
+  /** Append-only record of every press, one JSON line each. */
+  logFile: string;
+  settings?: FlowSettings;
+  /** Reviews the sweep may have running at once. */
+  maxReviews?: number;
+  /** Start Ellis on a pull request that can't merge without waiting for a press (one per sweep). */
+  autoFix?: boolean;
+  now?: () => Date;
+  onLog?: (line: string) => void;
+}
+
+export interface PrFlow {
+  view(): PrFlowView;
+  sweep(): Promise<PrFlowView>;
+  act(input: PrActInput): Promise<PrActResult>;
+}
+
+export function createPrFlow(opts: PrFlowOptions): PrFlow {
+  const now = opts.now ?? (() => new Date());
+  const settings = opts.settings ?? DEFAULT_FLOW_SETTINGS;
+  const maxReviews = opts.maxReviews ?? 2;
+  /** Heads the sweep has already started a review of, so a failing review isn't restarted forever. */
+  const autoReviewed = new Set<string>();
+  let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch };
+  let inFlight: Promise<PrFlowView> | null = null;
+  let seq = 0;
+
+  const record = (entry: Record<string, unknown>) => {
+    try {
+      mkdirSync(dirname(opts.logFile), { recursive: true });
+      appendFileSync(opts.logFile, `${JSON.stringify({ at: now().toISOString(), ...entry })}\n`, "utf8");
+    } catch {
+      // The press still happened; its note in the conversation carries it.
+    }
+  };
+  const note = async (slug: string | null, text: string) => {
+    if (!slug || !opts.log) return;
+    const message: ConversationMessage = {
+      id: `pr-flow-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
+      project: slug,
+      at: now().toISOString(),
+      from: { kind: "system" },
+      parts: [{ kind: "text", text }]
+    };
+    await Promise.resolve().then(() => opts.log!.append(message)).catch(() => {});
+  };
+  const requestFor = (slug: string, pr: Pick<OpenPr, "repo" | "number" | "headSha" | "title" | "baseRef">): ReviewRequest => ({
+    slug,
+    repo: pr.repo,
+    number: pr.number,
+    headSha: pr.headSha,
+    title: pr.title,
+    baseRef: pr.baseRef
+  });
+
+  const summarize = (prs: FlowPr[], problems: string[], repos: string[], rung: number): PrFlowView => {
+    const waiting = prs.filter(waitsOnOperator);
+    return {
+      on: true,
+      sweptAt: now().toISOString(),
+      prs,
+      waiting: waiting.length,
+      oldestMinutes: waiting.length ? Math.max(...waiting.map((pr) => pr.waitingMinutes)) : 0,
+      rung,
+      canFix: !!opts.launch,
+      repos,
+      problems
+    };
+  };
+
+  async function sweepOnce(): Promise<PrFlowView> {
+    const at = now();
+    const repos = await opts.repos();
+    const problems: string[] = [];
+    const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
+    for (const repo of repos) {
+      let open: OpenPr[];
+      try {
+        open = await opts.list(repo);
+      } catch (error) {
+        problems.push(`${repo}: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      const slug = await opts.projectOf(repo).catch(() => null);
+      for (const pr of open) {
+        const review = toFlowReview(opts.reviews.status(requestFor(slug ?? "", pr)));
+        const fixing = slug ? opts.api.prFixing(slug, pr) : false;
+        found.push({ pr, review, fixing, slug });
+      }
+    }
+    const ledger = opts.api.prFlowLedger();
+    let prs = placePrs(ledger, found, at, settings);
+    const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
+
+    // Keep review moving: start one per head that needs it, a few at a time.
+    let reviewing = prs.filter((pr) => pr.stage === "reviewing").length;
+    for (const pr of prs) {
+      if (pr.stage !== "needs-review" || reviewing >= maxReviews) continue;
+      const slug = slugOf.get(prKey(pr));
+      const once = `${prKey(pr)}@${pr.headSha}`;
+      if (!slug || autoReviewed.has(once)) continue;
+      autoReviewed.add(once);
+      opts.reviews.start(requestFor(slug, pr));
+      reviewing += 1;
+      opts.onLog?.(`PR flow: started an independent review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
+    }
+    if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings);
+
+    // Optionally keep fixes moving too: one fix worker per sweep.
+    if (opts.autoFix && opts.launch) {
+      const next = prs.find((pr) => pr.stage === "needs-fix" && pr.move === "fix" && slugOf.get(prKey(pr)));
+      if (next) {
+        const slug = slugOf.get(prKey(next))!;
+        try {
+          const started = await opts.api.launchPrFix(slug, next, opts.launch as never);
+          next.fixing = true;
+          next.move = "wait";
+          record({ move: "fix", by: "sweep", repo: next.repo, number: next.number, headSha: next.headSha, outcome: "done", task: started.taskId });
+          opts.onLog?.(`PR flow: Ellis started on ${next.repo}#${next.number}.`);
+        } catch (error) {
+          opts.onLog?.(`PR flow: couldn't start Ellis on ${next.repo}#${next.number}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+
+    const ping = escalate(ledger, prs, at, opts.appUrl);
+    opts.api.savePrFlowLedger(ledger);
+    if (ping && opts.ping) {
+      try {
+        await opts.ping(ping);
+        opts.onLog?.(`PR flow: pinged (rung ${ping.rung}): ${ping.message}`);
+      } catch (error) {
+        problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    current = summarize(prs, problems, repos, ledger.escalation.rung);
+    return current;
+  }
+
+  const sweep = () => {
+    inFlight ??= sweepOnce().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+
+  /** The view with one pull request changed in place, until the next sweep reads GitHub again. */
+  const patch = (repo: string, number: number, change: ((pr: FlowPr) => FlowPr) | null): PrFlowView => {
+    const prs = current.prs.flatMap((pr) => (pr.repo === repo && pr.number === number ? (change ? [change(pr)] : []) : [pr]));
+    current = summarize(prs, current.problems, current.repos, current.rung);
+    return current;
+  };
+
+  async function act(input: PrActInput): Promise<PrActResult> {
+    if (input.move === "sweep") {
+      const view = await sweep();
+      return { ok: true, line: `Read ${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}.`, view };
+    }
+    const repo = input.repo!.toLowerCase();
+    const number = input.number!;
+    const headSha = input.headSha!;
+    const refuse = (line: string): PrActResult => {
+      record({ move: input.move, repo, number, headSha, outcome: "refused", reason: line });
+      return { ok: false, line, view: current };
+    };
+    const allowed = await opts.repos();
+    if (!allowed.includes(repo)) return refuse(`${repo} isn't one of this host's Project repositories.`);
+    const slug = await opts.projectOf(repo).catch(() => null);
+    record({ move: input.move, repo, number, headSha, outcome: "attempt" });
+    try {
+      const pr = await opts.pulls.read(repo, number);
+      if (pr.merged) return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
+      if (pr.state !== "open") return { ok: true, line: `#${number} is already closed.`, view: patch(repo, number, null) };
+      const moved = pr.headSha !== headSha && !pr.headSha.startsWith(headSha);
+      switch (input.move) {
+        case "merge": {
+          if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
+          if (pr.draft) return refuse(`#${number} is still a draft.`);
+          const unreviewed = reviewBlocks(opts.reviews, requestFor(slug ?? "", { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" }));
+          if (unreviewed) return refuse(unreviewed);
+          if (pr.mergeableState !== "clean") return refuse(`#${number} can't merge yet: GitHub says ${pr.mergeableState}.`);
+          await opts.pulls.merge(repo, number, pr.headSha);
+          const line = `Merged ${repo}#${number} “${pr.title}” at ${pr.headSha.slice(0, 7)}.`;
+          record({ move: "merge", repo, number, headSha, outcome: "done" });
+          await note(slug, `${line} (You pressed Merge.)`);
+          void sweep().catch(() => {});
+          return { ok: true, line, view: patch(repo, number, null) };
+        }
+        case "archive": {
+          await opts.pulls.close(repo, number);
+          const line = `Archived ${repo}#${number} “${pr.title}”: closed, its branch kept. Reopen it on GitHub to bring it back.`;
+          record({ move: "archive", repo, number, headSha, outcome: "done" });
+          await note(slug, `${line} (You pressed Archive.)`);
+          return { ok: true, line, view: patch(repo, number, null) };
+        }
+        case "review": {
+          if (!slug) return refuse(`${repo} has no registered Project checkout on this host, so it can't be reviewed here.`);
+          const request = requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" });
+          const before = opts.reviews.status(request);
+          if (before.state === "done" && before.receipt.verdict !== "failed") return { ok: true, line: `#${number} at ${pr.headSha.slice(0, 7)} was already reviewed: ${before.receipt.verdict}.`, view: current };
+          opts.reviews.start(request);
+          autoReviewed.add(`${prKey({ repo, number })}@${pr.headSha}`);
+          record({ move: "review", repo, number, headSha: pr.headSha, outcome: "done" });
+          const view = patch(repo, number, (p) => ({ ...p, stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running.", review: { state: "running", startedAt: now().toISOString() } }));
+          return { ok: true, line: `Review of #${number} at ${pr.headSha.slice(0, 7)} started. It takes a few minutes.`, view };
+        }
+        case "fix": {
+          if (!opts.launch) return refuse("Fix workers are off on this host (set ARCADIA_BOARD_LAUNCH=1).");
+          if (!slug) return refuse(`${repo} has no registered Project on this host, so no worker can start there.`);
+          const seen = current.prs.find((p) => p.repo === repo && p.number === number);
+          if (!seen) return refuse(`#${number} isn't in the last sweep; sweep again first.`);
+          if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}); sweep again first.`);
+          const started = await opts.api.launchPrFix(slug, seen, opts.launch as never);
+          record({ move: "fix", repo, number, headSha, outcome: "done", task: started.taskId });
+          await note(slug, `Ellis started on ${repo}#${number} “${pr.title}” to fix: ${seen.why} (You pressed Fix.)`);
+          const view = patch(repo, number, (p) => ({ ...p, fixing: true, move: "wait", why: `${p.why} Ellis is on it.` }));
+          return { ok: true, line: `Ellis is on #${number}.`, view };
+        }
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      record({ move: input.move, repo, number, headSha, outcome: "failed", reason: why });
+      return { ok: false, line: `Not done: ${why}`, view: current };
+    }
+    return refuse("Unknown move.");
+  }
+
+  return { view: () => current, sweep, act };
+}
+
+function toFlowReview(status: ReviewStatus): FlowReview {
+  if (status.state === "none") return { state: "none" };
+  if (status.state === "running") return { state: "running", startedAt: status.startedAt };
+  const r = status.receipt;
+  const summary =
+    r.verdict === "failed"
+      ? (r.reason ?? "the review didn't finish")
+      : r.verdict === "blocking"
+        ? (r.findings.find((f) => f.severity === "blocking")?.summary ?? "a blocking finding")
+        : `passed${r.findings.length ? ` with ${r.findings.length} minor note${r.findings.length === 1 ? "" : "s"}` : ""}`;
+  return { state: r.verdict, at: r.endedAt, summary };
+}

@@ -51,7 +51,7 @@ export interface LoopPlan {
   /** Lower runs first among approved plans. */
   priority: number;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
-  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;

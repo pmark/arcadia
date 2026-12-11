@@ -11,6 +11,8 @@ import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatu
 import type { CoordinatorChat } from "./coordinator.ts";
 import { SESSION_EVENTS_PATH, SESSION_STATUS_PATH, SESSION_STREAM_PATH, checkSessionInput, type SessionStatus } from "../src/contract/session.ts";
 import type { SessionHub } from "./session.ts";
+import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
+import type { PrFlow } from "./prFlow.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -27,6 +29,8 @@ export interface OperatorHandlerOptions {
   coordinator?: CoordinatorChat;
   /** The shared multi-device session. Absent (the default), the session routes answer that it is off. */
   session?: SessionHub;
+  /** The PR flow (ARCADIA_PR_FLOW=1). Absent (the default), GET /prs answers that it is off. */
+  prFlow?: PrFlow;
 }
 
 const MAX_SAY = 4000;
@@ -83,6 +87,13 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           return send(res, 200, opts.session.publish(input));
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+      }
+      if (req.method === "GET" && path === PR_FLOW_PATH) return send(res, 200, opts.prFlow?.view() ?? PR_FLOW_OFF);
+      if (req.method === "POST" && path === PR_FLOW_ACT_PATH) {
+        if (!opts.prFlow) return send(res, 503, { error: "unavailable", message: "The PR flow is off on this host" });
+        const input = checkPrAct(await readJson(req));
+        if (typeof input === "string") throw new OperatorError("invalid", input);
+        return send(res, 200, await opts.prFlow.act(input));
       }
       const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
       if (streamed) {

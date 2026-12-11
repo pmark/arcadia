@@ -1,0 +1,293 @@
+/**
+ * PR flow: every open pull request is always moving toward merge, or is
+ * archived. Nothing ready sits waiting quietly.
+ *
+ * Each sweep sorts every open pull request in the portfolio's repositories
+ * into one stage, with the one move that advances it and who owns that move:
+ *
+ *   needs-fix     checks fail, it conflicts, or its review found a blocker  → Ellis (a fix worker)
+ *   needs-review  no passing independent review of its current head         → Sage (the review gate)
+ *   reviewing     its review is running                                     → wait
+ *   checking      checks are still running or GitHub is still deciding      → wait
+ *   draft         still being written                                       → its author
+ *   ready         reviewed, green, merges cleanly                           → the operator: merge
+ *   stale         untouched for `staleDays`                                 → the operator: archive (close, branch kept)
+ *
+ * When the operator is the blocker (ready, stale), the flow escalates: the
+ * app's floating button counts them, and Discord pings climb a ladder as the
+ * oldest one waits longer. The ledger remembers when each pull request
+ * entered its stage, so "waiting 4h" is true across restarts.
+ *
+ * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
+ * are the host's (apps/web/server/prFlow.ts).
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { addPlan, addTask } from "./model.js";
+import type { LoopProject } from "./types.js";
+
+export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
+export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github";
+export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
+
+/** One open pull request as GitHub reports it. */
+export interface OpenPr {
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string | null;
+  draft: boolean;
+  headSha: string;
+  headRef: string;
+  baseRef: string;
+  createdAt: string;
+  updatedAt: string;
+  checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
+  mergeableState: string;
+}
+
+/** The latest independent review of exactly this head. */
+export type FlowReview =
+  | { state: "none" }
+  | { state: "running"; startedAt: string }
+  | { state: "pass" | "blocking" | "failed"; at: string; summary: string };
+
+export interface FlowPr extends OpenPr {
+  stage: FlowStage;
+  owner: FlowOwner;
+  move: FlowMove;
+  /** One plain sentence: why it is in this stage. */
+  why: string;
+  review: FlowReview;
+  /** When it entered this stage (from the ledger). */
+  since: string;
+  /** Minutes in this stage. */
+  waitingMinutes: number;
+  /** A fix worker is already on this head. */
+  fixing?: boolean;
+}
+
+export interface FlowSettings {
+  /** Untouched this long (days) proposes archiving. */
+  staleDays: number;
+}
+
+export const DEFAULT_FLOW_SETTINGS: FlowSettings = { staleDays: 7 };
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Sorts one pull request into its stage. */
+export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
+  const idle = now.getTime() - Date.parse(pr.updatedAt);
+  if (Number.isFinite(idle) && idle >= settings.staleDays * DAY) {
+    return { stage: "stale", owner: "operator", move: "archive", why: `Untouched for ${Math.floor(idle / DAY)} days. Archive it (closed, branch kept) or say what it needs.` };
+  }
+  if (pr.draft) return { stage: "draft", owner: "author", move: "wait", why: "Still a draft." };
+  if (pr.mergeableState === "dirty") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It has merge conflicts with its base branch." };
+  if (pr.checks === "failing") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "A check is failing." };
+  if (pr.mergeableState === "behind") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It is behind its base branch and must be updated." };
+  if (review.state === "blocking") return { stage: "needs-fix", owner: "ellis", move: "fix", why: `Its review found a blocker: ${review.summary}` };
+  if (review.state === "running") return { stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running." };
+  if (review.state === "none" || review.state === "failed") {
+    return { stage: "needs-review", owner: "sage", move: "review", why: review.state === "failed" ? "Its last review didn't finish; it needs another." : "No independent review of its current head yet." };
+  }
+  if (pr.checks === "pending" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
+    return { stage: "checking", owner: "github", move: "wait", why: "Checks are still running." };
+  }
+  if (pr.mergeableState === "clean" || (pr.mergeableState === "has_hooks" && pr.checks !== "unknown")) {
+    return { stage: "ready", owner: "operator", move: "merge", why: "Reviewed, green and merges cleanly. Only your merge is missing." };
+  }
+  // blocked (a required rule GitHub enforces isn't met) or anything new.
+  return { stage: "needs-fix", owner: "ellis", move: "fix", why: `GitHub won't merge it yet (${pr.mergeableState}).` };
+}
+
+/** True when the operator is the one holding this pull request up. */
+export const waitsOnOperator = (pr: Pick<FlowPr, "owner">): boolean => pr.owner === "operator";
+
+// ---- ledger: when each pull request entered its stage, and what was pinged ----
+
+export interface FlowLedger {
+  /** key repo#number → the stage, the head it was seen at, and when it entered the stage. */
+  prs: Record<string, { stage: FlowStage; headSha: string; since: string }>;
+  /** The escalation rung last pinged, and when; reset when nothing waits on the operator. */
+  escalation: { rung: number; at: string | null; keys: string[] };
+  sweptAt: string | null;
+}
+
+const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
+
+export const ledgerFile = (stateDir: string) => path.join(stateDir, "pr-flow.json");
+
+export function readLedger(stateDir: string): FlowLedger {
+  const file = ledgerFile(stateDir);
+  if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null };
+  } catch {
+    // A torn file starts the clocks again; it never stops the sweep.
+    return structuredClone(EMPTY_LEDGER);
+  }
+}
+
+export function writeLedger(stateDir: string, ledger: FlowLedger): void {
+  const file = ledgerFile(stateDir);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(ledger, null, 2)}\n`, "utf8");
+  renameSync(temp, file);
+}
+
+export const prKey = (pr: { repo: string; number: number }) => `${pr.repo.toLowerCase()}#${pr.number}`;
+
+/**
+ * Classifies every open pull request and stamps its time in stage. A stage
+ * clock restarts when the stage changes or, for "ready", when the head moves
+ * (a new head is new work to look at). Closed pull requests leave the ledger.
+ */
+export function placePrs(ledger: FlowLedger, open: readonly { pr: OpenPr; review: FlowReview; fixing?: boolean }[], now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS): FlowPr[] {
+  const seen = new Set<string>();
+  const stamp = now.toISOString();
+  const placed = open.map(({ pr, review, fixing }) => {
+    const key = prKey(pr);
+    seen.add(key);
+    let sorted = classifyPr(pr, review, now, settings);
+    if (sorted.stage === "needs-fix" && fixing) sorted = { ...sorted, owner: "ellis", move: "wait", why: `${sorted.why} Ellis is on it.` };
+    const before = ledger.prs[key];
+    const same = before && before.stage === sorted.stage && (sorted.stage !== "ready" || before.headSha === pr.headSha);
+    const since = same ? before.since : stamp;
+    ledger.prs[key] = { stage: sorted.stage, headSha: pr.headSha, since };
+    const waitingMinutes = Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / 60_000));
+    return { ...pr, ...sorted, review, since, waitingMinutes, ...(fixing ? { fixing: true } : {}) };
+  });
+  for (const key of Object.keys(ledger.prs)) if (!seen.has(key)) delete ledger.prs[key];
+  ledger.sweptAt = stamp;
+  return placed.sort(byUrgency);
+}
+
+const STAGE_ORDER: Record<FlowStage, number> = { ready: 0, stale: 1, "needs-fix": 2, "needs-review": 3, reviewing: 4, checking: 5, draft: 6 };
+
+function byUrgency(a: FlowPr, b: FlowPr): number {
+  return STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || b.waitingMinutes - a.waitingMinutes || a.repo.localeCompare(b.repo) || a.number - b.number;
+}
+
+// ---- escalation ----
+
+/**
+ * Minutes the oldest operator-blocked pull request has waited before each
+ * rung. Rung 1 is a nudge; each rung after is louder in words, and past the
+ * last rung the ping repeats every `repeatMinutes`.
+ */
+export const ESCALATION_LADDER = [15, 60, 240, 720] as const;
+export const ESCALATION_REPEAT_MINUTES = 720;
+
+export interface FlowPing {
+  message: string;
+  /** The app's merge sheet, or the oldest pull request when the host has no app URL. */
+  link: string | null;
+  kind: "attention";
+  rung: number;
+}
+
+/** The rung the oldest wait has reached: 0 below the first, then 1..n, counting repeats past the top. */
+export function rungFor(minutes: number): number {
+  let rung = 0;
+  for (const at of ESCALATION_LADDER) if (minutes >= at) rung += 1;
+  if (rung === ESCALATION_LADDER.length) rung += Math.floor((minutes - ESCALATION_LADDER.at(-1)!) / ESCALATION_REPEAT_MINUTES);
+  return rung;
+}
+
+export function formatWait(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / (24 * 60))}d`;
+}
+
+/**
+ * The one ping this sweep owes, or null. It pings only when the oldest wait
+ * climbs to a new rung, or when a pull request joins the waiting set at the
+ * same rung, so a quiet operator hears more as time passes and never the same
+ * line twice. Updates the ledger's escalation.
+ */
+export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
+  const waiting = prs.filter(waitsOnOperator);
+  if (waiting.length === 0) {
+    ledger.escalation = { rung: 0, at: null, keys: [] };
+    return null;
+  }
+  const oldest = Math.max(...waiting.map((pr) => pr.waitingMinutes));
+  const rung = rungFor(oldest);
+  const keys = waiting.map(prKey).sort();
+  const added = keys.some((key) => !ledger.escalation.keys.includes(key));
+  const climbed = rung > ledger.escalation.rung;
+  // A merge or archive lowers the rung only when the oldest wait does; keep the keys current either way.
+  const previous = ledger.escalation;
+  ledger.escalation = { rung, at: previous.at, keys };
+  if (rung === 0 || !(climbed || (added && rung >= previous.rung && previous.rung > 0))) return null;
+  ledger.escalation.at = now.toISOString();
+  const ready = waiting.filter((pr) => pr.stage === "ready").length;
+  const stale = waiting.length - ready;
+  const what = [ready ? `${ready} PR${ready === 1 ? "" : "s"} ready to merge` : null, stale ? `${stale} to archive` : null].filter(Boolean).join(", ");
+  const loud = rung >= 4 ? "Still waiting on you: " : rung === 3 ? "Waiting on you: " : "";
+  const tail = rung >= 2 ? ` Oldest waiting ${formatWait(oldest)}.` : "";
+  const base = appUrl?.trim().replace(/\/+$/, "");
+  const link = base ? `${base}/#/merge` : (waiting.find((pr) => pr.waitingMinutes === oldest)?.url ?? null);
+  return { message: `Arcadia: ${loud}${what}.${tail}`, link, kind: "attention", rung };
+}
+
+// ---- the fix worker's task ----
+
+export const FLOW_PLAN_TITLE = "PR flow";
+
+/** The task a fix worker gets: fix this pull request on its own branch, never a new one. */
+export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
+  return {
+    title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
+    acceptance: [
+      `Work on the pull request's own branch: git fetch origin ${pr.headRef} && git checkout -B ${pr.headRef} FETCH_HEAD. Push only to ${pr.headRef}, never force; open no new pull request.`,
+      `Fix why it can't merge: ${pr.why}`,
+      `${pr.url} has passing checks and merges cleanly with ${pr.baseRef} (update it from ${pr.baseRef} with a merge commit when it is behind or conflicts).`,
+      "Report the pull request link when done; its new head gets a fresh independent review."
+    ]
+  };
+}
+
+/** The id a fix task carries, so one head of one pull request gets one fix task. */
+export const fixSourceId = (pr: { repo: string; number: number; headSha: string }) => `pr-flow:${prKey(pr)}@${pr.headSha}`;
+
+/**
+ * Makes sure this head of this pull request has a ready fix task in the
+ * project's paused "PR flow" plan (the loop's own ticks never start it; only
+ * the operator's press or the sweep's own launch does). Returns the task id.
+ * Refuses when a worker is already on it. Mutates the project; the caller writes it.
+ */
+export function prepareFixTask(project: LoopProject, pr: FlowPr, now: Date): string {
+  const sourceId = fixSourceId(pr);
+  const existing = project.tasks.find((task) => task.sourceId === sourceId && !task.withdrawn);
+  if (existing) {
+    if (existing.status === "running" || existing.status === "needs-you") throw new Error(`Ellis is already on #${pr.number} at ${pr.headSha.slice(0, 7)}.`);
+    if (existing.status === "done") throw new Error(`Ellis already finished #${pr.number} at ${pr.headSha.slice(0, 7)}; wait for the new head.`);
+    existing.status = "ready";
+    existing.openCardId = null;
+    existing.updatedAt = now.toISOString();
+    return existing.id;
+  }
+  let plan = project.plans.find((item) => item.source?.kind === "pr-flow");
+  if (!plan) {
+    plan = addPlan(project, { title: FLOW_PLAN_TITLE, outcome: "Every open pull request merges or is archived; none waits." }, now);
+    plan.source = { kind: "pr-flow" };
+    plan.priority = 0;
+  }
+  plan.status = "paused";
+  plan.updatedAt = now.toISOString();
+  const { title, acceptance } = fixTask(pr);
+  return addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now).id;
+}
+
+/** True when a fix worker is running on (or waiting on the operator for) this head. */
+export function isFixing(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
+  const sourceId = fixSourceId(pr);
+  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you"));
+}

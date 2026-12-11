@@ -10,8 +10,9 @@ import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
-import { githubMergeCheck, githubPrReader } from "../loop/github.js";
-import { discordDigestNotifier } from "../loop/notify.js";
+import { githubMergeCheck, githubOpenPrs, githubPrReader } from "../loop/github.js";
+import { discordDigestNotifier, prFlowPinger } from "../loop/notify.js";
+import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick } from "../loop/timer.js";
 import type { TickDeps } from "../loop/tick.js";
@@ -26,6 +27,31 @@ export const BOARD_LAUNCH_ENV = "ARCADIA_BOARD_LAUNCH";
 export const BOARD_REFRESH_ENV = "ARCADIA_BOARD_REFRESH";
 /** Minutes between the app's board refreshes (default 15, at least 2). */
 export const BOARD_REFRESH_MINUTES_ENV = "ARCADIA_BOARD_REFRESH_MINUTES";
+
+/** Turns on the PR flow in the operator app: a sweep of every open pull request, the merge button. Off unless set to 1. */
+export const PR_FLOW_ENV = "ARCADIA_PR_FLOW";
+/** Adds escalating Discord pings when pull requests wait on the operator. Off unless set to 1 (needs PR flow on). */
+export const PR_FLOW_PINGS_ENV = "ARCADIA_PR_FLOW_PINGS";
+/** Starts Ellis on a pull request that can't merge without waiting for a press. Off unless set to 1 (needs launching on). */
+export const PR_FLOW_AUTO_FIX_ENV = "ARCADIA_PR_FLOW_AUTO_FIX";
+
+/** Minutes between PR flow sweeps (ARCADIA_PR_FLOW_MINUTES, default 10, at least 2). */
+export function prFlowMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.ARCADIA_PR_FLOW_MINUTES);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(2, Math.round(raw)) : 10;
+}
+
+/** The PR flow's ping sender, or undefined (pings off, or no workspace to queue them in). */
+function prFlowPing(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env): ((ping: FlowPing) => void) | undefined {
+  if (env[PR_FLOW_PINGS_ENV] !== "1") return undefined;
+  const workspace = resolveWorkspace({ env }).workspacePath;
+  if (!workspace) {
+    process.stderr.write("PR flow pings are on but no Arcadia workspace resolved, so none will be sent.\n");
+    return undefined;
+  }
+  const channel = (env.ARCADIA_PR_FLOW_CHANNEL ?? "").trim().toLowerCase() || loopApi.store.readConfig().discord.channel || null;
+  return prFlowPinger(workspace, channel);
+}
 
 export function boardRefreshMinutes(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env[BOARD_REFRESH_MINUTES_ENV]);
@@ -341,10 +367,20 @@ export function registerLoopCommands(program: Command): void {
         port,
         allowedHosts: options.allowHost,
         launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined,
-        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined
+        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
+        prFlow: process.env[PR_FLOW_ENV] === "1"
+          ? {
+              list: githubOpenPrs,
+              everyMinutes: prFlowMinutes(),
+              ping: prFlowPing(loopApi),
+              appUrl: loopApi.store.readConfig().appUrl,
+              autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
+              extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
+            }
+          : undefined
       });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`}; PR flow: ${served.prFlow && served.prFlow !== "off" ? served.prFlow : `off, set ${PR_FLOW_ENV}=1 to turn it on`})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
         launching
           ? "Ctrl-C stops it. Launch buttons start workers now; the app watches running workers every 30 seconds. It never ticks the loop, and enables it only when you press the app's Loop switch."
@@ -389,6 +425,7 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; extraRepos?: string[] };
   }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;
@@ -398,6 +435,8 @@ interface OperatorAppModule {
     /** "off", "read" or "resume"; absent from an older app. */
     sessions?: "off" | "read" | "resume";
     session?: boolean;
+    /** "off" or how the PR flow runs; absent from an older app. */
+    prFlow?: string;
     built: boolean;
   }>;
 }

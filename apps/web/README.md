@@ -109,6 +109,21 @@ To keep each step's pull requests fresh (and mark a step done when its pull requ
 
 Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
+## Keep pull requests moving (PR flow, off by default)
+
+No pull request should sit ready and unmerged. With `ARCADIA_PR_FLOW=1` the app sweeps every open pull request in the registered Projects' repositories (plus `ARCADIA_PR_FLOW_REPOS` and `ARCADIA_COORDINATOR_REPOS`, comma-separated owner/name) every 10 minutes (`ARCADIA_PR_FLOW_MINUTES`) and sorts each into one stage with one move: needs a fix (Ellis), needs review (Sage), in review, checks running, draft, **ready to merge** or **stale** (untouched 7 days: archive). It starts the independent review a head needs on its own, once per head, two at a time, through the same review gate as the coordinator's merge verb.
+
+When you are the blocker, a floating button appears at the bottom corner of every page: an amber "needs you" triangle and "2 to merge". It arrives once, folds while you scroll down, pulses once when more arrives or the wait climbs, shows the oldest wait after an hour, and from four hours its edge turns amber and the tab title carries the count. It opens the merge sheet, where one tap merges (or "Merge all"), Archive closes a stale one and keeps its branch, and Fix sends Ellis (needs `ARCADIA_BOARD_LAUNCH=1`). A merge refuses unless an independent review of exactly the head you saw has passed and GitHub says it merges cleanly; it never overrides branch protection. Every press is a line in `<state>/web/pr-flow-actions.jsonl` and a note in the owning Project's conversation.
+
+- `ARCADIA_PR_FLOW_PINGS=1` adds Discord pings that escalate: one short line and a link to `#/merge` (the app's merge sheet; `pnpm arcadia loop discord off --app-url <url>` records the app URL and leaves the digest off) when the oldest wait reaches 15 minutes, 1 hour, 4 hours and 12 hours, then every 12 hours, plus one when another pull request joins the wait. Channel: `ARCADIA_PR_FLOW_CHANNEL`, else the loop's Discord channel. They go through the bot's outbox, so its dedup window and hourly cap apply.
+- `ARCADIA_PR_FLOW_AUTO_FIX=1` (with launching on) starts Ellis on one pull request that can't merge per sweep without waiting for your press. Every launch rail still holds.
+
+```sh
+ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_PR_FLOW=1 ARCADIA_PR_FLOW_PINGS=1 pnpm arcadia loop serve
+```
+
+Expected: the start line ends `PR flow: every 10 minutes, Discord pings on`; with a reviewed, green pull request open, the button shows "1 to merge" within a minute; pressing Merge merges it and the button goes away.
+
 ## Pictures on cards (workers' half off by default)
 
 A card about something you should look at shows it: an image, a before and after, site icons at real size (in a browser tab and on a phone home screen, light and dark), or a link, between the question and the options. The worker's long record folds behind "Read the full record". Every picture carries alt text, which is what a screen reader reads. Press a picture to see it full size.

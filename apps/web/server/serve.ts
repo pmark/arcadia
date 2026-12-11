@@ -11,13 +11,18 @@
  * worker per press, and the process polls running workers to record results.
  * With `refresh` (ARCADIA_BOARD_REFRESH=1) it reads the board's pull requests
  * from GitHub at start, every few minutes and when the operator asks.
+ * With `prFlow` (ARCADIA_PR_FLOW=1) it sweeps every open pull request on a
+ * timer and serves the app's merge button (prFlow.ts).
  */
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
-import { coordinatorFromEnv, operatorAppHandler, sessionFromEnv } from "./host.ts";
+import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
+import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
+import type { FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
@@ -50,6 +55,24 @@ export interface LaunchDeps {
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
 }
 
+/** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */
+export const PR_FLOW_ENV = "ARCADIA_PR_FLOW";
+
+/** What `arcadia loop serve` hands over when ARCADIA_PR_FLOW=1. */
+export interface PrFlowDeps {
+  /** Every open pull request of one repository (src/loop/github.ts githubOpenPrs). */
+  list: (repo: string) => Promise<OpenPr[]>;
+  /** Minutes between sweeps. */
+  everyMinutes: number;
+  /** Sends one escalation ping; absent means none. */
+  ping?: (ping: FlowPing) => void | Promise<void>;
+  appUrl?: string | null;
+  /** Start Ellis on a pull request that can't merge without waiting for a press. */
+  autoFix?: boolean;
+  /** Extra owner/name repositories to sweep beyond the registered Projects'. */
+  extraRepos?: string[];
+}
+
 /** How often the app polls running workers while launching is on. */
 export const WATCH_EVERY_MS = 30_000;
 /** Pull request merges are checked on every Nth poll, to spare GitHub. */
@@ -75,6 +98,8 @@ export interface ServeOptions {
   watchEveryMs?: number;
   /** Refreshes the board's pull requests at start, on a timer and on demand. The CLI passes it only when ARCADIA_BOARD_REFRESH=1. */
   refresh?: RefreshDeps;
+  /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
+  prFlow?: PrFlowDeps;
 }
 
 export interface Served {
@@ -88,6 +113,8 @@ export interface Served {
   coordinatorActions: boolean;
   /** "off", "read" (sessions only) or "resume" (sessions and launching). */
   sessions: "off" | "read" | "resume";
+  /** "off", or how the PR flow runs. */
+  prFlow: string;
   built: boolean;
 }
 
@@ -124,10 +151,34 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
         }
       : undefined;
   const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
-  const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir: join(opts.stateDir, "web"), env });
+  const conversationLog = new ConversationStore(conversationsDir);
+  const webState = join(opts.stateDir, "web");
+  // One review gate for the merge verb and the PR flow, so both see the same running reviews.
+  const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
+  const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
+  if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
+  const prFlow: PrFlow | undefined =
+    opts.prFlow && flowApi && reviews
+      ? createPrFlow({
+          api: flowApi as PrFlowApiLike,
+          list: opts.prFlow.list,
+          repos: projectRepos(source, [...(opts.prFlow.extraRepos ?? []), ...(env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")]),
+          projectOf: projectOfRepo(source),
+          reviews,
+          pulls: ghPullRequests,
+          launch: opts.launch,
+          ping: opts.prFlow.ping,
+          appUrl: opts.prFlow.appUrl,
+          autoFix: opts.prFlow.autoFix,
+          log: conversationLog,
+          logFile: join(webState, "pr-flow-actions.jsonl"),
+          onLog: log
+        })
+      : undefined;
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -160,6 +211,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     timer.unref();
     server.once("close", () => clearInterval(timer));
   }
+  if (prFlow) {
+    const quietly = () => void prFlow.sweep().catch((error: unknown) => log(`The PR flow's sweep failed: ${error instanceof Error ? error.message : String(error)}`));
+    quietly();
+    const timer = setInterval(quietly, Math.max(2, opts.prFlow!.everyMinutes) * 60_000);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 3031;
   return {
@@ -169,6 +227,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

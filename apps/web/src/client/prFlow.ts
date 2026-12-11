@@ -1,0 +1,64 @@
+/** Browser side of the PR flow (src/contract/prFlow.ts). */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
+import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, type PrActInput, type PrActResult, type PrFlowView } from "../contract/prFlow.ts";
+import { createFixturePrFlow } from "../fixtures/prFlow.ts";
+import { useOverHttp } from "./data.tsx";
+
+export interface PrFlowClient {
+  view(): Promise<PrFlowView>;
+  act(input: PrActInput): Promise<PrActResult>;
+}
+
+export function httpPrFlow(base = ""): PrFlowClient {
+  return {
+    async view() {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PR_FLOW_PATH}`);
+      // An older host without the route, or any failure, reads as off.
+      return res.ok ? ((await res.json()) as PrFlowView) : PR_FLOW_OFF;
+    },
+    async act(input) {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PR_FLOW_ACT_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input)
+      });
+      const json = (await res.json().catch(() => ({}))) as Partial<PrActResult> & { message?: string };
+      if (!res.ok || !json.view) throw new Error(json.message ?? json.line ?? res.statusText);
+      return json as PrActResult;
+    }
+  };
+}
+
+let fixture: PrFlowClient | null = null;
+
+/** The PR flow, polled while the page is visible. Fixtures in the browser get an invented flow. */
+export function usePrFlow(pollMs = 30_000): { view: PrFlowView; act: (input: PrActInput) => Promise<PrActResult> } {
+  const overHttp = useOverHttp();
+  const client = useRef<PrFlowClient>(overHttp ? httpPrFlow() : (fixture ??= createFixturePrFlow()));
+  const [view, setView] = useState<PrFlowView>(PR_FLOW_OFF);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      client.current
+        .view()
+        .then((v) => live && setView(v))
+        .catch(() => {});
+    };
+    read();
+    const timer = setInterval(read, pollMs);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [pollMs]);
+  const act = useCallback(async (input: PrActInput) => {
+    const result = await client.current.act(input);
+    setView(result.view);
+    return result;
+  }, []);
+  return { view, act };
+}

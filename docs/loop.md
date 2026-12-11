@@ -69,6 +69,21 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
+## PR flow (keep every pull request moving)
+
+Done means merged, so nothing ready may sit unmerged. The operator app's host process (not the tick, which stays off) sweeps every open pull request of the registered Projects' repositories every 10 minutes when `ARCADIA_PR_FLOW=1`. `src/loop/prFlow.ts` sorts each into one stage with one owner and one move:
+
+| Stage | When | Owner, move |
+| --- | --- | --- |
+| needs-fix | failing checks, conflicts, behind, a blocking review, or GitHub blocks it | Ellis: fix, on the pull request's own branch (a task in the project's paused "PR flow" plan) |
+| needs-review | no passing independent review of the current head | Sage: the sweep starts one, once per head, two at a time |
+| reviewing / checking | a review or the checks are running | wait |
+| draft | still a draft | its author |
+| ready | reviewed at this head, green, merges cleanly | **the operator: merge** |
+| stale | untouched for 7 days | **the operator: archive** (close, branch kept) |
+
+`<state>/pr-flow.json` records when each pull request entered its stage (a new head restarts "ready"), so waits stay true across restarts. When the operator is the blocker, the app shows a floating merge button and, with `ARCADIA_PR_FLOW_PINGS=1`, Discord pings escalate at 15 minutes, 1 hour, 4 hours and 12 hours of the oldest wait, then every 12 hours, each one line with a link to the app's merge sheet. Merges are the operator's press and pass the same gates as the coordinator's merge verb. `ARCADIA_PR_FLOW_AUTO_FIX=1` lets the sweep start one fix worker per sweep by itself. apps/web/README.md has the steps.
+
 ## Workers
 
 The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.

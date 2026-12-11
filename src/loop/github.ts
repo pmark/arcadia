@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
 import type { MergeCheck, MergeState } from "./tick.js";
+import type { OpenPr } from "./prFlow.js";
 
 export const githubMergeCheck: MergeCheck = (url) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -99,3 +100,51 @@ export const githubPrReader: PrReader = async (url) => {
     return unknownPr(url, parsed, error instanceof Error ? error.message : String(error));
   }
 };
+
+/**
+ * Every open pull request of one repository (owner/name), with its checks and
+ * mergeability, for the PR flow sweep. Read-only. Throws with gh's own words
+ * when the list itself can't be read; a pull request whose details can't be
+ * read comes back with checks and mergeability "unknown".
+ */
+export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split("/").some((part) => part.startsWith("."))) throw new Error(`${repo} isn't owner/name.`);
+  const list = (await ghJson(`repos/${repo}/pulls?state=open&per_page=100`)) as {
+    number: number;
+    html_url: string;
+    title: string;
+    draft?: boolean;
+    user?: { login?: string } | null;
+    head?: { sha?: string; ref?: string };
+    base?: { ref?: string };
+    created_at: string;
+    updated_at: string;
+  }[];
+  return Promise.all(
+    list.map(async (item) => {
+      const details = await githubPrReader(item.html_url);
+      let mergeableState = "unknown";
+      try {
+        const pr = (await ghJson(`repos/${repo}/pulls/${item.number}`)) as { mergeable_state?: string };
+        mergeableState = pr.mergeable_state ?? "unknown";
+      } catch {
+        // Unknown keeps it out of "ready"; the next sweep reads it again.
+      }
+      return {
+        repo: repo.toLowerCase(),
+        number: item.number,
+        url: item.html_url,
+        title: String(item.title ?? "").slice(0, 300),
+        author: item.user?.login ?? null,
+        draft: !!item.draft,
+        headSha: item.head?.sha ?? "",
+        headRef: item.head?.ref ?? "",
+        baseRef: item.base?.ref ?? "",
+        createdAt: item.created_at,
+        updatedAt: item.updated_at,
+        checks: details.checks,
+        mergeableState
+      } satisfies OpenPr;
+    })
+  );
+}

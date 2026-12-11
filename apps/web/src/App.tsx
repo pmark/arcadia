@@ -15,6 +15,7 @@ import { StatusGlyph } from "./components/StatusGlyph.tsx";
 import { Portfolio } from "./views/Portfolio.tsx";
 import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
+import { MergeDock } from "./components/MergeDock.tsx";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -69,6 +70,7 @@ function Shell({ labs }: { labs: boolean }) {
             )}
           </main>
         </Scope>
+        {place.name !== "remote" && <MergeDock />}
         {labs && <CaptionDock />}
         {labs && <StageSync portfolio={portfolio.data ?? null} />}
       </Scope>

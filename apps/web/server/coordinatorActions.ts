@@ -324,7 +324,7 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 }
 
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
-export const ghPullRequests: PullRequests = {
+export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void> } = {
   async read(repo, number) {
     const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
     const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
@@ -338,6 +338,10 @@ export const ghPullRequests: PullRequests = {
     const method = info.squash ? "squash" : info.merge ? "merge" : info.rebase ? "rebase" : null;
     if (!method) throw new Error(`${repo} allows no merge method gh can use.`);
     await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${headSha}`]);
+  },
+  /** Closes a pull request and leaves its branch alone (the PR flow's Archive). */
+  async close(repo, number) {
+    await gh(["api", "-X", "PATCH", `repos/${repo}/pulls/${number}`, "-f", "state=closed"]);
   }
 };
 

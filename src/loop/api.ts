@@ -22,6 +22,7 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   applyRefresh,
   boardView,
@@ -485,6 +486,38 @@ export class LoopApi {
     });
   }
 
+
+  // ---- PR flow ----
+
+  /** The PR flow's ledger (when each pull request entered its stage). */
+  prFlowLedger(): FlowLedger {
+    return readLedger(this.store.stateDir);
+  }
+
+  savePrFlowLedger(ledger: FlowLedger): void {
+    writeLedger(this.store.stateDir, ledger);
+  }
+
+  /** True when a fix worker is on this head in this project. */
+  prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
+    return isFixing(this.store.readProject(slug), pr);
+  }
+
+  /**
+   * Starts Ellis on one pull request that can't merge: a task in the project's
+   * paused "PR flow" plan, launched now. Every hand-launch rail holds (OFF
+   * switch, pause, caps, spend guard); a refusal throws with its reason.
+   */
+  async launchPrFix(slug: string, pr: FlowPr, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      const refusal = launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const taskId = this.mutate(slug, (fresh) => prepareFixTask(fresh, pr, this.clock()));
+      return launchTaskLocked(full, slug, taskId);
+    });
+  }
 
   // ---- internals ----
 

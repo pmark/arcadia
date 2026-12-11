@@ -1,0 +1,147 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { classifyPr, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const NOW = new Date("2026-12-11T12:00:00Z");
+const minutesBefore = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
+
+function pr(over: Partial<OpenPr> = {}): OpenPr {
+  return {
+    repo: "acme/storefront",
+    number: 12,
+    url: "https://github.com/acme/storefront/pull/12",
+    title: "Add PDF export",
+    author: "claudia-atlas",
+    draft: false,
+    headSha: "abc1234",
+    headRef: "pdf-export",
+    baseRef: "main",
+    createdAt: minutesBefore(600),
+    updatedAt: minutesBefore(30),
+    checks: "passing",
+    mergeableState: "clean",
+    ...over
+  };
+}
+const pass: FlowReview = { state: "pass", at: minutesBefore(20), summary: "passed" };
+const empty = (): FlowLedger => ({ prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null });
+
+describe("classifyPr", () => {
+  it("puts a reviewed, green, clean pull request on the operator to merge", () => {
+    expect(classifyPr(pr(), pass, NOW)).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
+  });
+  it("sends failing checks, conflicts and a blocking review to Ellis", () => {
+    expect(classifyPr(pr({ checks: "failing" }), pass, NOW).stage).toBe("needs-fix");
+    expect(classifyPr(pr({ mergeableState: "dirty" }), pass, NOW).move).toBe("fix");
+    expect(classifyPr(pr({ mergeableState: "behind" }), pass, NOW).owner).toBe("ellis");
+    expect(classifyPr(pr(), { state: "blocking", at: "t", summary: "drops a row" }, NOW).why).toContain("drops a row");
+  });
+  it("asks for a review when there is none, or the last one didn't finish", () => {
+    expect(classifyPr(pr(), { state: "none" }, NOW)).toMatchObject({ stage: "needs-review", move: "review" });
+    expect(classifyPr(pr(), { state: "failed", at: "t", summary: "timed out" }, NOW).stage).toBe("needs-review");
+    expect(classifyPr(pr(), { state: "running", startedAt: "t" }, NOW).stage).toBe("reviewing");
+  });
+  it("waits on pending checks and leaves drafts with their author", () => {
+    expect(classifyPr(pr({ checks: "pending", mergeableState: "unstable" }), pass, NOW).stage).toBe("checking");
+    expect(classifyPr(pr({ draft: true }), pass, NOW).owner).toBe("author");
+  });
+  it("proposes archiving anything untouched for a week, draft or not", () => {
+    expect(classifyPr(pr({ draft: true, updatedAt: minutesBefore(8 * 24 * 60) }), pass, NOW)).toMatchObject({ stage: "stale", move: "archive", owner: "operator" });
+  });
+  it("never calls a pull request ready when GitHub blocks it", () => {
+    expect(classifyPr(pr({ mergeableState: "blocked" }), pass, NOW).stage).toBe("needs-fix");
+  });
+});
+
+describe("placePrs", () => {
+  it("keeps the time in stage across sweeps, restarts it on a new head, and forgets closed ones", () => {
+    const ledger = empty();
+    const first = placePrs(ledger, [{ pr: pr(), review: pass }], new Date(NOW.getTime() - 90 * 60_000));
+    expect(first[0].waitingMinutes).toBe(0);
+    expect(placePrs(ledger, [{ pr: pr(), review: pass }], NOW)[0].waitingMinutes).toBe(90);
+    expect(placePrs(ledger, [{ pr: pr({ headSha: "def5678" }), review: pass }], NOW)[0].waitingMinutes).toBe(0);
+    placePrs(ledger, [], NOW);
+    expect(ledger.prs).toEqual({});
+  });
+  it("puts what waits on the operator first", () => {
+    const placed = placePrs(empty(), [{ pr: pr({ number: 1, checks: "failing" }), review: pass }, { pr: pr({ number: 2 }), review: pass }], NOW);
+    expect(placed.map((p) => p.number)).toEqual([2, 1]);
+  });
+  it("shows a fix in hand as waiting on Ellis, not as a press", () => {
+    const [placed] = placePrs(empty(), [{ pr: pr({ checks: "failing" }), review: pass, fixing: true }], NOW);
+    expect(placed).toMatchObject({ stage: "needs-fix", move: "wait", fixing: true });
+  });
+});
+
+describe("escalate", () => {
+  const readyFor = (minutes: number, number = 12) => {
+    const ledger = empty();
+    ledger.prs[`acme/storefront#${number}`] = { stage: "ready", headSha: "abc1234", since: minutesBefore(minutes) };
+    return ledger;
+  };
+  it("climbs a ladder as the oldest wait grows, and pings once per rung", () => {
+    expect([0, 14, 15, 59, 60, 240, 720, 1440].map(rungFor)).toEqual([0, 0, 1, 1, 2, 3, 4, 5]);
+    const ledger = readyFor(20);
+    const placed = placePrs(ledger, [{ pr: pr(), review: pass }], NOW);
+    const ping = escalate(ledger, placed, NOW, "http://mac.local:3031/");
+    expect(ping).toMatchObject({ rung: 1, kind: "attention", link: "http://mac.local:3031/#/merge", message: "Arcadia: 1 PR ready to merge." });
+    expect(escalate(ledger, placed, NOW)).toBeNull();
+  });
+  it("gets louder and says how long once the wait is long", () => {
+    const ledger = readyFor(300);
+    const ping = escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], NOW), NOW, null);
+    expect(ping?.message).toBe("Arcadia: Waiting on you: 1 PR ready to merge. Oldest waiting 5h.");
+    expect(ping?.link).toBe("https://github.com/acme/storefront/pull/12");
+  });
+  it("pings again when another pull request joins the wait, and resets when none waits", () => {
+    const ledger = readyFor(20);
+    escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], NOW), NOW);
+    const both = placePrs(ledger, [{ pr: pr(), review: pass }, { pr: pr({ number: 13, url: "https://github.com/acme/storefront/pull/13" }), review: pass }], NOW);
+    expect(escalate(ledger, both, NOW)?.message).toBe("Arcadia: 2 PRs ready to merge.");
+    expect(escalate(ledger, placePrs(ledger, [], NOW), NOW)).toBeNull();
+    expect(ledger.escalation.rung).toBe(0);
+  });
+  it("is silent for a fresh pull request", () => {
+    const ledger = empty();
+    expect(escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], NOW), NOW)).toBeNull();
+  });
+});
+
+describe("fix tasks", () => {
+  function api() {
+    const dir = mkdtempSync(path.join(tmpdir(), "arcadia-prflow-"));
+    temporary.push(dir);
+    const loop = new LoopApi(dir, { ARCADIA_LOOP: "" }, () => NOW);
+    loop.registerProject({ slug: "storefront", repoPath: dir, title: "Storefront" });
+    return loop;
+  }
+  it("adds one Ellis task per head in a paused PR flow plan, on the pull request's own branch", () => {
+    const loop = api();
+    const project = loop.getProject("storefront");
+    const [flow] = placePrs(empty(), [{ pr: pr({ checks: "failing" }), review: pass }], NOW);
+    const id = prepareFixTask(project, flow, NOW);
+    const task = project.tasks.find((t) => t.id === id)!;
+    expect(task.persona).toBe("ellis");
+    expect(task.sourceId).toBe(fixSourceId(flow));
+    expect(task.acceptance.join(" ")).toContain("Push only to pdf-export, never force");
+    const plan = project.plans.find((p) => p.id === task.planId)!;
+    expect(plan).toMatchObject({ status: "paused", source: { kind: "pr-flow" } });
+    task.status = "running";
+    expect(() => prepareFixTask(project, flow, NOW)).toThrow(/already on #12/);
+  });
+  it("keeps the ledger in the loop's state folder", () => {
+    const loop = api();
+    const ledger = readLedger(loop.store.stateDir);
+    ledger.sweptAt = NOW.toISOString();
+    writeLedger(loop.store.stateDir, ledger);
+    expect(loop.prFlowLedger().sweptAt).toBe(NOW.toISOString());
+  });
+});

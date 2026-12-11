@@ -93,7 +93,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * (reviewGate.ts), receipts in <stateDir>/reviews.jsonl. The reviewer runs on
  * ARCADIA_REVIEW_MODEL, default sonnet (the standard tier).
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -110,7 +110,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           source: opts.source,
           log: opts.log,
           pulls: opts.pulls ?? ghPullRequests,
-          reviews: reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
+          reviews: opts.reviews ?? reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
           allowedRepos: projectRepos(opts.source, (env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")),
           logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl")
         })
@@ -118,8 +118,11 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
   return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions });
 }
 
-/** The merge verb's review gate: a fresh reviewer session per head, its result noted in the Project's conversation. */
-function reviewGateFor(opts: { source: OperatorSource; log: ConversationLog; stateDir: string; env: NodeJS.ProcessEnv; reviewRunner?: ReviewRunner }): ReviewGate {
+/**
+ * The review gate the merge verb and the PR flow share: a fresh reviewer session per head, its result noted in the Project's conversation.
+ * One per host process, so both see the same running reviews.
+ */
+export function reviewGateFor(opts: { source: OperatorSource; log: ConversationLog; stateDir: string; env: NodeJS.ProcessEnv; reviewRunner?: ReviewRunner }): ReviewGate {
   let seq = 0;
   return createReviewGate({
     file: joinPath(opts.stateDir, "reviews.jsonl"),

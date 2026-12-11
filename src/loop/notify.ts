@@ -49,3 +49,17 @@ export function discordDigestNotifier(workspace: string, config: LoopDiscordConf
     });
   };
 }
+
+/**
+ * The PR flow's escalation pings: one short line and one link (the app's merge
+ * sheet), through the same outbox as the digest, so the bot's dedup window
+ * and hourly cap apply. Throws when the outbox refuses, so the sweep can say so.
+ */
+export function prFlowPinger(workspace: string, channel: string | null) {
+  return (ping: { message: string; link: string | null; kind: "attention" }): void => {
+    withDatabase(workspace, (db) => {
+      ensureOperatorPingTable(db);
+      queueOperatorPing(db, { message: ping.message, kind: ping.kind, link: ping.link, channel, agent: "arcadia-pr-flow" });
+    });
+  };
+}
