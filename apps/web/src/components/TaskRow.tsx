@@ -60,16 +60,25 @@ export function taskSentence(task: LoopTask, people: Persona[], now = Date.now()
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Tasks that came from the conversation and aren't settled yet, newest first. */
+/** Plans whose tasks are drawn as rows in the conversation: work asked for there, and Focus Board launches. */
+const ROW_PLANS = new Set(["conversation", "board"]);
+
+/** Where a task came from, when it is one the conversation draws as a row; null otherwise. */
+export function rowSource(project: Pick<LoopProject, "plans">, task: LoopTask): "conversation" | "board" | null {
+  const kind = project.plans.find((p) => p.id === task.planId)?.source?.kind;
+  return kind === "conversation" || kind === "board" ? kind : null;
+}
+
+/** Tasks the conversation draws (asked for there, or launched from the Focus Board) that aren't settled yet, newest first. */
 export function liveConversationTasks(project: Pick<LoopProject, "plans" | "tasks">): LoopTask[] {
-  const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation").map((p) => p.id));
+  const plans = new Set(project.plans.filter((p) => ROW_PLANS.has(p.source?.kind ?? "")).map((p) => p.id));
   return project.tasks
     .filter((t) => plans.has(t.planId) && t.status !== "done" && t.status !== "skipped")
     .sort((a, b) => (b.attempts.at(-1)?.startedAt ?? "").localeCompare(a.attempts.at(-1)?.startedAt ?? ""));
 }
 
 /** One task, in the conversation where it was started. */
-export function TaskRow({ slug, task, people }: { slug: string; task: LoopTask; people: Persona[] }) {
+export function TaskRow({ slug, task, people, from = "conversation" }: { slug: string; task: LoopTask; people: Persona[]; from?: "conversation" | "board" }) {
   const { run, busy, error } = useWrite();
   const to = href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } });
   const pr = pullOf(task);
@@ -90,12 +99,13 @@ export function TaskRow({ slug, task, people }: { slug: string; task: LoopTask; 
       </div>
       <div className="row-tight task-row-actions">
         {pr && <ExtLink url={pr} className="btn" />}
-        {task.status === "ready" && (
+        {/* Start again and Stop belong to the conversation's own work; a board step relaunches from the board. */}
+        {from === "conversation" && task.status === "ready" && (
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.restartTask(slug, task.id))}>
             Start again
           </button>
         )}
-        {(task.status === "running" || task.status === "ready") && (
+        {from === "conversation" && (task.status === "running" || task.status === "ready") && (
           <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.stopTask(slug, task.id))}>
             Stop
           </button>
@@ -116,7 +126,7 @@ export function WorkList({ project, people }: { project: Pick<LoopProject, "slug
   return (
     <section className="panel stack work-list" aria-labelledby={`work-${project.slug}`}>
       <h2 id={`work-${project.slug}`} className="t-label">
-        Work from this conversation · {live.length}
+        Work under way · {live.length}
       </h2>
       <ul className="stack">
         {live.map((t) => {

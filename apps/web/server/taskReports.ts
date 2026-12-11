@@ -1,5 +1,5 @@
 /**
- * Rowan tells the operator when work it started ends
+ * Rowan tells the operator when work in the conversation ends (asked for there or launched from the Focus Board)
  * (docs/design/project-coordinator, "Tells you when it ends").
  *
  * After each watch of the workers, the host looks for attempts of
@@ -18,6 +18,7 @@ import type { DecisionCard, LoopProject, LoopTask, OperatorSource, Persona } fro
 import type { CoordinatorChat, CoordinatorReport } from "./coordinator.ts";
 
 export interface TaskReporterOptions {
+  now?: () => Date;
   source: OperatorSource;
   chat: Pick<CoordinatorChat, "report">;
   /** The ledger of reported attempts, one JSON file. */
@@ -32,6 +33,8 @@ export interface TaskReporter {
 
 interface Ledger {
   reported: string[];
+  /** Endings before this time were before reporting began (or before a kind of work joined it), so they are never news. */
+  since: string;
 }
 
 const KEEP = 1000;
@@ -39,21 +42,24 @@ const CANCELLED = "Cancelled by the operator.";
 
 export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
   const log = opts.log ?? (() => undefined);
+  const now = opts.now ?? (() => new Date());
   let running: Promise<void> | null = null;
 
   const read = (): Ledger | null => {
     if (!existsSync(opts.file)) return null;
     try {
       const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<Ledger>;
-      return { reported: Array.isArray(parsed.reported) ? parsed.reported.filter((id): id is string => typeof id === "string") : [] };
+      // A ledger from before `since` existed: from now on is new; what ended before stays unreported.
+      const since = typeof parsed.since === "string" ? parsed.since : now().toISOString();
+      return { reported: Array.isArray(parsed.reported) ? parsed.reported.filter((id): id is string => typeof id === "string") : [], since };
     } catch {
-      return { reported: [] };
+      return { reported: [], since: now().toISOString() };
     }
   };
   const write = (ledger: Ledger) => {
     mkdirSync(dirname(opts.file), { recursive: true });
     const tmp = `${opts.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ reported: ledger.reported.slice(-KEEP) }, null, 2)}\n`, "utf8");
+    writeFileSync(tmp, `${JSON.stringify({ since: ledger.since, reported: ledger.reported.slice(-KEEP) }, null, 2)}\n`, "utf8");
     renameSync(tmp, opts.file);
   };
 
@@ -64,13 +70,14 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
     const ledger = read();
     if (!ledger) {
       // First run: what already ended was before this feature; only later endings are news.
-      write({ reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)) });
+      write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)) });
       return;
     }
+    write(ledger);
     const done = new Set(ledger.reported);
     const people = await opts.source.personas().catch(() => [] as Persona[]);
     for (const project of projects) {
-      const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id));
+      const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id) && (attempt.endedAt ?? "") >= ledger.since);
       if (endings.length === 0) continue;
       const cards = await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]);
       for (const { task, attempt } of endings) {
@@ -100,9 +107,9 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
 
 type Attempt = LoopTask["attempts"][number];
 
-/** Ended attempts of the Project's conversation tasks, oldest first. */
+/** Ended attempts of the tasks the conversation draws (asked for there, or launched from the Focus Board), oldest first. */
 export function endedAttempts(project: Pick<LoopProject, "plans" | "tasks">): { task: LoopTask; attempt: Attempt }[] {
-  const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation").map((p) => p.id));
+  const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation" || p.source?.kind === "board").map((p) => p.id));
   return project.tasks
     .filter((t) => plans.has(t.planId))
     .flatMap((task) => task.attempts.filter((a) => a.endedAt !== null).map((attempt) => ({ task, attempt })))
@@ -128,7 +135,7 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
     `The task is now ${task.status}.`
   ];
   const text = [
-    "The host reports: work started from this conversation has ended. This turn has no operator message, so don't start, stop, merge or answer anything.",
+    "The host reports: work in this Project's conversation has ended. This turn has no operator message, so don't start, stop, merge or answer anything.",
     "",
     ...facts,
     "",

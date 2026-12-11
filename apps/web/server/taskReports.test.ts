@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMessage, DecisionCard, LoopProject, LoopTask, OperatorSource, Persona } from "../src/contract/operator.ts";
@@ -41,7 +41,8 @@ function project(tasks: LoopTask[]): LoopProject {
     title: "PPN",
     plans: [
       { id: "talk", title: "From the conversation", status: "paused", source: { kind: "conversation" } },
-      { id: "gov", title: "Governed", status: "approved", source: null }
+      { id: "gov", title: "Governed", status: "approved", source: null },
+      { id: "board", title: "Focus Board", status: "paused", source: { kind: "board" } }
     ],
     tasks
   } as unknown as LoopProject;
@@ -56,11 +57,11 @@ describe("reporting finished work", () => {
     const reports: CoordinatorReport[] = [];
     let answer: "reported" | "busy" = "reported";
     const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
-    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_slug, r) => (reports.push(r), answer) }, file });
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_slug, r) => (reports.push(r), answer) }, file, now: () => new Date("2026-12-11T17:15:00Z") });
 
     await reporter.check();
     expect(reports).toHaveLength(0);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ reported: ["a0"] });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ since: "2026-12-11T17:15:00.000Z", reported: ["a0"] });
 
     // The worker finishes with a pull request.
     Object.assign(live, { status: "done" });
@@ -78,18 +79,37 @@ describe("reporting finished work", () => {
     expect(reports[1].parts).toEqual([{ kind: "ref", ref: { kind: "task", id: "t1" } }]);
   });
 
+  it("reports Focus Board launches too, but never what ended before reporting began", async () => {
+    const before = task({ id: "b0", planId: "board", status: "done", attempts: [{ id: "x0", persona: "ellis", startedAt: "x", endedAt: "2026-12-11T17:00:00Z", outcome: "done", summary: "Earlier.", links: [] }] });
+    const launched = task({ id: "b1", planId: "board", title: "PPN-3: Finish the favicons" });
+    const p = project([before, launched]);
+    const reports: CoordinatorReport[] = [];
+    const dir = mkdtempSync(join(tmpdir(), "reports-"));
+    const file = join(dir, "task-reports.json");
+    // A ledger written before board launches were reported (no "since").
+    writeFileSync(file, JSON.stringify({ reported: [] }));
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T17:15:00Z") });
+    await reporter.check();
+    expect(reports).toHaveLength(0);
+    Object.assign(launched, { status: "done" });
+    Object.assign(launched.attempts[0], { endedAt: "2026-12-11T17:40:00Z", outcome: "done", summary: "Merged-ready.", links: [PR] });
+    await reporter.check();
+    expect(reports.map((r) => r.parts)).toEqual([[{ kind: "ref", ref: { kind: "task", id: "b1" } }]]);
+    expect(reports[0].text).toContain("Task b1, “PPN-3: Finish the favicons”");
+  });
+
   it("stays quiet about a stop the operator pressed", async () => {
     const live = task();
     const p = project([live]);
     const reports: CoordinatorReport[] = [];
     const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
-    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file });
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T17:15:00Z") });
     await reporter.check();
     Object.assign(live, { status: "skipped" });
     Object.assign(live.attempts[0], { endedAt: "2026-12-11T17:30:00Z", outcome: "failed", summary: "Cancelled by the operator." });
     await reporter.check();
     expect(reports).toHaveLength(0);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ reported: ["a1"] });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ reported: ["a1"] });
   });
 
   it("names the worker's open card and a failure's reason", () => {

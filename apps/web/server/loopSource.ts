@@ -289,6 +289,29 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
         throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
       }
+      // The launch joins its Project's conversation, so each Project's story lives in one place.
+      const view = (() => {
+        try {
+          return stepOf(code);
+        } catch {
+          return null;
+        }
+      })();
+      const step = view ?? launched?.step;
+      const taskId = view?.task?.id ?? launched?.step?.taskId ?? null;
+      if (step) {
+        try {
+          conversations.append({
+            id: `board-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+            project: step.project,
+            at: now().toISOString(),
+            from: { kind: "system" },
+            parts: [{ kind: "text", text: `Launched from the Focus Board: ${step.code}, ${step.title}` }, ...(taskId ? [{ kind: "ref" as const, ref: { kind: "task" as const, id: taskId } }] : [])]
+          });
+        } catch {
+          // The worker started; a note that couldn't be written changes nothing about that.
+        }
+      }
       try {
         return stepOf(code);
       } catch {
