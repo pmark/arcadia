@@ -14,9 +14,9 @@ The mocks are the real app on fixtures, with a throwaway component; no new token
 
 | | |
 |---|---|
-| ![Task sheet with the Now strip](1-task-live.jpg) | ![The live session](2-session-live.jpg) |
+| Task sheet with the Now strip (`asset:arcadia/design/task-session/1-task-live.jpg`) | The live session (`asset:arcadia/design/task-session/2-session-live.jpg`) |
 | **1. Task sheet.** A "Now" strip under the title: Ellis's insignia, a working glyph, one plain sentence ("Ellis is running the tests"), how long, and **Open session**. Each attempt row also gets a **Session** link, so ended attempts can be read too. | **2. Live session.** Same sheet, one level deeper (`#/p/ppn/task/<id>/session`, back arrow returns to the task). The brief is one collapsed line at the top. Ellis's words are bubbles; tool calls fold into a quiet activity block with done/working glyphs. Your notes are blue bubbles, sealed "Ellis read this · 2:29 PM" once the transcript shows it. Composer: "Tell Ellis…". |
-| ![Ended session](3-session-ended.jpg) | ![Phone](4-phone-session.jpg) |
+| Ended session (`asset:arcadia/design/task-session/3-session-ended.jpg`) | Phone (`asset:arcadia/design/task-session/4-phone-session.jpg`) |
 | **3. After the worker finishes.** The same view, read-only history plus a composer that says what sending will do: "Ellis finished. Sending starts a new attempt that picks up this same session." The button reads **Resume**. | **4. Phone.** The sheet goes full width; nothing else changes. |
 
 ## Why this shape (Iris's reasoning)
