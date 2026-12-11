@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { createFixtureSource } from "../fixtures/source.ts";
+import { attentionWords, boardPick, focusOrder, stageFor } from "./Focus.tsx";
+import { isStepDone } from "../design/status.ts";
+
+const load = async () => {
+  const s = createFixtureSource();
+  const [board, cards] = await Promise.all([s.board(), s.cards({ open: true })]);
+  return { board, cards: cards.filter((c) => c.kind === "needs-you" || c.kind === "failed") };
+};
+
+describe("Focus Board, one focus", () => {
+  it("puts the board's pick on the stage by default, with its card", async () => {
+    const { board, cards } = await load();
+    const pick = boardPick(board);
+    const stage = stageFor(null, board, cards, pick);
+    expect(stage.kind).toBe("step");
+    if (stage.kind === "step") expect(stage.step.code).toBe(pick?.code);
+  });
+
+  it("keeps a chosen step on the stage, even once it's done, and says so when it's gone", async () => {
+    const { board, cards } = await load();
+    const done = board.steps.find((s) => isStepDone(s));
+    expect(done).toBeDefined();
+    const stage = stageFor({ kind: "step", id: done!.code }, board, cards, boardPick(board));
+    expect(stage.kind === "step" && stage.step.code).toBe(done!.code);
+    expect(stageFor({ kind: "step", id: "NOPE-9" }, board, cards, null)).toEqual({ kind: "gone", what: "NOPE-9 is no longer on the board." });
+    expect(stageFor({ kind: "card", id: "answered" }, board, cards, null)).toEqual({ kind: "gone", what: "That card is answered." });
+  });
+
+  it("walks cards first, then open steps, never a step's own card twice or a done step", async () => {
+    const { board, cards } = await load();
+    const order = focusOrder(board, cards);
+    const codes = order.filter((f) => f.kind === "step").map((f) => f.id);
+    expect(codes.every((c) => !isStepDone(board.steps.find((s) => s.code === c)!))).toBe(true);
+    const owned = new Set(board.steps.flatMap((s) => (s.task?.openCardId ? [s.task.openCardId] : [])));
+    expect(order.some((f) => f.kind === "card" && owned.has(f.id))).toBe(false);
+    const lastCard = order.map((f) => f.kind).lastIndexOf("card");
+    expect(order.findIndex((f) => f.kind === "step")).toBeGreaterThan(lastCard);
+  });
+
+  it("never hides a step that needs the operator or failed behind a folded project", async () => {
+    const { board } = await load();
+    for (const project of board.projects) {
+      const steps = board.steps.filter((s) => s.project === project.slug);
+      const loud = steps.filter((s) => !isStepDone(s) && (s.task?.status === "needs-you" || s.task?.status === "failed"));
+      const words = attentionWords(steps).join(" ");
+      if (loud.length > 0) expect(words).toMatch(/needs you|failed/);
+    }
+  });
+});

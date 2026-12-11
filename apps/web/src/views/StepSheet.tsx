@@ -13,7 +13,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
-import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine } from "./Focus.tsx";
+import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered } from "./Focus.tsx";
 import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
 
 /**
@@ -38,7 +38,8 @@ export function StepSheet({
   portfolio: Portfolio | null;
 }) {
   const step = board.steps.find((s) => s.code === code);
-  const close = () => go({ name: "board", step: null });
+  // Closing returns to the board as it was, with whatever the operator had on the stage.
+  const close = () => go({ name: "board", step: null, focus: remembered.focus });
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
