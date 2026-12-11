@@ -147,7 +147,7 @@ function reviewGateFor(opts: { source: OperatorSource; log: ConversationLog; sta
 /** Publishes a review's state as the head commit's status, through the host's signed-in gh. */
 export const ghReviewStatus: ReviewStatusPublisher = (request, state, description) =>
   new Promise((resolve, reject) => {
-    if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(request.repo) || !/^[0-9a-f]{7,64}$/i.test(request.headSha)) {
+    if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !/^[0-9a-f]{7,64}$/i.test(request.headSha)) {
       reject(new Error("not a repository and commit gh can address"));
       return;
     }
