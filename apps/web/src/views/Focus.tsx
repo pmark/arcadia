@@ -126,11 +126,15 @@ function AsOf({ board }: { board: Board }) {
           </button>
         )}
       </span>
-      {(error || board.refreshError) && (
+      {error ? (
         <p className="t-small" role="alert" style={{ margin: 0 }}>
-          <StatusGlyph status="failed" size="sm" /> {error ? error.message : `The last refresh couldn't read GitHub: ${board.refreshError}`}
+          <StatusGlyph status="failed" size="sm" /> {error.message}
         </p>
-      )}
+      ) : board.refreshError ? (
+        <p className="t-small" style={{ margin: 0 }}>
+          <StatusGlyph status="failed" size="sm" /> The last refresh couldn't read GitHub: {board.refreshError}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -351,7 +355,8 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
   }
   const task = step.task;
   const prs = stepPrSentence(step);
-  if (prs && task?.status !== "running" && task?.status !== "needs-you" && task?.status !== "failed") return prs;
+  const busy = task?.status === "running" || task?.status === "needs-you" || task?.status === "failed" || (task?.status === "done" && task.pendingMerges.length === 0);
+  if (prs && !busy) return prs;
   if (!task) {
     const project = board.projects.find((p) => p.slug === step.project);
     if (project && !project.registered) return "Register this project with the loop to launch it.";

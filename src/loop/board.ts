@@ -466,7 +466,9 @@ export type PrReader = (url: string) => Promise<BoardPrState>;
 /** The pull requests a refresh reads for a step: its own, then any its task's workers opened. */
 export function trackedPrs(step: BoardStep, task: LoopTask | undefined): string[] {
   const urls = [...(step.prs ?? [])];
-  for (const link of [...(task?.attempts.flatMap((attempt) => attempt.links) ?? []), ...(task?.pendingMerges ?? [])]) {
+  // Only what a finished attempt produced, not every link a worker cited.
+  const produced = task?.attempts.filter((attempt) => attempt.outcome === "done").flatMap((attempt) => attempt.links) ?? [];
+  for (const link of [...produced, ...(task?.pendingMerges ?? [])]) {
     const parsed = parsePrUrl(link);
     if (parsed) urls.push(`https://github.com/${parsed.repo}/pull/${parsed.number}`);
   }
@@ -511,7 +513,13 @@ export function applyRefresh(
     }
     // A step whose pull requests weren't all read this time keeps what it last knew about the missing ones.
     const before = new Map((step.live?.prs ?? []).map((pr) => [pr.url, pr]));
-    const known = urls.map((url) => read.get(url) ?? before.get(url)).filter((pr): pr is BoardPrState => pr !== undefined);
+    const known = urls
+      .map((url) => {
+        const fresh = read.get(url);
+        const prior = before.get(url);
+        return fresh && fresh.state !== "unknown" ? fresh : (prior ?? fresh);
+      })
+      .filter((pr): pr is BoardPrState => pr !== undefined);
     if (known.length === 0) continue;
     step.live = { prs: known, readAt: at };
     const busy = task?.status === "running" || task?.status === "needs-you";

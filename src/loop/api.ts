@@ -389,7 +389,7 @@ export class LoopApi {
       delete step.keepOpen;
     } else if (patch.done === false) {
       // Taken back by hand: a refresh won't mark it done again from the same merged pull requests.
-      if (step.doneAt) step.keepOpen = true;
+      if (step.doneBy === "merged") step.keepOpen = true;
       step.doneAt = null;
       step.doneBy = null;
     }

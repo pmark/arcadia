@@ -114,6 +114,9 @@ describe("refreshing the board", () => {
     expect(view.steps[1].live?.prs).toHaveLength(2);
     expect(view.refreshedAt).toBe("2026-12-11T05:00:00.000Z");
     expect(api.markBoardStep("A-1", { done: true })).toMatchObject({ doneBy: "operator" });
+    // Taking back a step marked done by hand doesn't stop a later merge from marking it.
+    expect(api.markBoardStep("A-3", { done: true })).toMatchObject({ doneBy: "operator" });
+    expect(api.markBoardStep("A-3", { done: false }).keepOpen).toBeUndefined();
   });
 
   it("says why when GitHub can't be read, and keeps what it last knew", async () => {
@@ -125,7 +128,8 @@ describe("refreshing the board", () => {
     expect(report.unreadable).toHaveLength(4);
     const view = api.board();
     expect(view.refreshError).toBe("gh: not logged in");
-    expect(view.steps[0].live?.prs[0].state).toBe("unknown");
+    // One bad read doesn't wipe what the last good one found.
+    expect(view.steps[0].live?.prs[0].state).toBe("open");
     expect(view.steps[0].doneAt).toBeUndefined();
     // A reader that throws is caught per pull request.
     const read = await readPrs([U("acme/site", 99)], github.reader);

@@ -80,7 +80,8 @@ export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "check
   if (step.kind === "you") return (step.checked?.length ?? 0) > 0 ? { status: "working", word: "Under way" } : { status: "waiting", word: "Yours" };
   const task = step.task;
   // A worker at it, waiting on a card or failed says more than its pull requests; otherwise their state is the news.
-  const settled = task?.status === "running" || task?.status === "needs-you" || task?.status === "failed";
+  // A done task with nothing left to merge already saw its pull request merge, sooner than the next refresh.
+  const settled = task?.status === "running" || task?.status === "needs-you" || task?.status === "failed" || (task?.status === "done" && task.pendingMerges.length === 0);
   const prs = settled ? null : openPrsStatus(step.live?.prs ?? []);
   if (prs) return prs;
   if (!task) return { status: "idle", word: "Not started" };
