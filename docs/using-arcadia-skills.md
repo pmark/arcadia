@@ -40,6 +40,11 @@ changing global configuration.
   an unreachable grader leaves the Action as it was. It is not invoked by hand.
   Claude Code uses the `.claude/skills/next-action-grader` symlink to the same
   source.
+- [`arcadia-tldr`](../.agents/skills/arcadia-tldr/SKILL.md): Clara's TLDR
+  skin. When the operator's whole message is "TLDR", the coordinator answers
+  with only what needs them, what finished and what is stuck, written to be read
+  aloud. The operator app's coordinator applies it on its own
+  (`apps/web/server/tldr.ts`); any agent can load it by hand. Read-only.
 - [`arcadia-guardrail`](../.agents/skills/arcadia-guardrail/SKILL.md):
   a narrow quality supplement for focused implementation, economical
   delegation, and evidence-based validation. It references the governing

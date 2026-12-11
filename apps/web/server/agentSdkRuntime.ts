@@ -21,6 +21,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 import type { CoordinatorAction } from "./coordinatorActions.ts";
+import { TLDR_BRIEF } from "./tldr.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -169,7 +170,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         mcpServers,
         strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
-        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin) },
         ...(opts.model ? { model: opts.model } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
@@ -221,7 +222,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
   };
 }
 
-export function coordinatorBrief(projectTitle: string, canAct = false): string {
+export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr"): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
@@ -238,6 +239,7 @@ export function coordinatorBrief(projectTitle: string, canAct = false): string {
     lines.push("You cannot approve plans, answer cards, merge or start work.");
   }
   lines.push("If the operator asks for a change you can't make, say what you would propose and that they can add it as a task or proposal in the app; don't claim you did it.");
+  if (skin === "tldr") lines.push("", TLDR_BRIEF);
   return lines.join("\n");
 }
 
