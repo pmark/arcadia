@@ -15,6 +15,7 @@ import { OperatorError, type ConversationMessage, type DecisionCard, type Operat
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { memoryForTurn } from "./memory.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -42,6 +43,8 @@ export interface CoordinatorTurnInput {
   skin?: "tldr";
   /** Live state for this turn only (the TLDR snapshot), kept apart from the conversation lines in context. */
   snapshot?: string[];
+  /** What the coordinator knows of the Project (memory.ts): its docs index and state for a fresh session, a changed index for a resumed one. */
+  memory?: string[];
 }
 
 export type RuntimeEvent =
@@ -124,6 +127,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
         }
+        // The Project's memory: its docs index (and, for a fresh session, where the work stands).
+        const docs = await opts.source.docs(slug).catch(() => null);
+        const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined });
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
         await opts.log.append(said);
 
@@ -136,7 +142,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         let final = "";
         let failed: string | null = null;
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot })) {
+        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot, memory: memory.lines.length ? memory.lines : undefined })) {
           if (abort.signal.aborted) break;
           if (ev.kind === "session") sessions.set(slug, ev.id);
           else if (ev.kind === "delta") {
@@ -163,7 +169,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         };
         await opts.log.append(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id);
+        if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);
         if (!res.writableEnded) {
           emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();
@@ -224,7 +230,7 @@ function answeredLine(card: DecisionCard): string {
  * what was added since.
  */
 class SessionMap {
-  private readonly map = new Map<string, { session: string; seen?: string }>();
+  private readonly map = new Map<string, { session: string; seen?: string; memory?: string }>();
   private readonly file: string | null;
 
   constructor(dir?: string, runtime?: string) {
@@ -234,8 +240,12 @@ class SessionMap {
         for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>)) {
           if (typeof v === "string") this.map.set(k, { session: v });
           else if (v && typeof (v as { session?: unknown }).session === "string") {
-            const seen = (v as { seen?: unknown }).seen;
-            this.map.set(k, { session: (v as { session: string }).session, seen: typeof seen === "string" ? seen : undefined });
+            const { seen, memory } = v as { seen?: unknown; memory?: unknown };
+            this.map.set(k, {
+              session: (v as { session: string }).session,
+              seen: typeof seen === "string" ? seen : undefined,
+              memory: typeof memory === "string" ? memory : undefined
+            });
           }
         }
       } catch {
@@ -257,10 +267,14 @@ class SessionMap {
     this.map.set(slug, { session });
     this.save();
   }
-  markSeen(slug: string, id: string): void {
+  /** The hash of the docs index the session last saw (memory.ts). */
+  memory(slug: string): string | undefined {
+    return this.map.get(slug)?.memory;
+  }
+  markSeen(slug: string, id: string, memory?: string): void {
     const cur = this.map.get(slug);
     if (!cur) return;
-    this.map.set(slug, { ...cur, seen: id });
+    this.map.set(slug, { ...cur, seen: id, ...(memory ? { memory } : {}) });
     this.save();
   }
   delete(slug: string): void {

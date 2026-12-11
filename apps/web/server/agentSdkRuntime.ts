@@ -176,7 +176,9 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
       };
       const said = withContext(input.context, input.text, !!input.resume);
       // The TLDR snapshot is live state for this turn, not conversation history, so it gets its own block.
-      const prompt = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
+      const withSnapshot = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
+      // The Project's memory comes first, so everything after it reads in its light.
+      const prompt = input.memory?.length ? `What you know about this Project:\n${input.memory.join("\n")}\n\n${withSnapshot}` : withSnapshot;
 
       let text = "";
       let blockHadText = false;
@@ -228,7 +230,7 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
-    "You can read this Project's repository (Read, Grep, Glob) to answer accurately; start from its CLAUDE.md or AGENTS.md and docs index when you need context. You cannot change files or run commands."
+    "You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (Read, Grep, Glob). You cannot change files or run commands."
   ];
   if (canAct) {
     lines.push(

@@ -151,9 +151,13 @@ describe("Agent SDK runtime", () => {
     expect(calls[0].options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "Write", "Edit", "WebFetch"]));
     expect(calls[0].options.resume).toBeUndefined();
     expect(calls[0].prompt).toContain("Status?");
+    // A fresh session starts knowing the Project's docs index and where its work stands.
+    expect(calls[0].prompt.startsWith("What you know about this Project:\nThe Project's memory is its docs index, docs/INDEX.md, with 6 notes.")).toBe(true);
+    expect(calls[0].prompt).toContain("- Billing (docs/modules/billing.md): Stripe setup, invoices and refunds.");
+    expect(calls[0].prompt).toContain('Plan "Ship intake v2" (approved)');
     expect(calls[1].options.resume).toBe("sess-1");
     expect(calls[1].prompt).toBe("And tests?");
-    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^coord-/) });
+    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^coord-/), memory: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
   it("tells a resumed session what was added to the thread since its last reply", async () => {
