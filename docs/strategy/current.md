@@ -1,4 +1,23 @@
-# Current strategy: Run what works, prove what's next
+# Current strategy: Engine work paused, no freeze
+
+## Now (Thu 2026-12-10): the engine freeze is lifted and engine work is paused indefinitely
+
+The operator wrote (verbatim, 2026-12-10T18:11:41Z, 10:11 AM Pacific, Arcadia Relay project on claude.ai):
+
+> Should we pause the engine work indefinitely, since what we're working on here could supersede it. I don't think we need to be asked anymore, or asking anymore, about admitting pull requests through the freeze. It shouldn't be frozen unless there's something really happening that we're going to use. I don't want to throw away the work that was being done by Signal and Rowan, but we're trying to determine if this different approach possibly obviates some of that work.
+
+- **No freeze is active.** `current.json` moves the phase from `freeze-and-prove` to `paused`. The guard (`.github/scripts/strategyGuard.ts`) treats only `freeze-and-prove` as a freezing phase, so the lint job's freeze check passes every PR ("no engine freeze is active") and the track job's freeze audit and night check stop running. No PR needs a `Phase-cause:` line or a `phase-cause` Issue any more, and nobody asks the operator to admit one.
+- **The guard's code is kept, unchanged.** Only the strategy record changed. It still refuses a PR that changes a guard file together with engine paths. To freeze again, a later strategy PR sets the phase back to `freeze-and-prove` (and a new `freeze.engineRevision`), quoting the operator.
+- **Paused, not dropped: M3 and the unattended-production engine work** (the night lane, START cards and presses, the timer loop, heartbeats, coordinator handoffs and renewals, the host-load gates, and every held engine PR and open admission below). They stop while the new direction is evaluated: the simplified loop (`docs/loop.md`), the operator app (`apps/web`) and its voice and accessibility work. The question is how much of the engine work the new direction makes unnecessary.
+- **Nothing is deleted.** Signal's and Rowan's Plans, Decisions, Actions, Issues, branches, handoffs and the records below all stay as they are. This section changes no Plan, Action, Milestone, queue or authority; it only records the pause. Open admissions below are not closed by it; they are simply no longer needed for a PR to merge.
+- **Revisit:** when the operator has judged the new direction, or on his word. Then each paused item is kept, reworked or retired one by one.
+- **Every other gate is unchanged:** independent review, required checks, merge rules, production Off and the START grant.
+
+Everything below is the history of the freeze, kept as it was.
+
+---
+
+# Previous strategy: Run what works, prove what's next
 
 Adopted 2026-11-22. The operator chose this route and typed "yes" to it in Signal 18's chat, then pressed standing grant `standing-grant-20261122a`. The machine-readable record is [`current.json`](current.json). It sets what day-lane work builds and what may merge. It changes no Plan, queue or authority: Decisions, the active Plan and CONSTITUTION.md still govern.
 
@@ -512,6 +531,8 @@ The operator wrote "I'm going to bed. You can admit any PR through the engine fr
 - **When the admission closes:** the PR has merged or been dropped, noted on #3417.
 
 ## How it is enforced
+
+_While the phase is `paused` (from 2026-12-10, above), the freeze check and the night check below are inactive. The table describes how they work when a freezing phase is set again._
 
 | Guard | Where | What it does |
 |---|---|---|

@@ -44,7 +44,7 @@ export function Portfolio() {
   );
 }
 
-function NeedsYou({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT }) {
+export function NeedsYou({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT }) {
   if (cards.length === 0) {
     return (
       <section className="panel row" aria-label="Needs you">

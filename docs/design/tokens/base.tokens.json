@@ -197,6 +197,37 @@
         }
       }
     },
+    "preview": {
+      "$description": "Stand-ins for the places an artifact is really seen (a light and a dark browser or home screen), so a picture is judged in context. The same in both schemes.",
+      "light": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.949, 0.949, 0.9569],
+          "hex": "#f2f2f4"
+        }
+      },
+      "light-ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1098, 0.1098, 0.1176],
+          "hex": "#1c1c1e"
+        }
+      },
+      "dark": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.1098, 0.1098, 0.1176],
+          "hex": "#1c1c1e"
+        }
+      },
+      "dark-ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.949, 0.949, 0.9569],
+          "hex": "#f2f2f4"
+        }
+      }
+    },
     "brand": {
       "accent": {
         "$value": {
@@ -414,6 +445,36 @@
           "value": 24,
           "unit": "px"
         }
+      }
+    },
+    "preview": {
+      "tab": {
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        },
+        "$description": "A favicon in a browser tab, at its real size"
+      },
+      "toolbar": {
+        "$value": {
+          "value": 32,
+          "unit": "px"
+        },
+        "$description": "A favicon in a bookmark bar or taskbar"
+      },
+      "tile": {
+        "$value": {
+          "value": 60,
+          "unit": "px"
+        },
+        "$description": "An app or home-screen icon on a phone"
+      },
+      "picture": {
+        "$value": {
+          "value": 320,
+          "unit": "px"
+        },
+        "$description": "Tallest a picture sits on a card before it opens full size"
       }
     }
   },

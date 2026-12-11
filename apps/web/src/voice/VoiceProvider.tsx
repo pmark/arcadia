@@ -13,7 +13,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { DecisionCard } from "../contract/operator.ts";
-import { notifyWrote, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
 import { pref, setPref } from "../client/labs.ts";
@@ -76,7 +76,7 @@ export function VoiceProvider({ enabled, children }: { enabled: boolean; childre
 }
 
 function Voice({ children }: { children: ReactNode }) {
-  const { source, refresh: bump } = useSource();
+  const { source, refresh: bump } = useSourceWithRefresh();
   // Every write re-reads here and tells the other devices in the session.
   const refresh = useCallback(() => {
     bump();

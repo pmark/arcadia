@@ -25,6 +25,10 @@
   --color-intent-primary: var(--color-brand-accent);
   --color-intent-danger: var(--color-status-failed);
   --color-intent-neutral: #4a423b;
+  --color-preview-light: #f2f2f4;
+  --color-preview-light-ink: #1c1c1e;
+  --color-preview-dark: #1c1c1e;
+  --color-preview-dark-ink: #f2f2f4;
   --color-brand-accent: #c43f16;
   --color-brand-accent-ink: #ffffff;
   --color-brand-accent-text: #9c3210;
@@ -73,6 +77,10 @@
   --size-target-min: 44px;
   --size-glyph-status: 8px;
   --size-glyph-mark: 24px;
+  --size-preview-tab: 16px;
+  --size-preview-toolbar: 32px;
+  --size-preview-tile: 60px;
+  --size-preview-picture: 320px;
   --radius-control: 10px;
   --radius-card: 20px;
   --radius-sheet: 24px;

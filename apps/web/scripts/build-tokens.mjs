@@ -163,6 +163,7 @@ for (const [scheme, file] of [["light", light], ["dark", { ...light, color: deep
     check("color.ink.inverse", `intent.${it}`, bg, 4.5);
   }
   check("color.brand.accent-ink", "brand.accent", c("color.brand.accent").components, 4.5);
+  for (const side of ["light", "dark"]) check(`color.preview.${side}-ink`, `preview.${side}`, c(`color.preview.${side}`).components, 4.5);
 }
 
 function deepMerge(a, b) {

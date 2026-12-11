@@ -3,7 +3,7 @@
  * never invents a state: if a record's state is missing here, it reads as
  * `unknown`, which is never drawn as calm.
  */
-import type { LoopProject, PlanStatus, ProposalStatus, Status, TaskStatus } from "../contract/operator.ts";
+import type { BoardStep, LoopProject, PlanStatus, ProposalStatus, Status, TaskStatus } from "../contract/operator.ts";
 
 export const STATUSES: readonly Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
 
@@ -67,4 +67,37 @@ export function projectHealth(project: Pick<LoopProject, "tasks" | "settings">):
 /** Task is blocked when it is ready but a dependency is not done. */
 export function isBlocked(task: { status: TaskStatus; dependsOn: string[] }, byId: Map<string, { status: TaskStatus }>): boolean {
   return task.status === "ready" && task.dependsOn.some((id) => byId.get(id)?.status !== "done");
+}
+
+/**
+ * A Focus Board step's status and its word. Only an open Card makes
+ * `attention` (a launched task waiting on its card); a step that is simply
+ * the operator's to do is `waiting`, worded "Yours".
+ */
+export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task">): { status: Status; word: string } {
+  if (step.doneAt) return { status: "done", word: "Done" };
+  if (step.kind === "you") return (step.checked?.length ?? 0) > 0 ? { status: "working", word: "Under way" } : { status: "waiting", word: "Yours" };
+  const task = step.task;
+  if (!task) return { status: "idle", word: "Not started" };
+  switch (task.status) {
+    case "ready":
+      return { status: "waiting", word: "Ready" };
+    case "running":
+      return { status: "working", word: "Working" };
+    case "needs-you":
+      return { status: "attention", word: "Needs you" };
+    case "done":
+      return task.pendingMerges.length > 0 ? { status: "waiting", word: "To merge" } : { status: "done", word: "Done" };
+    case "failed":
+      return { status: "failed", word: "Failed" };
+    case "skipped":
+      return { status: "idle", word: "Set aside" };
+    default:
+      return { status: "unknown", word: "Unknown" };
+  }
+}
+
+/** Steps that are finished, by hand or by a merged task. */
+export function isStepDone(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task">): boolean {
+  return boardStepStatus(step).status === "done";
 }

@@ -77,7 +77,10 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => input.current?.focus(), []);
 
   const items = useMemo<Item[]>(() => {
-    const out: Item[] = [{ id: "home", label: "Portfolio", where: "Every project", status: null, place: { name: "portfolio" } }];
+    const out: Item[] = [
+      { id: "focus", label: "Focus", where: "Every project's next steps", status: null, place: { name: "board", step: null } },
+      { id: "home", label: "Portfolio", where: "Every project", status: null, place: { name: "portfolio" } }
+    ];
     const titleOf = (s: string) => portfolio.data?.projects.find((p) => p.slug === s)?.title ?? s;
     for (const c of cards.data ?? []) {
       if (c.kind !== "needs-you" && c.kind !== "failed") continue;

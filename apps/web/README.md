@@ -20,7 +20,8 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 
 | Place | What it shows |
 |---|---|
-| Portfolio (`#/`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
+| Focus (`#/`, the home screen) | The Focus Board: one "Do this next" step in front (a card waiting on you first), then each project's steps in order with their live status and latest news. Agent steps have a Launch button; your own steps open (`#/board/:code`) as numbered instructions with big tick buttons, Copy buttons for anything to paste, links to where to do it, and "Read step N aloud". Ticks are saved, so a step can be finished in pieces |
+| Portfolio (`#/projects`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
 | Project (`#/p/:slug`) | The Project's one conversation with its coordinator (Signal, later Relay), cards inline where raised; beside it the map: module → proposal / plan → task, each plan drawn as a route of stops |
 | Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
 | Docs tab | The Project's `docs/` as its index file groups it |
@@ -88,9 +89,46 @@ Both switches are off until you set them, and only for the process you start. No
    ```
    It prints `Operator app on http://127.0.0.1:3031/ (coordinator chat: agent-sdk)`.
 6. Open http://127.0.0.1:3031/, open the project and ask something only the repo knows, e.g. "What does docs/INDEX.md say we're working on?". Expected: a working glyph with "Reading", then an answer streaming in that cites files. Reload: both messages are still there.
-7. Optional, from the phone over Tailscale: in a second terminal `tailscale serve 3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net`.
+7. Optional, from the phone over Tailscale (the same way the dashboard is served on 3020): once, `tailscale serve --bg --http=3031 http://127.0.0.1:3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net` and open `http://<this-mac>.<tailnet>.ts.net:3031`. The app itself still binds 127.0.0.1, so only your tailnet reaches it, never the LAN. The `--bg` entry stays after you stop the app; run `tailscale serve --http=3031 off` when you no longer want phone access, so nothing else that later uses 127.0.0.1:3031 is reachable from the tailnet.
 
 Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the live coordinator (messages are stored, nobody answers); leave out both to keep everything off. If a turn fails (for example, not signed in), the thread shows a system note saying why, and the next turn starts a fresh session.
+
+## Launch workers from the Focus Board (off by default)
+
+1. Update and install: `git pull && pnpm install`, then `pnpm --filter arcadia-web build`.
+2. Register each project once with its repo folder, e.g. `pnpm arcadia loop register ppn ~/Dev/PrivatePracticeNow/platform --title "Private Practice Now"`. `pnpm arcadia loop status` lists what's registered.
+3. Load the board: `pnpm arcadia loop board import <board.json>`. Re-importing keeps a step's launch link when its code and project are unchanged, and its done mark when its code is. Instruction ticks are kept by position, so check them if you reorder a step's instructions. A relaunch uses the step as it reads now (criteria, persona, `allowTools`).
+4. Start the app with launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
+   ```
+5. Open http://127.0.0.1:3031/ and press Launch on an agent step. Expected: the step turns blue ("Working", "<persona> started just now"); a worker starts in its own worktree under `<state>/runs/`; within 30 seconds of it finishing, the step shows its summary and PR, or a failed card with Try again / Skip.
+
+Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
+
+## Pictures on cards (workers' half off by default)
+
+A card about something you should look at shows it: an image, a before and after, site icons at real size (in a browser tab and on a phone home screen, light and dark), or a link, between the question and the options. The worker's long record folds behind "Read the full record". Every picture carries alt text, which is what a screen reader reads. Press a picture to see it full size.
+
+- **By hand, any time:** put the pictures and a `spec.json` in one folder and run `pnpm arcadia loop attach <cardId> spec.json` (`pnpm arcadia loop cards` lists card ids). The spec is `{ "artifacts": [ … ] }` with the shapes in `src/loop/artifacts.ts`, for example `{ "kind": "icons", "items": [{ "label": "Marketing", "file": "marketing.png", "alt": "…" }] }`. Files are bare names beside the spec: png, jpg, gif, webp, svg or ico, up to 2 MB.
+- **From workers:** start the loop or app with `ARCADIA_CARD_ARTIFACTS=1`. Workers then get a folder (`$ARCADIA_ARTIFACTS_DIR`) and a brief section telling them to save pictures there and list them in their outcome line. Without it, workers are told nothing and nothing changes.
+
+The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
+
+## Read and resume a task's session (off by default)
+
+A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
+
+1. Start the app with sessions and launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_TASK_SESSIONS=1 pnpm arcadia loop serve
+   ```
+   It prints `task sessions: resume`. With `ARCADIA_TASK_SESSIONS=1` alone it prints `read`: you can read sessions but not resume them.
+2. Launch an agent step, then open its task (from the board, or `#/p/<slug>/task/<id>`). Expected: a "Now" strip with what the worker is doing and **Open session**.
+3. Open session. Expected: the brief as one folded line, the worker's words as bubbles, its tool calls folded into short lines. It refreshes every 5 seconds while the worker runs. Esc goes back to the task.
+4. When the worker has finished (done, or failed), write in "Ask Ellis to keep going…" and press **Resume**. Expected: your words appear as a blue bubble, the task turns Working, and a new attempt starts in the same worktree with `claude -p --resume <session>`. Once the worker answers, the bubble says "Ellis read this".
+
+Resume holds every rail a Launch does (OFF switch, pause, caps, spend guard). It refuses while the worker runs, while a question card waits (answer the card instead), and for a task that never ran. An open failure card is sealed as "Try again" with your words.
 
 ## Voice preview (off by default)
 

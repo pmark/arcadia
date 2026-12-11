@@ -51,7 +51,7 @@ export interface LoopPlan {
   /** Lower runs first among approved plans. */
   priority: number;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
-  source?: { kind: "governed-plan"; path: string; slug: string } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -68,6 +68,20 @@ export interface TaskAttempt {
   summary: string | null;
   /** Links the worker produced: PRs, artifacts, logs. */
   links: string[];
+  /**
+   * Who started it. "operator": a hand launch (the Focus Board's Launch
+   * button or `arcadia loop launch`), whose first failure is put in front of
+   * the operator at once instead of being retried quietly. Absent: the loop.
+   */
+  launchedBy?: "loop" | "operator";
+  /**
+   * The coding agent's own session id (a Claude Code session UUID), so the
+   * operator app can read the worker's transcript and resume it. Absent for
+   * a custom worker command, which keeps no session Arcadia knows about.
+   */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
 }
 
 export interface LoopTask {
@@ -92,6 +106,14 @@ export interface LoopTask {
    * pending merges does not unblock its dependents or close its plan.
    */
   pendingMerges?: string[];
+  /**
+   * Extra tool permissions this task's worker gets beyond the launcher's
+   * default allow list, in Claude Code's --allowedTools syntax, e.g.
+   * "Bash(xcodebuild:*)". Set by the operator (a Focus Board step), never by a worker.
+   */
+  allowTools?: string[];
+  /** The Focus Board step this task was launched from, if any. */
+  boardCode?: string | null;
   /** The governed Action id this task was imported from, if any. */
   sourceId?: string | null;
   /**
@@ -145,6 +167,27 @@ export interface CardOption {
   consequence: string;
 }
 
+/**
+ * Evidence a card shows so the operator can see what it is about, not read
+ * about it (DESIGN.md §5). Files are names inside the card's own artifact
+ * folder (<stateDir>/artifacts/<cardId>/), never paths. Every picture carries
+ * alt text: it is what a screen reader and the voice read-back say.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  /** The same thing before and after a change. alt describes the change. */
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  /** Site or app icons, shown at their real sizes on light and dark and in a browser tab. */
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  /** What the icon is for, e.g. the site's name. Shown on the tab. */
+  label: string;
+  file: string;
+  alt: string;
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -158,6 +201,8 @@ export interface DecisionCard {
   title: string;
   body: string;
   links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
@@ -184,14 +229,22 @@ export interface CardBatch {
 }
 
 /** What a worker reports back. */
-export type WorkerOutcome =
+export type WorkerOutcome = (
   | { kind: "done"; summary: string; links?: string[] }
   | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
-  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean };
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean }
+) & {
+  /** Pictures for the card, by file name inside artifactsDir. Unchecked until the card imports them. */
+  artifacts?: unknown[];
+  /** Set by the launcher: the folder the worker saved its pictures in. */
+  artifactsDir?: string;
+};
 
 export interface WorkerHandle {
   /** Opaque id the launcher uses to poll. */
   id: string;
+  /** The agent's session id, when the launcher knows it. */
+  sessionId?: string | null;
 }
 
 export interface WorkerStartRequest {
@@ -200,6 +253,12 @@ export interface WorkerStartRequest {
   task: LoopTask;
   attemptId: string;
   brief: string;
+  /**
+   * Continue an earlier attempt's session instead of starting a fresh one:
+   * the brief is then the operator's message, and the worker runs in that
+   * attempt's worktree. A launcher that can't resume refuses.
+   */
+  resume?: { sessionId: string; workerId: string | null };
 }
 
 /**
@@ -217,4 +276,6 @@ export interface WorkerLauncher {
    * without stop never has a worker failed by the run deadline.
    */
   stop?(handle: WorkerHandle): Promise<boolean>;
+  /** Why this session can't be resumed here (its folder is gone, say), or null. Checked before anything changes. */
+  canResume?(resume: NonNullable<WorkerStartRequest["resume"]>): string | null;
 }

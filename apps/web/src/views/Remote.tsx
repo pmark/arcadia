@@ -133,7 +133,10 @@ export function Remote() {
         <section className="panel stack" aria-label="Show on the big screen">
           <h2 className="t-heading">Show on the big screen</h2>
           <div className="remote-places">
-            <button type="button" className="btn" onClick={() => show("#/", "the portfolio")}>
+            <button type="button" className="btn" onClick={() => show("#/", "the Focus Board")}>
+              Focus
+            </button>
+            <button type="button" className="btn" onClick={() => show("#/projects", "the portfolio")}>
               Portfolio
             </button>
             {p.projects.map((proj) => (

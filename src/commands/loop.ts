@@ -4,7 +4,7 @@
  * `arcadia loop enable` have both been set; `arcadia loop off` stops starts.
  */
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
@@ -16,6 +16,12 @@ import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
+/** Lets the operator app's Launch buttons start workers. Off unless set to 1. */
+export const BOARD_LAUNCH_ENV = "ARCADIA_BOARD_LAUNCH";
+
+function workerLauncher(loopApi: LoopApi, worker?: string): CliWorkerLauncher {
+  return new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command: worker ? ["sh", "-c", worker] : undefined });
+}
 
 export function resolveLoopStateDir(explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   if (explicit) return path.resolve(explicit);
@@ -128,6 +134,19 @@ export function registerLoopCommands(program: Command): void {
       print(options, card, () => [`Answered ${card.id}.`]);
     })());
 
+  common(loop.command("attach <cardId> <spec>").description("Show pictures on a card: spec is a JSON file { \"artifacts\": [...] } whose files sit beside it (see src/loop/artifacts.ts)"))
+    .action((cardId: string, spec: string, options: Opts) => run(() => {
+      const file = path.resolve(spec);
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { artifacts?: unknown };
+      if (!Array.isArray(parsed.artifacts)) throw new Error(`${spec} needs an "artifacts" list.`);
+      const result = api(options).attachArtifacts(cardId, parsed.artifacts, path.dirname(file));
+      print(options, result, () => [
+        `${result.artifacts.length} added to ${cardId}; it now shows ${result.card.artifacts?.length ?? 0}.`,
+        ...result.problems.map((problem) => `  left out: ${problem}`)
+      ]);
+      if (result.artifacts.length === 0) process.exitCode = 1;
+    })());
+
   common(loop.command("reset <slug> <taskId> <to>").description("Move a stuck, running or failed task back to ready, or skip it (to: ready or skipped)"))
     .action((slug: string, taskId: string, to: string, options: Opts) => run(async () => {
       if (to !== "ready" && to !== "skipped") throw new Error("to must be ready or skipped.");
@@ -189,16 +208,50 @@ export function registerLoopCommands(program: Command): void {
 
   common(loop.command("tick").description("Run one pass: record finished workers, start the next ready tasks, batch cards")
     .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against, checked by the spend guard", "claude")
-    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
+    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p with the worker allow list)"))
     .action((options: Opts & { provider: string; worker?: string }) => run(async () => {
       const loopApi = api(options);
-      const command = options.worker ? ["sh", "-c", options.worker] : undefined;
-      const launcher = new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command });
+      const launcher = workerLauncher(loopApi, options.worker);
       const report = await loopApi.tick({ launcher, provider: options.provider, mergeCheck: githubMergeCheck });
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
         ...(report.batch ? [report.batch.headline] : [])
+      ]);
+    })());
+
+  const board = loop.command("board").description("The Focus Board: every project's next steps, launched by hand");
+  common(board.command("show", { isDefault: true }).description("List the board's steps and their status")).action((options: Opts) => run(() => {
+    const view = api(options).board();
+    print(options, view, () => view.steps.length === 0 ? ["The board is empty. Import one: arcadia loop board import <board.json>"] : [
+      `${view.title}${view.killed ? " (the loop's OFF switch is set: nothing launches)" : ""}`,
+      ...view.projects.flatMap((project) => [
+        `${project.title}${project.registered ? "" : " (not registered with the loop)"}`,
+        ...view.steps.filter((step) => step.project === project.slug).map((step) =>
+          `  ${step.code.padEnd(7)} ${step.kind.padEnd(9)} ${step.doneAt ? "done" : step.task ? step.task.status : step.kind === "you" ? "yours" : "not started"}  ${step.title}`)
+      ])
+    ]);
+  })());
+  common(board.command("import <file>").description("Load a board JSON file, keeping launches and ticks for steps whose codes survive"))
+    .action((file: string, options: Opts) => run(() => {
+      const report = api(options).importBoard(JSON.parse(readFileSync(path.resolve(file), "utf8")));
+      print(options, report, () => [`Board loaded: ${report.added.length} added, ${report.updated.length} kept, ${report.removed.length} removed.`]);
+    })());
+  common(board.command("done <code>").description("Mark a step done").option("--undo", "Mark it not done"))
+    .action((code: string, options: Opts & { undo?: boolean }) => run(() => {
+      const step = api(options).markBoardStep(code, { done: !options.undo });
+      print(options, step, () => [`${step.code} is ${step.doneAt ? "done" : "not done"}.`]);
+    })());
+
+  common(loop.command("launch <code>").description("Launch one Focus Board agent step now (no loop flag needed; the OFF switch, caps and spend guard still hold)")
+    .option("--provider <provider>", "Provider the worker command spends against, for the spend guard", "claude")
+    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p with the worker allow list)"))
+    .action((code: string, options: Opts & { provider: string; worker?: string }) => run(async () => {
+      const loopApi = api(options);
+      const result = await loopApi.launchBoardStep(code, { launcher: workerLauncher(loopApi, options.worker), provider: options.provider });
+      print(options, result, () => [
+        `Launched ${result.step.code} as ${result.launch.persona} (task ${result.launch.taskId}).`,
+        "Its result is recorded by the next `arcadia loop tick` or by the operator app while it runs with ARCADIA_BOARD_LAUNCH=1."
       ]);
     })());
 
@@ -211,11 +264,20 @@ export function registerLoopCommands(program: Command): void {
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid --port ${options.port}`);
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
-      const served = await web.serveOperatorApp({ api: loopApi, stateDir: loopApi.store.stateDir, port, allowedHosts: options.allowHost });
+      const launching = process.env[BOARD_LAUNCH_ENV] === "1";
+      const served = await web.serveOperatorApp({
+        api: loopApi,
+        stateDir: loopApi.store.stateDir,
+        port,
+        allowedHosts: options.allowHost,
+        launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined
+      });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; shared session: ${served.session ? "on" : "off"})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
-        "Ctrl-C stops it. The loop itself is unchanged: this neither ticks nor enables it."
+        launching
+          ? "Ctrl-C stops it. Launch buttons start workers now; the app watches running workers every 30 seconds. It never ticks or enables the loop."
+          : "Ctrl-C stops it. The loop itself is unchanged: this neither ticks nor enables it."
       ].join("\n") + "\n");
       await new Promise<void>((resolve) => {
         // Open event streams (coordinator turns, the shared session) would hold close() forever.
@@ -231,10 +293,18 @@ export function registerLoopCommands(program: Command): void {
 
 /** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */
 interface OperatorAppModule {
-  serveOperatorApp(opts: { api: LoopApi; stateDir: string; port: number; allowedHosts?: string[] }): Promise<{
+  serveOperatorApp(opts: {
+    api: LoopApi;
+    stateDir: string;
+    port: number;
+    allowedHosts?: string[];
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
+  }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;
     coordinator: string;
+    /** "off", "read" or "resume"; absent from an older app. */
+    sessions?: "off" | "read" | "resume";
     session?: boolean;
     built: boolean;
   }>;

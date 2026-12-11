@@ -17,7 +17,7 @@ import {
   type SessionStatus
 } from "../contract/session.ts";
 import { deviceId } from "./labs.ts";
-import { useSource } from "./data.tsx";
+import { useSourceWithRefresh } from "./data.tsx";
 
 type FocusEvent = Extract<SessionEvent, { kind: "focus" }>;
 type CaptionEvent = Extract<SessionEvent, { kind: "caption" }>;
@@ -45,7 +45,7 @@ export function SessionProvider({ enabled, role, children }: { enabled: boolean;
   const [theirFocus, setTheirFocus] = useState<FocusEvent | null>(null);
   const listeners = useRef(new Set<(ev: FocusEvent | CaptionEvent) => void>());
   const me = useRef(deviceId()).current;
-  const { refresh } = useSource();
+  const { refresh } = useSourceWithRefresh();
 
   useEffect(() => {
     if (!enabled) return;

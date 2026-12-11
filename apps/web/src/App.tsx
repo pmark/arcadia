@@ -13,6 +13,7 @@ import { Mark } from "./components/Mark.tsx";
 import { Scope } from "./components/Scope.tsx";
 import { StatusGlyph } from "./components/StatusGlyph.tsx";
 import { Portfolio } from "./views/Portfolio.tsx";
+import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
 
 /**
@@ -57,7 +58,15 @@ function Shell({ labs }: { labs: boolean }) {
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
-            {place.name === "portfolio" ? <Portfolio /> : place.name === "remote" ? <Remote /> : <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />}
+            {place.name === "board" ? (
+              <Focus step={place.step} />
+            ) : place.name === "portfolio" ? (
+              <Portfolio />
+            ) : place.name === "remote" ? (
+              <Remote />
+            ) : (
+              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
+            )}
           </main>
         </Scope>
         {labs && <CaptionDock />}
@@ -74,12 +83,22 @@ function Places() {
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
   return (
     <nav className="places" aria-label="Places">
-      <a className="place" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" ? "page" : undefined}>
+      <a className="place" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           <Mark brand={p?.brand ?? null} size="lg" fallback="arcadia" />
         </Scope>
         <span className="wordmark">arcadia</span>
       </a>
+      {(place.name === "board" || place.name === "portfolio") && (
+        <span className="seg">
+          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined}>
+            Focus
+          </a>
+          <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" ? "page" : undefined}>
+            Projects
+          </a>
+        </span>
+      )}
       {place.name === "remote" && (
         <>
           <span className="place-sep crumb-remote" aria-hidden="true">
@@ -162,6 +181,7 @@ function SchemeSwitch() {
 function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "portfolio") return "the portfolio";
   if (place.name === "remote") return "the remote";
+  if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;
   return place.tab === "map" ? title : `${title}, ${place.tab}`;

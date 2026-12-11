@@ -74,7 +74,7 @@ describe("loop source", () => {
     expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
     expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
     const w = await source.weather();
-    expect(w).toMatchObject({ health: "attention", line: "2 cards wait for you." });
+    expect(w).toMatchObject({ health: "attention", line: "3 cards wait for you." });
   });
 
   it("keeps the conversation on disk and shows cards where they were raised", async () => {
@@ -149,5 +149,44 @@ describe("helpers", () => {
     const card = fixtureCards()[0];
     const msg = { id: "m", project: "ppn", at: card.createdAt, from: { kind: "operator" as const }, parts: [{ kind: "card" as const, cardId: card.id }] };
     expect(withCards([msg], [card], "ppn")).toHaveLength(1);
+  });
+});
+
+describe("task sessions", () => {
+  const session = { project: "ppn", taskId: "t", persona: "ellis" as const, attemptId: "a", sessionId: "s", running: false, found: true, entries: [], truncated: false, resumeRefusal: null };
+
+  it("refuses sessions while the host has them off, and says why", async () => {
+    const loop = { ...fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), taskSession: () => session };
+    const source = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(source.taskSession("ppn", "t")).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/ARCADIA_TASK_SESSIONS=1/) });
+    await expect(source.resumeTask("ppn", "t", "go")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("reads with sessions on, and keeps Resume off without launching", async () => {
+    const loop = { ...fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), taskSession: () => session };
+    const source = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")), sessions: true });
+    expect((await source.taskSession("ppn", "t")).resumeRefusal).toMatch(/ARCADIA_BOARD_LAUNCH=1/);
+    await expect(source.resumeTask("ppn", "t", "go")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("resumes through the host's resumer and passes the loop's refusals through word for word", async () => {
+    const loop = { ...fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), taskSession: () => session };
+    const taskId = loop.projects[0].tasks[0].id;
+    const calls: string[] = [];
+    let refuse: string | null = null;
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      sessions: true,
+      resume: async (slug, id, message) => {
+        if (refuse) throw new Error(refuse);
+        calls.push(`${slug}/${id}: ${message}`);
+      }
+    });
+    expect((await source.taskSession("ppn", taskId)).resumeRefusal).toBeNull();
+    expect((await source.resumeTask("ppn", taskId, "Save on every step")).id).toBe(taskId);
+    expect(calls).toEqual([`ppn/${taskId}: Save on every step`]);
+    refuse = "Private Practice Now can't start another worker: 2 already running.";
+    await expect(source.resumeTask("ppn", taskId, "again")).rejects.toMatchObject({ code: "conflict", message: refuse });
+    await expect(source.resumeTask("ppn", "nope", "again")).rejects.toMatchObject({ code: "not_found" });
   });
 });
