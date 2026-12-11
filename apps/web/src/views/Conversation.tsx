@@ -11,7 +11,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
-import { TaskRow, WorkList } from "../components/TaskRow.tsx";
+import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -166,11 +166,12 @@ function Message({
 }
 
 function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
-  // Work started from this conversation is drawn live, where it was started.
+  // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
   if (part.kind === "ref" && part.ref.kind === "task") {
     const id = part.ref.id;
     const task = project.tasks.find((t) => t.id === id);
-    if (task && project.plans.find((p) => p.id === task.planId)?.source?.kind === "conversation") return <TaskRow slug={project.slug} task={task} people={people} />;
+    const from = task ? rowSource(project, task) : null;
+    if (task && from) return <TaskRow slug={project.slug} task={task} people={people} from={from} />;
   }
   switch (part.kind) {
     case "card": {

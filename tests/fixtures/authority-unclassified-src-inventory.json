@@ -29,6 +29,10 @@
       "reason": "Activity feed projection; read-only.",
       "gateScanPatterns": []
     },
+    "src/assets/workspaceAssets.ts": {
+      "reason": "Workspace asset store: copies development media into <workspace>/assets and reads them back; no authority, gate or production effect.",
+      "gateScanPatterns": []
+    },
     "src/clarify/handoff.ts": {
       "reason": "Builds a propose-only Agent Ask payload (requested_authority: propose); grants and enforces nothing.",
       "gateScanPatterns": [
@@ -61,6 +65,10 @@
     },
     "src/commands/askTrail.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
+      "gateScanPatterns": []
+    },
+    "src/commands/asset.ts": {
+      "reason": "CLI for the workspace asset store (asset add/list/path); no authority, gate or production effect.",
       "gateScanPatterns": []
     },
     "src/commands/auditPreview.ts": {

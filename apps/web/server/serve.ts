@@ -22,6 +22,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
+import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
@@ -116,6 +117,8 @@ export interface ServeOptions {
   refresh?: RefreshDeps;
   /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
   prFlow?: PrFlowDeps;
+  /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
+  assetsDir?: string;
 }
 
 export interface Served {
@@ -240,7 +243,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

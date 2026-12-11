@@ -79,7 +79,7 @@ It checks hierarchy navigation, persistence of the same sky canvas, deep-link
 reload, Back/Forward, 390px and desktop overflow, explicit missing/error/empty
 states, History and the absence of a fake input.
 
-Phone and desktop screenshots in `assets/arcadia-conversational-workspace/`
+Phone and desktop screenshots in the workspace asset folder `asset:arcadia/design/arcadia-conversational-workspace/` (`arcadia asset list design/arcadia-conversational-workspace`; see docs/assets.md)
 are one-time viewport captures of fixture Moon garden records at 390×844 and 1440×900, a fixed browser clock,
 `#dusk`, and reduced motion. They are implementation QA, not source-parity proof. Routine test captures go to
 ignored test-results with attachments, so reruns do not dirty those assets.

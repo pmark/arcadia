@@ -13,6 +13,7 @@ import { SESSION_EVENTS_PATH, SESSION_STATUS_PATH, SESSION_STREAM_PATH, checkSes
 import type { SessionHub } from "./session.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
+import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -31,6 +32,8 @@ export interface OperatorHandlerOptions {
   session?: SessionHub;
   /** The PR flow (ARCADIA_PR_FLOW=1). Absent (the default), GET /prs answers that it is off. */
   prFlow?: PrFlow;
+  /** Workspace assets (GET /assets/<project>/<key>). Absent, that route answers not found. */
+  assets?: AssetReader;
 }
 
 const MAX_SAY = 4000;
@@ -104,6 +107,8 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (text.length > MAX_SAY) throw new OperatorError("invalid", "text is too long");
         return await opts.coordinator.stream(decodeURIComponent(streamed[1]), text, req, res);
       }
+      const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
+      if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
       const picture = req.method === "GET" ? ARTIFACT_PATH.exec(path) : null;
       if (picture) return await sendArtifact(res, source, decodeURIComponent(picture[1]), decodeURIComponent(picture[2]));
       const hit = matchRoute(req.method ?? "GET", path);
@@ -155,6 +160,22 @@ function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
 async function sendArtifact(res: ServerResponse, source: OperatorSource, cardId: string, file: string): Promise<void> {
   const found = source.readArtifact ? await source.readArtifact(cardId, file) : null;
   if (!found) return send(res, 404, { error: "not_found", message: "No such picture on that card" });
+  res.statusCode = 200;
+  res.setHeader("content-type", found.type);
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cache-control", "private, max-age=300");
+  res.end(found.bytes);
+}
+
+/**
+ * A workspace asset (docs/assets.md). Same guards as a card picture: an SVG
+ * opened on its own can't run in the app's origin, and the type stays what
+ * the extension says.
+ */
+function sendAsset(res: ServerResponse, assets: AssetReader | undefined, project: string, key: string): void {
+  const found = assets?.read(project, key) ?? null;
+  if (!found) return send(res, 404, { error: "not_found", message: "No such workspace asset" });
   res.statusCode = 200;
   res.setHeader("content-type", found.type);
   res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");

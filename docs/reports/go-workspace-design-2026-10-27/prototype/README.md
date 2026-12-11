@@ -85,7 +85,7 @@ node docs/reports/go-workspace-design-2026-10-27/prototype/validate.cjs [screens
 
 Set `PW_CHROMIUM` to a Chromium binary when the pinned browser is not installed. The script writes screenshots and `results.json` to the given directory, or to a temporary one by default, and exits non-zero on any failed check. The latest run passed 78 of 78 checks. Breaking the copy-back guard, the stop-after-acknowledgment hold, or the automatic-timing switch each makes at least one check fail.
 
-The [screenshots](screenshots/) folder has four of those captures: desktop drafting with an arrival, the stale recommendation, the phone feed and the phone work area.
+The workspace asset folder `asset:arcadia/reports/go-workspace-design-2026-10-27/` (docs/assets.md) has four of those captures: desktop drafting with an arrival, the stale recommendation, the phone feed and the phone work area.
 
 ## Limits
 

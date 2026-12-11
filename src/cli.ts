@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runSpendCheckCommand } from "./commands/spend.js";
 import { registerLoopCommands } from "./commands/loop.js";
+import { registerAssetCommands } from "./commands/asset.js";
 import { spendExitCode } from "./spend/spendCheck.js";
 import { runProviderUsageCommand } from "./commands/providerUsage.js";
 import { runRunConsumeCommand } from "./commands/runConsume.js";
@@ -757,6 +758,7 @@ export function buildProgram(): Command {
       ]));
 
   registerLoopCommands(program);
+  registerAssetCommands(program);
 
 
   program

@@ -44,7 +44,7 @@ No review verdict is claimed here.
 
 Built local preview browser QA: 1-day and 30-day picker changes updated denominators successfully.
 At 390px viewport, document width was 390px; at 1280px, document width was 1280px. Screenshots:
-[mobile](journey-daily-evidence-2026-10-25/mobile.png), [desktop](journey-daily-evidence-2026-10-25/desktop.png).
+mobile (`asset:arcadia/reports/journey-daily-evidence-2026-10-25/mobile.png`), desktop (`asset:arcadia/reports/journey-daily-evidence-2026-10-25/desktop.png`).
 Mobile screenshot visually inspected. These are local candidate QA, not shared service installation.
 
 PR-open FYI delivered: `ping_10c484358221462da1`, Discord message `1564124249130541117`,
