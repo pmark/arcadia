@@ -18,6 +18,7 @@ import {
   type Brand,
   type CardAnswerInput,
   type ConversationMessage,
+  type ConversationTaskInput,
   type DecisionCard,
   type DocEntry,
   type LoopPlan,
@@ -79,6 +80,13 @@ export type SessionResumer = (slug: string, taskId: string, message: string) => 
  */
 export type BoardLauncher = (code: string) => Promise<unknown>;
 
+/** Starts work asked for in the conversation (LoopApi.startConversationTask with the host's launcher). Present only when launching is on. */
+export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
+/** Starts a ready conversation task again (LoopApi.restartConversationTask with the host's launcher). */
+export type ConversationRestarter = (slug: string, taskId: string) => Promise<{ task: { id: string } }>;
+/** Stops a conversation task's worker and sets it aside (LoopApi.stopConversationTask with the host's launcher). */
+export type TaskStopper = (slug: string, taskId: string) => Promise<unknown>;
+
 export interface LoopSourceOptions {
   /** Where project conversations are kept: <dir>/<slug>.jsonl. */
   conversationsDir: string;
@@ -88,6 +96,10 @@ export interface LoopSourceOptions {
   now?: () => Date;
   /** Absent (the default): Launch is refused with the reason below. */
   launch?: BoardLauncher;
+  /** Present only when launching is on: the coordinator's start_task and the Stop button. */
+  start?: ConversationStarter;
+  stop?: TaskStopper;
+  restart?: ConversationRestarter;
   /** What the board says when launch is absent. */
   launchOffReason?: string;
   /** Serve task sessions (ARCADIA_TASK_SESSIONS=1). Absent or false: they are refused as unavailable. */
@@ -307,6 +319,49 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         // Resume starts a worker, so it also needs the host's launcher.
         return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
       }),
+
+    startTask: async (slug, input) => {
+      if (!opts.start) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      project(slug);
+      let started: { task: { id: string } };
+      try {
+        started = await opts.start(slug, input);
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // The loop's refusals (a rail, a cap, a bad criterion) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      const task = project(slug).tasks.find((t) => t.id === started.task.id);
+      if (!task) throw new OperatorError("not_found", "The task started, but it's no longer in the project.");
+      return task;
+    },
+
+    stopTask: async (slug, taskId) => {
+      if (!opts.stop) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        // The loop refuses tasks from other plans, tasks waiting on a card, and a worker still starting.
+        await opts.stop(slug, taskId);
+      } catch (error) {
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
+    },
+
+    restartTask: async (slug, taskId) => {
+      if (!opts.restart) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      if (!project(slug).tasks.some((t) => t.id === taskId)) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.restart(slug, taskId);
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", "The task started, but it's no longer in the project.");
+      return task;
+    },
 
     resumeTask: async (slug, taskId, message) => {
       if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);

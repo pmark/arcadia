@@ -3,7 +3,7 @@
  * `ROUTES[name].call`, and the browser client builds requests with `ROUTES[name]`
  * metadata, so the two can't drift.
  */
-import { OperatorError, type OperatorSource } from "./operator.ts";
+import { OperatorError, TASK_WORKERS, type OperatorSource } from "./operator.ts";
 
 type Params = Record<string, string>;
 
@@ -131,6 +131,23 @@ export const ROUTES = {
     path: "/projects/:slug/tasks/:id/session",
     call: (s, pr, q) => s.taskSession(p(pr, "slug"), p(pr, "id"), q.get("attempt") || undefined)
   },
+  startTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/start",
+    call: (s, pr, _q, b) => {
+      const body = (b ?? {}) as Record<string, unknown>;
+      const acceptance = body.acceptance;
+      if (!Array.isArray(acceptance) || acceptance.length === 0 || acceptance.length > 8 || !acceptance.every((a) => typeof a === "string" && a.trim() && a.length <= 500)) {
+        throw new OperatorError("invalid", "acceptance must be 1 to 8 short lines");
+      }
+      const persona = optStr(b, "persona", 20);
+      const worker = TASK_WORKERS.find((id) => id === persona) ?? null;
+      if (persona && !worker) throw new OperatorError("invalid", `persona must be one of ${TASK_WORKERS.join(", ")}`);
+      return s.startTask(p(pr, "slug"), { title: str(b, "title", 200), acceptance: acceptance as string[], persona: worker, ask: str(b, "ask", 4000) });
+    }
+  },
+  stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
+  restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
   resumeTask: {
     method: "POST",
     path: "/projects/:slug/tasks/:id/resume",

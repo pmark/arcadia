@@ -13,6 +13,8 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 
+const HAND_LAUNCHED = new Set(["board", "pr-flow", "conversation"]);
+
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
 export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
   const close = () => go({ name: "project", slug: project.slug, tab: sheet.kind === "doc" ? "docs" : "map", sheet: null });
@@ -181,7 +183,8 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       </div>
       <p style={{ margin: 0 }}>{plan.outcome}</p>
       <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
-      {(plan.status === "draft" || plan.status === "paused") && (
+      {/* Hand-launch plans (board, PR flow, conversation) stay paused for good: approving one would let ticks start its tasks. */}
+      {(plan.status === "draft" || plan.status === "paused") && !HAND_LAUNCHED.has(plan.source?.kind ?? "") && (
         <div className="row">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.approvePlan(project.slug, plan.id))}>
             {plan.status === "draft" ? "Approve plan" : "Resume plan"}

@@ -147,6 +147,10 @@ export function buildPersonaBrief(input: BriefInput): string {
     ...task.acceptance.map((line, index) => `${index + 1}. ${line}`),
     ""
   ];
+  if (task.ask) {
+    // Quoted as data: the operator's request explains the task, and the rules above still bind.
+    lines.push("## What the operator asked, in their words", ...task.ask.split("\n").map((line) => `> ${line}`), "");
+  }
   if (input.history && input.history.length > 0) {
     lines.push("## Earlier on this task", ...input.history.map((line) => `- ${line}`), "");
   }
