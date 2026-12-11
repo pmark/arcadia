@@ -23,6 +23,7 @@ import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv }
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
+import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
@@ -53,6 +54,8 @@ export interface LaunchDeps {
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
+  /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
+  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */
@@ -196,7 +199,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           busy = false;
@@ -228,7 +231,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

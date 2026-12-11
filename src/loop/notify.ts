@@ -8,7 +8,8 @@
  */
 import { withDatabase } from "../db/connection.js";
 import { ensureOperatorPingTable, queueOperatorPing } from "../ping/operatorPing.js";
-import type { LoopDiscordConfig } from "./store.js";
+import { guardedBackends, pushBackends, sendToAll, type PushBackend, type PushMessage } from "./push.js";
+import type { LoopConfig, LoopDiscordConfig } from "./store.js";
 import type { CardBatch, DecisionCard } from "./types.js";
 
 export interface DigestPing {
@@ -61,5 +62,47 @@ export function prFlowPinger(workspace: string, channel: string | null) {
       ensureOperatorPingTable(db);
       queueOperatorPing(db, { message: ping.message, kind: ping.kind, link: ping.link, channel, agent: "arcadia-pr-flow" });
     });
+  };
+}
+
+/** Discord as one backend: queues into the bot's outbox in the workspace database. */
+export function discordBackend(workspace: string, channel: string | null, agent: string): PushBackend {
+  return {
+    name: "discord",
+    send(message: PushMessage) {
+      withDatabase(workspace, (db) => {
+        ensureOperatorPingTable(db);
+        queueOperatorPing(db, { message: message.message, kind: message.kind, link: message.link, channel, agent });
+      });
+      return Promise.resolve();
+    }
+  };
+}
+
+export interface LoopNotifierOptions {
+  /** The loop's state folder, for the push duplicate window and hourly cap. */
+  stateDir: string;
+  /** The Arcadia workspace whose outbox Discord drains; null leaves Discord out. */
+  workspace: string | null;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Every backend the config switches on for the digest: Discord (when on and a
+ * workspace resolved), ntfy, Pushover. Empty when all are off.
+ */
+export function digestBackends(config: LoopConfig, options: LoopNotifierOptions): PushBackend[] {
+  const backends: PushBackend[] = [];
+  if (config.discord.enabled && options.workspace) backends.push(discordBackend(options.workspace, config.discord.channel ?? null, "arcadia-loop"));
+  backends.push(...guardedBackends(pushBackends(config.push, options.fetchImpl), options.stateDir));
+  return backends;
+}
+
+/** The digest notifier for ticks and the app's worker watch, or undefined when nothing is switched on. */
+export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOptions): ((batch: CardBatch, cards: DecisionCard[]) => Promise<void>) | undefined {
+  const backends = digestBackends(config, options);
+  if (!backends.length) return undefined;
+  return async (batch, cards) => {
+    await sendToAll(backends, digestPing(batch, cards, config.appUrl));
   };
 }

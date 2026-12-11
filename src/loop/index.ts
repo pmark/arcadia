@@ -10,7 +10,8 @@ export { CliWorkerLauncher, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_DENY, defaultWo
 export * from "./board.js";
 export { dryRunLoop, type DryRunOptions, type DryRunReport, type SimulatedOutcome } from "./dryRun.js";
 export { githubMergeCheck } from "./github.js";
-export { digestPing, discordDigestNotifier, type DigestPing } from "./notify.js";
+export { digestBackends, digestPing, discordDigestNotifier, loopDigestNotifier, type DigestPing } from "./notify.js";
+export { newNtfyTopic, ntfySubscribeUrl, pushBackends, sendToAll, type LoopPushConfig, type PushBackend, type PushMessage } from "./push.js";
 export { runLoopTimer, summarizeTick, type TimerOptions } from "./timer.js";
 export { importGovernedPlan, readGovernedPlan, type ImportReport } from "./governed.js";
 export { inferPersona } from "./personas.js";

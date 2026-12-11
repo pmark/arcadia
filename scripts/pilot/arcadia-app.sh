@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# arcadia-app: run and look after the operator app installed by install.sh.
+#
+#   arcadia-app serve     what the background service runs: update, then serve
+#   arcadia-app restart   restart the service (it updates itself on the way up)
+#   arcadia-app status    is it running, and where
+#   arcadia-app logs      follow its log
+#   arcadia-app stop | start
+#   arcadia-app update    update now without restarting
+#
+# Settings live in ~/.config/arcadia/app.env (switches, port, phone host name).
+# Updates only fast-forward a clean checkout of main; anything else is left
+# alone and said in the log. ARCADIA_AUTO_UPDATE=0 in app.env turns them off.
+set -euo pipefail
+
+main() {
+  local self_dir repo
+  self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  repo="${ARCADIA_REPO:-$(cd "$self_dir/../.." && pwd -P)}"
+  local config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/arcadia"
+  local env_file="${ARCADIA_APP_ENV:-$config_dir/app.env}"
+  local label="dev.arcadia.app"
+  local log_file
+  if [ "$(uname -s)" = Darwin ]; then log_file="$HOME/Library/Logs/arcadia-app.log"; else log_file="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/app.log"; fi
+
+  case "${1:-status}" in
+    serve) serve ;;
+    update) update ;;
+    restart) service restart ;;
+    stop) service stop ;;
+    start) service start ;;
+    status) status ;;
+    logs) tail -n 100 -f "$log_file" ;;
+    *) echo "Usage: arcadia-app serve|update|restart|stop|start|status|logs" >&2; exit 2 ;;
+  esac
+}
+
+say() { printf '[arcadia-app %s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+load_env() {
+  if [ -f "$env_file" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$env_file"
+    set +a
+  fi
+}
+
+# Fast-forwards a clean main to origin/main, then installs and rebuilds what
+# changed. On a failed install or build it returns to the commit it started
+# from, so the service keeps running the last version that worked.
+update() {
+  load_env
+  cd "$repo"
+  if [ "${ARCADIA_AUTO_UPDATE:-1}" = 0 ]; then say "Updates are off (ARCADIA_AUTO_UPDATE=0)."; return 0; fi
+  local branch
+  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+  if [ "$branch" != main ]; then say "Not updating: the checkout is on '$branch', not main."; return 0; fi
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then say "Not updating: the checkout has local changes."; return 0; fi
+  if ! git fetch --quiet origin main; then say "Not updating: couldn't reach GitHub."; return 0; fi
+  local before after
+  before="$(git rev-parse HEAD)"
+  after="$(git rev-parse FETCH_HEAD)"
+  if [ "$before" = "$after" ]; then say "Up to date at ${before:0:7}."; ensure_built; return 0; fi
+  if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: main can't fast-forward to origin/main."; return 0; fi
+  say "Updated ${before:0:7} -> ${after:0:7}."
+  if ! build_all "$before"; then
+    say "The new version didn't build; going back to ${before:0:7}."
+    git reset --quiet --keep "$before" || true
+    build_all "" || say "Rebuilding ${before:0:7} failed too; serving what is there."
+  fi
+}
+
+# Installs dependencies (when the lockfile changed since $1, or always without $1) and builds the web app.
+build_all() {
+  local since="$1"
+  if [ -z "$since" ] || ! git diff --quiet "$since" HEAD -- pnpm-lock.yaml package.json apps/web/package.json mise.toml mise.lock; then
+    mise install --quiet >/dev/null && mise exec -- pnpm install --frozen-lockfile || return 1
+  fi
+  mise exec -- pnpm --filter arcadia-web build >/dev/null || return 1
+}
+
+ensure_built() {
+  [ -f "$repo/apps/web/dist/index.html" ] || build_all "" || say "The web app isn't built and the build failed."
+}
+
+serve() {
+  update || say "Update step failed; serving the current version."
+  load_env
+  cd "$repo"
+  export ARCADIA_OPERATOR_APP=1
+  local args=(loop serve --port "${ARCADIA_PORT:-3031}")
+  local host
+  for host in ${ARCADIA_ALLOW_HOSTS:-}; do args+=(--allow-host "$host"); done
+  say "Starting: arcadia ${args[*]}"
+  exec mise exec -- pnpm --silent arcadia "${args[@]}"
+}
+
+service() {
+  local action="$1"
+  if [ "$(uname -s)" = Darwin ]; then
+    local plist="$HOME/Library/LaunchAgents/$label.plist" domain="gui/$(id -u)"
+    case "$action" in
+      restart) launchctl kickstart -k "$domain/$label" ;;
+      stop) launchctl bootout "$domain/$label" 2>/dev/null || true ;;
+      start) launchctl bootstrap "$domain" "$plist" 2>/dev/null || launchctl kickstart "$domain/$label" ;;
+    esac
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user "$action" arcadia-app.service
+  else
+    echo "No service manager here; run 'arcadia-app serve' in a terminal instead." >&2
+    return 1
+  fi
+  [ "$action" = stop ] || say "Done. 'arcadia-app logs' shows it starting."
+}
+
+status() {
+  load_env
+  local port="${ARCADIA_PORT:-3031}"
+  if curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$port/"; then
+    echo "Arcadia is running: http://127.0.0.1:$port/"
+    local host
+    for host in ${ARCADIA_ALLOW_HOSTS:-}; do echo "On your phone: https://$host:$port/"; done
+  else
+    echo "Arcadia isn't answering on port $port. 'arcadia-app logs' shows why; 'arcadia-app restart' restarts it."
+    return 1
+  fi
+}
+
+main "$@"

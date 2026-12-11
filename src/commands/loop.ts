@@ -11,7 +11,9 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck, githubOpenPrs, githubPrReader } from "../loop/github.js";
-import { discordDigestNotifier, prFlowPinger } from "../loop/notify.js";
+import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
+import { assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackends, sendToAll, type PushBackend } from "../loop/push.js";
+import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick } from "../loop/timer.js";
@@ -28,6 +30,9 @@ export const BOARD_REFRESH_ENV = "ARCADIA_BOARD_REFRESH";
 /** Minutes between the app's board refreshes (default 15, at least 2). */
 export const BOARD_REFRESH_MINUTES_ENV = "ARCADIA_BOARD_REFRESH_MINUTES";
 
+/** Has the operator app send the card digest (phone push, Discord) for workers it watches. Off unless set to 1 (needs launching on). */
+export const APP_NOTIFY_ENV = "ARCADIA_APP_NOTIFY";
+
 /** Turns on the PR flow in the operator app: a sweep of every open pull request, the merge button. Off unless set to 1. */
 export const PR_FLOW_ENV = "ARCADIA_PR_FLOW";
 /** Adds escalating Discord pings when pull requests wait on the operator. Off unless set to 1 (needs PR flow on). */
@@ -41,21 +46,53 @@ export function prFlowMinutes(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(raw) && raw > 0 ? Math.max(2, Math.round(raw)) : 10;
 }
 
-/** The PR flow's ping sender, or undefined (pings off, or no workspace to queue them in). */
-function prFlowPing(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env): ((ping: FlowPing) => void) | undefined {
+/**
+ * The PR flow's ping sender, or undefined (pings off, or nowhere to send).
+ * Push backends switched on in config.json always get the pings. Discord gets
+ * them as before (the bot's outbox in the resolved workspace) unless a push
+ * backend is on while the Discord digest is off and no PR flow channel is set.
+ */
+function prFlowPing(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env): ((ping: FlowPing) => Promise<void>) | undefined {
   if (env[PR_FLOW_PINGS_ENV] !== "1") return undefined;
-  const workspace = resolveWorkspace({ env }).workspacePath;
-  if (!workspace) {
-    process.stderr.write("PR flow pings are on but no Arcadia workspace resolved, so none will be sent.\n");
-    return undefined;
+  const config = loopApi.store.readConfig();
+  let push: PushBackend[] = [];
+  try {
+    push = guardedBackends(pushBackends(config.push), loopApi.store.stateDir);
+  } catch (error) {
+    process.stderr.write(`PR flow pings: phone push is misconfigured (${(error as Error).message}), so it is left out.\n`);
   }
-  const channel = (env.ARCADIA_PR_FLOW_CHANNEL ?? "").trim().toLowerCase() || loopApi.store.readConfig().discord.channel || null;
-  return prFlowPinger(workspace, channel);
+  const prFlowChannel = (env.ARCADIA_PR_FLOW_CHANNEL ?? "").trim().toLowerCase();
+  const wantsDiscord = config.discord.enabled || prFlowChannel !== "" || push.length === 0;
+  const backends = [...push];
+  if (wantsDiscord) {
+    const workspace = resolveWorkspace({ env }).workspacePath;
+    if (workspace) {
+      const channel = prFlowChannel || config.discord.channel || null;
+      backends.push({ name: "discord", send: (ping) => Promise.resolve(prFlowPinger(workspace, channel)({ ...ping, kind: "attention" })) });
+    } else if (!push.length) {
+      process.stderr.write("PR flow pings are on but no Arcadia workspace resolved and no phone push is on, so none will be sent.\n");
+    }
+  }
+  if (!backends.length) return undefined;
+  return async (ping) => {
+    await sendToAll(backends, ping);
+  };
 }
 
 export function boardRefreshMinutes(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env[BOARD_REFRESH_MINUTES_ENV]);
   return Number.isFinite(raw) && raw > 0 ? Math.max(2, Math.round(raw)) : 15;
+}
+
+/** What `loop notify` shows: never a token. */
+function notifyView(config: LoopConfig) {
+  return {
+    discord: { enabled: config.discord.enabled, channel: config.discord.channel ?? null },
+    ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, token: config.push.ntfy.token ? "(set)" : null },
+    ntfySubscribe: config.push.ntfy.enabled ? ntfySubscribeUrl(config.push.ntfy) : null,
+    pushover: { enabled: config.push.pushover.enabled },
+    appUrl: config.appUrl
+  };
 }
 
 function workerLauncher(loopApi: LoopApi, worker?: string): CliWorkerLauncher {
@@ -350,6 +387,76 @@ export function registerLoopCommands(program: Command): void {
       print(options, next, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
     })());
 
+  const notify = loop.command("notify").description("Phone push for the loop's pings: ntfy or Pushover, beside or instead of Discord (all off by default)");
+  common(notify.command("status", { isDefault: true }).description("Show which notification backends are on")).action((options: Opts) => run(() => {
+    const config = api(options).store.readConfig();
+    const view = notifyView(config);
+    print(options, view, () => [
+      `Discord digest: ${config.discord.enabled ? `on${config.discord.channel ? ` (channel ${config.discord.channel})` : ""}` : "off"}`,
+      `ntfy: ${config.push.ntfy.enabled ? `on, topic ${config.push.ntfy.topic} on ${config.push.ntfy.server}` : "off"}${view.ntfySubscribe ? `\n  Subscribe on the phone: ${view.ntfySubscribe}` : ""}`,
+      `Pushover: ${config.push.pushover.enabled ? "on" : "off"}`,
+      `Links open: ${config.appUrl ?? "(no app URL; set one with --app-url)"}`
+    ]);
+  })());
+  common(notify.command("ntfy <onOrOff>").description("Send pings to the ntfy app (https://ntfy.sh). On picks a private random topic unless you name one")
+    .option("--topic <topic>", "Topic to publish to (default: keep the current one, or pick a random one)")
+    .option("--new-topic", "Pick a fresh random topic (the phone must subscribe again)")
+    .option("--server <url>", `ntfy server (default ${DEFAULT_NTFY_SERVER})`)
+    .option("--token <token>", "Access token, for a protected topic or private server")
+    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link"))
+    .action((onOrOff: string, options: Opts & { topic?: string; newTopic?: boolean; server?: string; token?: string; appUrl?: string }) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      const loopApi = api(options);
+      const config = loopApi.store.readConfig();
+      const current = config.push.ntfy;
+      const topic = options.topic !== undefined ? assertNtfyTopic(options.topic) : options.newTopic || !current.topic ? (onOrOff === "on" ? newNtfyTopic() : current.topic) : current.topic;
+      const next = {
+        ...config,
+        appUrl: options.appUrl !== undefined ? assertHttpUrl(options.appUrl, "--app-url") : config.appUrl,
+        push: {
+          ...config.push,
+          ntfy: {
+            enabled: onOrOff === "on",
+            topic,
+            server: options.server !== undefined ? assertHttpUrl(options.server, "--server") : current.server,
+            token: options.token !== undefined ? options.token || null : current.token
+          }
+        }
+      };
+      loopApi.store.writeConfig(next);
+      const view = notifyView(next);
+      print(options, { ntfy: { ...next.push.ntfy, token: next.push.ntfy.token ? "(set)" : null }, subscribe: view.ntfySubscribe }, () => onOrOff === "on"
+        ? [`ntfy is on. Topic: ${topic}`, `On the phone: install the ntfy app, tap +, and subscribe to that topic${next.push.ntfy.server === DEFAULT_NTFY_SERVER ? "" : ` on ${next.push.ntfy.server}`} (or open ${view.ntfySubscribe}).`,
+          "Keep the topic private: anyone who knows it can read these pings. Try it: arcadia loop notify test"]
+        : ["ntfy is off."]);
+    })());
+  common(notify.command("pushover <onOrOff>").description("Send pings to the Pushover app (https://pushover.net)")
+    .option("--user <key>", "Your Pushover user key")
+    .option("--token <token>", "Your Pushover application's API token")
+    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link"))
+    .action((onOrOff: string, options: Opts & { user?: string; token?: string; appUrl?: string }) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      const loopApi = api(options);
+      const config = loopApi.store.readConfig();
+      const pushover = { enabled: onOrOff === "on", user: options.user ?? config.push.pushover.user, token: options.token ?? config.push.pushover.token };
+      if (pushover.enabled && (!pushover.user || !pushover.token)) throw new Error("Pushover needs --user <key> and --token <token> (create an application at https://pushover.net/apps/build).");
+      const next = { ...config, appUrl: options.appUrl !== undefined ? assertHttpUrl(options.appUrl, "--app-url") : config.appUrl, push: { ...config.push, pushover } };
+      loopApi.store.writeConfig(next);
+      print(options, { pushover: { enabled: pushover.enabled } }, () => [`Pushover is ${onOrOff}.${pushover.enabled ? " Try it: arcadia loop notify test" : ""}`]);
+    })());
+  common(notify.command("test").description("Send one test ping through every backend that is on").option("--message <text>", "What to send", "Arcadia: test ping. Notifications work."))
+    .action((options: Opts & { message: string }) => run(async () => {
+      const loopApi = api(options);
+      const config = loopApi.store.readConfig();
+      let workspace: string | null = null;
+      if (config.discord.enabled) workspace = resolveWorkspace({}).workspacePath;
+      const backends = digestBackends(config, { stateDir: loopApi.store.stateDir, workspace });
+      if (!backends.length) throw new Error("No notification backend is on. Turn one on: arcadia loop notify ntfy on");
+      const base = config.appUrl?.replace(/\/+$/, "");
+      const sent = await sendToAll(backends, { message: options.message, link: base ? `${base}/#/` : null, kind: "attention" });
+      print(options, { sent }, () => [`Sent through ${sent.join(", ")}.`]);
+    })());
+
   common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT, the phone-and-screen session ARCADIA_OPERATOR_SESSION=1)")
     .option("--port <port>", "Port", "3031")
     .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
@@ -366,7 +473,9 @@ export function registerLoopCommands(program: Command): void {
         stateDir: loopApi.store.stateDir,
         port,
         allowedHosts: options.allowHost,
-        launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined,
+        launch: launching
+          ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined }
+          : undefined,
         refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
@@ -398,22 +507,32 @@ export function registerLoopCommands(program: Command): void {
     })());
 }
 
-/** What every tick needs: a fresh worker launcher, the merge check, and the Discord digest when it is on. */
+/** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */
 function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string }): Omit<TickDeps, "store" | "env" | "now"> {
   const launcher = workerLauncher(loopApi, options.worker);
-  const config = loopApi.store.readConfig();
-  let notify: TickDeps["notify"];
-  if (config.discord.enabled) {
-    try {
-      const workspace = resolveWorkspace({}).workspacePath;
-      if (!workspace) throw new Error("no workspace path");
-      notify = discordDigestNotifier(workspace, config.discord, config.appUrl);
-    } catch (error) {
-      // Workers and merge checks still run; only the ping is skipped.
-      process.stderr.write(`Discord digest is on but no workspace resolved (${(error as Error).message}), so this tick sends no ping.\n`);
+  return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify: digestNotifier(loopApi) };
+}
+
+/**
+ * Discord, ntfy and Pushover, as switched on in config.json, read again at
+ * each digest so `loop notify` takes effect without a restart. A misconfigured
+ * backend is reported; the tick or watch still stands.
+ */
+function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
+  return async (batch, cards) => {
+    const config = loopApi.store.readConfig();
+    let workspace: string | null = null;
+    if (config.discord.enabled) {
+      try {
+        workspace = resolveWorkspace({}).workspacePath;
+        if (!workspace) throw new Error("no workspace path");
+      } catch (error) {
+        process.stderr.write(`Discord digest is on but no workspace resolved (${(error as Error).message}), so no Discord ping is sent.\n`);
+      }
     }
-  }
-  return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify };
+    const notify = loopDigestNotifier(config, { stateDir: loopApi.store.stateDir, workspace });
+    if (notify) await notify(batch, cards);
+  };
 }
 
 /** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */
@@ -423,9 +542,9 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
-    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"] };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; extraRepos?: string[] };
   }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;

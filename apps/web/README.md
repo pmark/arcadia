@@ -123,7 +123,7 @@ When you are the blocker, a floating button appears at the bottom corner of ever
 ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_PR_FLOW=1 ARCADIA_PR_FLOW_PINGS=1 pnpm arcadia loop serve
 ```
 
-Expected: the start line ends `PR flow: every 10 minutes, Discord pings on`; with a reviewed, green pull request open, the button shows "1 to merge" within a minute; pressing Merge merges it and the button goes away.
+Expected: the start line ends `PR flow: every 10 minutes, pings on`; with a reviewed, green pull request open, the button shows "1 to merge" within a minute; pressing Merge merges it and the button goes away.
 
 ## Pictures on cards (workers' half off by default)
 
