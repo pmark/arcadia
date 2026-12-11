@@ -29,8 +29,13 @@
 #       or the pr-mode "PR <n> MERGED <sha>" / "PR <n> CLOSED"
 #
 # Read-only: it runs `gh pr view`, `gh api`, `arcadia production status --json` and reads
-# run receipts. Polls every WAIT_INTERVAL seconds (default 60) and skips a failed
-# read. After WAIT_TIMEOUT seconds (default 21600, 6 hours) it prints TIMEOUT and
+# run receipts. The production poll runs the installed go-broker release's compiled CLI (about 0.5 s,
+# no mise or tsx cold start, #3380; WAIT_RELEASE_LINK names its absolute link, and a missing, relative or
+# failing release falls back to `arcadia`). While a host-yield lease is unexpired (the host's quiet window:
+# ARCADIA_HOST_YIELD_FILE, default ~/.arcadia/host-yield.json) the production watcher still reads every
+# time and takes its baseline first, but sleeps 5 x WAIT_INTERVAL (at most 180 s, never less than
+# WAIT_INTERVAL) between reads, noting that once on stderr; a lease never blinds it.
+# Polls every WAIT_INTERVAL seconds (default 60) and skips a failed read. After WAIT_TIMEOUT seconds (default 21600, 6 hours) it prints TIMEOUT and
 # exits 3, so silence never looks like success. Once its baseline is taken it
 # prints one "WATCHING ..." line to stderr, and it notes its first failed read
 # there too, then every 10th consecutive failed read and the recovery (stderr only).
@@ -54,8 +59,47 @@ read_ok() { # stderr only: a recovery line after a throttled failure note, so th
   fail_streak=0
 }
 
+production_status_json() { # the compiled release CLI when installed (no tsx cold start), else `arcadia`
+  local link=${WAIT_RELEASE_LINK-$HOME/.local/bin/arcadia-advance-broker-claude} target dir rt out
+  case $link in /*) target=$(readlink "$link" 2>/dev/null) ;; *) target="" ;; esac # a relative link would resolve against the cwd
+  if [ -n "$target" ]; then
+    case $target in /*) ;; *) target=$(dirname "$link")/$target ;; esac
+    dir=$(dirname "$target")
+    if [ -f "$dir/dist/src/cli.js" ]; then
+      rt=$(sed -n 's/.*"runtimeExecutable"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/broker-manifest.json" 2>/dev/null | head -n 1)
+      if [ -n "$rt" ] && [ -x "$rt" ] && out=$("$rt" "$dir/dist/src/cli.js" production status --json 2>/dev/null) && [ -n "$out" ]; then
+        printf '%s' "$out"; return 0
+      fi
+    fi
+  fi
+  arcadia production status --json 2>/dev/null
+}
+
+quiet_window() { # succeeds, setting quiet_until, while an unexpired host-yield lease asks the host to stay quiet; a missing, unreadable or garbage lease is not one
+  local file=${ARCADIA_HOST_YIELD_FILE:-$HOME/.arcadia/host-yield.json}
+  [ -f "$file" ] || return 1
+  quiet_until=$(node -e '
+    try {
+      const e = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).expiresAt;
+      if (typeof e === "string" && Date.parse(e) > Date.now()) process.stdout.write(e);
+    } catch {}' "$file" 2>/dev/null)
+  [ -n "$quiet_until" ]
+}
+
+quiet_noted=""
+poll_sleep() { # the wait between polls: WAIT_INTERVAL, or 5 x it (at most 180 s, never below it) while the host is in its quiet window; reads still happen
+  local wait=$interval
+  if quiet_window; then
+    wait=$(awk -v i="$interval" 'BEGIN { w = i * 5; if (w > 180) w = 180; if (w < i) w = i; print w }')
+    [ -n "$quiet_noted" ] || { quiet_noted=1; echo "wait-for-event: host quiet window until $quiet_until (host-yield lease); still reading, every ${wait}s" >&2; }
+  else
+    quiet_noted=""
+  fi
+  sleep "$wait"
+}
+
 production_snapshot() { # "<state> rev <n>", then ";<project/action> <kind>" per escalation, sorted; $1=edges leads with "scope=<sorted,joined|null>;"
-  arcadia production status --json 2>/dev/null | node -e '
+  production_status_json | node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
       try {
         const d = JSON.parse(s.slice(s.indexOf("{"))).data;
@@ -194,11 +238,11 @@ case $kind in
     edges=""; [ "${1:-}" = --edges ] && edges=edges
     before=""
     if [ -n "$edges" ]; then # quieter: only a class change, a new escalation or a scope change exits; each other update replaces the baseline
-      until before=$(production_snapshot edges) && [ -n "$(state_class "${before#*;}")" ]; do read_failed; timeout_check; sleep "$interval"; done
+      until before=$(production_snapshot edges) && [ -n "$(state_class "${before#*;}")" ]; do read_failed; timeout_check; poll_sleep; done
       read_ok
       echo "WATCHING production ${before#*;}" >&2
       while :; do
-        sleep "$interval"
+        poll_sleep
         now=$(production_snapshot edges) || { read_failed; timeout_check; continue; }
         [ -n "$(state_class "${now#*;}")" ] || { read_failed; timeout_check; continue; } # no class: keep the last known one
         read_ok
@@ -211,11 +255,11 @@ case $kind in
         timeout_check
       done
     fi
-    until before=$(production_snapshot); do read_failed; timeout_check; sleep "$interval"; done
+    until before=$(production_snapshot); do read_failed; timeout_check; poll_sleep; done
     read_ok
     echo "WATCHING production ${before%%;*}" >&2
     while :; do
-      sleep "$interval"
+      poll_sleep
       now=$(production_snapshot) || { read_failed; timeout_check; continue; }
       read_ok
       [ "${now%%;*}" != "${before%%;*}" ] && { echo "PRODUCTION ${now%%;*} (was ${before%%;*})"; exit 0; }
