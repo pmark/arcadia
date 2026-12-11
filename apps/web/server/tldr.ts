@@ -52,38 +52,84 @@ export interface TldrInput {
   board: Board | null;
   since: Date;
   now: Date;
+  /** The operator's IANA time zone; the host's when absent (the host is the operator's own machine). */
+  timeZone?: string;
 }
 
 const after = (iso: string | null | undefined, since: Date) => !!iso && Date.parse(iso) >= since.getTime();
 const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
 
 /** The snapshot as plain lines, one list per heading; an empty list says "none". */
-export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): string[] {
+export function tldrSnapshot({ project, cards, board, since, now, timeZone }: TldrInput): string[] {
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
+  // Older than six days: say the date too, so it can't pass for this week.
+  const when = (iso: string) => spoken(iso, timeZone, now.getTime() - Date.parse(iso) > 6 * DAY);
+  /** Tasks already told through a card, so a task never shows twice. */
+  const told = new Set<string>();
+  /** What the board knows of each launched task's unmerged pull requests; the surest sign a merge still waits. */
+  const pending = new Map((board?.steps ?? []).flatMap((st) => (st.task ? [[st.task.id, st.task.pendingMerges ?? []] as const] : [])));
+
+  // A task's result waits on a merge while its pull requests are unmerged (board first, then the task's own record);
+  // with neither, a "Ready to merge" card waits until the operator acknowledges it. Decided by the task, not the card's title.
+  const waitsOnMerge = (card: DecisionCard) => {
+    const prs = (card.taskId ? pending.get(card.taskId) : undefined) ?? (card.taskId ? project.tasks.find((t) => t.id === card.taskId)?.pendingMerges : undefined);
+    return prs ? prs.length > 0 : card.title.startsWith("Ready to merge") && !card.answer;
+  };
+
+  // A retried task raises a new result card ("Done:" or "Ready to merge:") each time; only the newest speaks for it.
+  const newestReady = new Map<string, string>();
+  for (const c of cards) {
+    if (c.taskId && c.options.length === 0 && c.kind === "done") {
+      const prev = cards.find((p) => p.id === newestReady.get(c.taskId!));
+      if (!prev || c.createdAt > prev.createdAt) newestReady.set(c.taskId, c.id);
+    }
+  }
+  const taskStatus = new Map(project.tasks.map((t) => [t.id, t.status]));
+  /** Tasks with an open decision card; only these hide a task's own "waiting" line. */
+  const asked = new Set<string>();
 
   for (const card of cards) {
-    if (card.project !== project.slug || card.answer) continue;
+    if (card.project !== project.slug) continue;
     if (card.options.length === 0) {
-      // Informational cards: a finished or failed result, not a question.
+      // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
+      const gist = `${oneLine(card.body)}${links(card.links)}`;
+      if (card.kind === "done") {
+        if (card.taskId && newestReady.get(card.taskId) !== card.id) continue;
+        // The task moved on since (resumed, failed, closed unmerged): its own line or a newer card tells it.
+        if (card.taskId && taskStatus.has(card.taskId) && taskStatus.get(card.taskId) !== "done") continue;
+        // A merge wait never ages out of the window.
+        if (waitsOnMerge(card)) {
+          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
+          if (card.taskId) told.add(card.taskId);
+          continue;
+        }
+      }
       if (!after(card.createdAt, since)) continue;
-      (card.kind === "failed" ? stuck : done).push(`Card "${card.title}": ${oneLine(card.body)}${links(card.links)}`);
+      if (card.taskId) told.add(card.taskId);
+      if (card.kind === "failed") stuck.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
+      else done.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
       continue;
     }
+    if (card.answer) continue;
+    if (card.taskId) {
+      told.add(card.taskId);
+      asked.add(card.taskId);
+    }
     const options = card.options.map((o) => (o.id === card.recommended ? `${o.label} (recommended)` : o.label)).join(" / ");
-    needs.push(`Open decision card "${card.title}", raised ${card.createdAt}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
+    needs.push(`Open decision card "${card.title}", raised ${when(card.createdAt)}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
   }
 
-  const cardTasks = new Set(cards.filter((c) => !c.answer && c.options.length > 0).map((c) => c.taskId));
   for (const task of project.tasks) {
+    if (task.status === "needs-you" ? asked.has(task.id) : told.has(task.id)) continue;
     const last = task.attempts[task.attempts.length - 1];
-    if (task.status === "needs-you" && !cardTasks.has(task.id)) {
+    if (task.status === "needs-you") {
       needs.push(`Task "${task.title}" (${task.persona}) is waiting on the operator${last?.summary ? `: ${oneLine(last.summary)}` : "."}`);
-    } else if (task.status === "done" && last && after(last.endedAt, since)) {
-      done.push(`Task "${task.title}" finished ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
-    } else if (task.status === "failed" && last && after(last.endedAt, since)) {
-      stuck.push(`Task "${task.title}" (${task.persona}) failed ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}`);
+    } else if (task.status === "done" && last?.endedAt && after(last.endedAt, since)) {
+      done.push(`Task "${task.title}" finished ${when(last.endedAt)}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
+    } else if (task.status === "failed" && last?.endedAt && after(last.endedAt, since)) {
+      stuck.push(`Task "${task.title}" (${task.persona}) failed ${when(last.endedAt)}${last.summary ? `: ${oneLine(last.summary)}` : "."}`);
     }
   }
   for (const plan of project.plans) {
@@ -94,7 +140,7 @@ export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): 
     for (const step of board.steps) {
       if (step.project !== project.slug) continue;
       if (step.doneAt) {
-        if (after(step.doneAt, since)) done.push(`Board step ${step.code} "${step.title}" done ${step.doneAt}${step.doneBy === "merged" ? " (its pull request merged)" : ""}.${links(step.prs)}`);
+        if (after(step.doneAt, since)) done.push(`Board step ${step.code} "${step.title}" done ${when(step.doneAt)}${step.doneBy === "merged" ? " (its pull request merged)" : ""}.${links(step.prs)}`);
       } else if (step.kind === "you") {
         needs.push(`Board step ${step.code} "${step.title}" is the operator's to do${step.minutes ? ` (about ${step.minutes} minutes)` : ""}.`);
       }
@@ -104,11 +150,24 @@ export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): 
 
   const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
   return [
-    `TLDR snapshot for "${project.title}", now ${now.toISOString()}, window since ${since.toISOString()}.${board ? "" : " The Focus Board couldn't be read."}`,
+    `TLDR snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
     ...list("Waiting on the operator:", needs),
     ...list("Finished in the window:", done),
     ...list("Failed or stuck:", stuck)
   ];
+}
+
+/** A time as a voice reads it, in the operator's zone: "Thu 9:18 PM". */
+export function spoken(iso: string, timeZone?: string, withDate = false): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  const fmt = (zone?: string) =>
+    new Intl.DateTimeFormat("en-US", { weekday: "short", ...(withDate ? { month: "short", day: "numeric" } : {}), hour: "numeric", minute: "2-digit", ...(zone ? { timeZone: zone } : {}) }).format(d);
+  try {
+    return fmt(timeZone);
+  } catch {
+    return fmt(); // an unknown zone name: the host's zone rather than a failed reply
+  }
 }
 
 function oneLine(text: string, max = 240): string {

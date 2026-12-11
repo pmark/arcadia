@@ -9,7 +9,7 @@ import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, type CoordinatorRuntime, type CoordinatorTurnInput } from "./coordinator.ts";
 import { coordinatorBrief } from "./agentSdkRuntime.ts";
 import { operatorAppHandler } from "./host.ts";
-import { isTldrAsk, TLDR_BRIEF, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { isTldrAsk, spoken, TLDR_BRIEF, tldrSince, tldrSnapshot } from "./tldr.ts";
 
 const NOW = new Date("2026-03-06T16:00:00Z");
 
@@ -137,6 +137,83 @@ describe("the snapshot", () => {
   });
 });
 
+describe("cards about finished work", () => {
+  const info = (over: Partial<DecisionCard>): DecisionCard => ({ ...card, id: "i", kind: "done", options: [], recommended: null, body: "Result.", ...over });
+  const since = new Date("2026-03-05T16:00:00Z");
+  const snap = (cards: DecisionCard[]) => tldrSnapshot({ project, cards, board: null, since, now: NOW, timeZone: "America/Los_Angeles" }).join("\n");
+
+  it("tells a finished task once, through its card", () => {
+    const text = snap([info({ taskId: "t1", title: "Done: Task t1" })]);
+    expect(text.match(/Task t1/g)).toHaveLength(1);
+  });
+
+  it("puts an unacknowledged ready-to-merge card under waiting, and keeps acknowledged results", () => {
+    const text = snap([info({ id: "m", taskId: "t9", title: "Ready to merge: Seed page" }), info({ id: "k", taskId: "t8", title: "Done: Tool shed", answer: { optionId: "ack" } as DecisionCard["answer"] })]);
+    expect(text.split("Finished in the window:")[0]).toContain("Ready to merge: Seed page");
+    expect(text.split("Finished in the window:")[1]).toContain("Done: Tool shed");
+  });
+
+  it("goes by the board's unmerged pull requests when it knows them", () => {
+    const merged = { steps: [{ code: "GC-9", project: "garden", kind: "agent", title: "x", detail: "", task: { id: "t9", pendingMerges: [] } }], killed: false } as unknown as Board;
+    const text = tldrSnapshot({ project, cards: [info({ id: "m", taskId: "t9", title: "Ready to merge: Seed page" })], board: merged, since, now: NOW }).join("\n");
+    expect(text.split("Finished in the window:")[1]).toContain("Ready to merge: Seed page");
+  });
+
+  it("keeps an old merge wait, drops a ready card whose task is no longer done, and still shows a waiting task", () => {
+    const old = info({ id: "o", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T10:00:00Z" });
+    const reopened = info({ id: "r", taskId: "t3", title: "Ready to merge: Task t3" });
+    const doneThenAsked = info({ id: "d", taskId: "t5", title: "Done: Task t5" });
+    const text = snap([old, reopened, doneThenAsked]);
+    expect(text.split("Finished in the window:")[0]).toContain("Ready to merge: Old page");
+    expect(text).not.toContain("Ready to merge: Task t3");
+    expect(text.split("Finished in the window:")[0]).toContain('Task "Task t5"');
+  });
+
+  it("lets only a task's newest ready-to-merge card speak", () => {
+    const first = info({ id: "f1", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" });
+    const second = info({ id: "f2", taskId: "t1", title: "Ready to merge: second try", createdAt: "2026-03-06T11:00:00Z" });
+    const text = snap([second, first]);
+    expect(text).toContain("second try");
+    expect(text).not.toContain("first try");
+  });
+
+  it("lets the newest result card speak, and trusts the task's own unmerged list over acknowledgement", () => {
+    const ready = info({ id: "a", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" });
+    const doneAgain = info({ id: "b", taskId: "t1", title: "Done: second try", createdAt: "2026-03-06T11:00:00Z" });
+    const text = snap([ready, doneAgain]);
+    expect(text).not.toContain("first try");
+    expect(text.match(/second try/g)).toHaveLength(1);
+    const merged = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: [] } : t)) };
+    const out = tldrSnapshot({ project: merged, cards: [ready], board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[1]).toContain("first try");
+  });
+
+  it("keeps a merge wait when a resumed task's newest card is a plain Done", () => {
+    const resumed = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: ["https://github.com/example/garden/pull/218"] } : t)) };
+    const cardsNow = [info({ id: "a", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" }), info({ id: "b", taskId: "t1", title: "Done: resumed", createdAt: "2026-03-06T11:00:00Z" })];
+    const out = tldrSnapshot({ project: resumed, cards: cardsNow, board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[0]).toContain("Done: resumed");
+  });
+
+  it("drops an old Done card once its task failed again", () => {
+    const text = snap([info({ id: "x", taskId: "t3", title: "Done: before the failure" })]);
+    expect(text).not.toContain("before the failure");
+    expect(text.split("Failed or stuck:")[1]).toContain("Import timed out twice");
+  });
+
+  it("dates a wait older than six days", () => {
+    const text = snap([info({ id: "o2", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T18:00:00Z" })]);
+    expect(text).toContain("Fri, Feb 20, 10:00 AM");
+  });
+
+  it("gives times in the operator's zone, as a voice reads them", () => {
+    expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
+    expect(snap([])).toContain("(America/Los_Angeles)");
+    expect(snap([])).toContain("window since Thu, Mar 5, 8:00 AM");
+    expect(() => spoken("2026-03-06T05:18:00Z", "Not/AZone")).not.toThrow();
+  });
+});
+
 describe("a TLDR turn through the coordinator", () => {
   it("hands the runtime the skin and the snapshot; an ordinary turn gets neither", async () => {
     const seen: CoordinatorTurnInput[] = [];
@@ -166,8 +243,9 @@ describe("a TLDR turn through the coordinator", () => {
     expect(seen[0].skin).toBe("tldr");
     expect(seen[0].actions).toBeUndefined();
     expect(seen[1].actions).toHaveLength(1);
-    expect(seen[0].context.join("\n")).toContain("Waiting on the operator:");
+    expect(seen[0].snapshot?.join("\n")).toContain("Waiting on the operator:");
+    expect(seen[0].context.join("\n")).not.toContain("TLDR snapshot");
     expect(seen[1].skin).toBeUndefined();
-    expect(seen[1].context.join("\n")).not.toContain("TLDR snapshot");
+    expect(seen[1].snapshot).toBeUndefined();
   });
 });

@@ -116,6 +116,8 @@ export interface LoopTask {
   order: number;
   attempts: TaskAttempt[];
   openCardId: string | null;
+  /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
+  pendingMerges?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
