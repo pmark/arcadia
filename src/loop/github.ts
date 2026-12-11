@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
 import type { MergeCheck, MergeState } from "./tick.js";
-import type { OpenPr } from "./prFlow.js";
+import type { OpenPr, PrFile } from "./prFlow.js";
 
 export const githubMergeCheck: MergeCheck = (url) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -119,6 +119,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     base?: { ref?: string };
     created_at: string;
     updated_at: string;
+    labels?: { name?: string }[];
   };
   const list: Listed[] = [];
   // Paged by hand (gh's --paginate can stop after one page); 500 open pull requests is plenty.
@@ -153,10 +154,23 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         createdAt: item.created_at,
         updatedAt: item.updated_at,
         checks: details.checks,
-        mergeableState
+        mergeableState,
+        labels: (item.labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean)
       } satisfies OpenPr;
     }
   );
+}
+
+/** The files one pull request changes (first 300), for deciding who merges it. Read-only. */
+export async function githubPrFiles(repo: string, number: number): Promise<PrFile[]> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
+  const out: PrFile[] = [];
+  for (let page = 1; page <= 3; page += 1) {
+    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; additions?: number; deletions?: number }[];
+    out.push(...batch.map((f) => ({ filename: String(f.filename ?? ""), additions: Number(f.additions ?? 0), deletions: Number(f.deletions ?? 0) })));
+    if (batch.length < 100) break;
+  }
+  return out;
 }
 
 /** Maps with at most `limit` running at once, in order. */

@@ -10,7 +10,7 @@ import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
-import { githubMergeCheck, githubOpenPrs, githubPrReader } from "../loop/github.js";
+import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { discordDigestNotifier, prFlowPinger } from "../loop/notify.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
@@ -34,6 +34,8 @@ export const PR_FLOW_ENV = "ARCADIA_PR_FLOW";
 export const PR_FLOW_PINGS_ENV = "ARCADIA_PR_FLOW_PINGS";
 /** Starts Ellis on a pull request that can't merge without waiting for a press. Off unless set to 1 (needs launching on). */
 export const PR_FLOW_AUTO_FIX_ENV = "ARCADIA_PR_FLOW_AUTO_FIX";
+/** Arcadia merges ready pull requests itself, all but consequential ones (operator, 2026-12-11). */
+export const PR_FLOW_AUTO_MERGE_ENV = "ARCADIA_PR_FLOW_AUTO_MERGE";
 
 /** Minutes between PR flow sweeps (ARCADIA_PR_FLOW_MINUTES, default 10, at least 2). */
 export function prFlowMinutes(env: NodeJS.ProcessEnv = process.env): number {
@@ -375,6 +377,8 @@ export function registerLoopCommands(program: Command): void {
               ping: prFlowPing(loopApi),
               appUrl: loopApi.store.readConfig().appUrl,
               autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
+              autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
+              files: githubPrFiles,
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
           : undefined
@@ -425,7 +429,7 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; files?: typeof githubPrFiles; extraRepos?: string[] };
   }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;

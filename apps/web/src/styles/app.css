@@ -1605,6 +1605,10 @@ main[data-labs] {
 .merge-next {
   color: var(--color-ink-primary);
 }
+/* A long path in a reason wraps instead of pushing the row's button off the sheet. */
+.merge-row .t-small {
+  overflow-wrap: anywhere;
+}
 /* Waiting four hours or more: the edge turns amber too. */
 .merge-fab[data-loud] {
   border: 3px solid var(--color-status-attention);
@@ -1651,7 +1655,7 @@ main[data-labs] {
   border-radius: var(--radius-control);
   background: var(--color-surface-sunken);
 }
-.merge-row[data-stage="ready"],
+.merge-row[data-stage="ready"]:not([data-owner="arcadia"]),
 .merge-row[data-stage="stale"] {
   border-left: 4px solid var(--color-status-attention);
 }

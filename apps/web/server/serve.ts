@@ -22,7 +22,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
-import type { FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
+import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
@@ -69,6 +69,10 @@ export interface PrFlowDeps {
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
+  /** Merge ready pull requests without the operator unless consequential (ARCADIA_PR_FLOW_AUTO_MERGE=1). */
+  autoMerge?: boolean;
+  /** The files a pull request changes (src/loop/github.ts githubPrFiles). */
+  files?: (repo: string, number: number) => Promise<PrFile[]>;
   /** Extra owner/name repositories to sweep beyond the registered Projects'. */
   extraRepos?: string[];
 }
@@ -171,6 +175,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           ping: opts.prFlow.ping,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
+          autoMerge: opts.prFlow.autoMerge,
+          files: opts.prFlow.files,
           log: conversationLog,
           logFile: join(webState, "pr-flow-actions.jsonl"),
           onLog: log
@@ -228,7 +234,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

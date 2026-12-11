@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { classifyPr, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
+import { AUTO_MERGE_LABEL, OPERATOR_MERGE_LABEL, classifyPr, operatorMergeReason, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -157,5 +157,30 @@ describe("fix tasks", () => {
     ledger.sweptAt = NOW.toISOString();
     writeLedger(loop.store.stateDir, ledger);
     expect(loop.prFlowLedger().sweptAt).toBe(NOW.toISOString());
+  });
+});
+
+describe("operatorMergeReason", () => {
+  const f = (filename: string, lines = 10) => ({ filename, additions: lines, deletions: 0 });
+  it("lets Arcadia merge an ordinary change", () => {
+    expect(operatorMergeReason([f("src/receipt.ts"), f("README.md")])).toBeNull();
+    expect(operatorMergeReason([f("src/author.ts")])).toBeNull();
+  });
+  it("asks the operator for consequential paths", () => {
+    expect(operatorMergeReason([f(".github/workflows/ci.yml")])).toMatch(/CI/);
+    expect(operatorMergeReason([f("CONSTITUTION.md")])).toMatch(/rules agents/);
+    expect(operatorMergeReason([f("db/migrations/0042.sql")])).toMatch(/database/);
+    expect(operatorMergeReason([f("src/billing/invoice.ts")])).toMatch(/payments/);
+    expect(operatorMergeReason([f("app/auth/session.ts")])).toMatch(/sign-in/);
+    expect(operatorMergeReason([f("Dockerfile")])).toMatch(/deploys/);
+    expect(operatorMergeReason([f("ios/App/App.entitlements")])).toMatch(/signing/);
+  });
+  it("asks the operator for a large change or unreadable files", () => {
+    expect(operatorMergeReason([f("src/a.ts", 900), f("src/b.ts", 700)])).toMatch(/large \(1600 lines/);
+    expect(operatorMergeReason(null)).toMatch(/couldn't read/);
+  });
+  it("follows the labels first", () => {
+    expect(operatorMergeReason([f("src/a.ts")], [OPERATOR_MERGE_LABEL])).toMatch(/labelled/);
+    expect(operatorMergeReason([f(".github/workflows/ci.yml")], [AUTO_MERGE_LABEL])).toBeNull();
   });
 });

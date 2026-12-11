@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowLedger, FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
+import type { FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
 import { createPrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
@@ -29,7 +29,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -91,6 +91,11 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     },
     launch: opts.launch ? {} : undefined,
     autoFix: opts.autoFix,
+    autoMerge: opts.autoMerge,
+    files: async () => {
+      if (opts.files instanceof Error) throw opts.files;
+      return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];
+    },
     settleMs: 1,
     ping: (p) => {
       pings.push(p);
@@ -242,5 +247,55 @@ describe("PR flow presses", () => {
     expect(result.ok).toBe(true);
     expect(on.fixes).toEqual(["storefront acme/storefront#12"]);
     expect(result.view.prs[0]).toMatchObject({ fixing: true, move: "wait" });
+  });
+});
+
+describe("PR flow auto-merge", () => {
+  it("merges a reviewed, green, clean pull request itself and pings nobody", async () => {
+    const h = harness({ autoMerge: true });
+    const view = await h.flow.sweep();
+    expect(h.calls).toContain("merge acme/storefront#12@abc1234");
+    expect(view.prs).toEqual([]);
+    expect(view).toMatchObject({ waiting: 0, autoMerge: true });
+    expect(readFileSync(h.logFile, "utf8")).toContain('"by":"arcadia"');
+  });
+
+  it("leaves a consequential merge to the operator, saying why", async () => {
+    const h = harness({ autoMerge: true, files: [{ filename: ".github/workflows/ci.yml", additions: 2, deletions: 0 }] });
+    const view = await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+    expect(view.prs[0]).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
+    expect(view.prs[0].why).toMatch(/needs your merge because it changes CI/);
+    expect(view.waiting).toBe(1);
+  });
+
+  it("leaves it to the operator when its files can't be read", async () => {
+    const h = harness({ autoMerge: true, files: new Error("gh down") });
+    const view = await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+    expect(view.prs[0].owner).toBe("operator");
+  });
+
+  it("never merges without a passing review of the head", async () => {
+    const h = harness({ autoMerge: true, verdicts: { abc1234: "blocking" } });
+    await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  });
+
+  it("hands a head to the operator after three refused merges", async () => {
+    const h = harness({ autoMerge: true, pull: { mergeableState: "blocked" }, republishSends: false });
+    let view = await h.flow.sweep();
+    expect(view.prs[0]).toMatchObject({ owner: "arcadia" });
+    await h.flow.sweep();
+    view = await h.flow.sweep();
+    expect(view.prs[0]).toMatchObject({ owner: "operator" });
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  });
+
+  it("leaves every merge to the operator when auto-merge is off", async () => {
+    const h = harness();
+    const view = await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+    expect(view.prs[0].owner).toBe("operator");
   });
 });

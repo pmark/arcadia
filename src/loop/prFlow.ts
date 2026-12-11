@@ -27,7 +27,7 @@ import { addPlan, addTask } from "./model.js";
 import type { LoopProject } from "./types.js";
 
 export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
-export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github";
+export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github" | "arcadia";
 export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
 
 /** One open pull request as GitHub reports it. */
@@ -48,6 +48,8 @@ export interface OpenPr {
   checks: "passing" | "failing" | "pending" | "none" | "unknown";
   /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
   mergeableState: string;
+  /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
+  labels?: string[];
 }
 
 /** The latest independent review of exactly this head. */
@@ -124,6 +126,54 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
   }
   // blocked (a required rule such as an approval isn't met), has_hooks, or anything new: no code fix will do.
   return { stage: "needs-fix", owner: "author", move: "wait", why: `GitHub won't merge it yet (${pr.mergeableState}): a rule on the repository isn't met.` };
+}
+
+// ---- who merges: Arcadia, unless the merge is consequential ----
+
+/** One changed file of a pull request, as GitHub lists it. */
+export interface PrFile {
+  filename: string;
+  additions: number;
+  deletions: number;
+}
+
+/** A label that always leaves the merge to the operator. */
+export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
+/** A label that lets Arcadia merge it even where the rules below would ask the operator. */
+export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
+
+/** Changed paths whose merge is consequential: the operator merges these himself. */
+const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
+  { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
+  { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
+  { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
+  { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
+  { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
+  { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
+  { test: /\.(entitlements|xcconfig)$|(^|\/)(fastlane\/|ExportOptions\.plist$)/i, why: "it changes app signing or release" }
+];
+
+/** Changed lines past which a merge is consequential by size alone. */
+export const LARGE_PR_LINES = 1500;
+
+/**
+ * Why the operator should merge this pull request himself, or null when
+ * Arcadia may merge it once it is reviewed, green and clean. Deterministic:
+ * labels first, then the paths it changes, then its size. Files that couldn't
+ * be read (null) leave the merge to the operator.
+ */
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = []): string | null {
+  const names = labels.map((l) => l.toLowerCase());
+  if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
+  if (names.includes(AUTO_MERGE_LABEL)) return null;
+  if (!files) return "Arcadia couldn't read which files it changes";
+  for (const rule of CONSEQUENTIAL) {
+    const hit = files.find((f) => rule.test.test(f.filename));
+    if (hit) return `${rule.why} (${hit.filename})`;
+  }
+  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
+  if (lines > LARGE_PR_LINES) return `it is large (${lines} lines changed)`;
+  return null;
 }
 
 /** True when the operator is the one holding this pull request up. */
