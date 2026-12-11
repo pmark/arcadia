@@ -2488,3 +2488,18 @@ main[data-labs] {
     line-height: var(--type-small-line-height);
   }
 }
+
+/* A choice that carries a name (a project to ask) may be long: it wraps inside its button rather than overflow. */
+.ask-choices .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  /* On a phone there is no hover tooltip, so a long label over a heading wraps instead of hiding words. */
+  .one-line {
+    white-space: normal;
+    overflow: visible;
+  }
+}

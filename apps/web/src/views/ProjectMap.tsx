@@ -71,8 +71,8 @@ function ModuleNode({
                 <span className="grow">{pl.title}</span>
                 {pl.status === "draft" && <span className="t-label">Draft</span>}
               </a>
-              {/* A route needs two stops; one task alone is already shown as its row below. */}
-              {tasks.length > 1 && (
+              {/* One task whose row shows below needs no route; with no row to show, the route is the only progress mark. */}
+              {(tasks.length > 1 || (tasks.length === 1 && (pl.status === "done" || tasks[0].status === "done" || tasks[0].status === "skipped"))) && (
                 <div style={{ paddingInline: "var(--space-inset-control)" }}>
                   <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={pl.title} />
                 </div>
