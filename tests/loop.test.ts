@@ -29,6 +29,7 @@ class FakeLauncher implements WorkerLauncher {
   async stop(handle: WorkerHandle): Promise<boolean> {
     if (!this.stoppable) return false;
     this.stopped.push(handle.id);
+    if (this.results.get(handle.id) === null) this.results.set(handle.id, { kind: "failed", summary: "stopped", retryable: true });
     return true;
   }
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
@@ -325,8 +326,10 @@ describe("review fixes", () => {
     approvedPlanWithTasks(api, ["Slow", "Next"]);
     api.updateSettings("ppn", { maxRunMinutes: 30 });
     await tick();
-    advance(31);
-    await tick();
+    for (const step of [10, 10, 11]) {
+      advance(step);
+      await tick();
+    }
     const [slow] = api.getProject("ppn").tasks;
     expect(slow.attempts[0]).toMatchObject({ outcome: "failed", summary: "The worker ran past 30 minutes and was stopped." });
     expect(launcher.stopped).toEqual(["w1"]);
@@ -339,8 +342,13 @@ describe("review fixes", () => {
     api.updateSettings("ppn", { maxRunMinutes: 30 });
     launcher.stoppable = false;
     await tick();
-    advance(31);
+    advance(10);
+    await tick();
+    advance(10);
+    await tick();
+    advance(11);
     const report = await tick();
+    expect(report.projects[0].skipped).toMatch(/could not be stopped|workers running/);
     expect(report.projects[0].polled[0].outcome).toBe("running");
     expect(report.projects[0].skipped).toMatch(/1 of 1 workers running/);
     expect(api.getProject("ppn").tasks[0].status).toBe("running");

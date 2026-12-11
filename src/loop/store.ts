@@ -8,6 +8,11 @@
  *   <stateDir>/cards.json
  *   <stateDir>/OFF            (kill switch; present = loop does nothing)
  *   <stateDir>/config.json    ({ "enabled": boolean })
+ *   <stateDir>/watch.json     (when workers were last watched; see observeWatch)
+ *
+ * Every read-change-write of a project file or the cards file holds that
+ * file's own lock (<file>.lock), so two processes (the timer's tick and the
+ * operator app, say) never lose each other's writes.
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,10 +22,25 @@ export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
   maxStartsPerDay: 6,
   maxAttempts: 2,
-  maxRunMinutes: 120,
+  stallMinutes: 15,
+  maxRunMinutes: 360,
   timeZone: "America/Los_Angeles",
   paused: false
 };
+
+/** A longer gap between two watches of the workers is a sleep (or nobody watching), not a quiet worker. */
+export const WATCH_GAP_MINUTES = 20;
+
+/** True while a process with this id exists on this host. */
+export function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
 
 export interface CardsFile {
   schema: typeof LOOP_SCHEMA;
@@ -50,6 +70,60 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export function assertSlug(slug: string): string {
   if (!SLUG.test(slug)) throw new Error(`Invalid project slug "${slug}": use lowercase letters, digits and dashes.`);
   return slug;
+}
+
+/** The run deadline every project had before the stall check; read as "unset" so the new backstop applies. */
+const OLD_DEFAULT_RUN_MINUTES = 120;
+
+/** A lock older than this is from a process that died mid-write: writes take milliseconds. */
+const FILE_LOCK_STALE_MS = 30_000;
+const FILE_LOCK_WAIT_MS = 10_000;
+const heldLocks = new Set<string>();
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs fn holding <file>.lock, an exclusive lock file shared by every process
+ * on this host. Re-entrant within a process. Waits up to 10 seconds, then
+ * throws; a lock left by a crashed writer is broken after 30 seconds.
+ */
+export function withFileLock<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  if (heldLocks.has(lock)) return fn();
+  mkdirSync(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + FILE_LOCK_WAIT_MS;
+  const token = `${process.pid} ${Date.now()} ${Math.random().toString(36).slice(2)}`;
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, token);
+      closeSync(fd);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > FILE_LOCK_STALE_MS) rmSync(lock, { force: true });
+      } catch {
+        // Released meanwhile.
+      }
+      if (Date.now() > deadline) throw new Error(`${path.basename(file)} is locked by another process; try again in a moment.`, { cause: error });
+      sleepSync(25);
+    }
+  }
+  heldLocks.add(lock);
+  try {
+    return fn();
+  } finally {
+    heldLocks.delete(lock);
+    // Only our own: a holder that took too long may have had its lock broken and taken.
+    try {
+      if (readFileSync(lock, "utf8") === token) rmSync(lock, { force: true });
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -97,7 +171,10 @@ export class LoopStore {
     const project = readJson<LoopProject>(this.projectFile(slug));
     if (project === null) return null;
     if (project.schema !== LOOP_SCHEMA) throw new Error(`Project file for "${slug}" has unknown schema "${String(project.schema)}".`);
-    project.settings = { ...DEFAULT_SETTINGS, ...project.settings };
+    const stored: Partial<LoopProjectSettings> = { ...project.settings };
+    // Saved before the stall check existed: the old two-hour deadline was only ever the default.
+    if (stored.stallMinutes === undefined && stored.maxRunMinutes === OLD_DEFAULT_RUN_MINUTES) delete stored.maxRunMinutes;
+    project.settings = { ...DEFAULT_SETTINGS, ...stored };
     return project;
   }
 
@@ -113,11 +190,13 @@ export class LoopStore {
 
   /** Read, change and write one project. The mutator may return a value. */
   updateProject<T>(slug: string, mutate: (project: LoopProject) => T, now: Date = new Date()): T {
-    const project = this.requireProject(slug);
-    const result = mutate(project);
-    project.updatedAt = now.toISOString();
-    this.writeProject(project);
-    return result;
+    return withFileLock(this.projectFile(slug), () => {
+      const project = this.requireProject(slug);
+      const result = mutate(project);
+      project.updatedAt = now.toISOString();
+      this.writeProject(project);
+      return result;
+    });
   }
 
   readCards(): CardsFile {
@@ -125,10 +204,35 @@ export class LoopStore {
   }
 
   updateCards<T>(mutate: (file: CardsFile) => T): T {
-    const file = this.readCards();
-    const result = mutate(file);
-    writeJsonAtomic(this.cardsFile, file);
-    return result;
+    return withFileLock(this.cardsFile, () => {
+      const file = this.readCards();
+      const result = mutate(file);
+      writeJsonAtomic(this.cardsFile, file);
+      return result;
+    });
+  }
+
+  /**
+   * Notes that workers are being watched now, and returns the moment from
+   * which a quiet worker may be counted as stalled. A gap of more than
+   * watchGapMinutes since the last watch means the host slept (or nothing was
+   * watching), and a sleeping host suspends its workers too, so the quiet
+   * clock restarts at this watch instead of counting the sleep.
+   */
+  observeWatch(now: Date = new Date(), watchGapMinutes = WATCH_GAP_MINUTES): Date {
+    const file = path.join(this.stateDir, "watch.json");
+    let stored: { lastWatchAt?: string; watchingSince?: string } = {};
+    try {
+      stored = readJson<typeof stored>(file) ?? {};
+    } catch {
+      stored = {};
+    }
+    const last = Date.parse(stored.lastWatchAt ?? "");
+    const since = Date.parse(stored.watchingSince ?? "");
+    const gap = now.getTime() - last;
+    const watchingSince = Number.isNaN(last) || Number.isNaN(since) || gap > watchGapMinutes * 60_000 || gap < 0 ? now : new Date(since);
+    writeJsonAtomic(file, { lastWatchAt: now.toISOString(), watchingSince: watchingSince.toISOString() });
+    return watchingSince;
   }
 
   readConfig(): LoopConfig {
@@ -152,12 +256,25 @@ export class LoopStore {
 
   /**
    * One tick at a time. Returns a release function, or null when another tick
-   * holds the lock. A lock older than staleMinutes of wall-clock time is treated as abandoned.
+   * holds the lock. A lock whose process is gone is broken at once. A lock
+   * whose process is still alive is kept for staleMinutes (60) of wall-clock time,
+   * so a tick that was mid-way when the host slept isn't joined by a second
+   * one the moment it wakes.
    */
-  acquireTickLock(now: Date = new Date(), staleMinutes = 30): (() => void) | null {
+  acquireTickLock(now: Date = new Date(), staleMinutes = 60): (() => void) | null {
     mkdirSync(this.stateDir, { recursive: true });
     const file = path.join(this.stateDir, "tick.lock");
-    if (existsSync(file) && Date.now() - statSync(file).mtimeMs > staleMinutes * 60_000) rmSync(file, { force: true });
+    if (existsSync(file)) {
+      try {
+        const age = Date.now() - statSync(file).mtimeMs;
+        const holder = Number.parseInt(readFileSync(file, "utf8").split(" ")[0] ?? "", 10);
+        // An empty lock is one being written right now, unless it has been empty for a while.
+        const abandoned = Number.isInteger(holder) && holder > 0 ? !processAlive(holder) : age > 60_000;
+        if (abandoned || age > staleMinutes * 60_000) rmSync(file, { force: true });
+      } catch {
+        // Released meanwhile.
+      }
+    }
     let fd: number;
     try {
       fd = openSync(file, "wx");

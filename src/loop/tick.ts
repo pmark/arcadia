@@ -15,7 +15,7 @@ import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model
 import { buildPersonaBrief } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
-import type { CardBatch, DecisionCard, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome } from "./types.js";
+import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export interface TickDeps {
   store: LoopStore;
@@ -67,11 +67,12 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
   try {
+    const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
       reports.push(report);
       try {
-        await pollRunning(deps, slug, report, now);
+        await pollRunning(deps, slug, report, now, watchingSince);
         await resolveMerges(deps, slug, report, now);
         if (gate.state === "killed") {
           report.skipped = gate.reason;
@@ -106,11 +107,19 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
 
-async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date): Promise<void> {
+async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date, watchingSince: Date): Promise<void> {
   const project = deps.store.requireProject(slug);
   for (const task of project.tasks.filter((item) => item.status === "running")) {
-    const attempt = task.attempts.at(-1);
+    let attempt = task.attempts.at(-1);
     let outcome: WorkerOutcome | null;
+    if (attempt && attempt.workerId === null) {
+      // The host stopped between starting a worker and saving its handle: adopt it rather than start another.
+      const found = deps.launcher.findByAttempt?.(attempt.id) ?? null;
+      if (found) {
+        recordHandle(deps.store, slug, task.id, attempt.id, found, now());
+        attempt = { ...attempt, workerId: found.id, sessionId: found.sessionId ?? attempt.sessionId };
+      }
+    }
     if (!attempt || attempt.workerId === null) {
       outcome = { kind: "failed", summary: "The running task had no worker handle.", retryable: true };
     } else {
@@ -120,24 +129,142 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
         outcome = { kind: "failed", summary: `Polling the worker failed: ${(error as Error).message}`, retryable: true };
       }
     }
-    if (outcome === null && attempt && minutesSince(attempt.startedAt, now()) > project.settings.maxRunMinutes) {
-      // Stop it first: a retry must never run beside a worker that is still spending.
-      let stopped: boolean;
-      try {
-        stopped = attempt.workerId !== null && deps.launcher.stop !== undefined && await deps.launcher.stop({ id: attempt.workerId });
-      } catch {
-        stopped = false;
+    let stalled = false;
+    if (outcome === null && attempt && attempt.workerId !== null) {
+      const { stallMinutes, maxRunMinutes } = project.settings;
+      const lastSeen = deps.launcher.lastActivity?.({ id: attempt.workerId }) ?? null;
+      // Quiet time counts from the newest of: its last output, its start, and the moment watching resumed after a sleep.
+      const quietSince = Math.max(lastSeen?.getTime() ?? 0, Date.parse(attempt.startedAt), watchingSince.getTime());
+      const quiet = lastSeen !== null && stallMinutes > 0 ? (now().getTime() - quietSince) / 60_000 : 0;
+      // The backstop counts wall time, so it waits out the first stallMinutes after a sleep like the stall check does.
+      const overdue = minutesSince(attempt.startedAt, now()) > maxRunMinutes && minutesSince(watchingSince.toISOString(), now()) > stallMinutes;
+      if (quiet > stallMinutes || overdue) {
+        // Stop it first: a retry must never run beside a worker that is still spending.
+        let stopped: boolean;
+        try {
+          stopped = deps.launcher.stop !== undefined && await deps.launcher.stop({ id: attempt.workerId });
+        } catch {
+          stopped = false;
+        }
+        if (!stopped) {
+          report.polled.push({ taskId: task.id, outcome: "running" });
+          report.skipped = `worker for ${task.id} is ${overdue ? "past its deadline" : `quiet for ${Math.round(quiet)} minutes`} and could not be stopped; it stays running`;
+          continue;
+        }
+        stalled = !overdue;
+        outcome = overdue
+          ? { kind: "failed", summary: `The worker ran past ${maxRunMinutes} minutes and was stopped.`, retryable: true }
+          : { kind: "failed", summary: `The worker went quiet (no output for ${stallMinutes} minutes) and was stopped.`, retryable: true };
       }
-      if (!stopped) {
-        report.polled.push({ taskId: task.id, outcome: "running" });
-        report.skipped = `worker for ${task.id} is past its deadline and could not be stopped; it stays running`;
-        continue;
-      }
-      outcome = { kind: "failed", summary: `The worker ran past ${project.settings.maxRunMinutes} minutes and was stopped.`, retryable: true };
     }
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
-    if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now());
+    if (!outcome) continue;
+    if (stalled && attempt && !attempt.afterStall) {
+      // The first stall restarts the task once, at once, whoever launched it.
+      const restarted = await restartAfterStall(deps, slug, task.id, attempt.id, outcome.summary, now());
+      if (restarted.ok) continue;
+      outcome = { kind: "failed", summary: `${outcome.summary} It could not be restarted: ${restarted.reason}`, retryable: false };
+    } else if (stalled) {
+      outcome = { kind: "failed", summary: `${outcome.summary} It had already been restarted once after going quiet, so it is yours to look at.`, retryable: false };
+    }
+    if (stalled) markStalled(deps.store, slug, task.id, now());
+    applyOutcome(deps.store, slug, task.id, outcome, now());
   }
+}
+
+/** Marks a running task's open attempt as stopped for going quiet (kept on the record when it closes). */
+function markStalled(store: LoopStore, slug: string, taskId: string, at: Date): void {
+  store.updateProject(slug, (fresh) => {
+    const attempt = fresh.tasks.find((item) => item.id === taskId)?.attempts.at(-1);
+    if (attempt && attempt.endedAt === null) attempt.stalled = true;
+  }, at);
+}
+
+export const STALL_RESUME_NOTE = [
+  "You were stopped because you produced no output for a while: a command may have hung (a server or watcher left in the foreground, an interactive prompt, a test waiting on input).",
+  "Look at what you were last doing, don't run it that way again (background it with a timeout, or pass the flag that makes it non-interactive), and carry on with the task."
+].join(" ");
+
+/**
+ * The one automatic restart after a stall: closes the stalled attempt and
+ * starts the next, continuing the same session in the same worktree when the
+ * launcher can, else a fresh worker that starts from the stalled attempt's
+ * branch. It holds the OFF switch, the project's pause, the daily cap and the
+ * spend guard; the stalled worker's slot is the one it reuses.
+ */
+async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, stalledAttemptId: string, summary: string, at: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const project = deps.store.requireProject(slug);
+  const task = project.tasks.find((item) => item.id === taskId);
+  const stalled = task?.attempts.find((item) => item.id === stalledAttemptId);
+  if (!task || !stalled || task.status !== "running") return { ok: false, reason: "the task changed meanwhile." };
+  if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
+  if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
+  if (project.settings.paused) return { ok: false, reason: "the project is paused." };
+  const day = localDay(at, project.settings.timeZone);
+  if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
+  const spend = (deps.spendCheck ?? defaultSpendCheck)(deps.provider, deps.model);
+  if (!spend.ok) return { ok: false, reason: spend.reason };
+
+  const plan = requirePlan(project, task.planId);
+  const resume = stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
+    ? { sessionId: stalled.sessionId, workerId: stalled.workerId }
+    : null;
+  const attemptId = newId("att");
+  deps.store.updateProject(slug, (fresh) => {
+    const item = fresh.tasks.find((t) => t.id === taskId);
+    const old = item?.attempts.find((a) => a.id === stalledAttemptId);
+    if (!item || !old || old.endedAt !== null) throw new Error(`Task ${taskId} changed while restarting it.`);
+    closeAttempt(old, { kind: "failed", summary, retryable: true }, at);
+    old.stalled = true;
+    item.attempts.push({
+      id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [],
+      ...(old.launchedBy === "operator" ? { launchedBy: "operator" as const } : {}),
+      ...(resume ? { sessionId: resume.sessionId, resumedFrom: old.id } : {}),
+      afterStall: true
+    });
+    item.updatedAt = at.toISOString();
+    fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
+  }, at);
+  const fresh = deps.store.requireProject(slug);
+  const current = fresh.tasks.find((t) => t.id === taskId)!;
+  let handle: { id: string; sessionId?: string | null };
+  try {
+    handle = resume
+      ? await deps.launcher.start({ project: fresh, plan, task: current, attemptId, brief: resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:"), resume })
+      : await deps.launcher.start({ project: fresh, plan, task: current, attemptId, brief: briefFor(deps, fresh, plan, current, attemptId), prior: priorOf(current, attemptId) });
+  } catch (error) {
+    applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
+    return { ok: true };
+  }
+  recordHandle(deps.store, slug, taskId, attemptId, { id: handle.id, sessionId: handle.sessionId ?? resume?.sessionId ?? null }, at);
+  return { ok: true };
+}
+
+/** The latest earlier attempt that had a worker, for a fresh start to build on. */
+function priorOf(task: LoopTask, exceptAttemptId: string): WorkerStartRequest["prior"] {
+  for (let i = task.attempts.length - 1; i >= 0; i -= 1) {
+    const attempt = task.attempts[i];
+    if (attempt.id === exceptAttemptId || !attempt.workerId) continue;
+    // A resumed attempt works in the worktree, and on the branch, of the attempt it continued.
+    let owner = attempt;
+    for (let hops = 0; owner.resumedFrom && hops < task.attempts.length; hops += 1) {
+      const earlier = task.attempts.find((item) => item.id === owner.resumedFrom);
+      if (!earlier) break;
+      owner = earlier;
+    }
+    // Every link any earlier attempt reported, so a pull request opened two attempts ago isn't forgotten.
+    const links = [...new Set(task.attempts.filter((item) => item.id !== exceptAttemptId).flatMap((item) => item.links))];
+    return { attemptId: owner.id, workerId: attempt.workerId, links };
+  }
+  return null;
+}
+
+function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string): string {
+  const history = [
+    ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
+    ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
+  ];
+  return buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
 }
 
 /** Records a worker's result on its task and raises the matching card. Exported for the API and tests. */
@@ -350,11 +477,21 @@ async function startTask(
     return null;
   }
   const attemptId = newId("att");
-  const history = [
-    ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
-    ...answersForTask(deps.store.readCards(), slug, task.id, task.askedKeys)
-  ];
-  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
+  const brief = briefFor(deps, project, plan, task, attemptId);
+  const prior = priorOf(task, attemptId);
+  // One worker per task: an earlier worker that is somehow still running blocks a new one.
+  if (prior?.workerId) {
+    let earlier: WorkerOutcome | null;
+    try {
+      earlier = await deps.launcher.poll({ id: prior.workerId });
+    } catch {
+      earlier = { kind: "failed", summary: "", retryable: true };
+    }
+    if (earlier === null) {
+      report.skipped = `An earlier worker on "${task.title}" (${prior.workerId}) is still running; stop it before starting another.`;
+      return null;
+    }
+  }
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {
@@ -365,7 +502,7 @@ async function startTask(
   }
   let handle: { id: string; sessionId?: string | null };
   try {
-    handle = await deps.launcher.start({ project, plan, task, attemptId, brief });
+    handle = await deps.launcher.start({ project, plan, task, attemptId, brief, prior });
   } catch (error) {
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
     report.skipped = launchedBy === "loop" ? "worker failed to start" : `The worker did not start: ${(error as Error).message}`;
@@ -446,10 +583,12 @@ export async function launchTask(deps: TickDeps, slug: string, taskId: string, l
 }
 
 /**
- * Polls every running worker and settles merged pull requests, and starts
- * nothing. It records results only, so it runs whatever the loop's switches
- * say: a hand-launched worker is still watched while the loop is off. Takes
- * the tick lock; returns null when a tick holds it.
+ * Polls every running worker and settles merged pull requests. It starts no
+ * new work, so it runs whatever the loop's switches say: a hand-launched
+ * worker is still watched while the loop is off. The one exception is the
+ * single restart of a worker that went quiet, which holds the OFF switch,
+ * pause, daily cap and spend guard. Takes the tick lock; returns null when a
+ * tick holds it.
  */
 export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] | null> {
   const now = deps.now ?? (() => new Date());
@@ -457,11 +596,12 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
   try {
+    const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
       reports.push(report);
       try {
-        await pollRunning(deps, slug, report, now);
+        await pollRunning(deps, slug, report, now, watchingSince);
         await resolveMerges(deps, slug, report, now);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;
@@ -508,9 +648,9 @@ export function resumeRefusal(task: LoopTask): string | null {
 export const RESUME_MESSAGE_MAX = 4000;
 
 /** The prompt a resumed session gets: the operator's words, then the finishing rule again. */
-export function resumeBrief(message: string, attemptId: string): string {
+export function resumeBrief(message: string, attemptId: string, lead = "The operator read this session and says:"): string {
   return [
-    "The operator read this session and says:",
+    lead,
     "",
     message.trim(),
     "",

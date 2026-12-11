@@ -30,10 +30,22 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 | Kill switch | `arcadia loop off` (an `OFF` file in the state folder). Running workers finish; nothing new starts. | clear |
 | Per-project cap | `maxConcurrent`, `maxStartsPerDay` (the day ends at midnight in `timeZone`), `maxAttempts`, `paused` | 1, 6, 2, false, America/Los_Angeles |
 | Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. `--provider` must name what `--worker` really runs. | on, no bypass |
-| Run deadline | A worker still running after `maxRunMinutes`, or whose shell died without an exit code, is failed (retryable). `arcadia loop reset` frees a task by hand. | 120 min |
-| One tick at a time | `tick.lock` in the state folder; a lock older than 30 minutes is treated as abandoned. | on |
+| Stall check | A worker with no output for `stallMinutes` (nothing written to its Claude Code transcript, its subagents' transcripts or its log) is stopped. The first stall restarts the task once, at once, whoever launched it: the same session continues in the same worktree when it can, else a fresh worker starts from the stalled attempt's branch. A second stall, or a restart the rails refuse, raises a Try again / Skip card. | 15 min |
+| Run backstop | A worker still running after `maxRunMinutes` of wall time (never in the first `stallMinutes` after a sleep), output or not, or whose shell died without an exit code, is stopped and failed (retryable). `arcadia loop reset` frees a task by hand. A project saved with the old 120-minute default reads as the new default. | 360 min |
+| One tick at a time | `tick.lock` in the state folder. A lock whose process is gone is broken at once; a live holder keeps it for up to 60 minutes, so a tick caught by the host's sleep isn't joined by a second. | on |
+| One writer at a time | Every read-change-write of a project file or `cards.json` holds that file's own `.lock`, so the timer's tick and the operator app never lose each other's writes. | on |
 
 Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
+
+### Safe to repeat
+
+The Mac can sleep, and the app or the timer can stop at any moment. Every step is written so the next poll picks up where things stood:
+
+- **Sleep isn't a stall.** `watch.json` in the state folder records each watch of the workers. A gap of more than 20 minutes between watches means the host slept (which suspends the workers too) or nothing was watching, so the quiet clock restarts at that watch. Watching needs a poll at least every 20 minutes: the operator app polls every 30 seconds, the timer every 10 minutes. A sleep shorter than 20 minutes is counted as quiet time, so at worst it costs one restart.
+- **A start is adopted, never doubled.** A task is claimed (ready to running) before its worker starts. If the host stops between starting a worker and saving its handle, the next poll finds the worker by its attempt id in `runs/*/meta.json` and adopts it. A run folder that never got as far as its process is failed after a minute.
+- **One worker per task.** A task is never started while an earlier worker on it still runs; an attempt closes only once its worker has stopped. A worker shell that died while the agent it ran lives on has its process group stopped before anything retries.
+- **A retry builds on what's there.** A fresh worker for a task starts from the previous attempt's branch (for a resumed attempt, the branch of the attempt it continued) when that branch has commits the checkout lacks, and its brief says so: push to the pull request the earlier attempt opened instead of opening another.
+- **Merges settle once.** A pull request that has merged clears from its task the next time it's read, however many polls see it; a merge that finds the pull request already merged counts as done.
 
 ## Timer and Discord digest
 
@@ -59,7 +71,7 @@ Pressing **Launch** on an agent step (in the operator app, or `arcadia loop laun
 - The attempt is marked `launchedBy: "operator"`, so its **first** failure raises a Try again / Skip card at once (loop-started tasks still retry quietly up to `maxAttempts`).
 - A step can carry `allowTools` (Claude Code `--allowedTools` rules, e.g. `Bash(xcodebuild:*)`) that its worker gets on top of the default list.
 
-In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds (poll only, never a start) so results land on the board while the loop is off.
+In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds so results land on the board while the loop is off. Polling starts no new work; its one start is the single restart of a worker that went quiet (see the stall check), under the same rails.
 
 ### Keeping the board's status fresh
 
