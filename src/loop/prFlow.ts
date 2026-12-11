@@ -118,8 +118,11 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
   if (review.state === "none" || review.state === "failed") {
     return { stage: "needs-review", owner: "sage", move: "review", why: review.state === "failed" ? "Its last review didn't finish; it needs another." : "No independent review of its current head yet." };
   }
-  if (pr.checks === "pending" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
-    return { stage: "checking", owner: "github", move: "wait", why: "Checks are still running." };
+  // Ready only once CI has finished green: still running, not yet started, or unreadable all wait.
+  // "none" means the repository runs no CI on this head (queued workflow runs count as pending).
+  if (pr.checks === "pending" || pr.checks === "unknown" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
+    const why = pr.checks === "unknown" ? "Arcadia couldn't read its checks; it reads them again next sweep." : "Checks are still running.";
+    return { stage: "checking", owner: "github", move: "wait", why };
   }
   if (pr.mergeableState === "clean") {
     return { stage: "ready", owner: "operator", move: "merge", why: "Reviewed, green and merges cleanly. Only your merge is missing." };
@@ -333,6 +336,11 @@ export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
     acceptance: [
       `Work on the pull request's own head: git fetch origin pull/${pr.number}/head && git checkout --detach FETCH_HEAD. Push only with git push origin HEAD:refs/heads/${pr.headRef}, never force; open no new pull request.`,
       `Fix why it can't merge: ${pr.why}`,
+      ...(pr.checks === "failing"
+        ? [
+            `Read why CI fails before changing anything: list the head's check runs (gh api repos/${pr.repo}/commits/${pr.headSha}/check-runs?per_page=100) and read each failed job's log (gh api repos/${pr.repo}/actions/jobs/<job id>/logs). Fix the cause in the code or tests and run the failing tests locally first. Never skip, weaken or delete a test or check to get green. A job that was only cancelled or failed for infrastructure (runner lost, network) gets a re-run instead: gh api -X POST repos/${pr.repo}/actions/runs/<run id>/rerun-failed-jobs.`
+          ]
+        : []),
       `${pr.url} has passing checks and merges cleanly with ${pr.baseRef} (update it from ${pr.baseRef} with a merge commit when it is behind or conflicts).`,
       "Report the pull request link when done; its new head gets a fresh independent review."
     ]

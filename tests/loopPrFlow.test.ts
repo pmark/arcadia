@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { foldChecks } from "../src/loop/github.js";
 import { AUTO_MERGE_LABEL, OPERATOR_MERGE_LABEL, classifyPr, operatorMergeReason, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
 
 const temporary: string[] = [];
@@ -44,6 +45,11 @@ describe("classifyPr", () => {
     expect(classifyPr(pr({ mergeableState: "dirty" }), pass, NOW).move).toBe("fix");
     expect(classifyPr(pr({ mergeableState: "behind" }), pass, NOW).owner).toBe("ellis");
     expect(classifyPr(pr(), { state: "blocking", at: "t", summary: "drops a row" }, NOW).why).toContain("drops a row");
+  });
+  it("is never ready until CI has finished green, even when GitHub calls it clean", () => {
+    expect(classifyPr(pr({ checks: "pending", mergeableState: "clean" }), pass, NOW).stage).toBe("checking");
+    expect(classifyPr(pr({ checks: "unknown", mergeableState: "clean" }), pass, NOW).stage).toBe("checking");
+    expect(classifyPr(pr({ checks: "failing", mergeableState: "clean" }), pass, NOW).stage).toBe("needs-fix");
   });
   it("asks for a review when there is none, or the last one didn't finish", () => {
     expect(classifyPr(pr(), { state: "none" }, NOW)).toMatchObject({ stage: "needs-review", move: "review" });
@@ -186,5 +192,14 @@ describe("operatorMergeReason", () => {
   it("holds a rename out of a consequential path for the operator", () => {
     expect(operatorMergeReason([{ filename: "app/session.ts", previousFilename: "app/auth/session.ts", additions: 0, deletions: 0 }])).toContain("app/auth/session.ts");
     expect(operatorMergeReason([{ filename: "app/b.ts", previousFilename: "app/a.ts", additions: 1, deletions: 1 }])).toBeNull();
+  });
+});
+
+describe("foldChecks", () => {
+  it("counts a queued workflow run as pending and any failure as failing", () => {
+    expect(foldChecks([{ status: "completed", conclusion: "success" }, { status: "queued" }], [])).toBe("pending");
+    expect(foldChecks([{ status: "completed", conclusion: "failure" }, { status: "queued" }], [])).toBe("failing");
+    expect(foldChecks([{ status: "completed", conclusion: "success" }], [{ state: "success" }])).toBe("passing");
+    expect(foldChecks([], [])).toBe("none");
   });
 });
