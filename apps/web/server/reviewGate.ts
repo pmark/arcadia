@@ -79,6 +79,31 @@ export interface ReviewGate {
   status(request: ReviewRequest): ReviewStatus;
   /** Starts a review of this head in the background unless one is running. */
   start(request: ReviewRequest): ReviewStatus;
+  /**
+   * Publishes this head's latest review as its GitHub status again, e.g. for
+   * a pass recorded before statuses were published. True when one was sent.
+   */
+  republish(request: ReviewRequest): Promise<boolean>;
+}
+
+/**
+ * The commit status every review publishes on the head it reviewed. Branch
+ * protection can require it, so a merge made on GitHub directly can't skip
+ * the review either.
+ */
+export const REVIEW_STATUS_CONTEXT = "arcadia/independent-review";
+
+export type ReviewStatusState = "pending" | "success" | "failure" | "error";
+
+/** Sends one commit status. Throws when GitHub refuses; the gate logs and carries on. */
+export type ReviewStatusPublisher = (request: ReviewRequest, state: ReviewStatusState, description: string) => Promise<void>;
+
+/** The GitHub status for a finished review: pass is success, blocking is failure, a review that didn't finish is error. */
+export function statusOf(receipt: ReviewReceipt): { state: ReviewStatusState; description: string } {
+  const text = describeReceipt(receipt);
+  const state: ReviewStatusState = receipt.verdict === "pass" ? "success" : receipt.verdict === "blocking" ? "failure" : "error";
+  // GitHub keeps 140 characters of a status description.
+  return { state, description: text.length > 140 ? `${text.slice(0, 139)}…` : text };
 }
 
 export interface ReviewGateOptions {
@@ -89,6 +114,10 @@ export interface ReviewGateOptions {
   settingFor: (request: ReviewRequest) => Promise<string>;
   /** Told when a review finishes, to put the result in the conversation. */
   onDone?: (request: ReviewRequest, receipt: ReviewReceipt) => void | Promise<void>;
+  /** Publishes each review's state as the head's GitHub commit status (REVIEW_STATUS_CONTEXT). */
+  publish?: ReviewStatusPublisher;
+  /** Where a refused status goes; default stderr. */
+  warn?: (message: string) => void;
 }
 
 export const AUTO_REVIEW = REVIEW_SKILL_AUTO;
@@ -122,14 +151,33 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
     const receipt = latest(request);
     return receipt ? { state: "done", receipt } : { state: "none" };
   };
+  const warn = opts.warn ?? ((message: string) => process.stderr.write(`${message}\n`));
+  const send = async (request: ReviewRequest, state: ReviewStatusState, description: string): Promise<boolean> => {
+    if (!opts.publish) return false;
+    try {
+      await opts.publish(request, state, description);
+      return true;
+    } catch (error) {
+      // A missing status only means GitHub blocks a merge it requires; the receipt still stands.
+      warn(`Couldn't publish the review status of ${request.repo}#${request.number} at ${request.headSha.slice(0, 7)}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  };
   return {
     status,
+    async republish(request) {
+      const receipt = latest(request);
+      if (!receipt) return false;
+      const { state, description } = statusOf(receipt);
+      return send(request, state, description);
+    },
     start(request) {
       const now = status(request);
       if (now.state === "running") return now;
       const startedAt = new Date().toISOString();
       running.set(key(request), startedAt);
       void (async () => {
+        await send(request, "pending", "Independent code review running.");
         let receipt: ReviewReceipt;
         try {
           const setting = (await opts.settingFor(request).catch(() => AUTO_REVIEW)) || AUTO_REVIEW;
@@ -142,6 +190,8 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
         } finally {
           running.delete(key(request));
         }
+        const published = statusOf(receipt);
+        await send(request, published.state, published.description);
         await Promise.resolve(opts.onDone?.(request, receipt)).catch(() => {});
       })();
       return { state: "running", startedAt };

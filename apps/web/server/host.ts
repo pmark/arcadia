@@ -14,6 +14,7 @@
  *   const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir });
  *   operatorAppHandler({ source, coordinator });
  */
+import { execFile } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -24,7 +25,7 @@ import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type Co
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
-import { cliReviewRunner, createReviewGate, describeReceipt, type ReviewGate, type ReviewRunner } from "./reviewGate.ts";
+import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_STATUS_CONTEXT, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 
 /** Turns on the coordinator's operator verbs (merge, answer a card, launch a step, loop switch). Needs the chat on. */
@@ -91,7 +92,9 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * the merge verb may touch beyond the registered Projects' own.
  * Merging always needs a passing independent review of the PR's head
  * (reviewGate.ts), receipts in <stateDir>/reviews.jsonl. The reviewer runs on
- * ARCADIA_REVIEW_MODEL, default sonnet (the standard tier).
+ * ARCADIA_REVIEW_MODEL, default sonnet (the standard tier). Each review is
+ * also published as the head's GitHub commit status "arcadia/independent-review"
+ * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
 export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
@@ -132,6 +135,7 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
       const owner = (await projectOfRepo(opts.source)(request.repo)) ?? request.slug;
       return (await opts.source.project(owner)).settings.reviewSkill ?? "auto";
     },
+    publish: opts.env.ARCADIA_REVIEW_STATUS === "0" ? undefined : ghReviewStatus,
     onDone: (request, receipt) =>
       opts.log.append({
         id: `review-${Date.now().toString(36)}-${(seq += 1).toString(36)}`,
@@ -142,3 +146,18 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
       })
   });
 }
+
+/** Publishes a review's state as the head commit's status, through the host's signed-in gh. */
+export const ghReviewStatus: ReviewStatusPublisher = (request, state, description) =>
+  new Promise((resolve, reject) => {
+    if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !/^[0-9a-f]{7,64}$/i.test(request.headSha)) {
+      reject(new Error("not a repository and commit gh can address"));
+      return;
+    }
+    execFile(
+      "gh",
+      ["api", "-X", "POST", `repos/${request.repo}/statuses/${request.headSha}`, "-f", `state=${state}`, "-f", `context=${REVIEW_STATUS_CONTEXT}`, "-f", `description=${description}`],
+      { encoding: "utf8", timeout: 30_000 },
+      (error, _stdout, stderr) => (error ? reject(new Error(`${stderr || error.message}`.trim().split("\n").at(-1))) : resolve())
+    );
+  });

@@ -199,8 +199,14 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             pr = await settle(opts.pulls, repo, number, opts.settleMs ?? 2000);
           }
           // No merge without a passing independent review of exactly this head.
-          const unreviewed = reviewBlocks(opts.reviews, { slug: turn.slug, repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef });
+          const reviewed = { slug: turn.slug, repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef };
+          const unreviewed = reviewBlocks(opts.reviews, reviewed);
           if (unreviewed) throw new Error(`${unreviewed}${readied ? " It is marked ready for review now." : ""}`);
+          // The pass may predate published statuses: send it again, so a required review check sees it.
+          if (pr.mergeableState !== "clean" && (await opts.reviews.republish(reviewed))) {
+            const again = await settle(opts.pulls, repo, number, opts.settleMs ?? 2000, true);
+            if (again.headSha === pr.headSha) pr = again;
+          }
           if (pr.mergeableState !== "clean") {
             const why = MERGEABLE[pr.mergeableState] ?? `GitHub says it isn't ready to merge (${pr.mergeableState})`;
             throw new Error(`#${number} ${why}.${readied ? " It is marked ready for review now." : ""}`);
@@ -307,9 +313,10 @@ const MERGEABLE: Record<string, string> = {
   has_hooks: "has pre-receive hooks GitHub can't vouch for"
 };
 
-async function settle(pulls: PullRequests, repo: string, number: number, waitMs: number): Promise<PullState> {
+async function settle(pulls: PullRequests, repo: string, number: number, waitMs: number, untilClean = false): Promise<PullState> {
   let pr = await pulls.read(repo, number);
-  for (let i = 0; i < 4 && (pr.mergeableState === "unknown" || pr.mergeableState === "draft"); i += 1) {
+  const waiting = (state: string) => state === "unknown" || state === "draft" || (untilClean && state === "blocked");
+  for (let i = 0; i < 4 && waiting(pr.mergeableState); i += 1) {
     await new Promise((r) => setTimeout(r, waitMs));
     pr = await pulls.read(repo, number);
   }
