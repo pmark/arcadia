@@ -183,6 +183,30 @@ describe("collectHostProbes and the command", () => {
     expect(JSON.stringify(run)).not.toContain(SECRET);
   });
 
+  it("a sign-in check that fails once is retried; failing twice stays unknown; a missing binary is not retried", () => {
+    const flaky = (failures: number, result: SpendCommandResult): { runner: SpendRunner; calls: () => number } => {
+      let calls = 0;
+      const runner: SpendRunner = (input) => {
+        if (input.command !== "claude") return subscriptionRunner(input);
+        calls += 1;
+        return calls <= failures ? result : subscriptionRunner(input);
+      };
+      return { runner, calls: () => calls };
+    };
+    const timedOut: SpendCommandResult = { status: null, stdout: "", stderr: "", error: "ETIMEDOUT" };
+    const once = flaky(1, timedOut);
+    expect(runSpendCheckCommand({ provider: "claude" }, { ...deps, runner: once.runner, env: {} }).data.verdict).toBe("clear");
+    expect(once.calls()).toBe(2);
+    const garbled = flaky(1, ok("not json"));
+    expect(runSpendCheckCommand({ provider: "claude" }, { ...deps, runner: garbled.runner, env: {} }).data.verdict).toBe("clear");
+    const twice = flaky(2, timedOut);
+    expect(runSpendCheckCommand({ provider: "claude" }, { ...deps, runner: twice.runner, env: {} }).data.verdict).toBe("unknown");
+    expect(twice.calls()).toBe(2);
+    const missing = flaky(9, { status: null, stdout: "", stderr: "", error: "ENOENT" });
+    expect(runSpendCheckCommand({ provider: "claude" }, { ...deps, runner: missing.runner, env: {} }).data.verdict).toBe("unknown");
+    expect(missing.calls()).toBe(1);
+  });
+
   it("an api-key auth status is risk and its account fields are not echoed", () => {
     const runner: SpendRunner = () => ok(JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty", email: SECRET }));
     const run = runSpendCheckCommand({ provider: "claude" }, { ...deps, runner, env: {} });
