@@ -106,6 +106,15 @@ Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the
 
 Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
+## Pictures on cards (workers' half off by default)
+
+A card about something you should look at shows it: an image, a before and after, site icons at real size (in a browser tab and on a phone home screen, light and dark), or a link, between the question and the options. The worker's long record folds behind "Read the full record". Every picture carries alt text, which is what a screen reader reads. Press a picture to see it full size.
+
+- **By hand, any time:** put the pictures and a `spec.json` in one folder and run `pnpm arcadia loop attach <cardId> spec.json` (`pnpm arcadia loop cards` lists card ids). The spec is `{ "artifacts": [ … ] }` with the shapes in `src/loop/artifacts.ts`, for example `{ "kind": "icons", "items": [{ "label": "Marketing", "file": "marketing.png", "alt": "…" }] }`. Files are bare names beside the spec: png, jpg, gif, webp, svg or ico, up to 2 MB.
+- **From workers:** start the loop or app with `ARCADIA_CARD_ARTIFACTS=1`. Workers then get a folder (`$ARCADIA_ARTIFACTS_DIR`) and a brief section telling them to save pictures there and list them in their outcome line. Without it, workers are told nothing and nothing changes.
+
+The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
+
 ## Read and resume a task's session (off by default)
 
 A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.

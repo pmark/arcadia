@@ -76,7 +76,8 @@ function ppn(): LoopProject {
     task("billing-sync", "Fix invoice idempotency", "ellis", "ready", ["Same webhook twice creates one invoice", "Existing invoices untouched"]),
     task("scheduling", "Show practitioner availability by week", "ellis", "done", ["Week view renders availability", "Timezone shown on every slot"]),
     task("scheduling", "Let clients book from the week view", "ellis", "done", ["Booking creates an appointment", "Double booking is refused"]),
-    task("scheduling", "Write the booking help article", "clara", "done", ["Article published in the help centre"])
+    task("scheduling", "Write the booking help article", "clara", "done", ["Article published in the help centre"]),
+    task("board", "PPN-3: Finish the favicons PR", "sage", "needs-you", ["The PR is review-clean and ready to merge"], { id: "board-ppn-3", openCardId: "card-ppn-icons" })
   ];
   tasks[3].dependsOn = [tasks[1].id, tasks[2].id];
   tasks[5].dependsOn = [tasks[4].id];
@@ -205,6 +206,38 @@ export function fixtureProjects(): LoopProject[] {
 
 export function fixtureCards(): DecisionCard[] {
   return [
+    {
+      id: "card-ppn-icons",
+      project: "ppn",
+      taskId: "board-ppn-3",
+      kind: "needs-you",
+      questionKey: "ppn.site-icons.look",
+      title: "Do the new site icons look right?",
+      body:
+        "PPN-3: Finish the favicons PR (Focus Board): Reviewed the PR at its current head: it merges cleanly with no blocking findings. All checks passed, the icon tests passed and the export wrote a valid favicon.ico, apple-touch-icon.png and favicon.svg for each site. It is still a draft, so marking it ready falls to you. How the icons look in a real browser tab and on a phone home screen was not checked.",
+      links: ["https://github.com/example/fixture/pull/7"],
+      artifacts: [
+        {
+          kind: "icons",
+          caption: "The three new marks, at real size.",
+          items: [
+            { label: "Harbor", file: "harbor.svg", alt: "Harbor: an orange sun over a pale blue wave on a navy rounded square." },
+            { label: "Meadow", file: "meadow.svg", alt: "Meadow: a dark green sprout with two leaves on a cream rounded square." },
+            { label: "Lantern", file: "lantern.svg", alt: "Lantern: a yellow lantern with cream cap and base on a dark brown rounded square." }
+          ]
+        },
+        { kind: "link", url: "https://github.com/example/fixture/pull/7", title: "The pull request", caption: "Files, checks and the review." }
+      ],
+      options: [
+        { id: "merge", label: "They look right: mark it ready and merge", consequence: "Every site gets its icon on its next release; nothing deploys until then." },
+        { id: "revise", label: "Redraw some first", consequence: "It stays a draft; a worker redraws the ones you name, which restarts review." },
+        { id: "hold", label: "Hold it", consequence: "The sites keep showing the old icon, or none." }
+      ],
+      recommended: "merge",
+      createdAt: t(1),
+      batchId: "batch-morning",
+      answer: null
+    },
     {
       id: "card-ppn-email",
       project: "ppn",

@@ -167,6 +167,27 @@ export interface CardOption {
   consequence: string;
 }
 
+/**
+ * Evidence a card shows so the operator can see what it is about, not read
+ * about it (DESIGN.md §5). Files are names inside the card's own artifact
+ * folder (<stateDir>/artifacts/<cardId>/), never paths. Every picture carries
+ * alt text: it is what a screen reader and the voice read-back say.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  /** The same thing before and after a change. alt describes the change. */
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  /** Site or app icons, shown at their real sizes on light and dark and in a browser tab. */
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  /** What the icon is for, e.g. the site's name. Shown on the tab. */
+  label: string;
+  file: string;
+  alt: string;
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -180,6 +201,8 @@ export interface DecisionCard {
   title: string;
   body: string;
   links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
@@ -206,10 +229,16 @@ export interface CardBatch {
 }
 
 /** What a worker reports back. */
-export type WorkerOutcome =
+export type WorkerOutcome = (
   | { kind: "done"; summary: string; links?: string[] }
   | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
-  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean };
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean }
+) & {
+  /** Pictures for the card, by file name inside artifactsDir. Unchecked until the card imports them. */
+  artifacts?: unknown[];
+  /** Set by the launcher: the folder the worker saved its pictures in. */
+  artifactsDir?: string;
+};
 
 export interface WorkerHandle {
   /** Opaque id the launcher uses to poll. */

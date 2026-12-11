@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile } from "./cards.js";
+import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
   addProposal,
@@ -257,6 +258,37 @@ export class LoopApi {
       });
     }
     return card;
+  }
+
+  /**
+   * Adds pictures to a card by hand. Files are bare names inside sourceDir;
+   * each is checked and copied into the card's own folder. Bad entries are
+   * left out and named in problems.
+   */
+  attachArtifacts(cardId: string, raw: readonly unknown[], sourceDir: string): ImportedArtifacts & { card: DecisionCard } {
+    const existing = this.store.readCards().cards.find((card) => card.id === cardId);
+    if (!existing) throw new Error(`No card ${cardId}.`);
+    const room = MAX_CARD_ARTIFACTS - (existing.artifacts?.length ?? 0);
+    if (room <= 0) throw new Error(`Card ${cardId} already shows ${MAX_CARD_ARTIFACTS} pictures.`);
+    // A name the card already uses is refused, so an attach never changes a picture already shown.
+    const taken = (existing.artifacts ?? []).flatMap(artifactFiles);
+    const imported = importArtifacts(this.store.stateDir, cardId, raw, sourceDir, room, taken);
+    const card = this.store.updateCards((file) => {
+      const target = file.cards.find((item) => item.id === cardId)!;
+      // Re-checked under the write: two attaches at once still stop at the cap.
+      const fits = imported.artifacts.slice(0, Math.max(0, MAX_CARD_ARTIFACTS - (target.artifacts?.length ?? 0)));
+      if (fits.length < imported.artifacts.length) imported.problems.push("no room for more pictures on this card");
+      imported.artifacts = fits;
+      if (fits.length > 0) target.artifacts = [...(target.artifacts ?? []), ...fits];
+      return target;
+    });
+    return { ...imported, card };
+  }
+
+  /** The file behind one of a card's pictures, or null if the card doesn't name it. */
+  cardArtifactFile(cardId: string, name: string): { path: string; type: string } | null {
+    const card = this.store.readCards().cards.find((item) => item.id === cardId);
+    return card ? artifactFileFor(this.store.stateDir, card, name) : null;
   }
 
   // ---- switches ----

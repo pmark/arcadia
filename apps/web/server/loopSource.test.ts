@@ -74,7 +74,7 @@ describe("loop source", () => {
     expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
     expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
     const w = await source.weather();
-    expect(w).toMatchObject({ health: "attention", line: "2 cards wait for you." });
+    expect(w).toMatchObject({ health: "attention", line: "3 cards wait for you." });
   });
 
   it("keeps the conversation on disk and shows cards where they were raised", async () => {

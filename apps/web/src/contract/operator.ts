@@ -147,6 +147,23 @@ export interface CardAnswer {
   by: "operator";
 }
 
+/**
+ * Evidence a card shows, so the operator sees what it is about (mirror
+ * src/loop/types.ts CardArtifact). Files are names the card owns; get a
+ * picture's address with OperatorSource.artifactUrl.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  label: string;
+  file: string;
+  alt: string;
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -157,6 +174,8 @@ export interface DecisionCard {
   body: string;
   /** URLs; the UI names them (see src/design/links.ts). */
   links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
@@ -398,6 +417,30 @@ export interface OperatorSource {
   taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
   /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
+  artifactUrl(cardId: string, file: string): string;
+  /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
+  readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+}
+
+/** Every picture file an artifact names (mirror src/loop/artifacts.ts). */
+export function artifactFiles(artifact: CardArtifact): string[] {
+  switch (artifact.kind) {
+    case "image":
+      return [artifact.file];
+    case "compare":
+      return [artifact.before, artifact.after];
+    case "icons":
+      return artifact.items.map((item) => item.file);
+    case "link":
+      return [];
+  }
+}
+
+/** The API path of a card's picture. One place, for the server route and the browser. */
+export const ARTIFACT_PATH = /^\/cards\/([^/]+)\/artifacts\/([^/]+)$/;
+export function artifactPath(cardId: string, file: string): string {
+  return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
 /** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */

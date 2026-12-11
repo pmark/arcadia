@@ -5,6 +5,8 @@
  */
 import {
   OperatorError,
+  artifactFiles,
+  artifactPath,
   isOpenCard,
   type Board,
   type BoardStep,
@@ -32,6 +34,7 @@ import {
   fixtureProjects
 } from "./data.ts";
 import { fixtureBoard } from "./board.ts";
+import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 
 /** A fixture worker finishes this long after its launch, so the board can be seen moving. */
 const FIXTURE_WORK_MS = 8_000;
@@ -43,6 +46,8 @@ export interface FixtureSourceOptions {
   now?: () => string;
   /** Receives a function that appends to the in-memory conversations (the live coordinator's log). */
   exposeLog?: (append: (message: ConversationMessage) => void) => void;
+  /** Runs in the browser with no server: pictures are inlined as data URLs. */
+  inBrowser?: boolean;
 }
 
 export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSource {
@@ -365,6 +370,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       if (patch.done !== undefined) step.doneAt = patch.done ? now() : null;
       return wait(stepView(step));
+    },
+    // In the browser the pictures are inline; over the dev server the handler reads them below.
+    artifactUrl: (cardId, file) => (opts.inBrowser ? fixtureArtifactDataUrl(file) : null) ?? artifactPath(cardId, file),
+    readArtifact: (cardId, file) => {
+      const card = cards.find((c) => c.id === cardId);
+      const named = card?.artifacts?.some((a) => artifactFiles(a).includes(file));
+      const svg = named ? FIXTURE_ARTIFACTS[file] : undefined;
+      return Promise.resolve(svg ? { bytes: new TextEncoder().encode(svg), type: "image/svg+xml" } : null);
     }
   };
 }

@@ -8,9 +8,11 @@
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   OperatorError,
+  artifactPath,
   type Board,
   type BoardStep,
   type Brand,
@@ -38,6 +40,10 @@ import { withCards } from "../src/contract/conversation.ts";
 export { withCards };
 
 /** The slice of src/loop/api.ts LoopApi this adapter uses. */
+/** Picture types the app serves (src/loop/artifacts.ts ARTIFACT_TYPES), and their size cap. */
+const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon"]);
+const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
+
 export interface LoopApiLike {
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
@@ -53,6 +59,8 @@ export interface LoopApiLike {
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch">;
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
+  cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
   /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
@@ -248,6 +256,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         guard(() => api.markBoardStep!(code, patch));
         return stepOf(code);
       }),
+
+    artifactUrl: (cardId, file) => artifactPath(cardId, file),
+    readArtifact: async (cardId, file) => {
+      const found = api.cardArtifactFile?.(cardId, file) ?? null;
+      if (!found || !ARTIFACT_TYPES.has(found.type)) return null;
+      // The loop checked it is a plain file in the card's folder; read it with a cap all the same.
+      const bytes = await readFile(found.path);
+      return bytes.length > MAX_ARTIFACT_BYTES ? null : { bytes, type: found.type };
+    },
 
     taskSession: (slug, taskId, attemptId) =>
       Promise.resolve().then((): TaskSession => {

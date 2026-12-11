@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
+import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
@@ -40,8 +41,10 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
   const record = value as Record<string, unknown>;
   const summary = typeof record.summary === "string" ? record.summary : "";
   const links = Array.isArray(record.links) ? record.links.filter((link): link is string => typeof link === "string") : [];
-  if (record.kind === "done") return { kind: "done", summary, links };
-  if (record.kind === "failed") return { kind: "failed", summary, links, retryable: record.retryable !== false };
+  // Checked when the card imports them (artifacts.ts): a bad picture never loses the outcome.
+  const extra = Array.isArray(record.artifacts) && record.artifacts.length > 0 ? { artifacts: record.artifacts as unknown[] } : {};
+  if (record.kind === "done") return { kind: "done", summary, links, ...extra };
+  if (record.kind === "failed") return { kind: "failed", summary, links, retryable: record.retryable !== false, ...extra };
   if (record.kind === "needs-you") {
     if (typeof record.question !== "string" || typeof record.questionKey !== "string" || !Array.isArray(record.options)) return null;
     const options = record.options
@@ -50,7 +53,7 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
       .filter((option) => option.id !== "" && option.label !== "");
     if (options.length < 2) return null;
     const recommended = typeof record.recommended === "string" && options.some((option) => option.id === record.recommended) ? record.recommended : undefined;
-    return { kind: "needs-you", summary, question: record.question, questionKey: record.questionKey, options, recommended, links };
+    return { kind: "needs-you", summary, question: record.question, questionKey: record.questionKey, options, recommended, links, ...extra };
   }
   return null;
 }
@@ -213,7 +216,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
-    const env = { ...(this.options.env ?? process.env), ...this.identityEnv };
+    const base = this.options.env ?? process.env;
+    // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
+    const pictures: Record<string, string> = {};
+    if (artifactsEnabled(base)) {
+      mkdirSync(path.join(dir, "artifacts"), { recursive: true });
+      pictures[WORKER_ARTIFACTS_DIR_ENV] = path.join(dir, "artifacts");
+    }
+    const env = { ...base, ...this.identityEnv, ...pictures };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
       env,
@@ -247,7 +257,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
     const outcome = parseWorkerOutcome(output);
-    if (outcome) return outcome;
+    if (outcome) return outcome.artifacts ? { ...outcome, artifactsDir: path.join(dir, "artifacts") } : outcome;
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
   }
