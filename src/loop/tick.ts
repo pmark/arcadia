@@ -210,7 +210,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
-      target.pendingMerges = prs;
+      // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
+      target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
       settlePlanIfComplete(fresh, target.planId, at);
     }
   }, at);
@@ -468,7 +469,7 @@ export function resumableAttempt(task: LoopTask): TaskAttempt | null {
 export function resumeRefusal(task: LoopTask): string | null {
   if (task.withdrawn) return `"${task.title}" was withdrawn from its plan.`;
   if (task.status === "running") return `${task.title} is running; wait for it to finish, then resume.`;
-  if (task.status === "ready") return `"${task.title}" hasn't run yet; launch it instead.`;
+  if (task.status === "ready") return task.attempts.length ? `"${task.title}" is queued for a fresh worker already.` : `"${task.title}" hasn't run yet; launch it instead.`;
   if (!RESUMABLE.has(task.status)) return `"${task.title}" is ${task.status}, so there's nothing to resume.`;
   if (!resumableAttempt(task)) return `"${task.title}" has no saved session to resume.`;
   return null;
@@ -514,9 +515,10 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     const openCard = task.openCardId ? deps.store.readCards().cards.find((card) => card.id === task.openCardId && card.answer === null) ?? null : null;
     if (openCard && openCard.kind !== "failed") throw new Error(`"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`);
     if (openCard && !openCard.options.some((option) => option.id === "retry")) throw new Error(`"${task.title}" is waiting on a card; answer it first.`);
+    const unready = deps.launcher.canResume?.({ sessionId: from.sessionId!, workerId: from.workerId }) ?? null;
+    if (unready) throw new Error(unready);
     const plan = requirePlan(project, task.planId);
     const attemptId = newId("att");
-    if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
     deps.store.updateProject(slug, (fresh) => {
       const item = fresh.tasks.find((t) => t.id === task.id);
       if (!item || resumeRefusal(item)) throw new Error(`"${task.title}" changed meanwhile; look again before resuming.`);
@@ -524,9 +526,16 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
       item.openCardId = null;
       item.attempts.push({ id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator", sessionId: from.sessionId, resumedFrom: from.id });
       item.updatedAt = at.toISOString();
+      // A finished plan is open again while one of its tasks works.
+      const owner = fresh.plans.find((p) => p.id === item.planId);
+      if (owner?.status === "done") {
+        owner.status = "approved";
+        owner.updatedAt = at.toISOString();
+      }
       const day = localDay(at, fresh.settings.timeZone);
       fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
     }, at);
+    if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
     let handle: { id: string; sessionId?: string | null };
     try {
       handle = await deps.launcher.start({ project, plan, task, attemptId, brief: resumeBrief(text, attemptId), resume: { sessionId: from.sessionId!, workerId: from.workerId } });

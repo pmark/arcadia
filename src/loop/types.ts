@@ -247,4 +247,6 @@ export interface WorkerLauncher {
    * without stop never has a worker failed by the run deadline.
    */
   stop?(handle: WorkerHandle): Promise<boolean>;
+  /** Why this session can't be resumed here (its folder is gone, say), or null. Checked before anything changes. */
+  canResume?(resume: NonNullable<WorkerStartRequest["resume"]>): string | null;
 }

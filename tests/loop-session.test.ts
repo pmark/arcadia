@@ -26,6 +26,10 @@ class FakeLauncher implements WorkerLauncher {
   started: WorkerStartRequest[] = [];
   results = new Map<string, WorkerOutcome | null>();
   failStart: string | null = null;
+  refuseResume: string | null = null;
+  canResume(): string | null {
+    return this.refuseResume;
+  }
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     if (this.failStart) throw new Error(this.failStart);
     this.started.push(request);
@@ -161,6 +165,29 @@ describe("task session and Resume", () => {
     const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
     expect(task.status).toBe("needs-you");
     expect(api.listCards({ open: true })[0].kind).toBe("failed");
+  });
+});
+
+describe("Resume keeps the plan and its PRs straight", () => {
+  it("reopens a finished plan, keeps the earlier PR pending, and refuses early when the session can't resume", async () => {
+    const { api, deps, launcher, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    launcher.finish(1, { kind: "done", summary: "Built", links: ["https://github.com/o/r/pull/12"] });
+    await api.pollWorkers(deps);
+    const planId = api.getProject("ppn").tasks.find((t) => t.id === taskId)!.planId;
+
+    launcher.refuseResume = "The earlier worker's folder is gone, so its session can't be resumed.";
+    await expect(api.resumeTask("ppn", taskId, "Fix the review comments", deps)).rejects.toThrow(/folder is gone/);
+    const untouched = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    expect(untouched.attempts).toHaveLength(1);
+    expect(untouched.status).toBe("done");
+
+    launcher.refuseResume = null;
+    await api.resumeTask("ppn", taskId, "Fix the review comments", deps);
+    expect(api.getProject("ppn").plans.find((p) => p.id === planId)!.status).not.toBe("done");
+    launcher.finish(2, { kind: "done", summary: "Pushed the fixes", links: [] });
+    await api.pollWorkers(deps);
+    expect(api.getProject("ppn").tasks.find((t) => t.id === taskId)!.pendingMerges).toEqual(["https://github.com/o/r/pull/12"]);
   });
 });
 

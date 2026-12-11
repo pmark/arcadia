@@ -174,6 +174,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     return existsSync(dir) ? dir : null;
   }
 
+  canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {
+    if (this.options.command) return "This host runs a custom worker command, which can't resume a session.";
+    if (this.options.worktree !== false && !(resume.workerId && this.worktreeOf(resume.workerId))) return "The earlier worker's folder is gone, so its session can't be resumed.";
+    return null;
+  }
+
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     const resume = request.resume;
     if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
