@@ -8,7 +8,7 @@ spec stands.
 
 The [routing and React sky scaffold](https://github.com/pmark/arcadia/pull/1427) is merged, following independent current-head review and seven passing CI jobs. It provides `/workspace`, Project/Plan/Action routes, readable scope navigation, and responsive extension regions. It does **not** yet submit Ask requests or supply conversation history. The [Ask API scenario suite](https://github.com/pmark/arcadia/pull/1422) is also merged; its disposable-workspace evidence does not prove deployed latency or worker execution.
 
-The imagery below consists of design concepts, not screenshots of shipped features. Actual scaffold captures are [phone](../../assets/arcadia-conversational-workspace/workspace-shell-phone.png) and [desktop](../../assets/arcadia-conversational-workspace/workspace-shell-desktop.png). Shared services were not restarted and no deployment is claimed. The [next integration handoff](../reports/handoffs/20261015T0621Z-01a13dbc-5c50-7ef1-b48b-a9678ff4fb9b.md) records the remaining contract, tests and coordination hold.
+The imagery below consists of design concepts, not screenshots of shipped features. Actual scaffold captures are phone (`asset:arcadia/design/arcadia-conversational-workspace/workspace-shell-phone.png`) and desktop (`asset:arcadia/design/arcadia-conversational-workspace/workspace-shell-desktop.png`). Shared services were not restarted and no deployment is claimed. The [next integration handoff](../reports/handoffs/20261015T0621Z-01a13dbc-5c50-7ef1-b48b-a9678ff4fb9b.md) records the remaining contract, tests and coordination hold.
 
 
 Status: working design draft, 14 October 2026.
@@ -118,31 +118,31 @@ These are generated raster explorations, not working screens or SVG deliverables
 
 ### Messaging with spatial context
 
-![Messaging foreground and surrounding work hierarchy](../../assets/arcadia-conversational-workspace/concept-01-messaging-and-context.png)
+Messaging foreground and surrounding work hierarchy (`asset:arcadia/design/arcadia-conversational-workspace/concept-01-messaging-and-context.png`)
 
 Establishes the conversation, attachments, inline proposal card, and surrounding hierarchy. Later discussion moves the visual environment toward Mission Control's sky.
 
 ### A quiet creative space
 
-![Moon garden creative workspace in a pale Martian landscape](../../assets/arcadia-conversational-workspace/concept-02-moon-garden.png)
+Moon garden creative workspace in a pale Martian landscape (`asset:arcadia/design/arcadia-conversational-workspace/concept-02-moon-garden.png`)
 
 Explores calm, generous space and a bespoke creation taking shape near the conversation. The literal Martian landscape is superseded by the request to integrate with Mission Control's existing background.
 
 ### Integration with the sky
 
-![Twilight creative workspace with stars and translucent conversation](../../assets/arcadia-conversational-workspace/concept-03-mission-control-sky.png)
+Twilight creative workspace with stars and translucent conversation (`asset:arcadia/design/arcadia-conversational-workspace/concept-03-mission-control-sky.png`)
 
 The operator called this an excellent start and explicitly liked the lowercase wordmark. The orbit symbol is rejected. This image was based on a description of the background; exact visual integration with the existing application remains unverified.
 
 ### Operator identity reference
 
-![Operator supplied reference with an orange dot and an open blue curve](../../assets/arcadia-conversational-workspace/operator-logo-reference.jpg)
+Operator supplied reference with an orange dot and an open blue curve (`asset:arcadia/design/arcadia-conversational-workspace/operator-logo-reference.jpg`)
 
 The operator favors its simpler, less pretentious spirit while remaining open to another final design.
 
 ## Broader MVP vision through four views
 
-![Four hypothetical MVP screens showing capture, proposal review, Action and artifact review, and scope navigation](../../assets/arcadia-conversational-workspace/concept-04-mvp-four-views.png)
+Four hypothetical MVP screens showing capture, proposal review, Action and artifact review, and scope navigation (`asset:arcadia/design/arcadia-conversational-workspace/concept-04-mvp-four-views.png`)
 
 This contact sheet illustrates the broader intended experience. The required first functional slice is the real Ask submission-to-result loop below; decorative previews and unsupported capabilities may remain clearly staged. All four views use the same fictional Project, Moon garden: an illustrated website about a garden on Phobos. Its Plan, First website, contains Sketch the page, Build a preview, and Review on phone. The image shows hypothetical features, not an implemented application. Screen three is a later state after Plan acceptance and draft creation; acceptance alone does not imply an artifact exists.
 
@@ -161,7 +161,7 @@ The contact sheet holds the sky at twilight to compare functionality consistentl
 
 ## Mobile navigation and continuity across devices
 
-![iPhone concept showing portfolio navigation and continuing within a selected Action](../../assets/arcadia-conversational-workspace/concept-05-iphone-navigation.png)
+iPhone concept showing portfolio navigation and continuing within a selected Action (`asset:arcadia/design/arcadia-conversational-workspace/concept-05-iphone-navigation.png`)
 
 The operator approved the four-view direction and requested an iPhone exploration of portfolio navigation. They also established the ambition that the same simple experience should translate to VR, AR, XR, and future human-computer interaction. This is a portability goal, not a claim of compatibility or a commitment to implement those platforms in the MVP.
 

@@ -1,0 +1,5 @@
+{
+  "$comment": "Media (raster images, video, audio, PDF) may be committed only where they ship: the public site and the apps' own UI. Development media (design screenshots, QA captures, concept art, report evidence) go in the workspace with `arcadia asset add`; see docs/assets.md. Add a root or a file here only for media the repository truly needs, with the reason in the PR.",
+  "roots": ["site/", "apps/"],
+  "files": []
+}
