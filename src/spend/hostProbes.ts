@@ -78,14 +78,18 @@ function isProbe(value: SpendCommandResult | Probe<never>): value is Probe<never
   return "reason" in value;
 }
 
+function claudeAuthProbe(runner: SpendRunner, env: NodeJS.ProcessEnv): Probe<{ kind: "subscription" | "not_subscription" | "signed_out" }> {
+  const ran = runProbe(runner, "claude", ["auth", "status", "--json"], env);
+  if (isProbe(ran)) return ran;
+  const proof = classifyClaudeAuthStatus(ran.stdout);
+  return proof.kind === "unreadable" ? unavailable("unreadable") : { status: "ok", value: { kind: proof.kind } };
+}
+
 function claudeProbes(env: NodeJS.ProcessEnv, deps: Required<Pick<HostProbeDependencies, "runner" | "readText" | "listDir" | "homeDir" | "cwd" | "now">>): NonNullable<SpendProbes["claude"]> {
-  const ran = runProbe(deps.runner, "claude", ["auth", "status", "--json"], env);
-  let auth: Probe<{ kind: "subscription" | "not_subscription" | "signed_out" }>;
-  if (isProbe(ran)) auth = ran;
-  else {
-    const proof = classifyClaudeAuthStatus(ran.stdout);
-    auth = proof.kind === "unreadable" ? unavailable("unreadable") : { status: "ok", value: { kind: proof.kind } };
-  }
+  // One retry: a sign-in check that fails or answers unreadably once (a token refresh, a slow start)
+  // would otherwise refuse a launch that is in fact clear. A second failure is still unknown.
+  let auth = claudeAuthProbe(deps.runner, env);
+  if (auth.status === "unavailable" && auth.reason !== "binary_missing") auth = claudeAuthProbe(deps.runner, env);
 
   let apiKeyHelper: Probe<boolean>;
   try {

@@ -16,6 +16,7 @@
  * independent code review of that exact head (reviewGate.ts): with none, the
  * verb starts one and refuses until it has passed, operator's word or not.
  */
+import { plainRefusal } from "./refusals.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
@@ -160,7 +161,9 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
-          return `Not done. ${reason}`;
+          // The host's log keeps the refusal too (it names probe ids and codes only, never values).
+          console.warn(`[arcadia] ${turn.slug}: ${name} not done: ${reason}`);
+          return `Not done. ${plainRefusal(reason).text}`;
         }
         // From here the action happened: a log or note failure is reported beside it, never as "not done".
         const problems: string[] = [];
