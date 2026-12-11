@@ -166,7 +166,13 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
+<<<<<<< HEAD
           return notDone(name, reason);
+=======
+          // The host's log keeps the refusal too (it names probe ids and codes only, never values).
+          console.warn(`[arcadia] ${turn.slug}: ${name} not done: ${reason}`);
+          return `Not done. ${plainRefusal(reason).text}`;
+>>>>>>> 81c1fe8ba6bbafca8944df89752db77a4252c35f
         }
         // From here the action happened: a log or note failure is reported beside it, never as "not done".
         const problems: string[] = [];
