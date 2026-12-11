@@ -254,7 +254,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         case "merge": {
           if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.`);
           if (pr.draft) return refuse(`#${number} is still a draft.`);
-          const unreviewed = reviewBlocks(opts.reviews, requestFor(slug ?? "", { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" }));
+          if (!slug) return refuse(`${repo} has no registered Project checkout on this host, so it can't be reviewed here, and nothing merges unreviewed.`);
+          const unreviewed = reviewBlocks(opts.reviews, requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" }));
           if (unreviewed) return refuse(unreviewed);
           if (pr.mergeableState !== "clean") return refuse(`#${number} can't merge yet: GitHub says ${pr.mergeableState}.`);
           await opts.pulls.merge(repo, number, pr.headSha);
@@ -287,7 +288,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           if (!slug) return refuse(`${repo} has no registered Project on this host, so no worker can start there.`);
           const seen = current.prs.find((p) => p.repo === repo && p.number === number);
           if (!seen) return refuse(`#${number} isn't in the last sweep; sweep again first.`);
-          if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}); sweep again first.`);
+          if (moved || seen.headSha !== pr.headSha) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}); sweep again first.`);
+          if (seen.move !== "fix") return refuse(`#${number} isn't waiting for a fix (${seen.why})`);
           const started = await opts.api.launchPrFix(slug, seen, opts.launch as never);
           record({ move: "fix", repo, number, headSha, outcome: "done", task: started.taskId });
           await note(slug, `Ellis started on ${repo}#${number} “${pr.title}” to fix: ${seen.why} (You pressed Fix.)`);

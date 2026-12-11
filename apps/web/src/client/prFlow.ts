@@ -14,8 +14,10 @@ export function httpPrFlow(base = ""): PrFlowClient {
   return {
     async view() {
       const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PR_FLOW_PATH}`);
-      // An older host without the route, or any failure, reads as off.
-      return res.ok ? ((await res.json()) as PrFlowView) : PR_FLOW_OFF;
+      // An older host without the route reads as off; any other failure is retried at the next poll.
+      if (res.status === 404) return PR_FLOW_OFF;
+      if (!res.ok) throw new Error(res.statusText);
+      return (await res.json()) as PrFlowView;
     },
     async act(input) {
       const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PR_FLOW_ACT_PATH}`, {

@@ -109,7 +109,7 @@ export const githubPrReader: PrReader = async (url) => {
  */
 export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split("/").some((part) => part.startsWith("."))) throw new Error(`${repo} isn't owner/name.`);
-  const list = (await ghJson(`repos/${repo}/pulls?state=open&per_page=100`)) as {
+  type Listed = {
     number: number;
     html_url: string;
     title: string;
@@ -119,7 +119,14 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     base?: { ref?: string };
     created_at: string;
     updated_at: string;
-  }[];
+  };
+  const list: Listed[] = [];
+  // Paged by hand (gh's --paginate can stop after one page); 500 open pull requests is plenty.
+  for (let page = 1; page <= 5; page += 1) {
+    const batch = (await ghJson(`repos/${repo}/pulls?state=open&per_page=100&page=${page}`)) as Listed[];
+    list.push(...batch);
+    if (batch.length < 100) break;
+  }
   return mapLimited(
     list,
     4,
