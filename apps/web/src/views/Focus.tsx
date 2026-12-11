@@ -31,6 +31,10 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
 
+  // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
+  if (step === null) remembered.focus = focus;
+  const chosen = step === null ? focus : remembered.focus;
+
   if (!board.data) return board.state === "error" ? <Failed error={board.error} /> : <Reading what="the Focus Board" />;
   const b = board.data;
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
@@ -39,7 +43,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
-  const stage = stageFor(focus, b, allOpen, pick);
+  const stage = stageFor(chosen, b, allOpen, pick);
+  // A chosen card can't be called answered until the cards have been read.
+  const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
   const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
   const open = allOpen.filter((c) => c.id !== stageCardId);
@@ -60,7 +66,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <p className="t-small grow" style={{ margin: 0 }}>
           {b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}
         </p>
-        <LoopSwitch compact />
+        <LoopSwitch />
         <AsOf board={b} />
       </header>
 
@@ -68,22 +74,27 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       {b.steps.length === 0 ? (
         <EmptyBoard />
+      ) : cardsUnknown ? (
+        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
       ) : (
-        <Stage stage={stage} chosen={focus !== null} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
+        <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
 
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
 
       {b.projects.map((project) => (
-        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} />
+        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
 
-      <FocusKeys board={b} cards={allOpen} stage={stage} />
+      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
 
       {step && <StepSheet code={step} board={b} brand={brandOf(b.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
     </div>
   );
 }
+
+/** What the operator last put on the stage, kept while a step's sheet covers the board (the sheet's route doesn't carry it). */
+export const remembered: { focus: BoardFocus | null } = { focus: null };
 
 /** The board's own pick for the stage: a step waiting on an answer first, then the first step that isn't just running. */
 export function boardPick(board: Board): BoardStep | null {
@@ -124,7 +135,7 @@ export function focusOrder(board: Board, cards: DecisionCard[]): BoardFocus[] {
 }
 
 /** "n" puts the next thing on the stage, Escape hands the stage back to the board. Typing in a field, or a sheet open, wins. */
-function FocusKeys({ board, cards, stage }: { board: Board; cards: DecisionCard[]; stage: StageState }) {
+function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: DecisionCard[]; stage: StageState; chosen: boolean }) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -134,9 +145,13 @@ function FocusKeys({ board, cards, stage }: { board: Board; cards: DecisionCard[
       if (e.key === "n") {
         const order = focusOrder(board, cards);
         if (order.length === 0) return;
-        const at = order.findIndex((f) => (stage.kind === "card" ? f.kind === "card" && f.id === stage.card.id : stage.kind === "step" && f.kind === "step" && f.id === stage.step.code));
+        const onStage = (f: BoardFocus) => (stage.kind === "card" ? f.kind === "card" && f.id === stage.card.id : stage.kind === "step" && f.kind === "step" && f.id === stage.step.code);
+        // From the board's own pick, "next" starts at the top (cards first) and skips what's already showing.
+        const at = chosen ? order.findIndex(onStage) : -1;
+        const rest = [...order.slice(at + 1), ...order.slice(0, at + 1)].filter((f) => !onStage(f));
+        if (rest.length === 0) return;
         e.preventDefault();
-        go({ name: "board", step: null, focus: order[(at + 1) % order.length] });
+        go({ name: "board", step: null, focus: rest[0] });
       } else if (e.key === "Escape" && parse(window.location.hash).name === "board" && window.location.hash.startsWith("#/focus/")) {
         e.preventDefault();
         go({ name: "board", step: null });
@@ -144,7 +159,7 @@ function FocusKeys({ board, cards, stage }: { board: Board; cards: DecisionCard[
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [board, cards, stage]);
+  }, [board, cards, stage, chosen]);
   return null;
 }
 
@@ -154,10 +169,10 @@ function Notices({ board }: { board: Board }) {
   if (!board.killed && !launchOff) return null;
   const reason = board.killed ? "the loop's OFF switch is set" : (board.launch.reason?.replace(/\.$/, "") ?? "launching is off on this host");
   return (
-    <details className="panel notice-line" role="status">
+    <details className="panel notice-line">
       <summary className="row-tight">
         <StatusGlyph status={board.killed ? "blocked" : "idle"} size="md" />
-        <span className="grow">Agent steps can't launch: {reason}.</span>
+        <span className="grow" role="status">Agent steps can't launch: {reason}.</span>
         <span className="t-small">How to turn it on</span>
       </summary>
       <div className="stack" style={{ gap: "var(--space-gap-tight)", paddingTop: "var(--space-gap-tight)" }}>
@@ -193,7 +208,7 @@ function Stage({
   pick
 }: {
   stage: StageState;
-  chosen: boolean;
+  chosen: BoardFocus | null;
   board: Board;
   brandOf: (slug: string) => Brand | null;
   people: Persona[];
@@ -201,23 +216,16 @@ function Stage({
   pick: BoardStep | null;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const key = stage.kind === "step" ? `s:${stage.step.code}` : stage.kind === "card" ? `c:${stage.card.id}` : stage.kind;
+  // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
+  const key = chosen ? `${chosen.kind}:${chosen.id}` : "pick";
   const shown = useRef(key);
-  const [said, setSaid] = useState("");
   useEffect(() => {
-    // The first paint is the page arriving; after that, a change of focus moves the reader to the stage and says what's on it once.
     if (shown.current === key) return;
     shown.current = key;
     heading.current?.focus();
-    setSaid(heading.current ? `In focus: ${heading.current.textContent ?? ""}` : "");
   }, [key]);
 
   const label = chosen ? "In focus" : "Do this next";
-  const live = (
-    <p className="sr-only" aria-live="polite">
-      {said}
-    </p>
-  );
   const nextButton = pick && !(stage.kind === "step" && stage.step.code === pick.code) && (
     <a className="btn" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
       Next: {pick.code} {pick.title}
@@ -239,7 +247,6 @@ function Stage({
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (
       <section className="panel next-up stack" aria-labelledby="stage-title">
-        {live}
         <div className="row">
           <StatusGlyph status="done" size="lg" />
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-heading grow">
@@ -257,7 +264,6 @@ function Stage({
     return (
       <Scope kind="project" brand={proj?.brand ?? null}>
         <section className="panel next-up stack" aria-labelledby="stage-title">
-          {live}
           <div className="row">
             <span className="t-label grow">{label}</span>
             {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} />}
@@ -280,7 +286,6 @@ function Stage({
   return (
     <Scope kind="project" brand={brand}>
       <section className="panel next-up stack" aria-labelledby="stage-title">
-        {live}
         <div className="row">
           <span className="t-label grow">{label}</span>
           <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
@@ -424,14 +429,14 @@ export function attentionWords(steps: BoardStep[]): string[] {
 }
 
 /** One project, folded to a single line until opened. Opening one never closes another; nothing is remembered across reloads. */
-function ProjectSection({ project, board, brand, people, focused }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[]; focused: string | null }) {
+function ProjectSection({ project, board, brand, people, focused, cards }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[]; focused: string | null; cards: number }) {
   const [expanded, setExpanded] = useState(false);
   const steps = board.steps.filter((s) => s.project === project.slug);
   const live = steps.filter((s) => !isStepDone(s));
   const done = steps.filter((s) => isStepDone(s));
   const groups = [...new Set(live.map((s) => s.group))];
   const id = `board-${project.slug}`;
-  const attention = attentionWords(steps);
+  const attention = [...attentionWords(steps), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
   const hasFocus = focused !== null && steps.some((s) => s.code === focused);
   return (
     <Scope kind="project" brand={brand}>

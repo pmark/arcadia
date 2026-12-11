@@ -1715,6 +1715,9 @@ main[data-labs] {
 }
 .project-name {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .project-route .route {
   margin: 0;
@@ -1739,7 +1742,7 @@ main[data-labs] {
   }
 }
 .step-row.compact {
-  padding-block: 2px;
+  padding-block: calc(var(--space-gap-tight) / 2);
 }
 .step-row[aria-current="true"] {
   box-shadow: inset 3px 0 0 var(--color-brand-accent);
@@ -1779,7 +1782,7 @@ main[data-labs] {
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 2px;
+  gap: calc(var(--space-gap-tight) / 2);
 }
 .done-line {
   display: flex;
