@@ -96,7 +96,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   // Every Project's thread, so a message anywhere can reach the operator.
   const threads = useRead(`companion:${slugs.join(",")}`, async (s) => {
     const all = await Promise.all(slugs.map(async (slug) => [slug, await s.conversation(slug).catch(() => [] as ConversationMessage[])] as const));
-    return Object.fromEntries(all) as Record<string, ConversationMessage[]>;
+    return Object.fromEntries(all);
   });
   const cards = useRead("companion:cards", (s) => s.cards({ open: true }));
 
@@ -158,8 +158,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     // What was already waiting when the page opened shows as the badge, not a peek.
     if (lastNewest.current !== null && id && id !== lastNewest.current && !open) setPeek(newest);
     lastNewest.current = id;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, newest?.message.id]);
+  }, [loaded, newest, open]);
   useEffect(() => {
     if (!peek) return;
     const t = window.setTimeout(() => setPeek(null), PEEK_MS);
