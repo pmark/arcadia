@@ -70,6 +70,10 @@ interface SdkMessage {
   };
   result?: string;
   errors?: string[];
+  /** On a result: the turn ended on an API error, and result holds its text. */
+  is_error?: boolean;
+  /** On an assistant message: why the API call failed (authentication_failed, rate_limit, ...). */
+  error?: string;
 }
 
 type QueryFn = (params: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<SdkMessage>;
@@ -127,6 +131,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
 
       let text = "";
       let blockHadText = false;
+      let apiError: string | undefined;
       try {
         for await (const msg of query({ prompt, options })) {
           if (msg.session_id && msg.type === "system" && msg.subtype === "init") yield { kind: "session", id: msg.session_id };
@@ -144,8 +149,11 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
               yield { kind: "delta", text: piece };
             }
           }
+          if (msg.type === "assistant" && msg.error && !msg.parent_tool_use_id) apiError = msg.error;
           if (msg.type === "result") {
-            if (msg.subtype === "success") {
+            if (msg.subtype === "success" && (msg.is_error || apiError)) {
+              yield { kind: "error", message: [apiError, msg.result].filter(Boolean).join(": ") || "the turn failed" };
+            } else if (msg.subtype === "success") {
               if (!text && msg.result) {
                 text = msg.result;
                 yield { kind: "delta", text };

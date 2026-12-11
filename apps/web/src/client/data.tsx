@@ -124,3 +124,20 @@ export function useWrite() {
 export function useOverHttp(): boolean {
   return useCtx().overHttp;
 }
+
+/** The source itself, for synchronous helpers such as a picture's address. */
+export function useSource(): OperatorSource {
+  return useCtx().source;
+}
+
+/** Refreshes every read on an interval while `on` (a live view, such as a running worker's session). */
+export function useRefreshEvery(ms: number, on: boolean): void {
+  const { bump } = useCtx();
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") bump();
+    }, ms);
+    return () => clearInterval(timer);
+  }, [ms, on, bump]);
+}

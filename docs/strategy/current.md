@@ -1,4 +1,23 @@
-# Current strategy: Run what works, prove what's next
+# Current strategy: Engine work paused, no freeze
+
+## Now (Thu 2026-12-10): the engine freeze is lifted and engine work is paused indefinitely
+
+The operator wrote (verbatim, 2026-12-10T18:11:41Z, 10:11 AM Pacific, Arcadia Relay project on claude.ai):
+
+> Should we pause the engine work indefinitely, since what we're working on here could supersede it. I don't think we need to be asked anymore, or asking anymore, about admitting pull requests through the freeze. It shouldn't be frozen unless there's something really happening that we're going to use. I don't want to throw away the work that was being done by Signal and Rowan, but we're trying to determine if this different approach possibly obviates some of that work.
+
+- **No freeze is active.** `current.json` moves the phase from `freeze-and-prove` to `paused`. The guard (`.github/scripts/strategyGuard.ts`) treats only `freeze-and-prove` as a freezing phase, so the lint job's freeze check passes every PR ("no engine freeze is active") and the track job's freeze audit and night check stop running. No PR needs a `Phase-cause:` line or a `phase-cause` Issue any more, and nobody asks the operator to admit one.
+- **The guard's code is kept, unchanged.** Only the strategy record changed. It still refuses a PR that changes a guard file together with engine paths. To freeze again, a later strategy PR sets the phase back to `freeze-and-prove` (and a new `freeze.engineRevision`), quoting the operator.
+- **Paused, not dropped: M3 and the unattended-production engine work** (the night lane, START cards and presses, the timer loop, heartbeats, coordinator handoffs and renewals, the host-load gates, and every held engine PR and open admission below). They stop while the new direction is evaluated: the simplified loop (`docs/loop.md`), the operator app (`apps/web`) and its voice and accessibility work. The question is how much of the engine work the new direction makes unnecessary.
+- **Nothing is deleted.** Signal's and Rowan's Plans, Decisions, Actions, Issues, branches, handoffs and the records below all stay as they are. This section changes no Plan, Action, Milestone, queue or authority; it only records the pause. Open admissions below are not closed by it; they are simply no longer needed for a PR to merge.
+- **Revisit:** when the operator has judged the new direction, or on his word. Then each paused item is kept, reworked or retired one by one.
+- **Every other gate is unchanged:** independent review, required checks, merge rules, production Off and the START grant.
+
+Everything below is the history of the freeze, kept as it was.
+
+---
+
+# Previous strategy: Run what works, prove what's next
 
 Adopted 2026-11-22. The operator chose this route and typed "yes" to it in Signal 18's chat, then pressed standing grant `standing-grant-20261122a`. The machine-readable record is [`current.json`](current.json). It sets what day-lane work builds and what may merge. It changes no Plan, queue or authority: Decisions, the active Plan and CONSTITUTION.md still govern.
 
@@ -452,6 +471,17 @@ The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:2
 - **Labelling note.** #3401 was labelled by the Claude Code session that built #3399, on the operator's tap above, not by Rowan or Signal.
 - **When the admission closes:** #3399 has merged or been dropped.
 
+## Admission (Thu 2026-12-10, night): "Yes, admit it" on #3403
+
+At 2026-12-10T06:42:49Z (10:42 PM Pacific on 12-09), in the Arcadia Relay project on claude.ai, the operator was asked "Let the dry-run PR 3403 through the engine freeze too?" and tapped "Yes, admit it". The consequence he read: open an admission Issue quoting his answer, cite it in PR 3403, and it can merge after 3399 once checks pass; the loop stays off.
+
+- **The phase stays `freeze-and-prove`** and the engine stays frozen at `a5f041066`. `current.json` does not change.
+- **Admitted through the freeze:** one PR, #3403 (`arcadia loop dry-run`), citing `Phase-cause: #3405`. Its engine paths are `src/loop/dryRun.ts`, `src/loop/index.ts`, the `loop dry-run` verb in `src/commands/loop.ts` and its row in `src/workspace/experimentGuard.ts`, and their tests and docs.
+- **Only this is admitted.** A PR citing #3405 that changes any other engine path is not admitted. Every other held engine PR stays held.
+- **The loop stays off.** The dry run simulates on a scratch copy with a launcher that spawns nothing and never writes the loop's state folder. This admission sets neither `ARCADIA_LOOP=1` nor `arcadia loop enable`.
+- **Labelling note.** #3405 was labelled by the Claude Code session that built #3403, on the operator's tap above, not by Rowan or Signal.
+- **When the admission closes:** #3403 has merged or been dropped.
+
 ## Admission (Thu 2026-12-10, night): "You can admit any PR through the engine freeze" on #3400
 
 The operator wrote "You are free to merge" (verbatim, 2026-12-10T06:22:07Z, 10:22 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai, relayed to #3400's thread as covering it after #3398 and #3399 land. At 06:43:24Z (10:43 PM Pacific) he wrote, verbatim: "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please."
@@ -482,6 +512,15 @@ The operator wrote (verbatim, 2026-12-10T06:43:24Z, 10:43 PM Pacific on 12-09, A
 - **The operator's words reach further.** They cover other PRs too, and each must cite its own `phase-cause` Issue that quotes them. This section records only the loop follow-up.
 - **#3399 merged** at 291dc25, which closes the admission above.
 
+## Admission (Thu 2026-12-10): the operator app's switch-on, `arcadia loop serve` and the Agent SDK dependency (cause #3411)
+
+The operator wrote "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (verbatim) at 2026-12-10T06:43:24Z (10:43 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai. This record carries that answer for the one PR citing `Phase-cause: #3411`, the follow-on to #3404, and does not widen it.
+
+- **Admitted through the freeze:** that PR only. Its engine paths: `apps/web/**` (new `server/serve.ts` and its test, an error-handling fix in the coordinator, README), `apps/web/package.json` and `pnpm-lock.yaml` (adds `@anthropic-ai/claude-agent-sdk`), `src/commands/loop.ts` (a new `loop serve` command) and `src/workspace/experimentGuard.ts` (its classification row, guarded).
+- **Everything stays off.** `arcadia loop serve` refuses unless `ARCADIA_OPERATOR_APP=1`, and the coordinator answers only with `ARCADIA_COORDINATOR_CHAT` also set. Serving never ticks, enables or launches the loop. Nothing here sets a flag or installs anything on the host. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, `src/production/**`, and `current.json`.
+- **How it merges.** Under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
+- **When the admission closes:** the PR has merged or been dropped, noted on #3411.
+
 ## Admission (Thu 2026-12-10, night): the loop timer and Discord digest, under the standing "admit any PR"
 
 These are admitted under the operator's words recorded above: "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (2026-12-10T06:43:24Z).
@@ -491,6 +530,8 @@ These are admitted under the operator's words recorded above: "I'm going to bed.
 - **#3409 merged** at 9b1c60b, which closes the loop follow-ups admission above.
 
 ## How it is enforced
+
+_While the phase is `paused` (from 2026-12-10, above), the freeze check and the night check below are inactive. The table describes how they work when a freezing phase is set again._
 
 | Guard | Where | What it does |
 |---|---|---|

@@ -86,5 +86,5 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
         ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || undefined })
         : null;
   if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk" });
 }

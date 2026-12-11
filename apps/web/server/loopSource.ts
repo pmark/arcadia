@@ -8,9 +8,13 @@
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   OperatorError,
+  artifactPath,
+  type Board,
+  type BoardStep,
   type Brand,
   type CardAnswerInput,
   type ConversationMessage,
@@ -27,6 +31,7 @@ import {
   type Portfolio,
   type ProjectSummary,
   type Status,
+  type TaskSession,
   type TaskStatus
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
@@ -35,6 +40,10 @@ import { withCards } from "../src/contract/conversation.ts";
 export { withCards };
 
 /** The slice of src/loop/api.ts LoopApi this adapter uses. */
+/** Picture types the app serves (src/loop/artifacts.ts ARTIFACT_TYPES), and their size cap. */
+const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon"]);
+const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
+
 export interface LoopApiLike {
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
@@ -47,7 +56,23 @@ export interface LoopApiLike {
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
+  /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
+  board?(): Omit<Board, "launch">;
+  markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
+  cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
+
+/** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
+export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
+
+/**
+ * Starts one board step's worker (LoopApi.launchBoardStep with the host's
+ * launcher). Present only when the host turned launching on.
+ */
+export type BoardLauncher = (code: string) => Promise<unknown>;
 
 export interface LoopSourceOptions {
   /** Where project conversations are kept: <dir>/<slug>.jsonl. */
@@ -56,7 +81,20 @@ export interface LoopSourceOptions {
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
   now?: () => Date;
+  /** Absent (the default): Launch is refused with the reason below. */
+  launch?: BoardLauncher;
+  /** What the board says when launch is absent. */
+  launchOffReason?: string;
+  /** Serve task sessions (ARCADIA_TASK_SESSIONS=1). Absent or false: they are refused as unavailable. */
+  sessions?: boolean;
+  /** Present only when sessions and launching are both on. */
+  resume?: SessionResumer;
 }
+
+export const SESSIONS_OFF_REASON = "Task sessions are off on this host. Restart the app with ARCADIA_TASK_SESSIONS=1 to turn them on.";
+export const RESUME_OFF_REASON = "Resume needs launching too. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
+
+export const LAUNCH_OFF_REASON = "Launching is off on this host. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
 
 /** Registered role per persona (docs/arcadia-semantics.md), for insignia frames. */
 const REGISTERED_ROLE: Record<PersonaId, string> = {
@@ -77,6 +115,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
+  const readBoard = (): Board => {
+    const view = api.board ? guard(() => api.board!()) : { title: "Focus Board", asOf: null, updatedAt: null, projects: [], steps: [], killed: false };
+    return { ...view, launch: launchState };
+  };
+  const stepOf = (code: string): BoardStep => {
+    const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
+    if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
+    return step;
+  };
 
   return {
     weather: () =>
@@ -179,6 +227,66 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+
+    board: () => Promise.resolve().then(readBoard),
+
+    launchStep: async (code) => {
+      if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      stepOf(code);
+      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      try {
+        launched = (await opts.launch(code)) as typeof launched;
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      try {
+        return stepOf(code);
+      } catch {
+        // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
+        if (launched?.step) return { ...launched.step, task: null };
+        throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
+      }
+    },
+
+    markStep: (code, patch) =>
+      Promise.resolve().then(() => {
+        if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
+        guard(() => api.markBoardStep!(code, patch));
+        return stepOf(code);
+      }),
+
+    artifactUrl: (cardId, file) => artifactPath(cardId, file),
+    readArtifact: async (cardId, file) => {
+      const found = api.cardArtifactFile?.(cardId, file) ?? null;
+      if (!found || !ARTIFACT_TYPES.has(found.type)) return null;
+      // The loop checked it is a plain file in the card's folder; read it with a cap all the same.
+      const bytes = await readFile(found.path);
+      return bytes.length > MAX_ARTIFACT_BYTES ? null : { bytes, type: found.type };
+    },
+
+    taskSession: (slug, taskId, attemptId) =>
+      Promise.resolve().then((): TaskSession => {
+        if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+        const session = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        // Resume starts a worker, so it also needs the host's launcher.
+        return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
+      }),
+
+    resumeTask: async (slug, taskId, message) => {
+      if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+      if (!opts.resume) throw new OperatorError("unavailable", RESUME_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.resume(slug, taskId, message);
+      } catch (error) {
+        // The loop's refusals (a rail, an open card, a running worker) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
+    },
 
     docs: (slug) =>
       Promise.resolve().then(() => {

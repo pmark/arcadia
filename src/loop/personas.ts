@@ -6,6 +6,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { ARTIFACTS_BRIEF } from "./artifacts.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
 
 export interface Persona {
@@ -106,6 +107,8 @@ export interface BriefInput {
   /** Previous attempts' summaries and any operator answers for this task. */
   history?: string[];
   memoryIndex?: string | null;
+  /** Pictures on cards are on (ARCADIA_CARD_ARTIFACTS=1): tell the worker how to show its work. */
+  artifacts?: boolean;
 }
 
 /**
@@ -131,7 +134,8 @@ export function buildPersonaBrief(input: BriefInput): string {
     "- retitle sessions;",
     "- launch reviewers or helpers;",
     "- hand off.",
-    "Everything else in those files still binds you: coding, testing, commit identity, safety and secrecy rules.",
+    "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
+    "Your commit identity is already set: GIT_AUTHOR_* and GIT_COMMITTER_* in your environment name the agent you are. Commit with them as they are; don't change Git config or set other names.",
     "",
     `## Task: ${task.title}`,
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,
@@ -148,6 +152,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "## Project memory",
     memory ?? `No memory index yet at ${project.memoryIndex}. If you learn something a later worker needs, create it and add one line per note.`,
     "",
+    ...(input.artifacts ? [ARTIFACTS_BRIEF, ""] : []),
     "## How to finish",
     "End by writing exactly one JSON object on the last line of your output, with no code fence:",
     "{\"kind\":\"done\",\"summary\":\"…\",\"links\":[\"https://…\"]}",

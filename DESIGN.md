@@ -38,6 +38,7 @@ Colours are sRGB with their hex, matching the site. Light is the base file; dark
 | `line` | `subtle`, `strong`, `focus`, `bubble` | Hairlines, outlines, the blue focus ring, the bubble edge |
 | `status` | `done`, `working`, `waiting`, `attention`, `blocked`, `failed`, `idle`, `unknown` | State of an object. Never brand-tinted |
 | `intent` | `primary`, `danger`, `neutral` | What an action will do |
+| `preview` | `light`, `light-ink`, `dark`, `dark-ink` | Stand-ins for where an artifact really lives (a light and a dark browser or home screen), so a picture on a Card is judged in context. The same in both schemes, and used only behind artifacts |
 | `brand` | `accent`, `accent-ink`, `accent-text`, `tint` | Where you are. Rust in the base theme. `accent-ink` is text on an accent fill; `accent-text` is accent-coloured text on a panel. The only themeable group, with the brand mark and name |
 
 Only these pairings are allowed, and the token build checks each one in light and dark against WCAG 2.2 AA (4.5:1 for text, 3:1 for glyphs and edges), failing on any miss:
@@ -47,6 +48,7 @@ Only these pairings are allowed, and the token build checks each one in light an
 - `ink.inverse` on filled `intent.*`, and `brand.accent-ink` on `brand.accent`. Never on a surface.
 - `ink.inverse` glyphs (not text) on filled `status.*`, at 3:1.
 - `status.*`, `line.strong` and `line.focus` as glyphs or edges on any surface.
+- `preview.light-ink` on `preview.light`, and `preview.dark-ink` on `preview.dark`.
 
 ### Status vocabulary
 
@@ -81,6 +83,7 @@ Six sizes, named by job: `type.display` (fluid, 30 to 48 px), `type.title` (flui
 
 - Space is a 4-pixel scale exposed by relationship: `space.gap.tight`, `space.gap.related`, `space.gap.group`, `space.gap.section`, plus `space.inset.*` for padding. Closeness means relatedness, so the name says which.
 - `size.target.min` is 44, and nothing tappable is smaller.
+- `size.preview.*` are real-world sizes, not layout: `tab` (16, a favicon in a browser tab), `toolbar` (32), `tile` (60, a phone home-screen icon) and `picture` (320, the tallest a picture sits on a Card before it opens full size).
 - Radius: `radius.control` (10), `radius.card` (20, the site's panel), `radius.sheet` (24) and `radius.round` for pills. Message bubbles use `radius.card` with one `radius.bubble-tail` corner.
 - Wide gaps between panels are windows onto the sky. Don't fill them.
 - `blur.chrome` (16 px) is for the sticky header and the open overlay only.
@@ -153,6 +156,7 @@ Each kind of fact has a default visual form. Use it before writing a sentence.
 | Where | Brand mark and tint | Project name |
 | How much | Fill, length or count badge | The number |
 | Needs you | The Card at the top, and an `attention` glyph on its object | The Card's one question |
+| What a decision is about | The artifact itself on the Card, above the options: the picture, the before and after, the icon at real size in a tab and on a home screen | Its alt text, which a screen reader and the voice read-back say; the worker's record behind "Read the full record" |
 | Health overall | The sky's weather | The status line, with reasons |
 
 A screen's own words are capped at one plain sentence of summary. Records written for agents (Plans, Actions, logs) stay behind "Read the full record". A label that repeats what a glyph already says is removed, unless the glyph stands alone where no hover or long-press exists, in which case the word is shown at `type.label`.
@@ -164,7 +168,7 @@ These are written without screens, so they hold on a phone, a desk or in XR.
 1. **Objects.** Everything the operator deals with is an object with an identity, a kind, a place and a state. One object looks like itself everywhere: as a node in the sky, a row in a list, or a Card. It never gets a second icon or name in another view.
 2. **Places.** Context is a place. Zooming out reaches the parent, zooming in reaches detail, and relationships keep their positions so the operator can learn where things live. Moving between portfolios and Projects is moving between places, marked by brand.
 3. **States.** Each kind of object declares its finite states, and every state has an encoding from §3. Appearance follows the recorded state only. Animation can show a change that happened; it never implies approval or progress that hasn't. Mission Control's rule holds here too: every status on screen is real, and nothing pretends to be a readout.
-4. **Decisions.** Only a Card asks for anything. One question, up to four options with a one-line consequence each, a marked recommendation, and the answer given in place. An answered Card is sealed with who, where and when. Nothing else, including a chat message, asks for a choice.
+4. **Decisions.** Only a Card asks for anything. One question, up to four options with a one-line consequence each, a marked recommendation, and the answer given in place. An answered Card is sealed with who, where and when. Nothing else, including a chat message, asks for a choice. A Card about something visible shows it: typed artifacts (image, before and after, icons, link) sit between the question and the options, every picture with alt text, and the worker's longer record is folded away. A question that asks the operator to judge what they can't see is a defect.
 5. **Attention.** Attention is spent, not grabbed. Three levels: *ambient* (the sky; the default), *notice* (a badge or arrival pulse) and *interrupt* (Stop and urgent banners only). At most one thing calls for the operator at a time. Everything else waits in its place.
 6. **Never wait.** Every input gets a response within `motion.duration.instant`: the place changes at once and the data fills in, with a line saying what it is reading.
 7. **Reversible by default.** Where a step can be undone, do it and offer undo. Where it can't, say so on the option itself.

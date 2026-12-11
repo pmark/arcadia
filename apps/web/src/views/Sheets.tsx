@@ -11,19 +11,22 @@ import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
 export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
   const close = () => go({ name: "project", slug: project.slug, tab: sheet.kind === "doc" ? "docs" : "map", sheet: null });
+  // Esc steps back one level: from a task's session to the task, from anything else out of the sheet.
+  const escape = () => (sheet.kind === "task" && sheet.session ? go({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: sheet.id } }) : close());
   const ref = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(close);
-  closeRef.current = close;
+  const closeRef = useRef(escape);
+  closeRef.current = escape;
   // Focus the sheet when a record opens, not on every refresh; give focus back on close.
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     return () => opener?.focus?.();
-  }, [sheet.kind, sheet.id]);
+  }, [sheet.kind, sheet.id, sheet.session]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);
@@ -32,16 +35,17 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
-      <div className="sheet stack-group" role="dialog" aria-modal="true" aria-label={`${sheet.kind} details`} tabIndex={-1} ref={ref}>
+      <div className="sheet stack-group" role="dialog" aria-modal="true" aria-label={sheet.session ? "task session" : `${sheet.kind} details`} tabIndex={-1} ref={ref}>
         <div className="spread">
-          <span className="t-label">{sheet.kind}</span>
+          <span className="t-label">{sheet.session ? "session" : sheet.kind}</span>
           <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </button>
         </div>
-        {sheet.kind === "task" && <TaskSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "task" && sheet.session && <SessionSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "task" && !sheet.session && <TaskSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "plan" && <PlanSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "proposal" && <ProposalSheet project={project} id={sheet.id} />}
         {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
@@ -52,6 +56,12 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
 
 function Missing({ what }: { what: string }) {
   return <Failed error={new Error(`This ${what} isn't in the project any more.`)} />;
+}
+
+function SessionSheet({ project, people, id }: { project: FullProject; people: Persona[]; id: string }) {
+  const task = project.tasks.find((t) => t.id === id);
+  if (!task) return <Missing what="task" />;
+  return <TaskSessionView slug={project.slug} task={task} people={people} />;
 }
 
 function TaskSheet({ project, people, id }: { project: FullProject; people: Persona[]; id: string }) {
@@ -74,6 +84,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
         </div>
       </div>
       {open && <DecisionCardView key={open.id} card={open} />}
+      <SessionNow slug={project.slug} task={task} people={people} />
       <section className="stack" aria-label="Acceptance criteria">
         <h3 className="t-label" style={{ margin: 0 }}>
           Done when

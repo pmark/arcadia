@@ -118,15 +118,28 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
   ...Object.fromEntries(
-    ["status", "register", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "reset", "discord", "enable", "disable", "off", "on"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+    ["status", "register", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "enable", "disable", "off", "on", "board show", "board import", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
-  "loop serve": guarded(
+  "loop dry-run": guarded(
+    "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
+    "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",
+    ({ options }) => typeof options.state === "string"
+  ),
+  "loop run": guarded(
     "Runs loop ticks on a timer, which start coding-agent workers in registered project repositories.",
     "Run the loop from the live host, or exercise runLoopTimer in a test."
+  ),
+  "loop serve": guarded(
+    "Serves the operator app over the loop's state; with ARCADIA_COORDINATOR_CHAT set, its coordinator runs Claude Code (model usage) in registered project repositories.",
+    "Run it from the live host, or exercise serveOperatorApp in a test with --state <disposable dir> semantics and the echo coordinator."
   ),
   "loop tick": guarded(
     "Starts coding-agent workers in registered project repositories, which may be live checkouts.",
     "Run the loop from the live host, or exercise it through LoopApi in a test with a fake launcher."
+  ),
+  "loop launch": guarded(
+    "Starts one coding-agent worker for a Focus Board step in a registered project repository, which may be a live checkout.",
+    "Launch from the live host, or exercise LoopApi.launchBoardStep in a test with a fake launcher."
   ),
   "audit host-preview": exempt("Serves a named static directory on loopback; reads no workspace."),
   init: exempt("Creates the named workspace; `--profile experiment` carries its own refusals."),

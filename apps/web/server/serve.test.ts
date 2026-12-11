@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LoopApi } from "../../../src/loop/api.ts";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
+import { serveOperatorApp } from "./serve.ts";
+
+function loop() {
+  const stateDir = mkdtempSync(join(tmpdir(), "loop-"));
+  const api = new LoopApi(stateDir, {});
+  api.registerProject({ slug: "demo", title: "Demo", repoPath: mkdtempSync(join(tmpdir(), "repo-")) });
+  return { api, stateDir };
+}
+
+describe("arcadia loop serve", () => {
+  it("refuses unless ARCADIA_OPERATOR_APP=1", async () => {
+    const { api, stateDir } = loop();
+    await expect(serveOperatorApp({ api, stateDir, port: 0, env: {} })).rejects.toThrow(/ARCADIA_OPERATOR_APP=1/);
+    await expect(serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "true" } })).rejects.toThrow(/off/);
+  });
+
+  it("serves the real loop on loopback, with the coordinator off unless its own flag is set", async () => {
+    const { api, stateDir } = loop();
+    for (const [env, live] of [
+      [{ ARCADIA_OPERATOR_APP: "1" }, false],
+      [{ ARCADIA_OPERATOR_APP: "1", ARCADIA_COORDINATOR_CHAT: "echo" }, true]
+    ] as const) {
+      const served = await serveOperatorApp({ api, stateDir, port: 0, env });
+      try {
+        expect(served.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+        expect(served.coordinator).toBe(live ? "echo" : "off");
+        const status = await (await fetch(`${served.url}api/v1/coordinator`)).json();
+        expect(status.live).toBe(live);
+        const portfolio = await (await fetch(`${served.url}api/v1/portfolio`)).json();
+        expect(portfolio.projects.map((p: { slug: string }) => p.slug)).toEqual(["demo"]);
+      } finally {
+        await new Promise((r) => served.server.close(r));
+      }
+    }
+    // Serving never turns the loop on.
+    expect(api.status().gate.state).not.toBe("on");
+  });
+});
+
+class FakeLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  started: WorkerStartRequest[] = [];
+  outcome: WorkerOutcome | null = null;
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.started.push(request);
+    return { id: `w${this.started.length}` };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return this.outcome;
+  }
+}
+
+const BOARD = {
+  projects: [{ slug: "demo", title: "Demo", goal: "Ship it.", stand: [] }],
+  steps: [
+    { code: "D-1", project: "demo", group: "Next", kind: "agent", title: "Write the docs", detail: "Docs exist." },
+    { code: "D-2", project: "demo", group: "Next", kind: "you", title: "Read them", detail: "", instructions: ["Open the PR.", "Read it."] }
+  ]
+};
+
+const post = (url: string, body: unknown = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+describe("the Focus Board over HTTP", () => {
+  it("shows the board with Launch off unless the host turned it on, and still lets the operator tick steps", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(BOARD);
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" } });
+    try {
+      const board = await (await fetch(`${served.url}api/v1/board`)).json();
+      expect(board.launch).toEqual({ on: false, reason: expect.stringMatching(/ARCADIA_BOARD_LAUNCH=1/) });
+      expect(board.steps.map((s: { code: string }) => s.code)).toEqual(["D-1", "D-2"]);
+      const refused = await post(`${served.url}api/v1/board/D-1/launch`);
+      expect(refused.status).toBe(503);
+      const ticked = await (await post(`${served.url}api/v1/board/D-2/mark`, { checked: [1] })).json();
+      expect(ticked.checked).toEqual([1]);
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+
+  it("launches a worker on the press and records its result by watching, without ticking the loop", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(BOARD);
+    const launcher = new FakeLauncher();
+    const served = await serveOperatorApp({
+      api,
+      stateDir,
+      port: 0,
+      env: { ARCADIA_OPERATOR_APP: "1" },
+      launch: { launcher, provider: "claude" },
+      watchEveryMs: 50
+    });
+    // The real spend guard probes the host; this test is about the wiring, so it is cleared.
+    const original = api.launchBoardStep.bind(api);
+    api.launchBoardStep = (code, deps) => original(code, { ...deps, spendCheck: () => ({ ok: true as const }) });
+    try {
+      const step = await (await post(`${served.url}api/v1/board/D-1/launch`)).json();
+      expect(step.task).toMatchObject({ status: "running" });
+      expect(launcher.started).toHaveLength(1);
+      const again = await post(`${served.url}api/v1/board/D-1/launch`);
+      expect(again.status).toBe(409);
+      expect((await again.json()).message).toMatch(/already running/);
+      launcher.outcome = { kind: "done", summary: "Docs written." };
+      let status = "running";
+      for (let i = 0; i < 40 && status === "running"; i += 1) {
+        await new Promise((r) => setTimeout(r, 50));
+        status = (await (await fetch(`${served.url}api/v1/board`)).json()).steps[0].task.status;
+      }
+      expect(status).toBe("done");
+      expect(api.status().gate.state).toBe("disabled");
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+});
+
+describe("task sessions over HTTP", () => {
+  it("are off by default, read-only with ARCADIA_TASK_SESSIONS=1, and resume only when launching is on too", async () => {
+    const { api, stateDir } = loop();
+    const { task } = api.addQuickTask("demo", "Write the docs -- Docs exist");
+    const launcher = new (class extends FakeLauncher {
+      override async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+        await super.start(request);
+        return { id: `w${this.started.length}`, sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566" };
+      }
+    })();
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("demo", task.id, deps);
+    launcher.outcome = { kind: "done", summary: "Docs written." };
+    await api.pollWorkers(deps);
+    const original = api.resumeTask.bind(api);
+    api.resumeTask = (slug, id, message, d) => original(slug, id, message, { ...d, spendCheck: () => ({ ok: true as const }) });
+    const url = (served: { url: string }) => `${served.url}api/v1/projects/demo/tasks/${task.id}`;
+
+    for (const [env, launch, mode] of [
+      [{ ARCADIA_OPERATOR_APP: "1" }, false, "off"],
+      [{ ARCADIA_OPERATOR_APP: "1", ARCADIA_TASK_SESSIONS: "1" }, false, "read"],
+      [{ ARCADIA_OPERATOR_APP: "1", ARCADIA_TASK_SESSIONS: "1" }, true, "resume"]
+    ] as const) {
+      const served = await serveOperatorApp({ api, stateDir, port: 0, env, launch: launch ? { launcher, provider: "claude" } : undefined });
+      try {
+        expect(served.sessions).toBe(mode);
+        const read = await fetch(`${url(served)}/session`);
+        expect(read.status).toBe(mode === "off" ? 503 : 200);
+        if (mode === "read") expect((await read.json()).resumeRefusal).toMatch(/ARCADIA_BOARD_LAUNCH=1/);
+        const resumed = await post(`${url(served)}/resume`, { message: "Add an example." });
+        expect(resumed.ok).toBe(mode === "resume");
+      } finally {
+        await new Promise((r) => served.server.close(r));
+      }
+    }
+    expect(launcher.started.at(-1)?.resume).toMatchObject({ sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566", workerId: "w1" });
+  });
+});

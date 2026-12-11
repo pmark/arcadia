@@ -53,6 +53,8 @@ export interface CoordinatorChatOptions {
   runtime: CoordinatorRuntime;
   /** Where runtime session ids are kept, one small JSON file. Omit to keep them in memory. */
   stateDir?: string;
+  /** Names the runtime, so its session ids are never handed to another (e.g. echo ids to the SDK). */
+  runtimeName?: string;
   /** Who speaks for the coordinator in the room. */
   persona?: PersonaId;
   /** How many earlier messages a fresh session sees. */
@@ -69,7 +71,7 @@ export interface CoordinatorChat {
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
   const persona = opts.persona ?? "rowan";
   const now = opts.now ?? (() => new Date());
-  const sessions = new SessionMap(opts.stateDir);
+  const sessions = new SessionMap(opts.stateDir, opts.runtimeName);
   const busy = new Set<string>();
   let seq = 0;
   /** Messages this chat writes carry the coord- prefix, so a resumed turn can leave out the coordinator's own replies. */
@@ -130,20 +132,22 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }] });
           return;
         }
-        if (failed && !final.trim()) sessions.delete(slug); // a failed or lost session starts fresh next time
+        if (failed) sessions.delete(slug); // a failed or lost session starts fresh next time
 
+        // A failed turn is a system note, even if some text streamed before the failure.
+        const answered = !failed && !!final.trim();
         const reply: ConversationMessage = {
           id: id(),
           project: slug,
           at: now().toISOString(),
-          from: final.trim() ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: final.trim() || `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }]
+          from: answered ? { kind: "persona", persona } : { kind: "system" },
+          parts: [{ kind: "text", text: answered ? final.trim() : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }]
         };
         await opts.log.append(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (sessions.get(slug)) sessions.markSeen(slug, said.id);
+        if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id);
         if (!res.writableEnded) {
-          emit(res, failed && !final.trim() ? { kind: "error", message: failed, reply } : { kind: "reply", message: reply });
+          emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();
         }
       } finally {
@@ -205,8 +209,8 @@ class SessionMap {
   private readonly map = new Map<string, { session: string; seen?: string }>();
   private readonly file: string | null;
 
-  constructor(dir?: string) {
-    this.file = dir ? join(dir, "coordinator-sessions.json") : null;
+  constructor(dir?: string, runtime?: string) {
+    this.file = dir ? join(dir, runtime ? `coordinator-sessions.${runtime.replace(/[^a-z0-9-]/gi, "")}.json` : "coordinator-sessions.json") : null;
     if (this.file && existsSync(this.file)) {
       try {
         for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>)) {

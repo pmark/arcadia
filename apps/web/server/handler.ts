@@ -5,7 +5,7 @@
  * browser client in src/client/http.ts reads the same table.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
+import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
@@ -70,6 +70,8 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (text.length > MAX_SAY) throw new OperatorError("invalid", "text is too long");
         return await opts.coordinator.stream(decodeURIComponent(streamed[1]), text, req, res);
       }
+      const picture = req.method === "GET" ? ARTIFACT_PATH.exec(path) : null;
+      if (picture) return await sendArtifact(res, source, decodeURIComponent(picture[1]), decodeURIComponent(picture[2]));
       const hit = matchRoute(req.method ?? "GET", path);
       if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -109,6 +111,22 @@ function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
     return "Writes must be application/json";
   }
   return null;
+}
+
+/**
+ * A card's picture. Only a file the card names is served (the source checks).
+ * The sandbox policy keeps an SVG opened on its own from running anything
+ * in the app's origin; nosniff keeps the type what the loop said it is.
+ */
+async function sendArtifact(res: ServerResponse, source: OperatorSource, cardId: string, file: string): Promise<void> {
+  const found = source.readArtifact ? await source.readArtifact(cardId, file) : null;
+  if (!found) return send(res, 404, { error: "not_found", message: "No such picture on that card" });
+  res.statusCode = 200;
+  res.setHeader("content-type", found.type);
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cache-control", "private, max-age=300");
+  res.end(found.bytes);
 }
 
 function send(res: ServerResponse, status: number, value: unknown): void {

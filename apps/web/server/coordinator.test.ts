@@ -179,6 +179,22 @@ describe("Agent SDK runtime", () => {
     expect(calls[2].prompt).toBe("Thanks.");
   });
 
+  it("treats an API error result as a failed turn, not a reply", async () => {
+    const runtime = createAgentSdkRuntime({
+      query: (async function* () {
+        yield { type: "system", subtype: "init", session_id: "sess-x" };
+        yield { type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text: "Not logged in" } } };
+        yield { type: "assistant", parent_tool_use_id: null, error: "authentication_failed" };
+        yield { type: "result", subtype: "success", is_error: true, result: "Not logged in" };
+      }) as never
+    });
+    await withServer(runtime, async (port, { source }) => {
+      const { events } = await turn(port, "hello");
+      expect(events.at(-1)).toMatchObject({ kind: "error", message: "authentication_failed: Not logged in", reply: { from: { kind: "system" } } });
+      expect((await source.conversation(SLUG)).at(-1)!.from).toEqual({ kind: "system" });
+    });
+  });
+
   it("reports a failed turn and a missing SDK as errors", async () => {
     const failing = createAgentSdkRuntime({
       query: (async function* () {

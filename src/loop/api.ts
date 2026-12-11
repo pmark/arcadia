@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile } from "./cards.js";
+import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
   addProposal,
@@ -21,10 +22,12 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard, stepBusyReason, writeBoard, type BoardImportReport, type BoardStep, type BoardView } from "./board.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { runTick, type TickDeps, type TickReport } from "./tick.js";
+import { readTaskSession, type TaskSession } from "./session.js";
+import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -257,6 +260,37 @@ export class LoopApi {
     return card;
   }
 
+  /**
+   * Adds pictures to a card by hand. Files are bare names inside sourceDir;
+   * each is checked and copied into the card's own folder. Bad entries are
+   * left out and named in problems.
+   */
+  attachArtifacts(cardId: string, raw: readonly unknown[], sourceDir: string): ImportedArtifacts & { card: DecisionCard } {
+    const existing = this.store.readCards().cards.find((card) => card.id === cardId);
+    if (!existing) throw new Error(`No card ${cardId}.`);
+    const room = MAX_CARD_ARTIFACTS - (existing.artifacts?.length ?? 0);
+    if (room <= 0) throw new Error(`Card ${cardId} already shows ${MAX_CARD_ARTIFACTS} pictures.`);
+    // A name the card already uses is refused, so an attach never changes a picture already shown.
+    const taken = (existing.artifacts ?? []).flatMap(artifactFiles);
+    const imported = importArtifacts(this.store.stateDir, cardId, raw, sourceDir, room, taken);
+    const card = this.store.updateCards((file) => {
+      const target = file.cards.find((item) => item.id === cardId)!;
+      // Re-checked under the write: two attaches at once still stop at the cap.
+      const fits = imported.artifacts.slice(0, Math.max(0, MAX_CARD_ARTIFACTS - (target.artifacts?.length ?? 0)));
+      if (fits.length < imported.artifacts.length) imported.problems.push("no room for more pictures on this card");
+      imported.artifacts = fits;
+      if (fits.length > 0) target.artifacts = [...(target.artifacts ?? []), ...fits];
+      return target;
+    });
+    return { ...imported, card };
+  }
+
+  /** The file behind one of a card's pictures, or null if the card doesn't name it. */
+  cardArtifactFile(cardId: string, name: string): { path: string; type: string } | null {
+    const card = this.store.readCards().cards.find((item) => item.id === cardId);
+    return card ? artifactFileFor(this.store.stateDir, card, name) : null;
+  }
+
   // ---- switches ----
 
   /** The OFF switch. Running workers finish; nothing new starts. */
@@ -278,6 +312,99 @@ export class LoopApi {
   tick(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<TickReport> {
     return runTick({ ...deps, store: this.store, env: this.env, now: this.clock });
   }
+
+  /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
+  pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
+    return pollWorkers({ ...deps, store: this.store, env: this.env, now: this.clock });
+  }
+
+  /**
+   * The operator's hand launch of one ready task. Needs no loop flag (the
+   * press is the operator's act) but every other rail holds: OFF switch,
+   * pause, caps and spend guard.
+   */
+  launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return launchTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId);
+  }
+
+  // ---- task sessions ----
+
+  /** A task's worker session, read from the agent's own transcript. Read-only. */
+  taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
+    const task = requireTask(this.store.requireProject(slug), taskId);
+    return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+  }
+
+  /**
+   * The operator's Resume: continues the task's latest session with their
+   * message, as a new attempt. Every hand-launch rail holds.
+   */
+  resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
+  }
+
+  // ---- the Focus Board ----
+
+  board(): BoardView {
+    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
+  importBoard(input: unknown): BoardImportReport {
+    const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
+    writeBoard(this.store.stateDir, board);
+    return report;
+  }
+
+  /** The operator ticks instructions off, or marks a step done (or not done). */
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[] }): BoardStep {
+    const board = readBoard(this.store.stateDir);
+    const step = findStep(board, code);
+    const at = this.clock().toISOString();
+    if (patch.checked !== undefined) {
+      if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
+      const count = step.instructions?.length ?? 0;
+      step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+    }
+    if (patch.done !== undefined) step.doneAt = patch.done ? at : null;
+    board!.updatedAt = at;
+    writeBoard(this.store.stateDir, board!);
+    return step;
+  }
+
+  /**
+   * Launches an agent step: on first launch it becomes a task in the
+   * project's paused "Focus Board" plan, then that one task starts now.
+   */
+  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    // One hold of the tick lock covers the read, the checks, the task, the link and the start.
+    return withLaunchLock(full, async () => {
+      const board = readBoard(this.store.stateDir);
+      const step = findStep(board, code);
+      if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
+      const project = this.store.readProject(step.project);
+      if (!project) {
+        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
+        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+      }
+      if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
+      // Refuse before creating anything, so a refused press leaves the board as it was.
+      const refusal = stepBusyReason(project, step) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
+      const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
+      if (step.taskId !== taskId) {
+        // Link the step before starting, so a crash in between still shows the task on the board.
+        board!.updatedAt = this.clock().toISOString();
+        step.taskId = taskId;
+        writeBoard(this.store.stateDir, board!);
+      }
+      const launch = await launchTaskLocked(full, step.project, taskId);
+      return { step, launch };
+    });
+  }
+
 
   // ---- internals ----
 
