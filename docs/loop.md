@@ -61,6 +61,14 @@ Pressing **Launch** on an agent step (in the operator app, or `arcadia loop laun
 
 In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds (poll only, never a start) so results land on the board while the loop is off.
 
+### Keeping the board's status fresh
+
+A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved against the project's `"repo": "owner/name"`), `"owner/repo#12"` or a full URL. A step whose title ends `(#1009)` counts too, when its project names a repo. A launched step also tracks the pull requests its worker opened.
+
+`arcadia loop board refresh` reads each of them from GitHub through `gh` (read-only: state, draft, merge time, mergeability and the head commit's checks) and writes them onto the board with the time it read them (`refreshedAt`). When every pull request of a step has merged (or closed, with at least one merged) and its worker isn't busy, the step is marked done (`doneBy: "merged"`, `doneAt` the merge time). If the operator then marks it not done, refreshes leave it open. Re-importing the board keeps what refreshes found. The words of each project's "where it stands" are not refreshed: they carry the board's own `asOf`.
+
+In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
+
 ## Workers
 
 The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.

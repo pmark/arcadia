@@ -57,7 +57,7 @@ export interface LoopApiLike {
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
-  board?(): Omit<Board, "launch">;
+  board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
@@ -89,7 +89,12 @@ export interface LoopSourceOptions {
   sessions?: boolean;
   /** Present only when sessions and launching are both on. */
   resume?: SessionResumer;
+  /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
+  refresh?: () => Promise<unknown>;
+  refreshEveryMinutes?: number;
 }
+
+export const REFRESH_OFF_REASON = "Refreshing is off on this host. Restart the app with ARCADIA_BOARD_REFRESH=1 to turn it on.";
 
 export const SESSIONS_OFF_REASON = "Task sessions are off on this host. Restart the app with ARCADIA_TASK_SESSIONS=1 to turn them on.";
 export const RESUME_OFF_REASON = "Resume needs launching too. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
@@ -116,9 +121,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
+  const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
   const readBoard = (): Board => {
-    const view = api.board ? guard(() => api.board!()) : { title: "Focus Board", asOf: null, updatedAt: null, projects: [], steps: [], killed: false };
-    return { ...view, launch: launchState };
+    const view = api.board
+      ? guard(() => api.board!())
+      : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
+    // An older loop's view has no refresh times.
+    return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState };
   };
   const stepOf = (code: string): BoardStep => {
     const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
@@ -248,6 +257,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (launched?.step) return { ...launched.step, task: null };
         throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
       }
+    },
+
+    refreshBoard: async () => {
+      if (!opts.refresh) throw new OperatorError("unavailable", REFRESH_OFF_REASON);
+      try {
+        await opts.refresh();
+      } catch (error) {
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return readBoard();
     },
 
     markStep: (code, patch) =>

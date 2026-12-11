@@ -148,6 +148,17 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     };
   }
 
+  function boardView(): Board {
+    return {
+      ...board,
+      updatedAt: board.asOf,
+      steps: board.steps.map(stepView),
+      killed: false,
+      launch: { on: true, reason: null },
+      refresh: { on: true, reason: null, everyMinutes: 15 }
+    };
+  }
+
   function findStep(code: string) {
     const step = board.steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
@@ -305,8 +316,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     board: () => {
       settleWorkers();
-      const view: Board = { ...board, updatedAt: board.asOf, steps: board.steps.map(stepView), killed: false, launch: { on: true, reason: null } };
-      return wait(view);
+      return wait(boardView());
+    },
+    refreshBoard: async () => {
+      // The fixture "reads GitHub" by stamping the time; its pull requests stay as invented.
+      board.refreshedAt = now();
+      for (const step of board.steps) if (step.live) step.live = { ...step.live, readAt: board.refreshedAt };
+      return wait(boardView());
     },
     launchStep: (code) => {
       settleWorkers();
@@ -368,7 +384,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
       }
-      if (patch.done !== undefined) step.doneAt = patch.done ? now() : null;
+      if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined });
+      else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null });
       return wait(stepView(step));
     },
     // In the browser the pictures are inline; over the dev server the handler reads them below.

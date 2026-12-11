@@ -59,11 +59,49 @@ export interface BoardStep {
   doneAt?: string | null;
   /** You steps: indexes of instructions ticked off. */
   checked?: number[];
+
+  /**
+   * Pull requests this step is about, as full GitHub URLs. Written as
+   * "#123" (the project's repo), "owner/repo#123" or a URL; a title ending
+   * "(#123)" counts too. When every one has merged (or closed, with at least
+   * one merged) a refresh marks the step done.
+   */
+  prs?: string[];
+  /** Who marked it done: the operator, or a refresh that saw its pull requests merge. */
+  doneBy?: "operator" | "merged" | null;
+  /** The operator took a merge-marked step back to not done: refreshes leave it open. */
+  keepOpen?: boolean;
+  /** What the last refresh read about this step's pull requests (its own and its task's). */
+  live?: BoardStepLive | null;
+}
+
+/** A pull request as a refresh last read it. */
+export interface BoardPrState {
+  url: string;
+  /** owner/name */
+  repo: string;
+  number: number;
+  title: string | null;
+  state: "open" | "draft" | "merged" | "closed" | "unknown";
+  /** The head commit's checks, for open pull requests. */
+  checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  /** Whether GitHub says it merges cleanly, for open pull requests. */
+  mergeable: "clean" | "conflicts" | "unknown";
+  mergedAt: string | null;
+  /** Why it couldn't be read, when state is unknown. */
+  error?: string;
+}
+
+export interface BoardStepLive {
+  prs: BoardPrState[];
+  readAt: string;
 }
 
 export interface BoardProject {
   slug: string;
   title: string;
+  /** The project's GitHub repo, owner/name, so steps can say "#123". */
+  repo?: string;
   goal: string;
   /** Where it stands, a few plain sentences. */
   stand: string[];
@@ -72,11 +110,15 @@ export interface BoardProject {
 export interface BoardFile {
   schema: typeof BOARD_SCHEMA;
   title: string;
-  /** When the facts on the board were last read from the repos. */
+  /** When the facts on the board (its words) were last read from the repos. */
   asOf: string | null;
   projects: BoardProject[];
   steps: BoardStep[];
   updatedAt: string;
+  /** When a refresh last read the steps' pull requests from GitHub. */
+  refreshedAt?: string | null;
+  /** The last refresh's trouble, if any (e.g. gh isn't signed in). */
+  refreshError?: string | null;
 }
 
 /** A launched task, as the board shows it. */
@@ -98,6 +140,8 @@ export interface BoardView {
   title: string;
   asOf: string | null;
   updatedAt: string | null;
+  refreshedAt: string | null;
+  refreshError: string | null;
   projects: (BoardProject & { registered: boolean })[];
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
@@ -126,6 +170,34 @@ export function writeBoard(stateDir: string, board: BoardFile): void {
 export const MAX_INSTRUCTIONS = 100;
 const CODE = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const REPO = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
+const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)\/pull\/(\d+)\/?$/;
+/** The most pull requests one step may track. */
+export const MAX_STEP_PRS = 20;
+
+/** owner/name and number from a pull request URL, or null. */
+export function parsePrUrl(url: string): { repo: string; number: number } | null {
+  const match = PR_URL.exec(url.trim());
+  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) } : null;
+}
+
+/** Turns "#123", "owner/repo#123" or a URL into a pull request URL, or throws. */
+export function prUrl(ref: string, repo: string | undefined, what: string): string {
+  const value = ref.trim();
+  const parsed = parsePrUrl(value);
+  if (parsed) return `https://github.com/${parsed.repo}/pull/${parsed.number}`;
+  const named = /^([^#\s]+)#(\d+)$/.exec(value);
+  if (named) {
+    if (!REPO.test(named[1])) throw new Error(`${what}: "${value}" doesn't name a repo as owner/name.`);
+    return `https://github.com/${named[1]}/pull/${Number(named[2])}`;
+  }
+  const bare = /^#?(\d+)$/.exec(value);
+  if (bare) {
+    if (!repo) throw new Error(`${what}: "${value}" needs the project's repo (add "repo": "owner/name" to the project).`);
+    return `https://github.com/${repo}/pull/${Number(bare[1])}`;
+  }
+  throw new Error(`${what}: "${value}" isn't a pull request. Write #123, owner/repo#123 or its URL.`);
+}
 
 function text(value: unknown, what: string, max = 2000): string {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${what} is required.`);
@@ -159,8 +231,15 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     const item = (value ?? {}) as Record<string, unknown>;
     const slug = text(item.slug, `Project ${index + 1} slug`, 63);
     if (!SLUG.test(slug)) throw new Error(`Project slug "${slug}" must be lowercase letters, digits and dashes.`);
-    return { slug, title: text(item.title, `Project ${slug} title`, 120), goal: optText(item.goal, `Project ${slug} goal`) ?? "", stand: strings(item.stand, `Project ${slug} stand`) };
+    const out: BoardProject = { slug, title: text(item.title, `Project ${slug} title`, 120), goal: optText(item.goal, `Project ${slug} goal`) ?? "", stand: strings(item.stand, `Project ${slug} stand`) };
+    const repo = optText(item.repo, `Project ${slug} repo`, 200);
+    if (repo) {
+      if (!REPO.test(repo)) throw new Error(`Project ${slug} repo must read owner/name, like pmark/arcadia.`);
+      out.repo = repo;
+    }
+    return out;
   });
+  const repoOf = new Map(projects.map((project) => [project.slug, project.repo]));
   const slugs = new Set<string>();
   for (const project of projects) {
     if (slugs.has(project.slug)) throw new Error(`Project ${project.slug} is listed twice.`);
@@ -186,6 +265,8 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       detail: optText(item.detail, `Step ${code} detail`) ?? ""
     };
     if (typeof item.minutes === "number" && Number.isFinite(item.minutes) && item.minutes > 0) step.minutes = Math.round(item.minutes);
+    const prs = stepPrs(item.prs, step.title, repoOf.get(project), code);
+    if (prs.length > 0) step.prs = prs;
     if (kind === "you") {
       if (Array.isArray(item.instructions) && item.instructions.length > MAX_INSTRUCTIONS) throw new Error(`Step ${code} has more than ${MAX_INSTRUCTIONS} instructions.`);
       const instructions = (Array.isArray(item.instructions) ? item.instructions : []).map((line, n): BoardInstruction => {
@@ -224,6 +305,14 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
   };
 }
 
+/** A step's pull requests: the ones it lists, else a title ending "(#123)" when the project names its repo. */
+function stepPrs(value: unknown, title: string, repo: string | undefined, code: string): string[] {
+  const listed = strings(value, `Step ${code} prs`);
+  if (listed.length > MAX_STEP_PRS) throw new Error(`Step ${code} lists more than ${MAX_STEP_PRS} pull requests.`);
+  const refs = listed.length > 0 ? listed : repo ? [...title.matchAll(/\(#(\d+)\)/g)].map((match) => `#${match[1]}`) : [];
+  return [...new Set(refs.map((ref, index) => prUrl(ref, repo, `Step ${code} pull request ${index + 1}`)))];
+}
+
 export interface BoardImportReport {
   added: string[];
   updated: string[];
@@ -244,12 +333,20 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     report.updated.push(step.code);
     const kept: BoardStep = { ...step };
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
-    if (old.doneAt) kept.doneAt = old.doneAt;
+    if (old.doneAt) {
+      kept.doneAt = old.doneAt;
+      if (old.doneBy) kept.doneBy = old.doneBy;
+    }
+    if (old.keepOpen) kept.keepOpen = true;
+    if (old.live) kept.live = old.live;
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
     return kept;
   });
   report.removed = [...before.values()].map((step) => step.code);
-  return { board: { ...incoming, steps }, report };
+  const board: BoardFile = { ...incoming, steps };
+  if (existing?.refreshedAt) board.refreshedAt = existing.refreshedAt;
+  if (existing?.refreshError) board.refreshError = existing.refreshError;
+  return { board, report };
 }
 
 export function findStep(board: BoardFile | null, code: string): BoardStep {
@@ -282,6 +379,8 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     title: board?.title ?? "Focus Board",
     asOf: board?.asOf ?? null,
     updatedAt: board?.updatedAt ?? null,
+    refreshedAt: board?.refreshedAt ?? null,
+    refreshError: board?.refreshError ?? null,
     projects: (board?.projects ?? []).map((item) => ({ ...item, registered: project(item.slug) !== null })),
     steps: (board?.steps ?? []).map((step) => ({ ...step, task: step.taskId ? taskState(project(step.project)?.tasks.find((task) => task.id === step.taskId)) : null })),
     killed
@@ -357,4 +456,96 @@ export function prepareStepTask(project: LoopProject, step: BoardStep, goal: str
   const allow = cleanAllowTools(step.allowTools);
   if (allow.length > 0) task.allowTools = allow;
   return task.id;
+}
+
+// ---- keeping the board's status fresh ----
+
+/** Reads one pull request's state from GitHub (src/loop/github.ts githubPrReader). Never throws: trouble comes back as state "unknown". */
+export type PrReader = (url: string) => Promise<BoardPrState>;
+
+/** The pull requests a refresh reads for a step: its own, then any its task's workers opened. */
+export function trackedPrs(step: BoardStep, task: LoopTask | undefined): string[] {
+  const urls = [...(step.prs ?? [])];
+  for (const link of [...(task?.attempts.flatMap((attempt) => attempt.links) ?? []), ...(task?.pendingMerges ?? [])]) {
+    const parsed = parsePrUrl(link);
+    if (parsed) urls.push(`https://github.com/${parsed.repo}/pull/${parsed.number}`);
+  }
+  return [...new Set(urls)];
+}
+
+/** Every pull request is merged or closed, and at least one merged. */
+export function prsLanded(prs: BoardPrState[]): boolean {
+  return prs.length > 0 && prs.every((pr) => pr.state === "merged" || pr.state === "closed") && prs.some((pr) => pr.state === "merged");
+}
+
+export interface BoardRefreshReport {
+  /** When this refresh read GitHub. */
+  at: string;
+  /** Pull requests read. */
+  checked: number;
+  /** Steps this refresh marked done because their pull requests merged. */
+  merged: string[];
+  /** Pull requests that couldn't be read, with why. */
+  unreadable: { url: string; error: string }[];
+}
+
+/**
+ * Writes what a refresh read onto the board: each step's pull requests, and
+ * "done" for a step whose pull requests all landed (unless the operator took
+ * it back to not done, or its task is still at work). Mutates the board.
+ */
+export function applyRefresh(
+  board: BoardFile,
+  read: Map<string, BoardPrState>,
+  taskOf: (step: BoardStep) => LoopTask | undefined,
+  now: Date
+): BoardRefreshReport {
+  const at = now.toISOString();
+  const report: BoardRefreshReport = { at, checked: read.size, merged: [], unreadable: [] };
+  for (const step of board.steps) {
+    const task = taskOf(step);
+    const urls = trackedPrs(step, task);
+    if (urls.length === 0) {
+      delete step.live;
+      continue;
+    }
+    // A step whose pull requests weren't all read this time keeps what it last knew about the missing ones.
+    const before = new Map((step.live?.prs ?? []).map((pr) => [pr.url, pr]));
+    const known = urls.map((url) => read.get(url) ?? before.get(url)).filter((pr): pr is BoardPrState => pr !== undefined);
+    if (known.length === 0) continue;
+    step.live = { prs: known, readAt: at };
+    const busy = task?.status === "running" || task?.status === "needs-you";
+    if (!step.doneAt && !step.keepOpen && !busy && known.length === urls.length && prsLanded(known)) {
+      const times = known.map((pr) => pr.mergedAt).filter((time): time is string => !!time).sort();
+      step.doneAt = times.at(-1) ?? at;
+      step.doneBy = "merged";
+      report.merged.push(step.code);
+    }
+  }
+  for (const pr of read.values()) if (pr.state === "unknown") report.unreadable.push({ url: pr.url, error: pr.error ?? "couldn't be read" });
+  board.refreshedAt = at;
+  board.refreshError = report.unreadable.length > 0 && report.unreadable.length === read.size ? report.unreadable[0].error : null;
+  return report;
+}
+
+/** Reads pull requests a few at a time, so a long board doesn't open dozens of gh processes at once. */
+export async function readPrs(urls: string[], reader: PrReader, parallel = 4): Promise<Map<string, BoardPrState>> {
+  const out = new Map<string, BoardPrState>();
+  const queue = [...new Set(urls)];
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
+      const parsed = parsePrUrl(url);
+      try {
+        out.set(url, await reader(url));
+      } catch (error) {
+        out.set(url, unknownPr(url, parsed, error instanceof Error ? error.message : String(error)));
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, worker));
+  return out;
+}
+
+export function unknownPr(url: string, parsed: { repo: string; number: number } | null, error: string): BoardPrState {
+  return { url, repo: parsed?.repo ?? "", number: parsed?.number ?? 0, title: null, state: "unknown", checks: "unknown", mergeable: "unknown", mergedAt: null, error };
 }

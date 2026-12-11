@@ -55,7 +55,7 @@ pnpm arcadia loop board import <board.json>   # once, and whenever the board cha
 ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
 ```
 
-Open http://127.0.0.1:3031/. A press keeps every rail: the OFF switch, project pause, one worker per project, the daily cap and the spend guard. Setup and details: [apps/web/README.md](apps/web/README.md) ("Launch workers from the Focus Board") and [docs/loop.md](docs/loop.md) ("Focus Board").
+Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHub (every 15 minutes and on Refresh), marking a step done when its pull request merges. Open http://127.0.0.1:3031/. A press keeps every rail: the OFF switch, project pause, one worker per project, the daily cap and the spend guard. Setup and details: [apps/web/README.md](apps/web/README.md) ("Launch workers from the Focus Board") and [docs/loop.md](docs/loop.md) ("Focus Board").
 
 ## The Roadmap in Workspace
 

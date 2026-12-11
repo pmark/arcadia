@@ -10,7 +10,7 @@ import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
-import { githubMergeCheck } from "../loop/github.js";
+import { githubMergeCheck, githubPrReader } from "../loop/github.js";
 import { discordDigestNotifier } from "../loop/notify.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick } from "../loop/timer.js";
@@ -22,6 +22,15 @@ import { resolveWorkspace } from "../workspace/resolve.js";
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
 /** Lets the operator app's Launch buttons start workers. Off unless set to 1. */
 export const BOARD_LAUNCH_ENV = "ARCADIA_BOARD_LAUNCH";
+/** Lets the operator app refresh the Focus Board's pull requests from GitHub, on a timer and on demand. Off unless set to 1. */
+export const BOARD_REFRESH_ENV = "ARCADIA_BOARD_REFRESH";
+/** Minutes between the app's board refreshes (default 15, at least 2). */
+export const BOARD_REFRESH_MINUTES_ENV = "ARCADIA_BOARD_REFRESH_MINUTES";
+
+export function boardRefreshMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env[BOARD_REFRESH_MINUTES_ENV]);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(2, Math.round(raw)) : 15;
+}
 
 function workerLauncher(loopApi: LoopApi, worker?: string): CliWorkerLauncher {
   return new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command: worker ? ["sh", "-c", worker] : undefined });
@@ -240,6 +249,14 @@ export function registerLoopCommands(program: Command): void {
       const report = api(options).importBoard(JSON.parse(readFileSync(path.resolve(file), "utf8")));
       print(options, report, () => [`Board loaded: ${report.added.length} added, ${report.updated.length} kept, ${report.removed.length} removed.`]);
     })());
+  common(board.command("refresh").description("Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done"))
+    .action((options: Opts) => run(async () => {
+      const report = await api(options).refreshBoard(githubPrReader);
+      print(options, report, () => [
+        `Read ${report.checked} pull ${report.checked === 1 ? "request" : "requests"}.${report.merged.length > 0 ? ` Done because they merged: ${report.merged.join(", ")}.` : ""}`,
+        ...report.unreadable.map((item) => `  couldn't read ${item.url}: ${item.error}`)
+      ]);
+    })());
   common(board.command("done <code>").description("Mark a step done").option("--undo", "Mark it not done"))
     .action((code: string, options: Opts & { undo?: boolean }) => run(() => {
       const step = api(options).markBoardStep(code, { done: !options.undo });
@@ -308,15 +325,17 @@ export function registerLoopCommands(program: Command): void {
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const launching = process.env[BOARD_LAUNCH_ENV] === "1";
+      const refreshing = process.env[BOARD_REFRESH_ENV] === "1";
       const served = await web.serveOperatorApp({
         api: loopApi,
         stateDir: loopApi.store.stateDir,
         port,
         allowedHosts: options.allowHost,
-        launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined
+        launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined,
+        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined
       });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
         launching
           ? "Ctrl-C stops it. Launch buttons start workers now; the app watches running workers every 30 seconds. It never ticks or enables the loop."
@@ -356,6 +375,7 @@ interface OperatorAppModule {
     port: number;
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
+    refresh?: { reader: typeof githubPrReader; everyMinutes: number };
   }): Promise<{
     server: { close(cb: () => void): void };
     url: string;

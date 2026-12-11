@@ -3,6 +3,7 @@ import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Persona } fro
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
+import { stepPrSentence } from "../design/prs.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
@@ -57,8 +58,8 @@ export function Focus({ step }: { step: string | null }) {
           {b.steps.length === 0
             ? "Nothing is on the board yet."
             : `${live.length} open ${live.length === 1 ? "step" : "steps"}: ${yours} yours, ${working} ${working === 1 ? "agent" : "agents"} working.`}
-          {b.asOf && <> Facts read {new Date(b.asOf).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}.</>}
         </p>
+        <AsOf board={b} />
       </header>
 
       {b.killed && (
@@ -91,6 +92,45 @@ export function Focus({ step }: { step: string | null }) {
       ))}
 
       {step && <StepSheet code={step} board={b} brand={brandOf(b.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
+    </div>
+  );
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+/** When the board's status was last read, and a Refresh button where this host refreshes. */
+function AsOf({ board }: { board: Board }) {
+  const { run, busy, error } = useWrite();
+  const read = board.refreshedAt;
+  const every = board.refresh.everyMinutes;
+  return (
+    <div className="stack" style={{ gap: "var(--space-gap-tight)", alignItems: "flex-end" }}>
+      <span className="row-tight">
+        <span className="t-small" role="status" aria-live="polite">
+          {busy ? (
+            "Reading GitHub…"
+          ) : read ? (
+            <>
+              Status as of <time dateTime={read} title={clock(read)}>{ago(read)}</time>
+              {board.refresh.on && every ? `, checked every ${every} min` : ""}.
+            </>
+          ) : board.asOf ? (
+            <>Status as of {clock(board.asOf)}, read by hand.</>
+          ) : null}
+        </span>
+        {board.refresh.on && (
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())}>
+            Refresh
+          </button>
+        )}
+      </span>
+      {(error || board.refreshError) && (
+        <p className="t-small" role="alert" style={{ margin: 0 }}>
+          <StatusGlyph status="failed" size="sm" /> {error ? error.message : `The last refresh couldn't read GitHub: ${board.refreshError}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -166,7 +206,7 @@ function ProjectSection({ project, board, brand, people }: { project: BoardProje
         <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
         {project.stand.length > 0 && (
           <details className="stand">
-            <summary className="t-small">Where it stands</summary>
+            <summary className="t-small">Where it stands{board.asOf ? `, written ${clock(board.asOf)}` : ""}</summary>
             <ul className="t-small">
               {project.stand.map((line, i) => (
                 <li key={i}>{line}</li>
@@ -302,8 +342,16 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     const time = step.minutes ? `About ${step.minutes} min. ` : "";
     return ticked > 0 ? `${time}${ticked} of ${total} done.` : `${time}${total} ${total === 1 ? "step" : "steps"}.`;
   }
-  if (step.doneAt) return `Marked done ${ago(step.doneAt)}.`;
+  if (step.doneAt) {
+    if (step.doneBy === "merged") {
+      const merged = (step.live?.prs ?? []).filter((pr) => pr.state === "merged").map((pr) => `#${pr.number}`);
+      return `Done: ${merged.length > 0 ? merged.join(", ") : "its pull request"} merged ${ago(step.doneAt)}.`;
+    }
+    return `Marked done ${ago(step.doneAt)}.`;
+  }
   const task = step.task;
+  const prs = stepPrSentence(step);
+  if (prs && task?.status !== "running" && task?.status !== "needs-you" && task?.status !== "failed") return prs;
   if (!task) {
     const project = board.projects.find((p) => p.slug === step.project);
     if (project && !project.registered) return "Register this project with the loop to launch it.";

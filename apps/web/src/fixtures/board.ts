@@ -103,7 +103,14 @@ const STEPS: Seed[] = [
     kind: "agent",
     title: "Add Terms and Refund pages",
     detail: "Adds both pages, links them in the footer and on the unlock page, and opens a PR.",
-    doneAt: null
+    doneAt: null,
+    prs: ["https://github.com/example/numbertrek-site/pull/21"],
+    live: {
+      readAt: "2026-12-11T05:00:00Z",
+      prs: [
+        { url: "https://github.com/example/numbertrek-site/pull/21", repo: "example/numbertrek-site", number: 21, title: "Add Terms and Refund pages", state: "draft", checks: "pending", mergeable: "clean", mergedAt: null }
+      ]
+    }
   },
   {
     code: "AR-1",
@@ -111,14 +118,39 @@ const STEPS: Seed[] = [
     group: "Next",
     kind: "agent",
     title: "Get the open PRs ready to merge",
-    detail: "Checks each one is green and review-clean, fixes what isn't, and gives you one merge list."
+    detail: "Checks each one is green and review-clean, fixes what isn't, and gives you one merge list.",
+    prs: ["https://github.com/example/arcadia/pull/12", "https://github.com/example/arcadia/pull/13"],
+    live: {
+      readAt: "2026-12-11T05:00:00Z",
+      prs: [
+        { url: "https://github.com/example/arcadia/pull/12", repo: "example/arcadia", number: 12, title: "Add the park switch", state: "open", checks: "failing", mergeable: "conflicts", mergedAt: null },
+        { url: "https://github.com/example/arcadia/pull/13", repo: "example/arcadia", number: 13, title: "Write the loop verbs doc", state: "merged", checks: "none", mergeable: "unknown", mergedAt: "2026-12-11T03:10:00Z" }
+      ]
+    }
+  },
+  {
+    code: "AR-2",
+    project: "arcadia",
+    group: "Next",
+    kind: "agent",
+    title: "Finish the voice preview PR (#14)",
+    detail: "Reviews it, fixes what's left and hands you the merge.",
+    prs: ["https://github.com/example/arcadia/pull/14"],
+    doneAt: "2026-12-11T04:40:00Z",
+    doneBy: "merged",
+    live: {
+      readAt: "2026-12-11T05:00:00Z",
+      prs: [{ url: "https://github.com/example/arcadia/pull/14", repo: "example/arcadia", number: 14, title: "Voice preview", state: "merged", checks: "none", mergeable: "unknown", mergedAt: "2026-12-11T04:40:00Z" }]
+    }
   }
 ];
 
-export function fixtureBoard(): { title: string; asOf: string; projects: Board["projects"]; steps: Seed[] } {
+export function fixtureBoard(): { title: string; asOf: string; refreshedAt: string | null; refreshError: string | null; projects: Board["projects"]; steps: Seed[] } {
   return {
     title: "Focus Board",
     asOf: "2026-12-10T21:30:00Z",
+    refreshedAt: "2026-12-11T05:00:00Z",
+    refreshError: null,
     projects: [
       { slug: "ppn", title: "Private Practice Now", goal: "Announce the website and take the first paid client.", stand: ["The marketing site is live.", "The announcement draft is out of date."], registered: true },
       { slug: "midi", title: "MIDI Opener", goal: "Ship the next version to the App Store.", stand: ["The code is merged; the build and upload are left."], registered: true },

@@ -205,6 +205,19 @@ export interface BoardInstruction {
   link?: string;
 }
 
+/** A pull request as the board's last refresh read it. */
+export interface BoardPrState {
+  url: string;
+  repo: string;
+  number: number;
+  title: string | null;
+  state: "open" | "draft" | "merged" | "closed" | "unknown";
+  checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  mergeable: "clean" | "conflicts" | "unknown";
+  mergedAt: string | null;
+  error?: string;
+}
+
 export interface BoardTaskState {
   id: string;
   status: TaskStatus;
@@ -231,6 +244,13 @@ export interface BoardStep {
   taskId?: string | null;
   doneAt?: string | null;
   checked?: number[];
+  /** Pull request URLs this step is about. */
+  prs?: string[];
+  /** Who marked it done: the operator, or a refresh that saw its pull requests merge. */
+  doneBy?: "operator" | "merged" | null;
+  keepOpen?: boolean;
+  /** What the last refresh read about the step's pull requests (its own and its task's). */
+  live?: { prs: BoardPrState[]; readAt: string } | null;
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
 }
@@ -240,15 +260,23 @@ export interface BoardProject {
   title: string;
   goal: string;
   stand: string[];
+  /** owner/name on GitHub. */
+  repo?: string;
   /** Registered with the loop, so its agent steps can launch. */
   registered: boolean;
 }
 
 export interface Board {
   title: string;
-  /** When the board's facts were last read from the repos. */
+  /** When the board's words (each project's "where it stands") were last read from the repos. */
   asOf: string | null;
   updatedAt: string | null;
+  /** When the steps' pull requests were last read from GitHub. */
+  refreshedAt: string | null;
+  /** Why the last refresh couldn't read GitHub at all, if it couldn't. */
+  refreshError: string | null;
+  /** Whether this host refreshes the board (ARCADIA_BOARD_REFRESH=1), how often, and why not. */
+  refresh: { on: boolean; reason: string | null; everyMinutes: number | null };
   projects: BoardProject[];
   steps: BoardStep[];
   /** The loop's OFF switch is set: nothing launches. */
@@ -410,6 +438,8 @@ export interface OperatorSource {
   board(): Promise<Board>;
   /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
   launchStep(code: string): Promise<BoardStep>;
+  /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
+  refreshBoard(): Promise<Board>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
 

@@ -94,6 +94,7 @@ export const ROUTES = {
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
+  refreshBoard: { method: "POST", path: "/board/refresh", call: (s) => s.refreshBoard() },
   launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
   markStep: {
     method: "POST",
