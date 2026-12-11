@@ -190,3 +190,70 @@ describe("task sessions", () => {
     await expect(source.resumeTask("ppn", "nope", "again")).rejects.toMatchObject({ code: "not_found" });
   });
 });
+
+describe("work from the conversation", () => {
+  const input = { title: "Fix the email", acceptance: ["It names the practice"], persona: null, ask: "Can you fix the email?" };
+
+  it("refuses to start or stop while the host has launching off, and says why", async () => {
+    const source = createLoopSource(fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(source.startTask("ppn", input)).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/ARCADIA_BOARD_LAUNCH=1/) });
+    await expect(source.stopTask("ppn", "t")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("starts and stops through the host and passes the loop's refusals through word for word", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const taskId = loop.projects[0].tasks[0].id;
+    let refuse: string | null = null;
+    const calls: string[] = [];
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      start: async (slug, given) => {
+        if (refuse) throw new Error(refuse);
+        calls.push(`start ${slug}: ${given.title}`);
+        return { task: { id: taskId } };
+      },
+      stop: async (slug, id) => {
+        calls.push(`stop ${slug}/${id}`);
+      }
+    });
+    expect((await source.startTask("ppn", input)).id).toBe(taskId);
+    refuse = "Private Practice Now can't start another worker: 1 of 1 workers running.";
+    await expect(source.startTask("ppn", input)).rejects.toMatchObject({ code: "conflict", message: refuse });
+    const live = loop.projects[0].tasks.find((t) => t.status === "running" || t.status === "ready" || t.status === "needs-you" || t.status === "failed")!;
+    await source.stopTask("ppn", live.id);
+    expect(calls).toEqual(["start ppn: Fix the email", `stop ppn/${live.id}`]);
+    await expect(source.stopTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("raises the coordinator's question through the loop, or says the loop is too old", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const input = { question: "Which first?", body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] };
+    const old = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(old.raiseCard("ppn", input)).rejects.toMatchObject({ code: "unavailable" });
+    const given: unknown[] = [];
+    const card = { id: "card_1", project: "ppn", taskId: null, kind: "needs-you", title: "Which first?" };
+    const source = createLoopSource(Object.assign(loop, { raiseCoordinatorCard: (slug: string, i: unknown) => (given.push([slug, i]), { kind: "raised" as const, card: card as never }) }), { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    expect(await source.raiseCard("ppn", input)).toEqual({ status: "raised", card });
+    expect(given).toEqual([["ppn", input]]);
+    await expect(source.raiseCard("nope", input)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("restarts through the host, and only when launching is on", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const taskId = loop.projects[0].tasks[0].id;
+    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(off.restartTask("ppn", taskId)).rejects.toMatchObject({ code: "unavailable" });
+    let refuse: string | null = "It is waiting on a card; answer the card first.";
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      restart: async () => {
+        if (refuse) throw new Error(refuse);
+        return { task: { id: taskId } };
+      }
+    });
+    await expect(source.restartTask("ppn", taskId)).rejects.toMatchObject({ code: "conflict", message: refuse });
+    refuse = null;
+    expect((await source.restartTask("ppn", taskId)).id).toBe(taskId);
+    await expect(source.restartTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+});

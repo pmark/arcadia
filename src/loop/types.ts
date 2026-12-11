@@ -51,7 +51,7 @@ export interface LoopPlan {
   /** Lower runs first among approved plans. */
   priority: number;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
-  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -118,6 +118,8 @@ export interface LoopTask {
   allowTools?: string[];
   /** The Focus Board step this task was launched from, if any. */
   boardCode?: string | null;
+  /** The operator's own words that asked for this task in the Project's conversation (src/loop/conversation.ts). */
+  ask?: string;
   /** The governed Action id this task was imported from, if any. */
   sourceId?: string | null;
   /**

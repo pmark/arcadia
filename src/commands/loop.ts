@@ -50,21 +50,18 @@ export function prFlowMinutes(env: NodeJS.ProcessEnv = process.env): number {
  * The PR flow's ping sender, or undefined (pings off). Backends are resolved
  * at each ping, so `loop notify` takes effect without a restart. Push
  * backends switched on in config.json always get the pings. Discord gets them
- * as before (the bot's outbox in the resolved workspace) unless a push backend
- * is on while the Discord digest is off and no PR flow channel is set.
+ * too, as before (the bot's outbox in the resolved workspace), unless
+ * ARCADIA_PR_FLOW_DISCORD=0 turns that off (the pilot installer sets it for
+ * hosts with no Discord bot). With no push backend on, Discord always gets them.
  */
 function prFlowPing(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env): ((ping: FlowPing) => Promise<void>) | undefined {
   if (env[PR_FLOW_PINGS_ENV] !== "1") return undefined;
-  let saidDiscordDropped = false;
+  const discordOff = env.ARCADIA_PR_FLOW_DISCORD === "0";
   return async (ping) => {
     const config = loopApi.store.readConfig();
     const push = guardedBackends(pushBackendsReporting(config.push, (problem) => process.stderr.write(`PR flow pings: phone push left out: ${problem}\n`)), loopApi.store.stateDir);
     const prFlowChannel = (env.ARCADIA_PR_FLOW_CHANNEL ?? "").trim().toLowerCase();
-    const wantsDiscord = config.discord.enabled || prFlowChannel !== "" || !anyPushOn(config.push);
-    if (!wantsDiscord && !saidDiscordDropped) {
-      saidDiscordDropped = true;
-      process.stderr.write("PR flow pings go to phone push only: the Discord digest is off and ARCADIA_PR_FLOW_CHANNEL is unset.\n");
-    }
+    const wantsDiscord = !discordOff || !anyPushOn(config.push);
     const backends = [...push];
     if (wantsDiscord) {
       // A workspace that won't resolve costs only the Discord ping, never the phone push.

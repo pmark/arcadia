@@ -485,6 +485,8 @@ ARCADIA_APP_NOTIFY=1
 # Keep pull requests moving: review, merge button, and pings while one waits on you.
 ARCADIA_PR_FLOW=1
 ARCADIA_PR_FLOW_PINGS=1
+# PR pings go to your phone; no Discord bot on this Mac.
+ARCADIA_PR_FLOW_DISCORD=0
 ARCADIA_PORT=$PORT
 # This Mac's Tailscale name, for phone access (set by the installer).
 ARCADIA_ALLOW_HOSTS=$hosts

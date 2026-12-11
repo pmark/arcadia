@@ -103,6 +103,9 @@ describe("the Focus Board over HTTP", () => {
       const step = await (await post(`${served.url}api/v1/board/D-1/launch`)).json();
       expect(step.task).toMatchObject({ status: "running" });
       expect(launcher.started).toHaveLength(1);
+      // The launch joins the Project's conversation, drawn as the task's row.
+      const convo = (await (await fetch(`${served.url}api/v1/projects/demo/conversation`)).json()) as { from: { kind: string }; parts: unknown[] }[];
+      expect(convo.at(-1)).toMatchObject({ from: { kind: "system" }, parts: [{ kind: "text", text: "Launched from the Focus Board: D-1, Write the docs" }, { kind: "ref", ref: { kind: "task", id: step.task.id } }] });
       const again = await post(`${served.url}api/v1/board/D-1/launch`);
       expect(again.status).toBe(409);
       expect((await again.json()).message).toMatch(/already running/);

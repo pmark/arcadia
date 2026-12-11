@@ -16,6 +16,8 @@ import { Portfolio } from "./views/Portfolio.tsx";
 import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
+import { Companion } from "./components/Companion.tsx";
+import { TalkProvider } from "./client/talk.tsx";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -26,7 +28,9 @@ export function App({ labs = false }: { labs?: boolean }) {
   return (
     <SessionProvider enabled={labs} role={place.name === "remote" ? "remote" : "stage"}>
       <VoiceProvider enabled={labs}>
-        <Shell labs={labs} />
+        <TalkProvider>
+          <Shell labs={labs} />
+        </TalkProvider>
       </VoiceProvider>
     </SessionProvider>
   );
@@ -70,7 +74,13 @@ function Shell({ labs }: { labs: boolean }) {
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && <MergeDock />}
+        {place.name !== "remote" && (
+          // The bottom-right corner: the merge button beside the folded companion, neither over the other.
+          <>
+            <MergeDock />
+            <Companion portfolio={portfolio.data ?? null} />
+          </>
+        )}
         {labs && <CaptionDock />}
         {labs && <StageSync portfolio={portfolio.data ?? null} />}
       </Scope>

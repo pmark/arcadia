@@ -20,10 +20,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
+import type { ConversationTaskInput } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
@@ -47,6 +49,12 @@ export interface LaunchApiLike {
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
+  /** Optional, so an older loop still launches; without it the coordinator can't start conversation work. */
+  startConversationTask?(slug: string, input: ConversationTaskInput, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Starts a ready conversation task again. */
+  restartConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
+  stopConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
@@ -141,6 +149,16 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
       ? (slug: string, taskId: string, message: string) => launchApi.resumeTask!(slug, taskId, message, opts.launch!)
       : undefined;
+  const start =
+    opts.launch && launchApi && typeof launchApi.startConversationTask === "function"
+      ? (slug: string, input: ConversationTaskInput) => launchApi.startConversationTask!(slug, input, opts.launch!)
+      : undefined;
+  const stop =
+    opts.launch && launchApi && typeof launchApi.stopConversationTask === "function" ? (slug: string, taskId: string) => launchApi.stopConversationTask!(slug, taskId, opts.launch!) : undefined;
+  const restart =
+    opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
+      ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
+      : undefined;
   const refreshApi = opts.refresh ? (opts.api as unknown as Partial<RefreshApiLike>) : null;
   if (refreshApi && typeof refreshApi.refreshBoard !== "function") throw new Error("This loop can't refresh the board; update the Arcadia checkout.");
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
@@ -155,12 +173,14 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
+  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
+  // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
+  const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
   if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
   const prFlow: PrFlow | undefined =
@@ -200,9 +220,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       busy = true;
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
-      launchApi
+      void launchApi
         .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
+        .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
           busy = false;
         });

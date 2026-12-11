@@ -69,7 +69,7 @@ Discord is one way to hear from the loop, not a requirement. The same one-line d
 - `arcadia loop notify` shows what is on (never a token); `arcadia loop notify test` sends one test ping through everything that is on.
 - Each push is one line with a tap-to-open link (to the app when `appUrl` is set); "needs you" is sent above normal (ntfy priority 4 with a bell tag; Pushover normal priority, with everything else sent quiet at -1). The same line to the same backend within 10 minutes is sent once, and each backend sends at most 20 an hour (`<state>/push-log.json`). Settings live in `config.json` under `push`, written owner-only.
 - **Where digests come from.** A tick (`arcadia loop run`) sends them. The operator app sends them too for the workers it watches when started with `ARCADIA_APP_NOTIFY=1` (and launching on), so a phone hears about hand-launched work while the loop is off.
-- **PR flow pings** (`ARCADIA_PR_FLOW_PINGS=1`) go to every push backend that is on. They also go to Discord as before, unless a push backend is on while the Discord digest is off and `ARCADIA_PR_FLOW_CHANNEL` is unset.
+- **PR flow pings** (`ARCADIA_PR_FLOW_PINGS=1`) go to every push backend that is on. They also go to Discord as before, unless `ARCADIA_PR_FLOW_DISCORD=0` (the pilot installer sets it, since a tester has no Discord bot); with no push backend on, Discord gets them regardless.
 
 - A push backend that is on but misconfigured is left out and logged; the others, and Discord, still send.
 - **Privacy.** ntfy.sh and Pushover are third-party relays: they see each line (project names and headlines) and the link, never code or conversations. Self-host ntfy (`--server`) to keep even that in.

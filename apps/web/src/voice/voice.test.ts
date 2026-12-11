@@ -40,7 +40,11 @@ describe("grammar", () => {
     ["Number Trek", { kind: "go", target: { kind: "project", slug: "numbertrek" } }],
     ["go home", { kind: "go", target: { kind: "portfolio" } }],
     ["show docs", { kind: "go", target: { kind: "tab", tab: "docs" } }],
-    ["seen", { kind: "seen" }]
+    ["seen", { kind: "seen" }],
+    ["open messages", { kind: "companion", open: true }],
+    ["messages", { kind: "companion", open: true }],
+    ["close messages", { kind: "companion", open: false }],
+    ["show chat", { kind: "go", target: { kind: "tab", tab: "talk" } }]
   ])("%s", (said, want) => {
     expect(parse(said, projects)).toEqual(want);
   });

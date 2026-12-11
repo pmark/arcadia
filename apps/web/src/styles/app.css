@@ -1306,7 +1306,7 @@ a.btn-answer {
 /* ---------- Voice preview (UX-VISION.md; off unless ?voice=1) ---------- */
 main[data-labs] {
   /* Room for the caption dock, so it never covers the last row. */
-  padding-bottom: calc(var(--size-target-min) * 4);
+  padding-bottom: calc(var(--size-target-min) * 4 + var(--corner-row));
 }
 .mic[data-state="listening"] {
   border-color: var(--color-status-working);
@@ -1335,7 +1335,8 @@ main[data-labs] {
   position: fixed;
   z-index: var(--elevation-overlay-z);
   left: 50%;
-  bottom: var(--space-gap-related);
+  /* Above the corner's buttons (merge, companion), never over them. */
+  bottom: var(--corner-row);
   transform: translateX(-50%);
   width: min(calc(var(--space-measure) + var(--space-gap-section)), calc(100vw - var(--space-gap-group)));
   display: flex;
@@ -1532,7 +1533,7 @@ main[data-labs] {
     display: none;
   }
   .caption-dock {
-    bottom: 0;
+    bottom: var(--corner-row);
     width: 100vw;
     border-radius: var(--radius-card) var(--radius-card) 0 0;
   }
@@ -1555,13 +1556,14 @@ main[data-labs] {
 .merge-fab {
   position: fixed;
   z-index: var(--elevation-overlay-z);
-  right: max(var(--space-gap-group), env(safe-area-inset-right));
-  bottom: max(var(--space-gap-group), env(safe-area-inset-bottom));
+  /* Beside the folded companion, which owns the corner itself (see .companion). */
+  right: calc(var(--corner-right) + var(--corner-button) + var(--space-gap-related));
+  bottom: calc(var(--corner-bottom) + (var(--corner-button) - var(--size-target-min) - var(--space-gap-related)) / 2);
   display: inline-flex;
   align-items: center;
   gap: var(--space-gap-related);
   min-height: calc(var(--size-target-min) + var(--space-gap-related));
-  max-width: min(22rem, calc(100vw - 2 * var(--space-gap-group)));
+  max-width: min(22rem, calc(100vw - var(--corner-right) - var(--corner-button) - var(--space-gap-related) - var(--space-gap-group)));
   padding: 0 var(--space-inset-card) 0 var(--space-inset-control);
   overflow: hidden;
   border-radius: var(--radius-round);
@@ -1658,4 +1660,356 @@ main[data-labs] {
 }
 .merge-said[data-ok] {
   border-left-color: var(--color-status-done);
+}
+
+/* Work started from the Project conversation (docs/design/project-coordinator). */
+.task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  align-self: stretch;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+}
+.task-row-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.task-row-title {
+  color: inherit;
+  font-weight: 600;
+}
+.task-row-status {
+  align-items: flex-start;
+}
+.task-row-actions {
+  align-self: center;
+  flex-wrap: wrap;
+}
+.work-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.composer-hint {
+  margin: 0;
+}
+
+/* ---------- The companion: the coordinator folded into the corner ---------- */
+/* See components/Companion.tsx. The corner row holds the companion (rightmost)
+   and the merge button beside it; panels and the caption dock open above it. */
+.shell {
+  --corner-right: max(var(--space-gap-group), env(safe-area-inset-right));
+  --corner-bottom: max(var(--space-gap-group), env(safe-area-inset-bottom));
+  --corner-button: calc(var(--size-target-min) + var(--space-gap-related) + var(--space-gap-tight));
+  --corner-row: calc(var(--corner-bottom) + var(--corner-button) + var(--space-gap-related));
+}
+@media (max-width: 700px) {
+  .shell {
+    --corner-right: max(var(--space-gap-related), env(safe-area-inset-right));
+    --corner-bottom: max(var(--space-gap-related), env(safe-area-inset-bottom));
+  }
+}
+/* The page scrolls clear of the corner row, so its last line is never under a button. */
+.main {
+  padding-bottom: calc(var(--space-gap-section) + var(--corner-button));
+}
+.companion-fab {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  right: var(--corner-right);
+  bottom: var(--corner-bottom);
+  display: grid;
+  place-items: center;
+  width: var(--corner-button);
+  height: var(--corner-button);
+  padding: 0;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  backdrop-filter: blur(var(--blur-chrome));
+  cursor: pointer;
+  transition: filter var(--motion-duration-quick) var(--motion-ease-standard), transform var(--motion-duration-instant) var(--motion-ease-standard);
+}
+.companion-fab:hover {
+  filter: brightness(var(--state-hover));
+}
+.companion-fab:active {
+  transform: scale(0.96);
+}
+.companion-fab:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 3px;
+}
+/* A card waits on the operator somewhere: the ring turns amber (notice, not interrupt). */
+.companion-fab[data-urgent]:not([data-open]) {
+  border: 3px solid var(--color-status-attention);
+}
+.companion-face {
+  display: grid;
+  place-items: center;
+}
+.companion-badge {
+  position: absolute;
+  top: calc(var(--space-gap-tight) * -1);
+  right: calc(var(--space-gap-tight) * -1);
+  min-width: calc(var(--size-target-min) / 2);
+  height: calc(var(--size-target-min) / 2);
+  padding: 0 var(--space-gap-tight);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-round);
+  background: var(--color-intent-primary);
+  color: var(--color-brand-accent-ink);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: 700;
+  border: 2px solid var(--color-surface-raised);
+}
+.companion-peek {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  right: var(--corner-right);
+  bottom: var(--corner-row);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-width: min(20rem, calc(100vw - 2 * var(--corner-right)));
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border-radius: var(--radius-card);
+  border-bottom-right-radius: var(--radius-bubble-tail);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  text-align: left;
+  cursor: pointer;
+  animation: companion-peek var(--motion-duration-arrival) var(--motion-ease-enter) both;
+}
+.companion-peek-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@keyframes companion-peek {
+  0% {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  6%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.companion-panel {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  right: var(--corner-right);
+  bottom: var(--corner-row);
+  width: min(26rem, calc(100vw - 2 * var(--corner-right)));
+  max-height: calc(100dvh - var(--corner-row) - var(--size-target-min) - var(--space-gap-section));
+  /* Header and composer stay put; what's between scrolls. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-sheet);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  backdrop-filter: blur(var(--blur-chrome));
+  animation: companion-open var(--motion-duration-settle) var(--motion-ease-enter);
+  transform-origin: bottom right;
+}
+@keyframes companion-open {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+}
+@media (max-width: 700px) {
+  .companion-panel {
+    left: var(--corner-right);
+    width: auto;
+  }
+}
+.companion-head {
+  align-items: center;
+  flex: none;
+}
+.companion-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room for focus rings inside the scroller. */
+  padding: var(--space-gap-tight);
+  margin: calc(var(--space-gap-tight) * -1);
+}
+.companion-composer,
+.companion-hint {
+  flex: none;
+}
+.companion-to {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  color: var(--color-ink-secondary);
+}
+.companion-to select {
+  min-height: calc(var(--size-target-min) - var(--space-gap-related));
+  max-width: 14rem;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-primary);
+  font: inherit;
+  padding: 0 var(--space-gap-related);
+}
+.companion-to select:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.companion-list,
+.companion-thread {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.companion-item {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+}
+.companion-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-dot {
+  width: var(--space-gap-related);
+  height: var(--space-gap-related);
+  border-radius: var(--radius-round);
+  background: var(--color-intent-primary);
+  flex: none;
+}
+.companion-now {
+  padding-bottom: var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+}
+.companion-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-width: 90%;
+  align-self: flex-start;
+}
+.companion-line[data-from="operator"] {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.companion-line[data-from="system"] {
+  align-self: center;
+}
+.companion-bubble {
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border-top-left-radius: var(--radius-bubble-tail);
+  background: var(--color-surface-sunken);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.companion-line[data-from="operator"] .companion-bubble {
+  background: var(--color-surface-bubble);
+  border: 1px solid var(--color-line-bubble);
+  border-radius: var(--radius-card);
+  border-bottom-right-radius: var(--radius-bubble-tail);
+}
+.companion-new {
+  color: var(--color-brand-accent-text);
+}
+.companion-composer {
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: flex-end;
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-line-subtle);
+}
+.companion-composer textarea {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  min-height: var(--size-target-min);
+  max-height: 30vh;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+}
+.companion-composer textarea:focus-visible {
+  outline: none;
+}
+.companion-composer:focus-within {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.companion-hint {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.convo-reply {
+  align-self: flex-start;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-fab,
+  .companion-panel {
+    transition: none;
+    animation: none;
+  }
+  /* The peek still comes and goes, as one change with no movement. */
+  .companion-peek {
+    animation-name: companion-peek-still;
+  }
+  @keyframes companion-peek-still {
+    0%,
+    95% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}
+@media print {
+  .companion-fab,
+  .companion-panel,
+  .companion-peek {
+    display: none;
+  }
+}
+/* A modal sheet (a record, the merge sheet, a board step) has the floor: the corner steps aside. */
+.shell:has([aria-modal="true"]) :is(.companion-fab, .companion-peek, .companion-panel) {
+  display: none;
 }
