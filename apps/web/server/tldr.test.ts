@@ -188,6 +188,19 @@ describe("cards about finished work", () => {
     expect(out.split("Finished in the window:")[1]).toContain("first try");
   });
 
+  it("keeps a merge wait when a resumed task's newest card is a plain Done", () => {
+    const resumed = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: ["https://github.com/example/garden/pull/218"] } : t)) };
+    const cardsNow = [info({ id: "a", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" }), info({ id: "b", taskId: "t1", title: "Done: resumed", createdAt: "2026-03-06T11:00:00Z" })];
+    const out = tldrSnapshot({ project: resumed, cards: cardsNow, board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[0]).toContain("Done: resumed");
+  });
+
+  it("drops an old Done card once its task failed again", () => {
+    const text = snap([info({ id: "x", taskId: "t3", title: "Done: before the failure" })]);
+    expect(text).not.toContain("before the failure");
+    expect(text.split("Failed or stuck:")[1]).toContain("Import timed out twice");
+  });
+
   it("dates a wait older than six days", () => {
     const text = snap([info({ id: "o2", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T18:00:00Z" })]);
     expect(text).toContain("Fri, Feb 20, 10:00 AM");

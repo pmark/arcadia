@@ -32,13 +32,15 @@ kept between one day and one week back (the last day when there was none):
 
 Each task appears once: when a card tells it, the task's own line is left out,
 except that a task waiting on the operator is listed unless an open decision
-card asks for it. A merge wait is listed however old it is.
-A "Ready to merge" card counts as waiting on them while the board shows its
-pull requests unmerged (from the board, else the task's own record, else until
-they acknowledge it); only a task's newest result card counts, and an acknowledged result still counts as done. Times arrive already
-written in the operator's time zone, which is the host's, since the host is
-their own machine ("Thu 9:18 PM", with the date when older than six days). The snapshot is its own
-block in the prompt, apart from the conversation.
+card asks for it. Only a task's newest result card counts, and only while the
+task is still done. That result waits on the operator while the task's pull
+requests are unmerged (from the board, else the task's own record; with
+neither, a "Ready to merge" card waits until they acknowledge it), and a merge
+wait is listed however old it is. Otherwise it counts as done, acknowledged or
+not. Times arrive already written in the operator's time zone, which is the
+host's, since the host is their own machine ("Thu 9:18 PM", with the date when
+older than six days). The snapshot is its own block in the prompt, apart from
+the conversation.
 
 Anything else (the recent conversation, the repository) is context, read only
 when the snapshot leaves a "Needs you" item unclear. Outside the operator app,
