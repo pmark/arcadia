@@ -120,6 +120,51 @@ describe("the Focus Board over HTTP", () => {
   });
 });
 
+describe("refreshing the Focus Board over HTTP", () => {
+  const PR = "https://github.com/acme/docs/pull/5";
+  const withPr = { ...BOARD, steps: [{ ...BOARD.steps[0], prs: [PR] }, BOARD.steps[1]] };
+
+  it("is off unless the host turned it on", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(withPr);
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" } });
+    try {
+      const board = await (await fetch(`${served.url}api/v1/board`)).json();
+      expect(board.refresh).toEqual({ on: false, reason: expect.stringMatching(/ARCADIA_BOARD_REFRESH=1/), everyMinutes: null });
+      expect(board.refreshedAt).toBeNull();
+      expect((await post(`${served.url}api/v1/board/refresh`)).status).toBe(503);
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+
+  it("reads GitHub at start and on the press, and marks a merged step done", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(withPr);
+    let state: "open" | "merged" = "open";
+    let reads = 0;
+    const reader = async (url: string) => {
+      reads += 1;
+      return { url, repo: "acme/docs", number: 5, title: "Docs", state, checks: "passing" as const, mergeable: "clean" as const, mergedAt: state === "merged" ? "2026-12-11T04:00:00Z" : null };
+    };
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" }, refresh: { reader, everyMinutes: 15 } });
+    try {
+      for (let i = 0; i < 40 && reads === 0; i += 1) await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 25));
+      let board = await (await fetch(`${served.url}api/v1/board`)).json();
+      expect(board.refresh).toEqual({ on: true, reason: null, everyMinutes: 15 });
+      expect(board.refreshedAt).toEqual(expect.any(String));
+      expect(board.steps[0].live.prs[0]).toMatchObject({ number: 5, state: "open" });
+      state = "merged";
+      board = await (await post(`${served.url}api/v1/board/refresh`)).json();
+      expect(board.steps[0]).toMatchObject({ doneBy: "merged", doneAt: "2026-12-11T04:00:00Z" });
+      expect(api.status().gate.state).toBe("disabled");
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+});
+
 describe("task sessions over HTTP", () => {
   it("are off by default, read-only with ARCADIA_TASK_SESSIONS=1, and resume only when launching is on too", async () => {
     const { api, stateDir } = loop();

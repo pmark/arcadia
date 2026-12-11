@@ -882,6 +882,11 @@ a {
   gap: var(--space-gap-related);
   align-items: start;
 }
+/* A step's pull requests: glyph, words, link. */
+.criteria.pr-list li {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+}
 
 /* ---------- Sheet (overlay) ---------- */
 .scrim {

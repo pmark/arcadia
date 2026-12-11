@@ -104,6 +104,8 @@ Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the
    ```
 5. Open http://127.0.0.1:3031/ and press Launch on an agent step. Expected: the step turns blue ("Working", "<persona> started just now"); a worker starts in its own worktree under `<state>/runs/`; within 30 seconds of it finishing, the step shows its summary and PR, or a failed card with Try again / Skip.
 
+To keep each step's pull requests fresh (and mark a step done when its pull request merges), add `ARCADIA_BOARD_REFRESH=1` to step 4. The app then reads GitHub through `gh` at start, every 15 minutes and when you press Refresh beside "Status as of" at the top of the board. Give a project `"repo": "owner/name"` and a step `"prs": ["#123"]` (or end its title with `(#123)`) in the board file; `pnpm arcadia loop board refresh` does one refresh by hand. Expected: the step's line reads e.g. "#1009 is open: checks pass, merges cleanly", and once it merges, "Done: #1009 merged 5 minutes ago".
+
 Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
 ## Pictures on cards (workers' half off by default)

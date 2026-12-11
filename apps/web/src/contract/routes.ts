@@ -94,6 +94,7 @@ export const ROUTES = {
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
+  refreshBoard: { method: "POST", path: "/board/refresh", call: (s) => s.refreshBoard() },
   loopSwitch: { method: "GET", path: "/loop", call: (s) => s.loopSwitch() },
   setLoop: {
     method: "POST",

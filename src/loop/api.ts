@@ -22,7 +22,24 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
-import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard, stepBusyReason, writeBoard, type BoardImportReport, type BoardStep, type BoardView } from "./board.js";
+import {
+  applyRefresh,
+  boardView,
+  findStep,
+  mergeBoard,
+  parseBoard,
+  prepareStepTask,
+  readBoard,
+  readPrs,
+  stepBusyReason,
+  trackedPrs,
+  writeBoard,
+  type BoardImportReport,
+  type BoardRefreshReport,
+  type BoardStep,
+  type BoardView,
+  type PrReader
+} from "./board.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -396,10 +413,37 @@ export class LoopApi {
       const count = step.instructions?.length ?? 0;
       step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
     }
-    if (patch.done !== undefined) step.doneAt = patch.done ? at : null;
+    if (patch.done === true) {
+      step.doneAt = at;
+      step.doneBy = "operator";
+      delete step.keepOpen;
+    } else if (patch.done === false) {
+      // Taken back by hand: a refresh won't mark it done again from the same merged pull requests.
+      if (step.doneBy === "merged") step.keepOpen = true;
+      step.doneAt = null;
+      step.doneBy = null;
+    }
     board!.updatedAt = at;
     writeBoard(this.store.stateDir, board!);
     return step;
+  }
+
+  /**
+   * Reads every step's pull requests from GitHub (read-only) and writes what
+   * it found onto the board, with the time it read them. A step whose pull
+   * requests all merged is marked done. Never starts or changes any work.
+   */
+  async refreshBoard(reader: PrReader): Promise<BoardRefreshReport> {
+    const taskOf = (step: BoardStep) => (step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined);
+    const first = readBoard(this.store.stateDir);
+    if (!first) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
+    const read = await readPrs(first.steps.flatMap((step) => trackedPrs(step, taskOf(step))), reader);
+    // Read the board again after the slow part, so a press made meanwhile (a tick, a launch, an import) isn't lost.
+    const board = readBoard(this.store.stateDir);
+    if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");
+    const report = applyRefresh(board, read, taskOf, this.clock());
+    writeBoard(this.store.stateDir, board);
+    return report;
   }
 
   /**

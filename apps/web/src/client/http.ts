@@ -50,6 +50,7 @@ export function createHttpSource(base = ""): OperatorSource {
     docs: (slug) => call("docs", { slug }),
     doc: (slug, path) => call("doc", { slug }, { path }),
     board: () => call("board"),
+    refreshBoard: () => call("refreshBoard"),
     launchStep: (code) => call("launchStep", { code }),
     markStep: (code, patch) => call("markStep", { code }, {}, patch),
     artifactUrl: (cardId, file) => `${base}${artifactPath(cardId, file)}`,

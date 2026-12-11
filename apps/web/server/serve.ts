@@ -9,6 +9,8 @@
  * only when the operator presses it. With
  * `launch` (ARCADIA_BOARD_LAUNCH=1) the board's Launch button starts one
  * worker per press, and the process polls running workers to record results.
+ * With `refresh` (ARCADIA_BOARD_REFRESH=1) it reads the board's pull requests
+ * from GitHub at start, every few minutes and when the operator asks.
  */
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
@@ -20,6 +22,18 @@ import { coordinatorFromEnv, operatorAppHandler, sessionFromEnv } from "./host.t
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
 export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
+
+/** The slice of LoopApi that refreshing the board needs. */
+export interface RefreshApiLike {
+  refreshBoard(reader: RefreshDeps["reader"]): Promise<unknown>;
+}
+
+/** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
+export interface RefreshDeps {
+  /** Reads one pull request (src/loop/github.ts githubPrReader). */
+  reader: (url: string) => Promise<unknown>;
+  everyMinutes: number;
+}
 
 /** The slice of LoopApi that launching and watching workers needs. */
 export interface LaunchApiLike {
@@ -59,6 +73,8 @@ export interface ServeOptions {
   launch?: LaunchDeps;
   /** Poll interval while launching is on (tests shorten it). */
   watchEveryMs?: number;
+  /** Refreshes the board's pull requests at start, on a timer and on demand. The CLI passes it only when ARCADIA_BOARD_REFRESH=1. */
+  refresh?: RefreshDeps;
 }
 
 export interface Served {
@@ -93,7 +109,21 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
       ? (slug: string, taskId: string, message: string) => launchApi.resumeTask!(slug, taskId, message, opts.launch!)
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume });
+  const refreshApi = opts.refresh ? (opts.api as unknown as Partial<RefreshApiLike>) : null;
+  if (refreshApi && typeof refreshApi.refreshBoard !== "function") throw new Error("This loop can't refresh the board; update the Arcadia checkout.");
+  const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+  // One refresh at a time: a press while the timer's is running shares it.
+  let inFlight: Promise<unknown> | null = null;
+  const refresh =
+    opts.refresh && refreshApi
+      ? () => {
+          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader).finally(() => {
+            inFlight = null;
+          });
+          return inFlight;
+        }
+      : undefined;
+  const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
   const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir: join(opts.stateDir, "web"), env });
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
@@ -115,11 +145,18 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       launchApi
         .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined })
-        .catch((error: unknown) => (opts.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
+        .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           busy = false;
         });
     }, opts.watchEveryMs ?? WATCH_EVERY_MS);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+  }
+  if (refresh) {
+    const quietly = () => void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));
+    quietly();
+    const timer = setInterval(quietly, Math.max(2, opts.refresh!.everyMinutes) * 60_000);
     timer.unref();
     server.once("close", () => clearInterval(timer));
   }

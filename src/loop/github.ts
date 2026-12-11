@@ -1,5 +1,6 @@
-/** The default merge check: asks GitHub, through the gh CLI, whether a pull request merged. */
+/** GitHub reads through the gh CLI: the loop's merge check and the Focus Board's pull request reader. */
 import { execFile } from "node:child_process";
+import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 
 export const githubMergeCheck: MergeCheck = (url) => {
@@ -13,4 +14,88 @@ export const githubMergeCheck: MergeCheck = (url) => {
       resolve(merged === "true" ? "merged" : state === "closed" ? "closed" : "open");
     });
   });
+};
+
+/** Runs `gh api <path>` and parses its JSON, or rejects with gh's own words. */
+function ghJson(apiPath: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    execFile("gh", ["api", apiPath], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        const said = `${stderr ?? ""}`.trim().split("\n").filter(Boolean).at(-1);
+        const why = said || error.message;
+        // gh's own words, kept short enough for one line on the board.
+        return reject(new Error(why.length > 200 ? `${why.slice(0, 199)}…` : why));
+      }
+      try {
+        resolve(JSON.parse(stdout));
+      } catch {
+        reject(new Error("gh returned something that isn't JSON."));
+      }
+    });
+  });
+}
+
+type Run = { status?: string; conclusion?: string | null };
+
+/** Folds check runs and commit statuses into one word. */
+export function foldChecks(runs: Run[], statuses: { state?: string }[]): BoardPrState["checks"] {
+  if (runs.length === 0 && statuses.length === 0) return "none";
+  const bad = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"]);
+  if (runs.some((run) => bad.has(run.conclusion ?? "")) || statuses.some((status) => status.state === "failure" || status.state === "error")) return "failing";
+  if (runs.some((run) => run.status !== "completed") || statuses.some((status) => status.state === "pending")) return "pending";
+  return "passing";
+}
+
+/**
+ * The default pull request reader for Focus Board refreshes: state, draft,
+ * merge time, mergeability and the head commit's checks, through the gh CLI.
+ * Read-only. Never throws: trouble comes back as state "unknown" with why.
+ */
+export const githubPrReader: PrReader = async (url) => {
+  const parsed = parsePrUrl(url);
+  if (!parsed) return unknownPr(url, null, "not a GitHub pull request URL");
+  const base = `repos/${parsed.repo}`;
+  try {
+    const pr = (await ghJson(`${base}/pulls/${parsed.number}`)) as {
+      title?: string;
+      state?: string;
+      draft?: boolean;
+      merged?: boolean;
+      merged_at?: string | null;
+      mergeable?: boolean | null;
+      mergeable_state?: string;
+      head?: { sha?: string };
+    };
+    const state: BoardPrState["state"] = pr.merged || pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
+    const out: BoardPrState = {
+      url,
+      repo: parsed.repo,
+      number: parsed.number,
+      title: typeof pr.title === "string" ? pr.title.slice(0, 300) : null,
+      state,
+      checks: "unknown",
+      mergeable: "unknown",
+      mergedAt: pr.merged_at ?? null
+    };
+    if (state === "open" || state === "draft") {
+      out.mergeable = pr.mergeable_state === "dirty" || pr.mergeable === false ? "conflicts" : pr.mergeable === true ? "clean" : "unknown";
+      const sha = pr.head?.sha;
+      if (sha && /^[0-9a-f]{7,64}$/i.test(sha)) {
+        try {
+          const [runs, status] = (await Promise.all([ghJson(`${base}/commits/${sha}/check-runs?per_page=100`), ghJson(`${base}/commits/${sha}/status`)])) as [
+            { check_runs?: Run[] },
+            { statuses?: { state?: string }[] }
+          ];
+          out.checks = foldChecks(runs.check_runs ?? [], status.statuses ?? []);
+        } catch {
+          out.checks = "unknown";
+        }
+      }
+    } else {
+      out.checks = "none";
+    }
+    return out;
+  } catch (error) {
+    return unknownPr(url, parsed, error instanceof Error ? error.message : String(error));
+  }
 };

@@ -3,6 +3,7 @@ import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, Persona, 
 import { useWrite } from "../client/data.tsx";
 import { go, href } from "../client/router.ts";
 import { boardStepStatus } from "../design/status.ts";
+import { prLine, prStatus } from "../design/prs.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Insignia } from "../components/Insignia.tsx";
@@ -340,6 +341,8 @@ function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep;
         {step.kind === "agent-mac" && !task && <span className="t-small">The worker runs on this Mac, in its own copy of the repo, with the Mac's own tools.</span>}
       </section>
 
+      {(step.live?.prs.length ?? 0) > 0 && <PullRequests step={step} />}
+
       {project && !project.registered && (
         <section className="stack" aria-label="Register the project">
           <p style={{ margin: 0 }}>
@@ -382,5 +385,37 @@ function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep;
         </p>
       )}
     </>
+  );
+}
+
+/** The step's pull requests as the last refresh read them, each with its status and a link. */
+function PullRequests({ step }: { step: BoardStep }) {
+  const live = step.live!;
+  return (
+    <section className="stack" aria-labelledby={`prs-${step.code}`}>
+      <span className="spread">
+        <h3 id={`prs-${step.code}`} className="t-label" style={{ margin: 0 }}>
+          Pull requests
+        </h3>
+        <time className="t-label" dateTime={live.readAt}>
+          as of {ago(live.readAt)}
+        </time>
+      </span>
+      <ul className="criteria pr-list">
+        {live.prs.map((pr) => {
+          const { status, word } = prStatus(pr);
+          return (
+            <li key={pr.url}>
+              <StatusGlyph status={status} size="md" label={word} />
+              <span>
+                {pr.title ? <>{pr.title}. </> : null}
+                <span className="t-small">{prLine(pr)}.</span>
+              </span>
+              <ExtLink url={pr.url} className="btn btn-quiet" />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

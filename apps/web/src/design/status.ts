@@ -3,6 +3,7 @@
  * never invents a state: if a record's state is missing here, it reads as
  * `unknown`, which is never drawn as calm.
  */
+import { openPrsStatus } from "./prs.ts";
 import type { BoardStep, LoopProject, PlanStatus, ProposalStatus, Status, TaskStatus } from "../contract/operator.ts";
 
 export const STATUSES: readonly Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
@@ -74,10 +75,15 @@ export function isBlocked(task: { status: TaskStatus; dependsOn: string[] }, byI
  * `attention` (a launched task waiting on its card); a step that is simply
  * the operator's to do is `waiting`, worded "Yours".
  */
-export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task">): { status: Status; word: string } {
+export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task"> & Partial<Pick<BoardStep, "live">>): { status: Status; word: string } {
   if (step.doneAt) return { status: "done", word: "Done" };
   if (step.kind === "you") return (step.checked?.length ?? 0) > 0 ? { status: "working", word: "Under way" } : { status: "waiting", word: "Yours" };
   const task = step.task;
+  // A worker at it, waiting on a card or failed says more than its pull requests; otherwise their state is the news.
+  // A done task with nothing left to merge already saw its pull request merge, sooner than the next refresh.
+  const settled = task?.status === "running" || task?.status === "needs-you" || task?.status === "failed" || (task?.status === "done" && task.pendingMerges.length === 0);
+  const prs = settled ? null : openPrsStatus(step.live?.prs ?? []);
+  if (prs) return prs;
   if (!task) return { status: "idle", word: "Not started" };
   switch (task.status) {
     case "ready":
@@ -98,6 +104,6 @@ export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "check
 }
 
 /** Steps that are finished, by hand or by a merged task. */
-export function isStepDone(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task">): boolean {
+export function isStepDone(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task"> & Partial<Pick<BoardStep, "live">>): boolean {
   return boardStepStatus(step).status === "done";
 }
