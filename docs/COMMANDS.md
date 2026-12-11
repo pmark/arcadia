@@ -2643,6 +2643,8 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `off [reason...]` | Start no new loop task; running workers finish. |
 | `on` | Let the loop start tasks again. |
 | `dry-run` | Show what the next ticks would do on a scratch copy of the state; starts no worker and never writes the state. |
+| `run` | Run a tick every few minutes until stopped (`--every <minutes>`, `--provider`, `--worker`). |
+| `discord <on\|off>` | Send each digest as one short Discord ping with one link (`--channel`, `--app-url`). |
 | `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--provider`, `--worker`). |
 | `board [show]` | List the Focus Board's steps and their status. |
 | `board import <file>` | Load a board JSON file, keeping launches and ticks for steps whose codes survive. |
