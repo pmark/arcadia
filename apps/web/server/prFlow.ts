@@ -109,6 +109,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoReviewed = new Set<string>();
   /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
   const autoFixed = new Set<string>();
+  /** Heads the sweep has told GitHub are waiting for a reviewer. */
+  const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
   const republished = new Set<string>();
   /** The files each head changes, by repo#number@sha (a head's files are fixed; its labels are read fresh every sweep). */
@@ -200,6 +202,15 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       opts.reviews.start(requestFor(slug, pr));
       reviewing += 1;
       opts.onLog?.(`PR flow: started an independent review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
+    }
+    // Heads still waiting for a reviewer say so on GitHub, so a green pull request doesn't look ready.
+    for (const pr of prs) {
+      const slug = slugOf.get(prKey(pr));
+      const once = `${prKey(pr)}@${pr.headSha}`;
+      if (pr.stage !== "needs-review" || !slug || autoReviewed.has(once) || announced.has(once) || !opts.reviews.queued) continue;
+      announced.add(once);
+      const why = pr.review.state === "failed" ? "The last review didn't finish; another starts when a reviewer is free." : `${maxReviews} reviews are already running; this one starts when a reviewer is free.`;
+      void opts.reviews.queued(requestFor(slug, pr), why).catch(() => announced.delete(once));
     }
     if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings, unread);
 

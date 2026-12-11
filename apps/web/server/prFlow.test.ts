@@ -33,7 +33,9 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
+  const queued: string[] = [];
   const reviews: ReviewGate = {
+    queued: async (r) => void queued.push(`${r.repo}#${r.number}@${r.headSha}`),
     status: (r): ReviewStatus => {
       const v = verdicts[r.headSha];
       if (!v) return { state: "none" };
@@ -104,7 +106,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     logFile: join(dir, "log.jsonl"),
     now: () => clock
   });
-  return { flow, calls, started, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -131,6 +133,16 @@ describe("PR flow sweep", () => {
     expect(view.prs[0].stage).toBe("reviewing");
     await h.flow.sweep();
     expect(h.started).toHaveLength(1);
+  });
+
+  it("tells GitHub a head waits for a reviewer when the review slots are full, once per head", async () => {
+    const prs = [12, 13, 14].map((n) => open({ number: n, headSha: `sha${n}aaaa` }));
+    const h = harness({ verdicts: {}, prs });
+    await h.flow.sweep();
+    expect(h.started.map((r) => r.number)).toEqual([12, 13]);
+    expect(h.queued).toEqual(["acme/storefront#14@sha14aaaa"]);
+    await h.flow.sweep();
+    expect(h.queued).toHaveLength(1);
   });
 
   it("with auto-fix on, starts Ellis once per head as the loop, not the operator", async () => {

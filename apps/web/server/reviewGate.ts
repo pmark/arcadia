@@ -84,6 +84,12 @@ export interface ReviewGate {
    * a pass recorded before statuses were published. True when one was sent.
    */
   republish(request: ReviewRequest): Promise<boolean>;
+  /**
+   * Says on GitHub that this head waits for a review the gate hasn't started yet (a pending
+   * status, and the review comment when comments are on), so a green pull request doesn't look
+   * ready while it waits. Optional, so older fakes and gates still fit.
+   */
+  queued?(request: ReviewRequest, why: string): Promise<void>;
 }
 
 /**
@@ -95,8 +101,54 @@ export const REVIEW_STATUS_CONTEXT = "arcadia/independent-review";
 
 export type ReviewStatusState = "pending" | "success" | "failure" | "error";
 
-/** Sends one commit status. Throws when GitHub refuses; the gate logs and carries on. */
-export type ReviewStatusPublisher = (request: ReviewRequest, state: ReviewStatusState, description: string) => Promise<void>;
+/** Sends one commit status, linking `targetUrl` when given. Throws when GitHub refuses; the gate logs and carries on. */
+export type ReviewStatusPublisher = (request: ReviewRequest, state: ReviewStatusState, description: string, targetUrl?: string) => Promise<void>;
+
+/**
+ * Writes the pull request's one review comment (created once, then edited in place, the way
+ * CodeRabbit keeps its summary current) and returns its URL. Throws when GitHub refuses.
+ */
+export type ReviewCommentPublisher = (request: ReviewRequest, body: string) => Promise<string | null>;
+
+/** Marks the comment the gate keeps current, so it is found and edited rather than added again. */
+export const REVIEW_COMMENT_MARKER = "<!-- arcadia-independent-review -->";
+
+export type ReviewPhase = { phase: "queued"; why: string } | { phase: "running"; startedAt: string } | { phase: "done"; receipt: ReviewReceipt };
+
+const hhmm = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(iso) ? `${iso.slice(11, 16)} UTC` : iso);
+
+/** The review comment's Markdown for one phase of one head. */
+export function reviewComment(request: ReviewRequest, now: ReviewPhase): string {
+  const head = `\`${request.headSha.slice(0, 7)}\``;
+  const lines = [REVIEW_COMMENT_MARKER, "### Arcadia independent review", ""];
+  if (now.phase === "queued") {
+    lines.push(`⏳ **Waiting for review** of ${head}. ${now.why}`, "", "Not ready to merge until this review passes.");
+  } else if (now.phase === "running") {
+    lines.push(`🔎 **Reviewing** ${head}, started ${hhmm(now.startedAt)}. This usually takes a few minutes.`, "", "Not ready to merge until this review passes.");
+  } else {
+    const r = now.receipt;
+    const findings = (severity: ReviewFinding["severity"]) =>
+      r.findings
+        .filter((f) => f.severity === severity)
+        .slice(0, 10)
+        .map((f) => `- ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ""}\` ` : ""}${f.summary.replace(/\s+/g, " ").slice(0, 300)}`);
+    if (r.verdict === "pass") {
+      const minor = findings("minor");
+      lines.push(`✅ **Passed** at ${head}, ${hhmm(r.endedAt)}${minor.length ? `, with ${r.findings.length} minor note${r.findings.length === 1 ? "" : "s"}:` : "."}`);
+      if (minor.length) lines.push("", ...minor);
+    } else if (r.verdict === "blocking") {
+      const blocking = findings("blocking");
+      lines.push(`❌ **Blocking** at ${head}, ${hhmm(r.endedAt)}. It needs a fix and a new review before it can merge:`, "", ...blocking);
+      const minor = findings("minor");
+      if (minor.length) lines.push("", "Minor notes:", "", ...minor);
+    } else {
+      lines.push(`⚠️ **The review didn't finish** at ${head}: ${(r.reason ?? "no reason given").replace(/\s+/g, " ").slice(0, 300)}. Another review starts on a later sweep.`);
+    }
+    lines.push("", `Reviewed by ${r.skill} on ${r.model}.`);
+  }
+  lines.push("", "<sub>Kept current by Arcadia's PR flow. Every push starts a new review of the new head.</sub>");
+  return lines.join("\n");
+}
 
 /** The GitHub status for a finished review: pass is success, blocking is failure, a review that didn't finish is error. */
 export function statusOf(receipt: ReviewReceipt): { state: ReviewStatusState; description: string } {
@@ -116,6 +168,8 @@ export interface ReviewGateOptions {
   onDone?: (request: ReviewRequest, receipt: ReviewReceipt) => void | Promise<void>;
   /** Publishes each review's state as the head's GitHub commit status (REVIEW_STATUS_CONTEXT). */
   publish?: ReviewStatusPublisher;
+  /** Keeps one review comment on the pull request current with the same states. */
+  comment?: ReviewCommentPublisher;
   /** Where a refused status goes; default stderr. */
   warn?: (message: string) => void;
 }
@@ -152,10 +206,18 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
     return receipt ? { state: "done", receipt } : { state: "none" };
   };
   const warn = opts.warn ?? ((message: string) => process.stderr.write(`${message}\n`));
-  const send = async (request: ReviewRequest, state: ReviewStatusState, description: string): Promise<boolean> => {
+  const send = async (request: ReviewRequest, state: ReviewStatusState, description: string, phase?: ReviewPhase): Promise<boolean> => {
+    let link: string | undefined;
+    if (opts.comment && phase) {
+      try {
+        link = (await opts.comment(request, reviewComment(request, phase))) ?? undefined;
+      } catch (error) {
+        warn(`Couldn't update the review comment on ${request.repo}#${request.number}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     if (!opts.publish) return false;
     try {
-      await opts.publish(request, state, description);
+      await opts.publish(request, state, description, link);
       return true;
     } catch (error) {
       // A missing status only means GitHub blocks a merge it requires; the receipt still stands.
@@ -171,13 +233,17 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       const { state, description } = statusOf(receipt);
       return send(request, state, description);
     },
+    async queued(request, why) {
+      if (status(request).state !== "none") return;
+      await send(request, "pending", "Waiting for an independent code review.", { phase: "queued", why });
+    },
     start(request) {
       const now = status(request);
       if (now.state === "running") return now;
       const startedAt = new Date().toISOString();
       running.set(key(request), startedAt);
       void (async () => {
-        await send(request, "pending", "Independent code review running.");
+        await send(request, "pending", "Independent code review running.", { phase: "running", startedAt });
         let receipt: ReviewReceipt;
         try {
           const setting = (await opts.settingFor(request).catch(() => AUTO_REVIEW)) || AUTO_REVIEW;
@@ -191,7 +257,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
           running.delete(key(request));
         }
         const published = statusOf(receipt);
-        await send(request, published.state, published.description);
+        await send(request, published.state, published.description, { phase: "done", receipt });
         await Promise.resolve(opts.onDone?.(request, receipt)).catch(() => {});
       })();
       return { state: "running", startedAt };

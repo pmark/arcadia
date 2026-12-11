@@ -100,7 +100,7 @@ export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",
   stale: "stale",
   "needs-fix": "needs a fix",
-  "needs-review": "needs review",
+  "needs-review": "waiting for review",
   reviewing: "in review",
   checking: "checks running",
   draft: "draft"

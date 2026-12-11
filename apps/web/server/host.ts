@@ -25,7 +25,7 @@ import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type Co
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
-import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_STATUS_CONTEXT, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
+import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 
 /** Turns on the coordinator's operator verbs (merge, answer a card, launch a step, loop switch). Needs the chat on. */
@@ -136,6 +136,8 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
       return (await opts.source.project(owner)).settings.reviewSkill ?? "auto";
     },
     publish: opts.env.ARCADIA_REVIEW_STATUS === "0" ? undefined : ghReviewStatus,
+    // One comment per pull request, edited as its review is queued, runs and ends (ARCADIA_REVIEW_COMMENTS=1).
+    comment: opts.env.ARCADIA_REVIEW_COMMENTS === "1" ? ghReviewComment : undefined,
     onDone: (request, receipt) =>
       opts.log.append({
         id: `review-${Date.now().toString(36)}-${(seq += 1).toString(36)}`,
@@ -147,8 +149,31 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
   });
 }
 
+/** Creates the pull request's review comment, or edits the one already there (found by its marker), through the host's gh. */
+export const ghReviewComment: ReviewCommentPublisher = async (request, body) => {
+  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !Number.isInteger(request.number) || request.number < 1) throw new Error("not a pull request gh can address");
+  let existing: number | null = null;
+  for (let page = 1; page <= 5 && existing === null; page += 1) {
+    const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string }[];
+    existing = batch.find((c) => (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
+    if (batch.length < 100) break;
+  }
+  const out = existing
+    ? await ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${existing}`, "-f", `body=${body}`, "--jq", ".html_url"])
+    : await ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", ".html_url"]);
+  return out.trim() || null;
+};
+
+function ghText(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) =>
+    execFile("gh", args, { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
+      error ? reject(new Error(`${stderr || error.message}`.trim().split("\n").at(-1))) : resolve(stdout)
+    )
+  );
+}
+
 /** Publishes a review's state as the head commit's status, through the host's signed-in gh. */
-export const ghReviewStatus: ReviewStatusPublisher = (request, state, description) =>
+export const ghReviewStatus: ReviewStatusPublisher = (request, state, description, targetUrl) =>
   new Promise((resolve, reject) => {
     if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !/^[0-9a-f]{7,64}$/i.test(request.headSha)) {
       reject(new Error("not a repository and commit gh can address"));
@@ -156,7 +181,19 @@ export const ghReviewStatus: ReviewStatusPublisher = (request, state, descriptio
     }
     execFile(
       "gh",
-      ["api", "-X", "POST", `repos/${request.repo}/statuses/${request.headSha}`, "-f", `state=${state}`, "-f", `context=${REVIEW_STATUS_CONTEXT}`, "-f", `description=${description}`],
+      [
+        "api",
+        "-X",
+        "POST",
+        `repos/${request.repo}/statuses/${request.headSha}`,
+        "-f",
+        `state=${state}`,
+        "-f",
+        `context=${REVIEW_STATUS_CONTEXT}`,
+        "-f",
+        `description=${description}`,
+        ...(targetUrl && /^https:\/\/github\.com\//.test(targetUrl) ? ["-f", `target_url=${targetUrl}`] : [])
+      ],
       { encoding: "utf8", timeout: 30_000 },
       (error, _stdout, stderr) => (error ? reject(new Error(`${stderr || error.message}`.trim().split("\n").at(-1))) : resolve())
     );

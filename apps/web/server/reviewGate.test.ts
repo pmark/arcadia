@@ -14,7 +14,9 @@ import {
   REVIEWER_DENY,
   reviewerBrief,
   reviewerCommand,
+  REVIEW_COMMENT_MARKER,
   REVIEW_STATUS_CONTEXT,
+  reviewComment,
   statusOf,
   type ReviewReceipt,
   type ReviewRequest
@@ -254,5 +256,43 @@ describe("the review's GitHub status", () => {
     fail = true;
     expect(await gate.republish(request)).toBe(false);
     expect(warnings[0]).toMatch(/Couldn't publish the review status of acme\/demo#7 at abc1234: HTTP 403/);
+  });
+
+  it("keeps one review comment current and links the status to it", async () => {
+    const sent: string[] = [];
+    const bodies: string[] = [];
+    const gate = createReviewGate({
+      file: join(mkdtempSync(join(tmpdir(), "comment-")), "reviews.jsonl"),
+      settingFor: async () => "auto",
+      runner: async () => ({ ...receipt("blocking"), findings: [{ severity: "blocking", summary: "Totals ignore refunds", file: "src/totals.ts", line: 12 }] }),
+      publish: async (_r, state, _d, link) => void sent.push(`${state} ${link ?? "-"}`),
+      comment: async (_r, body) => {
+        bodies.push(body);
+        return "https://github.com/acme/demo/pull/7#issuecomment-1";
+      }
+    });
+    await gate.queued!(request, "2 reviews are already running.");
+    gate.start(request);
+    for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual([
+      "pending https://github.com/acme/demo/pull/7#issuecomment-1",
+      "pending https://github.com/acme/demo/pull/7#issuecomment-1",
+      "failure https://github.com/acme/demo/pull/7#issuecomment-1"
+    ]);
+    expect(bodies.every((b) => b.startsWith(REVIEW_COMMENT_MARKER))).toBe(true);
+    expect(bodies[0]).toMatch(/Waiting for review\*\* of `abc1234`/);
+    expect(bodies[1]).toMatch(/Reviewing\*\* `abc1234`/);
+    expect(bodies[2]).toMatch(/Blocking\*\* at `abc1234`/);
+    expect(bodies[2]).toContain("- `src/totals.ts:12` Totals ignore refunds");
+    // Queued says nothing once a review exists for the head.
+    await gate.queued!(request, "again");
+    expect(bodies).toHaveLength(3);
+  });
+
+  it("writes a pass with its minor notes", () => {
+    const body = reviewComment(request, { phase: "done", receipt: { ...receipt("pass"), findings: [{ severity: "minor", summary: "Name it total" }] } });
+    expect(body).toMatch(/Passed\*\* at `abc1234`/);
+    expect(body).toContain("with 1 minor note:");
+    expect(body).toContain("- Name it total");
   });
 });
