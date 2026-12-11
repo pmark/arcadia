@@ -80,8 +80,42 @@ describe("work from the Project conversation", () => {
     expect(api.getProject("ppn").tasks).toHaveLength(0);
 
     launcher.fail = true;
-    await expect(api.startConversationTask("ppn", ASK, deps)).rejects.toThrow();
-    // A worker that failed to start is a card in front of the operator, like any hand launch.
+    const failed = await api.startConversationTask("ppn", ASK, deps);
+    // A worker that failed to start is a card in front of the operator, like any hand launch, and the result says so.
+    expect(failed).toMatchObject({ launch: null, failure: expect.stringContaining("claude isn't installed"), task: { status: "needs-you" } });
     expect(api.getProject("ppn").tasks.map((t) => t.status)).toEqual(["needs-you"]);
+  });
+
+  it("starts a task again after its card, and never starts the same ask twice", async () => {
+    const { api, launcher, deps } = setup();
+    launcher.fail = true;
+    const { task } = await api.startConversationTask("ppn", ASK, deps);
+    // Asked again while it waits on its card: no second task.
+    launcher.fail = false;
+    await expect(api.startConversationTask("ppn", { ...ASK, title: ASK.title.toUpperCase() }, deps)).rejects.toThrow(/already waiting/);
+    await expect(api.restartConversationTask("ppn", task.id, deps)).rejects.toThrow(/answer the card first/);
+    api.answerCard(api.getProject("ppn").tasks[0].openCardId!, { optionId: "retry" });
+    const again = await api.restartConversationTask("ppn", task.id, deps);
+    expect(again).toMatchObject({ failure: null, task: { id: task.id, status: "running" } });
+    expect(launcher.started).toHaveLength(1);
+    expect(api.getProject("ppn").tasks).toHaveLength(1);
+  });
+
+  it("stops only conversation tasks, and never while the worker is starting", async () => {
+    const { api, deps } = setup();
+    const { task } = await api.startConversationTask("ppn", ASK, deps);
+    const stopper = { ...deps, launcher: Object.assign(deps.launcher, { stop: async () => true }) };
+    // A task from another plan isn't the conversation's to stop.
+    const other = api.addPlan("ppn", { title: "Governed", outcome: "x" });
+    const governed = api.addTask("ppn", { planId: other.id, title: "Governed work", acceptance: ["x"] });
+    await expect(api.stopConversationTask("ppn", governed.id, stopper)).rejects.toThrow(/wasn't started from the conversation/);
+    // Mid-start (claimed, no worker yet) the stop waits for the worker instead of orphaning it.
+    const store = (api as unknown as { store: { updateProject: (s: string, f: (p: { tasks: { id: string; attempts: { workerId: string | null }[] }[] }) => void, at: Date) => void } }).store;
+    store.updateProject("ppn", (p) => (p.tasks.find((t) => t.id === task.id)!.attempts.at(-1)!.workerId = null), new Date());
+    await expect(api.stopConversationTask("ppn", task.id, stopper)).rejects.toThrow(/still starting/);
+    store.updateProject("ppn", (p) => (p.tasks.find((t) => t.id === task.id)!.attempts.at(-1)!.workerId = "w1"), new Date());
+    const stopped = await api.stopConversationTask("ppn", task.id, stopper);
+    expect(stopped.status).toBe("skipped");
+    await expect(api.stopConversationTask("ppn", task.id, stopper)).rejects.toThrow(/already set aside/);
   });
 });

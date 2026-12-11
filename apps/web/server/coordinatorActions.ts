@@ -19,7 +19,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, TASK_WORKERS, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 
@@ -286,11 +286,19 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
           if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
           const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
-          if (who && !WORKERS.has(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
-          const criteria = acceptance.split(/\n|;\s*/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+          if (who && !TASK_WORKERS.includes(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
+          const criteria = acceptance.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
           // The worker gets the operator's whole message as the ask, not only the quoted words.
           const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
           const name = personaName(task.persona);
+          if (task.status === "needs-you") {
+            // The worker didn't start; the task waits on its failed card rather than vanishing.
+            return {
+              done: `Made the task “${task.title}” (task ${task.id}), but ${name}'s worker didn't start; its card says why. Once the card is answered, restart_task starts it again. Don't start it a second time.`,
+              noteText: `${name}'s worker for “${task.title}” didn't start`,
+              parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
+            };
+          }
           return {
             done: `Started “${task.title}” with ${name} (task ${task.id}). Done when: ${task.acceptance.join("; ")}.`,
             noteText: `Started “${task.title}” with ${name}`,
@@ -300,12 +308,26 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       },
       {
         name: "stop_task",
-        description: "Stop a running task's worker and set the task aside, when the operator's latest message asks to stop it. Use the task id from the conversation.",
+        description:
+          "Stop a task this conversation started (running or not yet started) and set it aside, when the operator's latest message asks to stop it. Use the task id from the conversation. Tasks from plans or the Focus Board, and tasks waiting on a card, are refused.",
         params: { taskId: { type: "string", description: "The task's id." }, quote: QUOTE },
         run: gated("stop_task", async ({ taskId }) => {
           if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
           const task = await opts.source.stopTask(turn.slug, taskId.trim());
           return { done: `Stopped “${task.title}”; it is set aside.`, noteText: `Stopped “${task.title}”`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+        })
+      },
+      {
+        name: "restart_task",
+        description:
+          "Start a task this conversation started again, once it is ready (its card was answered or its worker failed to start), when the operator's latest message asks for it. Never start a second task for the same work.",
+        params: { taskId: { type: "string", description: "The task's id." }, quote: QUOTE },
+        run: gated("restart_task", async ({ taskId }) => {
+          if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
+          const task = await opts.source.restartTask(turn.slug, taskId.trim());
+          const name = personaName(task.persona);
+          if (task.status === "needs-you") return { done: `${name}'s worker for “${task.title}” didn't start again; its card says why.`, noteText: `${name}'s worker for “${task.title}” didn't start`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+          return { done: `Started “${task.title}” again with ${name}.`, noteText: `Started “${task.title}” again with ${name}`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
         })
       },
       {
@@ -360,7 +382,6 @@ async function settle(pulls: PullRequests, repo: string, number: number, waitMs:
 }
 
 /** Personas that take tasks; Rowan coordinates, Sage reviews and Vida assesses, so none of them is started here. */
-const WORKERS = new Set<PersonaId>(["ellis", "mira", "iris", "nadia", "clara", "quinn"]);
 
 function personaName(id: PersonaId): string {
   return id.charAt(0).toUpperCase() + id.slice(1);

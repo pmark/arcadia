@@ -29,27 +29,35 @@ function duration(minutes: number): string {
 
 const pullOf = (task: LoopTask): string | undefined => task.attempts.flatMap((a) => a.links).filter((l) => /\/pull\/\d+/.test(l)).at(-1);
 
-/** The row's status in words, short enough for a list and complete enough to be read aloud. */
-export function taskSentence(task: LoopTask, people: Persona[], now = Date.now()): string {
-  const who = people.find((p) => p.id === task.persona)?.name ?? task.persona;
+/** The row's status without the worker's name, for a list that already shows who. */
+export function taskStatusWords(task: LoopTask, now = Date.now()): string {
   const last = task.attempts.at(-1);
   const pr = pullOf(task);
   switch (task.status) {
     case "running": {
       const m = minutesSince(last?.startedAt, now);
-      return m === null ? `${who} is working` : `${who} is working, ${duration(m)}`;
+      return m === null ? "working" : `working, ${duration(m)}`;
     }
     case "needs-you":
-      return pr ? `${who} finished; ${linkLabel(pr)} is yours to decide` : `${who} needs you`;
-    case "failed":
-      return `${who} couldn't finish${last?.summary ? `: ${last.summary}` : ""}`;
+      // The loop records a failed attempt as needs-you with a failed card; say which it is.
+      if (last?.outcome === "failed") return `couldn't finish${last.summary ? `: ${last.summary}` : ""}`;
+      return pr ? `finished; ${linkLabel(pr)} is yours to decide` : "needs you";
     case "done":
-      return pr && task.pendingMerges?.length ? `${who} finished; ${linkLabel(pr)} waits to merge` : `Done`;
+      return pr && task.pendingMerges?.length ? `finished; ${linkLabel(pr)} waits to merge` : "done";
     case "skipped":
-      return "Set aside";
+      return "set aside";
     default:
-      return "Not started yet";
+      return last ? "ready to start again" : "not started yet";
   }
+}
+
+/** The row's status in words, short enough for a list and complete enough to be read aloud. */
+export function taskSentence(task: LoopTask, people: Persona[], now = Date.now()): string {
+  const who = people.find((p) => p.id === task.persona)?.name ?? task.persona;
+  const words = taskStatusWords(task, now);
+  if (task.status === "running") return `${who} is ${words}`;
+  if (task.status === "needs-you" || (task.status === "done" && words !== "done")) return `${who} ${words}`;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** Tasks that came from the conversation and aren't settled yet, newest first. */
@@ -82,7 +90,12 @@ export function TaskRow({ slug, task, people }: { slug: string; task: LoopTask; 
       </div>
       <div className="row-tight task-row-actions">
         {pr && <ExtLink url={pr} className="btn" />}
-        {task.status === "running" && (
+        {task.status === "ready" && (
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.restartTask(slug, task.id))}>
+            Start again
+          </button>
+        )}
+        {(task.status === "running" || task.status === "ready") && (
           <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.stopTask(slug, task.id))}>
             Stop
           </button>
@@ -108,6 +121,7 @@ export function WorkList({ project, people }: { project: Pick<LoopProject, "slug
       <ul className="stack">
         {live.map((t) => {
           const sentence = taskSentence(t, people);
+          const words = taskStatusWords(t);
           return (
             <li key={t.id}>
               <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })} aria-label={`${t.title}. ${sentence}.`}>
@@ -115,7 +129,7 @@ export function WorkList({ project, people }: { project: Pick<LoopProject, "slug
                 <StatusGlyph status={taskStatus(t.status)} size="md" />
                 <span className="grow">{t.title}</span>
                 <span className="t-small" aria-hidden="true">
-                  {sentence.replace(/^\S+ /, "")}
+                  {words}
                 </span>
               </a>
             </li>

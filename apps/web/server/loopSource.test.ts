@@ -224,4 +224,23 @@ describe("work from the conversation", () => {
     expect(calls).toEqual(["start ppn: Fix the email", `stop ppn/${live.id}`]);
     await expect(source.stopTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
   });
+
+  it("restarts through the host, and only when launching is on", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const taskId = loop.projects[0].tasks[0].id;
+    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(off.restartTask("ppn", taskId)).rejects.toMatchObject({ code: "unavailable" });
+    let refuse: string | null = "It is waiting on a card; answer the card first.";
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      restart: async () => {
+        if (refuse) throw new Error(refuse);
+        return { task: { id: taskId } };
+      }
+    });
+    await expect(source.restartTask("ppn", taskId)).rejects.toMatchObject({ code: "conflict", message: refuse });
+    refuse = null;
+    expect((await source.restartTask("ppn", taskId)).id).toBe(taskId);
+    await expect(source.restartTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
 });

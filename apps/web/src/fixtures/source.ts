@@ -395,12 +395,25 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       return wait(task);
     },
     stopTask: async (slug, taskId) => {
-      const task = get(slug).tasks.find((t) => t.id === taskId);
+      const p = get(slug);
+      const task = p.tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (p.plans.find((pl) => pl.id === task.planId)?.source?.kind !== "conversation") throw new OperatorError("conflict", `"${task.title}" wasn't started from the conversation, so the conversation can't stop it.`);
+      if (task.status !== "running" && task.status !== "ready") throw new OperatorError("conflict", `"${task.title}" can't be stopped while it is ${task.status}.`);
       const attempt = task.attempts.at(-1);
       if (task.status === "running" && attempt && !attempt.endedAt) Object.assign(attempt, { endedAt: now(), outcome: "failed", summary: "Cancelled by the operator." });
       task.status = "skipped";
       task.openCardId = null;
+      return wait(task);
+    },
+    restartTask: async (slug, taskId) => {
+      settleWorkers();
+      const p = get(slug);
+      const task = p.tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (p.plans.find((pl) => pl.id === task.planId)?.source?.kind !== "conversation" || task.status !== "ready") throw new OperatorError("conflict", `"${task.title}" can only start again when it came from the conversation and is ready.`);
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
       return wait(task);
     },
     taskSession: async (slug, taskId) => {

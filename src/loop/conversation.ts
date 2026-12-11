@@ -8,7 +8,7 @@
  * Design: docs/design/project-coordinator/README.md.
  */
 import { addPlan, addTask, isPersona } from "./model.js";
-import type { LoopPlan, LoopProject, PersonaId } from "./types.js";
+import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
 
 export const CONVERSATION_PLAN_TITLE = "From the conversation";
 
@@ -52,7 +52,33 @@ export function prepareConversationTask(project: LoopProject, input: Conversatio
   const ask = input.ask.trim();
   if (!ask) throw new Error("The operator's words that asked for this are required.");
   const plan = ensureConversationPlan(project, now);
+  // The same ask sent twice (a re-sent message, a repeated verb) starts one worker, not two.
+  const same = project.tasks.find((item) => item.planId === plan.id && LIVE.has(item.status) && item.title.toLowerCase() === title.toLowerCase());
+  if (same) throw new Error(`"${same.title}" is already ${same.status === "running" ? "being worked on" : "waiting"} as task ${same.id}.`);
   const task = addTask(project, { planId: plan.id, title, acceptance, persona: input.persona ?? undefined }, now);
   task.ask = ask.slice(0, MAX_ASK);
   return task.id;
+}
+
+const LIVE = new Set<LoopTask["status"]>(["ready", "running", "needs-you"]);
+
+/** True when the task belongs to the Project's conversation plan. */
+export function isConversationTask(project: LoopProject, task: LoopTask): boolean {
+  return project.plans.some((plan) => plan.id === task.planId && plan.source?.kind === "conversation");
+}
+
+/** Why this task can't be started again from the conversation, or null. Only a ready conversation task can. */
+export function restartRefusal(project: LoopProject, task: LoopTask): string | null {
+  if (!isConversationTask(project, task)) return `"${task.title}" wasn't started from the conversation; start it from its own plan or board step.`;
+  if (task.status !== "ready") return `"${task.title}" can't start again while it is ${task.status === "needs-you" ? "waiting on a card; answer the card first" : task.status === "running" ? "running" : task.status === "done" ? "done" : "set aside"}.`;
+  return null;
+}
+
+/** Why this task can't be stopped from the conversation, or null. Only a conversation task that is running or queued can. */
+export function stopRefusal(project: LoopProject, task: LoopTask): string | null {
+  if (!isConversationTask(project, task)) return `"${task.title}" wasn't started from the conversation, so the conversation can't stop it.`;
+  if (task.status === "needs-you") return `"${task.title}" is waiting on a card; answer the card (Skip sets it aside).`;
+  if (task.status !== "running" && task.status !== "ready") return `"${task.title}" is already ${task.status === "done" ? "done" : "set aside"}.`;
+  if (task.status === "running" && !task.attempts.at(-1)?.workerId) return `"${task.title}" is still starting its worker; try again in a moment.`;
+  return null;
 }

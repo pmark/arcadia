@@ -22,7 +22,7 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
-import { prepareConversationTask, type ConversationTaskInput } from "./conversation.js";
+import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   applyRefresh,
@@ -97,6 +97,13 @@ export interface CardQuery {
 }
 
 const EMPTY_COUNTS: Record<TaskStatus, number> = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
+
+/** A conversation task's start: the launch, or the reason its worker didn't start (the task then waits on its card). */
+export interface ConversationLaunch {
+  task: LoopTask;
+  launch: LaunchResult | null;
+  failure: string | null;
+}
 
 export class LoopApi {
   readonly store: LoopStore;
@@ -532,28 +539,62 @@ export class LoopApi {
    * Work the operator asked for in a Project's conversation: one task in the
    * paused "From the conversation" plan, started at once as the operator's
    * own launch. Every hand-launch rail holds (OFF switch, pause, caps, spend
-   * guard); a refusal leaves nothing behind.
+   * guard); a refusal leaves nothing behind. A worker that fails to start
+   * leaves the task waiting on its failed card: the result says so in
+   * `failure` and `launch` is null.
    */
-  async startConversationTask(slug: string, input: ConversationTaskInput, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ task: LoopTask; launch: LaunchResult }> {
+  async startConversationTask(slug: string, input: ConversationTaskInput, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
     const full = { ...deps, store: this.store, env: this.env, now: this.clock };
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       const refusal = launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
       const taskId = this.mutate(slug, (fresh) => prepareConversationTask(fresh, input, this.clock()));
-      let launch: LaunchResult;
-      try {
-        launch = await launchTaskLocked(full, slug, taskId, "operator");
-      } catch (error) {
-        // A worker that never started leaves no ready task behind for a later press to pick up by surprise.
-        this.mutate(slug, (fresh) => {
-          const task = requireTask(fresh, taskId);
-          if (task.status === "ready") task.status = "skipped";
-        });
-        throw error;
-      }
-      return { task: requireTask(this.store.requireProject(slug), taskId), launch };
+      return this.launchConversation(full, slug, taskId, true);
     });
+  }
+
+  /**
+   * Starts a conversation task again once it is ready: after its card was
+   * answered or its first worker failed to start. Same rails as a first start.
+   */
+  async restartConversationTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      const refusal = restartRefusal(project, requireTask(project, taskId)) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      return this.launchConversation(full, slug, taskId, false);
+    });
+  }
+
+  /**
+   * Stops a conversation task's worker and sets the task aside. Only tasks
+   * from the conversation, running or queued; held under the launch lock so a
+   * stop never lands while its worker is still starting.
+   */
+  async stopConversationTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LoopTask> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      const refusal = stopRefusal(project, requireTask(project, taskId));
+      if (refusal) throw new Error(refusal);
+      return this.resetTask(slug, taskId, "skipped", deps.launcher);
+    });
+  }
+
+  private async launchConversation(full: TickDeps, slug: string, taskId: string, fresh: boolean): Promise<ConversationLaunch> {
+    try {
+      const launch = await launchTaskLocked(full, slug, taskId, "operator");
+      return { task: requireTask(this.store.requireProject(slug), taskId), launch, failure: null };
+    } catch (error) {
+      const task = requireTask(this.store.requireProject(slug), taskId);
+      // The launch failed and raised its card: the task is real and waits on the operator.
+      if (task.status === "needs-you") return { task, launch: null, failure: error instanceof Error ? error.message : String(error) };
+      // Refused before anything started: a new task leaves nothing behind for a later press to pick up by surprise.
+      if (fresh && task.status === "ready") this.mutate(slug, (project) => (requireTask(project, taskId).status = "skipped"));
+      throw error;
+    }
   }
 
   // ---- internals ----

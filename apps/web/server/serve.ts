@@ -49,8 +49,10 @@ export interface LaunchApiLike {
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
   /** Optional, so an older loop still launches; without it the coordinator can't start conversation work. */
   startConversationTask?(slug: string, input: ConversationTaskInput, deps: LaunchDeps): Promise<{ task: { id: string } }>;
-  /** Stops a running worker through the launcher and sets the task aside. */
-  resetTask?(slug: string, taskId: string, to: "ready" | "skipped", launcher?: unknown): Promise<unknown>;
+  /** Starts a ready conversation task again. */
+  restartConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
+  stopConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
@@ -145,7 +147,12 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     opts.launch && launchApi && typeof launchApi.startConversationTask === "function"
       ? (slug: string, input: ConversationTaskInput) => launchApi.startConversationTask!(slug, input, opts.launch!)
       : undefined;
-  const stop = opts.launch && launchApi && typeof launchApi.resetTask === "function" ? (slug: string, taskId: string) => launchApi.resetTask!(slug, taskId, "skipped", opts.launch!.launcher) : undefined;
+  const stop =
+    opts.launch && launchApi && typeof launchApi.stopConversationTask === "function" ? (slug: string, taskId: string) => launchApi.stopConversationTask!(slug, taskId, opts.launch!) : undefined;
+  const restart =
+    opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
+      ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
+      : undefined;
   const refreshApi = opts.refresh ? (opts.api as unknown as Partial<RefreshApiLike>) : null;
   if (refreshApi && typeof refreshApi.refreshBoard !== "function") throw new Error("This loop can't refresh the board; update the Arcadia checkout.");
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
@@ -160,7 +167,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
+  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

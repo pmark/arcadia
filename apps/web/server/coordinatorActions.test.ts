@@ -283,6 +283,15 @@ describe("starting work from the conversation", () => {
     expect(await s.verb("start_task").run({ title: "Fix it", acceptance: "Works", persona: "rowan", quote: "fix it" })).toMatch(/^Not done\. rowan isn't a worker/);
     expect((await s.source.project("ppn")).tasks.some((t) => t.title === "Rewrite billing" || t.title === "Fix it")).toBe(false);
   });
+
+  it("stops and restarts only the conversation's own work", async () => {
+    const s = setup("Stop that and start it again, and stop the other one too");
+    const project = await s.source.project("ppn");
+    const notOurs = project.tasks.find((t) => project.plans.find((p) => p.id === t.planId)?.source?.kind !== "conversation" && t.status !== "done")!;
+    expect(await s.verb("stop_task").run({ taskId: notOurs.id, quote: "stop the other one" })).toMatch(/^Not done\. .+wasn't started from the conversation/);
+    const ours = project.tasks.find((t) => t.id === "talk-email")!;
+    expect(await s.verb("restart_task").run({ taskId: ours.id, quote: "start it again" })).toMatch(/^Not done\. .+can only start again/);
+  });
 });
 
 describe("the Agent SDK adapter with verbs", () => {

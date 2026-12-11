@@ -431,6 +431,9 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
     : "Off. The loop starts nothing on its own; Focus Board launches still work.";
 }
 
+/** The personas that take work from the conversation. */
+export const TASK_WORKERS: readonly PersonaId[] = ["ellis", "mira", "iris", "nadia", "clara", "quinn"];
+
 /* ---------- The source ---------- */
 
 export interface ProposalDraft {
@@ -503,8 +506,13 @@ export interface OperatorSource {
    * unavailable when the host has launching off.
    */
   startTask(slug: string, input: ConversationTaskInput): Promise<LoopTask>;
-  /** Stops a task's running worker and sets the task aside. Refused as unavailable when the host has launching off. */
+  /**
+   * Stops a conversation task (running or queued) and sets it aside. Tasks from
+   * other plans, and tasks waiting on a card, are refused. Unavailable when the host has launching off.
+   */
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
+  /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
+  restartTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
