@@ -94,6 +94,16 @@ export const ROUTES = {
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
+  loopSwitch: { method: "GET", path: "/loop", call: (s) => s.loopSwitch() },
+  setLoop: {
+    method: "POST",
+    path: "/loop",
+    call: (s, _pr, _q, b) => {
+      const on = (b as Record<string, unknown> | null)?.on;
+      if (typeof on !== "boolean") throw new OperatorError("invalid", "on must be true or false");
+      return s.setLoop(on);
+    }
+  },
   launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
   markStep: {
     method: "POST",

@@ -24,6 +24,8 @@ import {
   type LoopProject,
   type LoopProposal,
   type LoopSettings,
+  type LoopSwitch,
+  loopSwitchLine,
   type LoopTask,
   type OperatorSource,
   type Persona,
@@ -61,6 +63,9 @@ export interface LoopApiLike {
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  switches?(): { enabled: boolean; killed: boolean; flag: boolean };
+  setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
   /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
@@ -227,6 +232,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+    loopSwitch: () =>
+      Promise.resolve().then(() => {
+        if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
+        return switchView(api.switches());
+      }),
+    setLoop: (on) =>
+      Promise.resolve().then(() => {
+        if (!api.setLoopOn) throw new OperatorError("unavailable", OLD_LOOP);
+        return switchView(guard(() => api.setLoopOn!(on)));
+      }),
 
     board: () => Promise.resolve().then(readBoard),
 
@@ -309,6 +324,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 }
 
 /** Maps LoopApi's plain Errors onto the API's codes. */
+const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia checkout.";
+
+function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {
+  const state = { enabled: s.enabled, killed: s.killed, flag: s.flag };
+  return { ...state, on: s.enabled && !s.killed, line: loopSwitchLine(state) };
+}
+
 function guard<T>(fn: () => T): T {
   try {
     return fn();

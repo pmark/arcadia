@@ -1,0 +1,333 @@
+/**
+ * The coordinator's operator verbs: a few things it may do for the operator,
+ * each only on the operator's own word in this turn of the conversation.
+ *
+ * Off unless the host sets ARCADIA_COORDINATOR_ACTIONS=1 (see host.ts).
+ *
+ * The gate is deterministic, not the model's judgement alone: every verb takes
+ * `quote`, the operator's words that ask for it, and runs only if those words
+ * are in what the operator wrote this turn. Every attempt, done or refused, is
+ * one line in an append-only log, and a done verb is also a system note in the
+ * conversation, so the operator sees what was done on which words.
+ *
+ * Merging goes through GitHub's own rules (no admin override, the head sha
+ * pinned, required checks green), only in repositories the host allows, and
+ * nothing here pushes, so nothing can force-push.
+ */
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { execFile } from "node:child_process";
+import { OperatorError, isOpenCard, type ConversationMessage, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import type { ConversationLog } from "./coordinator.ts";
+
+export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
+
+/** One verb, described plainly so any runtime can expose it (the Agent SDK adapter turns it into an MCP tool). */
+export interface CoordinatorAction {
+  name: string;
+  description: string;
+  params: Record<string, ParamSpec>;
+  /** Returns the plain result the coordinator reads. Refusals come back as text too, never thrown. */
+  run(args: Record<string, unknown>): Promise<string>;
+}
+
+/** What a turn gives its verbs: the Project, and the operator's own words this turn. */
+export interface ActionTurn {
+  slug: string;
+  operatorWords: string;
+}
+
+/** A pull request, as the merge verb needs it. */
+export interface PullState {
+  state: "open" | "closed";
+  merged: boolean;
+  draft: boolean;
+  /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
+  mergeableState: string;
+  headSha: string;
+  title: string;
+}
+
+/** GitHub, behind an interface so tests need no network. */
+export interface PullRequests {
+  read(repo: string, number: number): Promise<PullState>;
+  markReady(repo: string, number: number): Promise<void>;
+  /** Merges at exactly headSha, through the repo's branch protection. */
+  merge(repo: string, number: number, headSha: string): Promise<void>;
+}
+
+export interface CoordinatorActionsOptions {
+  source: OperatorSource;
+  log: ConversationLog;
+  pulls: PullRequests;
+  /** owner/name, lowercased. Pull requests elsewhere are refused. */
+  allowedRepos: (slug: string) => Promise<string[]>;
+  /** The append-only log, one JSON line per attempt. */
+  logFile: string;
+  persona?: PersonaId;
+  now?: () => Date;
+  /** For tests: how long to wait for GitHub to settle a PR after marking it ready. */
+  settleMs?: number;
+}
+
+export type ActionsFactory = (turn: ActionTurn) => CoordinatorAction[];
+
+const QUOTE: ParamSpec = {
+  type: "string",
+  description: "The operator's exact words from their latest message that ask for this, copied verbatim (at least a few words when they said more than 'yes')."
+};
+
+export const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/;
+
+/** Lowercase, straight quotes, single spaces: how quotes and words are compared. */
+export function normalizeWords(text: string): string {
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** null when the quote is in the operator's words; otherwise why not. */
+export function checkQuote(quote: unknown, operatorWords: string): string | null {
+  if (typeof quote !== "string" || !quote.trim()) return "No quote: give the operator's own words that ask for this.";
+  const q = normalizeWords(quote).replace(/^["']|["']$/g, "");
+  if (q.length < 2) return "The quote is too short to stand for the operator's word.";
+  // Whole words only: "on" must not match inside "condition".
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
+  return null;
+}
+
+export function createCoordinatorActions(opts: CoordinatorActionsOptions): ActionsFactory {
+  const now = opts.now ?? (() => new Date());
+  const persona = opts.persona ?? "rowan";
+  let seq = 0;
+  const record = (entry: Record<string, unknown>) => {
+    mkdirSync(dirname(opts.logFile), { recursive: true });
+    appendFileSync(opts.logFile, `${JSON.stringify({ at: now().toISOString(), ...entry })}\n`, "utf8");
+  };
+  const safeRecord = (entry: Record<string, unknown>): boolean => {
+    try {
+      record(entry);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const note = async (slug: string, text: string) => {
+    const message: ConversationMessage = {
+      id: `coord-act-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
+      project: slug,
+      at: now().toISOString(),
+      from: { kind: "system" },
+      parts: [{ kind: "text", text }]
+    };
+    await opts.log.append(message);
+  };
+
+  return (turn) => {
+    /** Runs one verb behind the quote gate, logging every attempt. */
+    const gated =
+      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string }>) =>
+      async (args: Record<string, unknown>): Promise<string> => {
+        const { quote, ...rest } = args;
+        const refused = checkQuote(quote, turn.operatorWords);
+        if (refused) {
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "refused", reason: refused });
+          return `Not done. ${refused}`;
+        }
+        // The attempt is on record before anything changes; if it can't be written, nothing runs.
+        try {
+          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "attempt" });
+        } catch (error) {
+          return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        let result: { done: string; noteText: string };
+        try {
+          result = await body(rest);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
+          return `Not done. ${reason}`;
+        }
+        // From here the action happened: a log or note failure is reported beside it, never as "not done".
+        const problems: string[] = [];
+        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
+        try {
+          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`);
+        } catch {
+          problems.push("its note couldn't be added to the conversation; mention it in your reply");
+        }
+        return problems.length ? `${result.done} (Done, but ${problems.join(" and ")}.)` : result.done;
+      };
+
+    const verbs: CoordinatorAction[] = [
+      {
+        name: "merge_pull_request",
+        description:
+          "Merge a GitHub pull request the operator has just told you to merge. Marks a draft ready first. Refuses unless the required checks are green and the PR merges cleanly; never overrides branch protection. Use only when the operator's latest message asks for this PR to merge.",
+        params: { url: { type: "string", description: "The pull request's https://github.com/owner/repo/pull/N address." }, quote: QUOTE },
+        run: gated("merge_pull_request", async ({ url }) => {
+          const match = typeof url === "string" ? PR_URL.exec(url.trim()) : null;
+          if (!match || match[1].startsWith(".") || match[2].startsWith(".")) throw new Error("That isn't a GitHub pull request address.");
+          const repo = `${match[1]}/${match[2]}`.toLowerCase();
+          const number = Number(match[3]);
+          const allowed = await opts.allowedRepos(turn.slug);
+          if (!allowed.includes(repo)) throw new Error(`${repo} isn't one of this host's Project repositories (${allowed.join(", ") || "none known"}).`);
+          let pr = await opts.pulls.read(repo, number);
+          if (pr.merged) return { done: `#${number} was already merged.`, noteText: `#${number} in ${repo} was already merged` };
+          if (pr.state !== "open") throw new Error(`#${number} is closed.`);
+          let readied = false;
+          if (pr.draft) {
+            await opts.pulls.markReady(repo, number);
+            readied = true;
+            pr = await settle(opts.pulls, repo, number, opts.settleMs ?? 2000);
+          }
+          if (pr.mergeableState !== "clean") {
+            const why = MERGEABLE[pr.mergeableState] ?? `GitHub says it isn't ready to merge (${pr.mergeableState})`;
+            throw new Error(`#${number} ${why}.${readied ? " It is marked ready for review now." : ""}`);
+          }
+          await opts.pulls.merge(repo, number, pr.headSha);
+          const what = `Merged ${repo}#${number} “${pr.title}”${readied ? " (marked ready first)" : ""}`;
+          return { done: `${what}.`, noteText: what };
+        })
+      },
+      {
+        name: "answer_card",
+        description:
+          "Answer one of this Project's open decision cards with one of its options, when the operator's latest message gives that answer. Use the card id and option id from the conversation.",
+        params: {
+          cardId: { type: "string", description: "The card's id." },
+          optionId: { type: "string", description: "The chosen option's id." },
+          note: { type: "string", description: "Anything the operator added for the worker, in their words.", optional: true },
+          quote: QUOTE
+        },
+        run: gated("answer_card", async ({ cardId, optionId, note: extra }) => {
+          if (typeof cardId !== "string" || typeof optionId !== "string") throw new Error("cardId and optionId are required.");
+          const card = (await opts.source.cards({ project: turn.slug })).find((c) => c.id === cardId);
+          if (!card) throw new Error(`No card ${cardId} in this Project.`);
+          if (!isOpenCard(card)) throw new Error(`“${card.title}” is already answered or asks nothing.`);
+          const option = card.options.find((o) => o.id === optionId);
+          if (!option) throw new Error(`“${card.title}” has no option ${optionId}; its options are ${card.options.map((o) => `${o.id} (${o.label})`).join(", ")}.`);
+          const noteText = [typeof extra === "string" && extra.trim() ? extra.trim() : null, `Answered in the conversation by the coordinator.`].filter(Boolean).join(" ");
+          await opts.source.answerCard(cardId, { optionId, note: noteText });
+          return { done: `Answered “${card.title}”: ${option.label}.`, noteText: `Answered the card “${card.title}”: ${option.label}` };
+        })
+      },
+      {
+        name: "launch_step",
+        description:
+          "Start one agent step of the Focus Board (by its code, e.g. PPN-3) when the operator's latest message asks for it. The loop's rails still decide; a refusal comes back with its reason.",
+        params: { code: { type: "string", description: "The step's code." }, quote: QUOTE },
+        run: gated("launch_step", async ({ code }) => {
+          if (typeof code !== "string" || !code.trim()) throw new Error("code is required.");
+          const step = await opts.source.launchStep(code.trim());
+          return { done: `Launched ${step.code}: ${step.title}.`, noteText: `Launched ${step.code}, “${step.title}”` };
+        })
+      },
+      {
+        name: "set_loop",
+        description:
+          "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",
+        params: { on: { type: "boolean", description: "true to turn the loop on, false to turn it off." }, quote: QUOTE },
+        run: gated("set_loop", async ({ on }) => {
+          if (typeof on !== "boolean") throw new Error("on must be true or false.");
+          const sw = await opts.source.setLoop(on);
+          return { done: sw.line, noteText: `Turned the loop ${sw.on ? "on" : "off"}` };
+        })
+      }
+    ];
+    return verbs;
+  };
+}
+
+const MERGEABLE: Record<string, string> = {
+  blocked: "is blocked: a required check or review isn't satisfied yet",
+  unstable: "has failing or pending checks",
+  behind: "is behind its base branch and must be updated first",
+  dirty: "has merge conflicts",
+  draft: "is still a draft",
+  unknown: "is still being checked by GitHub; try again in a minute",
+  has_hooks: "has pre-receive hooks GitHub can't vouch for"
+};
+
+async function settle(pulls: PullRequests, repo: string, number: number, waitMs: number): Promise<PullState> {
+  let pr = await pulls.read(repo, number);
+  for (let i = 0; i < 4 && (pr.mergeableState === "unknown" || pr.mergeableState === "draft"); i += 1) {
+    await new Promise((r) => setTimeout(r, waitMs));
+    pr = await pulls.read(repo, number);
+  }
+  return pr;
+}
+
+function personaName(id: PersonaId): string {
+  return id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+function gh(args: string[], timeout = 60_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("gh", args, { encoding: "utf8", timeout }, (error, stdout, stderr) => {
+      if (error) reject(new Error((stderr || error.message).trim().split("\n").slice(-2).join(" ")));
+      else resolve(stdout);
+    });
+  });
+}
+
+/** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
+export const ghPullRequests: PullRequests = {
+  async read(repo, number) {
+    const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title}"]);
+    const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string };
+    return { state: j.state, merged: j.merged, draft: j.draft, mergeableState: j.mergeable_state, headSha: j.sha, title: j.title };
+  },
+  async markReady(repo, number) {
+    await gh(["pr", "ready", String(number), "--repo", repo]);
+  },
+  async merge(repo, number, headSha) {
+    const info = JSON.parse(await gh(["api", `repos/${repo}`, "--jq", "{squash: .allow_squash_merge, merge: .allow_merge_commit, rebase: .allow_rebase_merge}"])) as Record<string, boolean>;
+    const method = info.squash ? "squash" : info.merge ? "merge" : info.rebase ? "rebase" : null;
+    if (!method) throw new Error(`${repo} allows no merge method gh can use.`);
+    await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${headSha}`]);
+  }
+};
+
+/** owner/name of a github.com remote URL (https, ssh:// or scp-style), lowercased, or null for any other host. */
+export function githubRepoOf(remote: string): string | null {
+  const m =
+    /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote);
+  if (!m || m[1].startsWith(".") || m[2].startsWith(".")) return null;
+  return `${m[1]}/${m[2]}`.toLowerCase();
+}
+
+/** owner/name of a checkout's origin, lowercased, or null. */
+export function originRepo(repoPath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile("git", ["-C", repoPath, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 10_000 }, (error, stdout) => {
+      resolve(error ? null : githubRepoOf(stdout.trim()));
+    });
+  });
+}
+
+/**
+ * The repositories the merge verb may touch: every registered Project's
+ * origin, plus any the host names in ARCADIA_COORDINATOR_REPOS (comma-separated owner/name).
+ */
+export function projectRepos(source: OperatorSource, extra: string[] = []): () => Promise<string[]> {
+  return async () => {
+    const portfolio = await source.portfolio();
+    const repos = await Promise.all(
+      portfolio.projects.map(async (p) => {
+        try {
+          return await originRepo((await source.project(p.slug)).repoPath);
+        } catch (error) {
+          if (error instanceof OperatorError) return null;
+          throw error;
+        }
+      })
+    );
+    return [...new Set([...repos.filter((r): r is string => !!r), ...extra.map((r) => r.trim().toLowerCase()).filter(Boolean)])];
+  };
+}

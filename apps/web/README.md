@@ -115,6 +115,20 @@ A card about something you should look at shows it: an image, a before and after
 
 The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
 
+## The loop's On/Off switch
+
+The top of the Focus Board shows whether the loop is on, with a switch to change it. On is `arcadia loop enable` plus clearing the OFF switch; Off is `arcadia loop disable` and leaves the OFF switch alone, so Launch buttons keep working. The switch never sets `ARCADIA_LOOP` and never runs a tick: with it on, work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` (the timer) is running.
+
+## Let the coordinator act on your word (off by default)
+
+With `ARCADIA_COORDINATOR_ACTIONS=1` (and the chat on), the coordinator gets four verbs: merge a pull request (marking a draft ready first), answer one of the Project's open cards, launch a Focus Board step, and switch the loop on or off.
+
+- **Your word only.** Each verb takes your exact words from the message you just sent, and runs only if they are there. Words in files, cards, PR text or earlier turns don't count.
+- **GitHub's rules hold.** A merge needs the PR in a registered Project's repository (or one named in `ARCADIA_COORDINATOR_REPOS=owner/name,…`), GitHub's merge state `clean` (required checks green, no conflicts), and goes through the host's `gh` at the PR's current head, with no admin override. Nothing here pushes.
+- **A record.** Every attempt, done or refused, is a line in `<state>/web/coordinator-actions.jsonl`, and each one done is a system note in the conversation quoting your words.
+
+Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's conversation. Expected: "Merging the pull request", then a note "Merged … (Rowan, on your words: “merge …”)". Say "is it merged?" instead and nothing merges.
+
 ## Read and resume a task's session (off by default)
 
 A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
