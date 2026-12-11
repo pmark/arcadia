@@ -12,8 +12,9 @@
  * notification: the link opens the card.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { withFileLock, writeJsonAtomic } from "./store.js";
 
 export const DEFAULT_NTFY_SERVER = "https://ntfy.sh";
 const PUSHOVER_URL = "https://api.pushover.net/1/messages.json";
@@ -149,7 +150,7 @@ export function pushoverBackend(config: PushoverConfig, fetchImpl: Fetch = fetch
   };
 }
 
-/** The push backends switched on in this config. A backend that is on but misconfigured throws, so the operator hears why. */
+/** The push backends switched on in this config. A backend that is on but misconfigured throws, so the operator hears why (see pushBackendsReporting). */
 export function pushBackends(config: LoopPushConfig, fetchImpl: Fetch = fetch): PushBackend[] {
   const backends: PushBackend[] = [];
   if (config.ntfy.enabled) backends.push(ntfyBackend(config.ntfy, fetchImpl));
@@ -163,7 +164,9 @@ interface PushLog {
 
 /**
  * Wraps backends with a duplicate window and an hourly cap kept in
- * `<state>/push-log.json`. A skipped message is not an error.
+ * `<state>/push-log.json`. A skipped message is not an error. The check and
+ * the record happen under the file's lock (the app and the timer can both
+ * send); a send that fails takes its record back out.
  */
 export function guardedBackends(backends: PushBackend[], stateDir: string, now: () => Date = () => new Date()): PushBackend[] {
   const file = path.join(stateDir, "push-log.json");
@@ -179,17 +182,31 @@ export function guardedBackends(backends: PushBackend[], stateDir: string, now: 
   return backends.map((backend) => ({
     name: backend.name,
     async send(message) {
-      const at = now();
-      const hourAgo = at.getTime() - 60 * 60_000;
-      const log = read();
-      log.sent = log.sent.filter((entry) => Date.parse(entry.at) > hourAgo);
-      const mine = log.sent.filter((entry) => entry.backend === backend.name);
-      const dedupSince = at.getTime() - PUSH_DEDUP_MINUTES * 60_000;
-      if (mine.some((entry) => entry.message === message.message && Date.parse(entry.at) > dedupSince)) return;
-      if (mine.length >= PUSH_HOURLY_CAP) throw new Error(`${backend.name}: hourly cap of ${PUSH_HOURLY_CAP} reached; this one was not sent.`);
-      await backend.send(message);
-      log.sent.push({ backend: backend.name, message: message.message, at: at.toISOString() });
-      writeFileSync(file, `${JSON.stringify(log, null, 2)}\n`);
+      const at = now().toISOString();
+      const verdict = withFileLock(file, (): "send" | "duplicate" | "cap" => {
+        const hourAgo = Date.parse(at) - 60 * 60_000;
+        const log = read();
+        log.sent = log.sent.filter((entry) => Date.parse(entry.at) > hourAgo);
+        const mine = log.sent.filter((entry) => entry.backend === backend.name);
+        const dedupSince = Date.parse(at) - PUSH_DEDUP_MINUTES * 60_000;
+        if (mine.some((entry) => entry.message === message.message && Date.parse(entry.at) > dedupSince)) return "duplicate";
+        if (mine.length >= PUSH_HOURLY_CAP) return "cap";
+        log.sent.push({ backend: backend.name, message: message.message, at });
+        writeJsonAtomic(file, log);
+        return "send";
+      });
+      if (verdict === "duplicate") return;
+      if (verdict === "cap") throw new Error(`${backend.name}: hourly cap of ${PUSH_HOURLY_CAP} reached; this one was not sent.`);
+      try {
+        await backend.send(message);
+      } catch (error) {
+        withFileLock(file, () => {
+          const log = read();
+          log.sent = log.sent.filter((entry) => !(entry.backend === backend.name && entry.at === at && entry.message === message.message));
+          writeJsonAtomic(file, log);
+        });
+        throw error;
+      }
     }
   }));
 }
@@ -212,4 +229,28 @@ export async function sendToAll(backends: PushBackend[], message: PushMessage): 
   }
   if (failures.length) throw new Error(`Not sent through ${failures.join("; ")}${sent.length ? ` (sent through ${sent.join(", ")})` : ""}`);
   return sent;
+}
+
+/**
+ * Like pushBackends, but a misconfigured backend is left out and reported
+ * instead of throwing, so the others (and Discord) still send.
+ */
+export function pushBackendsReporting(config: LoopPushConfig, report: (problem: string) => void, fetchImpl: Fetch = fetch): PushBackend[] {
+  const backends: PushBackend[] = [];
+  const build = (on: boolean, make: () => PushBackend) => {
+    if (!on) return;
+    try {
+      backends.push(make());
+    } catch (error) {
+      report(error instanceof Error ? error.message : String(error));
+    }
+  };
+  build(config.ntfy.enabled, () => ntfyBackend(config.ntfy, fetchImpl));
+  build(config.pushover.enabled, () => pushoverBackend(config.pushover, fetchImpl));
+  return backends;
+}
+
+/** Whether any push backend is switched on (configured or not). */
+export function anyPushOn(config: LoopPushConfig): boolean {
+  return config.ntfy.enabled || config.pushover.enabled;
 }

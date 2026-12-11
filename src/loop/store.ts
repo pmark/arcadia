@@ -129,7 +129,7 @@ export function withFileLock<T>(file: string, fn: () => T): T {
   }
 }
 
-function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
+export function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode });

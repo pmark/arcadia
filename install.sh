@@ -38,7 +38,8 @@ main() {
   BIN="$HOME/.local/bin"
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/arcadia"
   APP_ENV="$CONFIG_DIR/app.env"
-  PORT="${ARCADIA_PORT:-3031}"
+  PORT="${ARCADIA_PORT:-$(grep -s '^ARCADIA_PORT=' "$APP_ENV" | tail -1 | cut -d= -f2-)}"
+  PORT="${PORT:-3031}"
   OS="$(uname -s)"
   YES="${ARCADIA_YES:-0}"
   APP_URL=""
@@ -80,7 +81,7 @@ die() { printf '\n%sStopped:%s %s\n' "$RED" "$OFF" "$1" >&2; exit 1; }
 # Questions read the terminal, since stdin is this script when piped from curl.
 ask() { # ask "Question" default -> REPLY
   local question="$1" default="${2:-}"
-  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then REPLY="$default"; return; fi
+  if ! interactive; then REPLY="$default"; return; fi
   printf '  %s%s%s%s ' "$BOLD" "$question" "$OFF" "${default:+ [$default]}" >/dev/tty
   IFS= read -r REPLY </dev/tty || REPLY=""
   [ -n "$REPLY" ] || REPLY="$default"
@@ -89,7 +90,8 @@ confirm() { # confirm "Question" Y|N
   ask "$1 (y/n)" "${2:-Y}"
   case "$REPLY" in [Yy]*) return 0 ;; *) return 1 ;; esac
 }
-interactive() { [ "$YES" != 1 ] && [ -r /dev/tty ]; }
+# A terminal we can really open (CI, ssh with a command and containers have none).
+interactive() { [ "$YES" != 1 ] && { : </dev/tty; } 2>/dev/null; }
 
 # ---------- 0. preflight ----------
 
@@ -192,14 +194,27 @@ export ARCADIA_REPO=\"\${ARCADIA_REPO:-$REPO}\"
 export PATH=\"$BIN:\$PATH\"
 exec bash \"$REPO/scripts/pilot/arcadia-app.sh\" \"\$@\"
 "
-  chmod 0755 "$BIN/arcadia" "$BIN/arcadia-app"
   local profile line='export PATH="$HOME/.local/bin:$PATH"  # added by Arcadia'
   if [ "$OS" = Darwin ]; then profile="$HOME/.zprofile"; else profile="$HOME/.profile"; fi
   if ! grep -qs 'added by Arcadia' "$profile"; then printf '\n%s\n' "$line" >>"$profile"; note "Added ~/.local/bin to your PATH in $profile"; fi
   ok "Commands: arcadia, arcadia-app"
 }
 
-write_file() { mkdir -p "$(dirname "$1")"; printf '%s' "$2" >"$1"; }
+# Writes one of the installer's own small scripts. Never writes through a
+# symlink or over a file the installer didn't write (an operator's own
+# ~/.local/bin/arcadia may link into their checkout).
+write_file() {
+  local target="$1" tmp
+  if [ -L "$target" ] || { [ -e "$target" ] && ! grep -qs "Installed by Arcadia's install.sh" "$target"; }; then
+    warn "Left $target alone: it isn't the installer's. Remove it and run this again to replace it."
+    return 0
+  fi
+  mkdir -p "$(dirname "$target")"
+  tmp="$(mktemp "$target.XXXXXX")"
+  printf '%s' "$2" >"$tmp"
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "$target"
+}
 
 arcadia() { (cd "$REPO" && ARCADIA_REPO="$REPO" m exec -- pnpm --silent arcadia "$@"); }
 
@@ -217,9 +232,9 @@ ensure_gh() {
   if command -v brew >/dev/null 2>&1 && brew install gh >/dev/null 2>&1; then ok "GitHub CLI installed (Homebrew)"; return; fi
   m install --quiet gh@latest >/dev/null 2>&1 || m install gh@latest || { warn "Couldn't install the GitHub CLI. Install it from https://cli.github.com and run this again."; return; }
   write_file "$BIN/gh" "#!/bin/sh
+# Installed by Arcadia's install.sh.
 exec \"$(mise_bin)\" exec gh@latest -- gh \"\$@\"
 "
-  chmod 0755 "$BIN/gh"
   ok "GitHub CLI installed"
 }
 
@@ -231,7 +246,7 @@ sign_in() {
     if claude auth status >/dev/null 2>&1; then ok "Signed in to Claude"
     elif interactive && confirm "Sign in to Claude now? Your browser opens." Y; then
       claude auth login </dev/tty || { warn "That didn't finish. Run 'claude' and type /login, then run this again."; }
-      claude auth status >/dev/null 2>&1 && ok "Signed in to Claude"
+      if claude auth status >/dev/null 2>&1; then ok "Signed in to Claude"; fi
     else warn "Not signed in to Claude: workers and the coordinator can't run until you are. Run 'claude' and type /login."; fi
   fi
   if command -v gh >/dev/null 2>&1; then
@@ -239,16 +254,21 @@ sign_in() {
     elif interactive && confirm "Sign in to GitHub now? Your browser opens." Y; then
       gh auth login --web --git-protocol https --hostname github.com </dev/tty || warn "GitHub sign-in didn't finish. Run 'gh auth login' later."
     else warn "Not signed in to GitHub: pull requests won't be tracked. Run 'gh auth login'."; fi
-    gh auth status >/dev/null 2>&1 && { gh auth setup-git >/dev/null 2>&1 || true; ok "git uses your GitHub sign-in"; }
+    if gh auth status >/dev/null 2>&1; then gh auth setup-git >/dev/null 2>&1 || true; ok "git uses your GitHub sign-in"; fi
   fi
+  return 0
 }
 
 # ---------- 3. workspace and projects ----------
 
 ensure_workspace() {
-  local current
-  current="$(arcadia config get defaultWorkspace --json 2>/dev/null | node_json 'd.data && d.data.defaultWorkspace || ""' || true)"
-  if [ -n "$current" ] && [ -d "$current" ]; then ok "Workspace: $current (already set up)"; WORKSPACE="$current"; return; fi
+  local json current
+  json="$(arcadia config get defaultWorkspace --json 2>/dev/null)" || die "Couldn't read Arcadia's user config (arcadia config get defaultWorkspace)."
+  current="$(printf '%s' "$json" | node_json 'd.data && d.data.defaultWorkspace || ""')" || die "Couldn't read Arcadia's user config."
+  if [ -n "$current" ]; then
+    [ -d "$current" ] || die "Your default workspace $current is missing (an unmounted drive?). The installer won't replace it; fix that and run this again."
+    ok "Workspace: $current (already set up)"; WORKSPACE="$current"; return
+  fi
   if [ ! -f "$WORKSPACE/config/arcadia.json" ]; then
     arcadia init "$WORKSPACE" >/dev/null || die "Couldn't create the workspace at $WORKSPACE."
   fi
@@ -301,9 +321,15 @@ seed_board() {
 
 register_one() {
   local folder="$1" registered="$2" slug name
-  folder="${folder%\"}"; folder="${folder#\"}"; folder="${folder%\'}"; folder="${folder#\'}"; folder="${folder%/}"
-  folder="${folder/#\~/$HOME}"
-  folder="$(printf '%s' "$folder" | sed 's/\\ / /g')"
+  # A folder dropped on Terminal arrives backslash-escaped with a trailing space; a pasted one may be quoted.
+  folder="$(printf '%s' "$folder" | sed -e 's/^[[:space:]]*//' -e 's/\([^\\]\)[[:space:]]*$/\1/')"
+  case "$folder" in
+    \"*\") folder="${folder#\"}"; folder="${folder%\"}" ;;
+    \'*\') folder="${folder#\'}"; folder="${folder%\'}" ;;
+    *) folder="$(printf '%s' "$folder" | sed 's/\\\(.\)/\1/g')" ;;
+  esac
+  folder="${folder%/}"
+  case "$folder" in "~"|"~/"*) folder="$HOME${folder#\~}" ;; esac
   if [ ! -d "$folder" ]; then warn "Not a folder: $folder"; return; fi
   folder="$(cd "$folder" && pwd -P)"
   if ! git -C "$folder" rev-parse --show-toplevel >/dev/null 2>&1; then warn "Not a git repository, skipped: $folder"; return; fi
@@ -385,7 +411,7 @@ setup_notifications() {
       note "https://pushover.net/apps/build (name it Arcadia) and copy its API token."
       ask "Pushover user key:" ""; local user="$REPLY"
       ask "Pushover API token:" ""; local token="$REPLY"
-      if [ -n "$user" ] && [ -n "$token" ] && arcadia loop notify pushover on --user "$user" --token "$token" ${url_args[@]+"${url_args[@]}"} >/dev/null; then ok "Pushover is on"; send_test
+      if [ -n "$user" ] && [ -n "$token" ] && ARCADIA_PUSHOVER_USER="$user" ARCADIA_PUSHOVER_TOKEN="$token" arcadia loop notify pushover on ${url_args[@]+"${url_args[@]}"} >/dev/null; then ok "Pushover is on"; send_test
       else warn "Pushover isn't on. Later: arcadia loop notify pushover on --user <key> --token <token>"; fi ;;
     *) note "No notifications for now. Later: arcadia loop notify ntfy on" ;;
   esac
@@ -446,7 +472,14 @@ port_busy() { curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/d
 
 install_service() {
   if [ "${ARCADIA_NO_SERVICE:-0}" = 1 ]; then note "No background service (ARCADIA_NO_SERVICE=1). Start it by hand: arcadia-app serve"; return; fi
-  local path_value="$BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  # Where this shell finds mise, Claude Code and gh comes first, so the service finds the same ones.
+  local path_value="$BIN" tool dir
+  for tool in "$(mise_bin)" "$(command -v claude 2>/dev/null || true)" "$(command -v gh 2>/dev/null || true)"; do
+    [ -n "$tool" ] || continue
+    dir="$(dirname "$tool")"
+    case ":$path_value:" in *":$dir:"*) ;; *) path_value="$path_value:$dir" ;; esac
+  done
+  path_value="$path_value:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   if [ "$OS" = Darwin ]; then
     local label=dev.arcadia.app plist="$HOME/Library/LaunchAgents/dev.arcadia.app.plist" domain="gui/$(id -u)"
     if port_busy && ! launchctl print "$domain/$label" >/dev/null 2>&1; then
@@ -476,8 +509,17 @@ install_service() {
 </dict>
 </plist>
 EOF
-    launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "$domain" "$plist" || { warn "launchd refused the service. Start it by hand: arcadia-app serve"; return; }
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then
+      launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+      local waited=0
+      while [ $waited -lt 20 ] && launchctl print "$domain/$label" >/dev/null 2>&1; do sleep 0.5; waited=$((waited + 1)); done
+    fi
+    local attempt=0
+    until launchctl bootstrap "$domain" "$plist" 2>/dev/null; do
+      attempt=$((attempt + 1))
+      [ $attempt -lt 5 ] || { warn "launchd refused the service. Start it by hand: arcadia-app serve"; return; }
+      sleep 2
+    done
     ok "Runs at login (launchd: $label)"
   elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service"

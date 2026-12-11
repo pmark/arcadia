@@ -52,7 +52,7 @@ Change your mind later:
 arcadia loop notify                 # what's on
 arcadia loop notify ntfy on         # turn on ntfy (keeps your topic)
 arcadia loop notify ntfy on --new-topic   # a fresh topic; subscribe again on the phone
-arcadia loop notify pushover on --user <key> --token <token>
+ARCADIA_PUSHOVER_USER=<key> ARCADIA_PUSHOVER_TOKEN=<token> arcadia loop notify pushover on
 arcadia loop notify ntfy off
 arcadia loop notify test            # send a test ping
 ```
@@ -76,7 +76,7 @@ arcadia-app restart    # restart; it updates itself from main on the way up
 arcadia-app stop       # stop until the next login (arcadia-app start to bring it back)
 ```
 
-Updates: each time the app starts (at login, or `arcadia-app restart`), it pulls the latest Arcadia, installs what changed and rebuilds. If the new version fails to build, it goes back to the one that worked.
+Updates: each time the app starts (at login, or `arcadia-app restart`), it pulls the latest Arcadia from its `main` branch, installs what changed and rebuilds. If the new version fails to build, it goes back to the one that worked and skips that version. Updating means you run whatever pmark merges to `main`, on your Mac, with your sign-ins; set `ARCADIA_AUTO_UPDATE=0` if you'd rather update by hand (`arcadia-app update`).
 
 Turn parts off in `~/.config/arcadia/app.env` (set a line to 0), then `arcadia-app restart`. `ARCADIA_AUTO_UPDATE=0` stops updates.
 

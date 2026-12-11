@@ -56,6 +56,8 @@ export interface LaunchDeps {
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
   /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
+  notifyOn?: () => boolean;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */
@@ -199,7 +201,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           busy = false;

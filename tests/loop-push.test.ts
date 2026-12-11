@@ -142,3 +142,38 @@ describe("the app's worker watch", () => {
     expect(heard).toEqual(["Arcadia: 1 needs you"]);
   });
 });
+
+describe("review follow-ups", () => {
+  it("a misconfigured push backend is left out, and the rest still send", async () => {
+    const api = new LoopApi(tempDir(), {});
+    const { calls, impl } = fakeFetch();
+    const problems: string[] = [];
+    const config = { ...api.store.readConfig(), push: { ntfy: { enabled: true, server: "https://ntfy.sh", topic: null, token: null }, pushover: { enabled: true, user: "u", token: "t" } } };
+    const backends = digestBackends(config, { stateDir: api.store.stateDir, workspace: null, fetchImpl: impl, report: (p) => problems.push(p) });
+    expect(backends.map((b) => b.name)).toEqual(["pushover"]);
+    expect(problems[0]).toMatch(/no topic/);
+    await sendToAll(backends, { message: "m", link: null, kind: "fyi" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("a failed send doesn't count against the duplicate window", async () => {
+    const dir = tempDir();
+    let fail = true;
+    let sends = 0;
+    const [guarded] = guardedBackends([{ name: "ntfy", send: async () => { if (fail) throw new Error("offline"); sends++; } }], dir);
+    await expect(guarded.send({ message: "same", link: null, kind: "fyi" })).rejects.toThrow("offline");
+    fail = false;
+    await guarded.send({ message: "same", link: null, kind: "fyi" });
+    expect(sends).toBe(1);
+  });
+
+  it("the app's watch leaves cards unbatched while nothing would send", async () => {
+    const api = new LoopApi(tempDir(), {});
+    const idle = { start: () => { throw new Error("no"); }, poll: () => ({ kind: "running" }), stop: () => undefined } as unknown as WorkerLauncher;
+    api.store.updateCards((file) => { file.cards.push(card({ batchId: null })); return null; });
+    const heard: string[] = [];
+    await pollWorkers({ store: api.store, launcher: idle, provider: "claude", notify: (b) => void heard.push(b.headline), notifyOn: () => false });
+    expect(api.store.readCards().batches).toHaveLength(0);
+    expect(heard).toEqual([]);
+  });
+});

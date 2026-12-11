@@ -26,6 +26,8 @@ export interface TickDeps {
   spendCheck?: SpendCheck;
   /** Called with each digest of new cards. Keep it short: a line and links. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
+  notifyOn?: () => boolean;
   /**
    * Reports a pull request's state. Without it, PRs a worker opened stay
    * pending: dependents never start on an unmerged change.
@@ -596,7 +598,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
     }
     // With a notifier (the operator app passes one when asked to), hand-launched
     // work is digested here too, so a phone hears about it while the loop is off.
-    if (deps.notify) batch = takeDigest(deps, now);
+    if (deps.notify && (deps.notifyOn?.() ?? true)) batch = takeDigest(deps, now);
   } finally {
     release();
   }

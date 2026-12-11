@@ -62,10 +62,13 @@ update() {
   before="$(git rev-parse HEAD)"
   after="$(git rev-parse FETCH_HEAD)"
   if [ "$before" = "$after" ]; then say "Up to date at ${before:0:7}."; ensure_built; return 0; fi
+  local bad_file="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
+  if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer main."; ensure_built; return 0; fi
   if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: main can't fast-forward to origin/main."; return 0; fi
   say "Updated ${before:0:7} -> ${after:0:7}."
   if ! build_all "$before"; then
     say "The new version didn't build; going back to ${before:0:7}."
+    mkdir -p "$(dirname "$bad_file")" && printf '%s\n' "$after" >"$bad_file"
     git reset --quiet --keep "$before" || true
     build_all "" || say "Rebuilding ${before:0:7} failed too; serving what is there."
   fi

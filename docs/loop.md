@@ -71,6 +71,10 @@ Discord is one way to hear from the loop, not a requirement. The same one-line d
 - **Where digests come from.** A tick (`arcadia loop run`) sends them. The operator app sends them too for the workers it watches when started with `ARCADIA_APP_NOTIFY=1` (and launching on), so a phone hears about hand-launched work while the loop is off.
 - **PR flow pings** (`ARCADIA_PR_FLOW_PINGS=1`) go to every push backend that is on. They also go to Discord as before, unless a push backend is on while the Discord digest is off and `ARCADIA_PR_FLOW_CHANNEL` is unset.
 
+- A push backend that is on but misconfigured is left out and logged; the others, and Discord, still send.
+- **Privacy.** ntfy.sh and Pushover are third-party relays: they see each line (project names and headlines) and the link, never code or conversations. Self-host ntfy (`--server`) to keep even that in.
+- **Authority.** As with the Discord digest, switching any of these on for unattended production runs is messaging and needs a messaging Decision first; on a pilot tester's own host, the tester turning it on for themselves is that choice.
+
 The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default.
 
 ## Focus Board (hand launches)

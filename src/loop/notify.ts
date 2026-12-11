@@ -8,7 +8,7 @@
  */
 import { withDatabase } from "../db/connection.js";
 import { ensureOperatorPingTable, queueOperatorPing } from "../ping/operatorPing.js";
-import { guardedBackends, pushBackends, sendToAll, type PushBackend, type PushMessage } from "./push.js";
+import { anyPushOn, guardedBackends, pushBackendsReporting, sendToAll, type PushBackend, type PushMessage } from "./push.js";
 import type { LoopConfig, LoopDiscordConfig } from "./store.js";
 import type { CardBatch, DecisionCard } from "./types.js";
 
@@ -85,6 +85,8 @@ export interface LoopNotifierOptions {
   /** The Arcadia workspace whose outbox Discord drains; null leaves Discord out. */
   workspace: string | null;
   fetchImpl?: typeof fetch;
+  /** Hears about a push backend that is on but misconfigured (default: stderr). It is left out; the rest still send. */
+  report?: (problem: string) => void;
 }
 
 /**
@@ -94,8 +96,14 @@ export interface LoopNotifierOptions {
 export function digestBackends(config: LoopConfig, options: LoopNotifierOptions): PushBackend[] {
   const backends: PushBackend[] = [];
   if (config.discord.enabled && options.workspace) backends.push(discordBackend(options.workspace, config.discord.channel ?? null, "arcadia-loop"));
-  backends.push(...guardedBackends(pushBackends(config.push, options.fetchImpl), options.stateDir));
+  const report = options.report ?? ((problem: string) => process.stderr.write(`Notification backend left out: ${problem}\n`));
+  backends.push(...guardedBackends(pushBackendsReporting(config.push, report, options.fetchImpl), options.stateDir));
   return backends;
+}
+
+/** Whether a digest would go anywhere: the Discord digest or any push backend is on. */
+export function anyDigestOn(config: LoopConfig): boolean {
+  return config.discord.enabled || anyPushOn(config.push);
 }
 
 /** The digest notifier for ticks and the app's worker watch, or undefined when nothing is switched on. */
