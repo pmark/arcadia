@@ -49,6 +49,8 @@ export function createHttpSource(base = ""): OperatorSource {
     doc: (slug, path) => call("doc", { slug }, { path }),
     board: () => call("board"),
     launchStep: (code) => call("launchStep", { code }),
-    markStep: (code, patch) => call("markStep", { code }, {}, patch)
+    markStep: (code, patch) => call("markStep", { code }, {}, patch),
+    taskSession: (slug, id, attempt) => call("taskSession", { slug, id }, { attempt }),
+    resumeTask: (slug, id, message) => call("resumeTask", { slug, id }, {}, { message })
   };
 }

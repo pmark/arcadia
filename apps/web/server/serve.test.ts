@@ -119,3 +119,42 @@ describe("the Focus Board over HTTP", () => {
     }
   });
 });
+
+describe("task sessions over HTTP", () => {
+  it("are off by default, read-only with ARCADIA_TASK_SESSIONS=1, and resume only when launching is on too", async () => {
+    const { api, stateDir } = loop();
+    const { task } = api.addQuickTask("demo", "Write the docs -- Docs exist");
+    const launcher = new (class extends FakeLauncher {
+      override async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+        await super.start(request);
+        return { id: `w${this.started.length}`, sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566" };
+      }
+    })();
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("demo", task.id, deps);
+    launcher.outcome = { kind: "done", summary: "Docs written." };
+    await api.pollWorkers(deps);
+    const original = api.resumeTask.bind(api);
+    api.resumeTask = (slug, id, message, d) => original(slug, id, message, { ...d, spendCheck: () => ({ ok: true as const }) });
+    const url = (served: { url: string }) => `${served.url}api/v1/projects/demo/tasks/${task.id}`;
+
+    for (const [env, launch, mode] of [
+      [{ ARCADIA_OPERATOR_APP: "1" }, false, "off"],
+      [{ ARCADIA_OPERATOR_APP: "1", ARCADIA_TASK_SESSIONS: "1" }, false, "read"],
+      [{ ARCADIA_OPERATOR_APP: "1", ARCADIA_TASK_SESSIONS: "1" }, true, "resume"]
+    ] as const) {
+      const served = await serveOperatorApp({ api, stateDir, port: 0, env, launch: launch ? { launcher, provider: "claude" } : undefined });
+      try {
+        expect(served.sessions).toBe(mode);
+        const read = await fetch(`${url(served)}/session`);
+        expect(read.status).toBe(mode === "off" ? 503 : 200);
+        if (mode === "read") expect((await read.json()).resumeRefusal).toMatch(/ARCADIA_BOARD_LAUNCH=1/);
+        const resumed = await post(`${url(served)}/resume`, { message: "Add an example." });
+        expect(resumed.ok).toBe(mode === "resume");
+      } finally {
+        await new Promise((r) => served.server.close(r));
+      }
+    }
+    expect(launcher.started.at(-1)?.resume).toMatchObject({ sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566", workerId: "w1" });
+  });
+});

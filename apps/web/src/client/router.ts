@@ -7,6 +7,7 @@
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew
  *   #/p/:slug/task/:id         task sheet over the Project
+ *   #/p/:slug/task/:id/session the task's worker session, the sheet's second face
  *   #/p/:slug/plan/:id         plan sheet
  *   #/p/:slug/proposal/:id     proposal sheet
  *   #/p/:slug/doc/:path        doc sheet (path URI-encoded)
@@ -14,7 +15,7 @@
 import { useEffect, useState } from "react";
 
 export type Tab = "map" | "docs" | "crew";
-export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string } | null;
+export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | null;
 export type Place = { name: "board"; step: string | null } | { name: "portfolio" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
@@ -28,7 +29,8 @@ export function parse(hash: string): Place {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
     if ((a === "task" || a === "plan" || a === "proposal" || a === "doc") && b) {
-      return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: { kind: a, id: b } };
+      const session = a === "task" && parts[4] === "session";
+      return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };
     }
     const tab: Tab = a === "docs" || a === "crew" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
@@ -42,7 +44,7 @@ export function href(place: Place): string {
   if (place.name === "board") return place.step ? `#/board/${encodeURIComponent(place.step)}` : "#/";
   if (place.name === "portfolio") return "#/projects";
   const base = `#/p/${encodeURIComponent(place.slug)}`;
-  if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}`;
+  if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;
 }
 

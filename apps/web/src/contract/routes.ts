@@ -115,6 +115,16 @@ export const ROUTES = {
       return s.markStep(p(pr, "code"), patch);
     }
   },
+  taskSession: {
+    method: "GET",
+    path: "/projects/:slug/tasks/:id/session",
+    call: (s, pr, q) => s.taskSession(p(pr, "slug"), p(pr, "id"), q.get("attempt") || undefined)
+  },
+  resumeTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/:id/resume",
+    call: (s, pr, _q, b) => s.resumeTask(p(pr, "slug"), p(pr, "id"), str(b, "message", 4000))
+  },
   docs: { method: "GET", path: "/projects/:slug/docs", call: (s, pr) => s.docs(p(pr, "slug")) },
   doc: {
     method: "GET",
