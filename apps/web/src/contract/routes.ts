@@ -131,6 +131,20 @@ export const ROUTES = {
     path: "/projects/:slug/tasks/:id/session",
     call: (s, pr, q) => s.taskSession(p(pr, "slug"), p(pr, "id"), q.get("attempt") || undefined)
   },
+  startTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/start",
+    call: (s, pr, _q, b) => {
+      const body = (b ?? {}) as Record<string, unknown>;
+      const acceptance = body.acceptance;
+      if (!Array.isArray(acceptance) || acceptance.length === 0 || acceptance.length > 8 || !acceptance.every((a) => typeof a === "string" && a.trim() && a.length <= 500)) {
+        throw new OperatorError("invalid", "acceptance must be 1 to 8 short lines");
+      }
+      const persona = optStr(b, "persona", 20);
+      return s.startTask(p(pr, "slug"), { title: str(b, "title", 200), acceptance: acceptance as string[], persona: (persona as never) ?? null, ask: str(b, "ask", 4000) });
+    }
+  },
+  stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   resumeTask: {
     method: "POST",
     path: "/projects/:slug/tasks/:id/resume",

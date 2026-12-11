@@ -19,7 +19,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, type ConversationMessage, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 
@@ -124,13 +124,13 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       return false;
     }
   };
-  const note = async (slug: string, text: string) => {
+  const note = async (slug: string, text: string, extra: MessagePart[] = []) => {
     const message: ConversationMessage = {
       id: `coord-act-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
       project: slug,
       at: now().toISOString(),
       from: { kind: "system" },
-      parts: [{ kind: "text", text }]
+      parts: [{ kind: "text", text }, ...extra]
     };
     await opts.log.append(message);
   };
@@ -138,7 +138,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
   return (turn) => {
     /** Runs one verb behind the quote gate, logging every attempt. */
     const gated =
-      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string }>) =>
+      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[] }>) =>
       async (args: Record<string, unknown>): Promise<string> => {
         const { quote, ...rest } = args;
         const refused = checkQuote(quote, turn.operatorWords);
@@ -152,7 +152,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
         }
-        let result: { done: string; noteText: string };
+        let result: { done: string; noteText: string; parts?: MessagePart[] };
         try {
           result = await body(rest);
         } catch (error) {
@@ -164,7 +164,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         const problems: string[] = [];
         if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
-          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`);
+          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`, result.parts);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
@@ -273,6 +273,42 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       {
+        name: "start_task",
+        description:
+          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging, deploying and anything that can't be undone are never part of a task.",
+        params: {
+          title: { type: "string", description: "What will be true when it's done, in a few plain words, e.g. \"Use the practice's name in the confirmation email\"." },
+          acceptance: { type: "string", description: "One to eight observable acceptance criteria, one per line." },
+          persona: { type: "string", description: "Who does it: ellis, mira, iris, nadia, clara or quinn. Omit to let the loop choose.", optional: true },
+          quote: QUOTE
+        },
+        run: gated("start_task", async ({ title, acceptance, persona, quote }) => {
+          if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
+          if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
+          const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
+          if (who && !WORKERS.has(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
+          const criteria = acceptance.split(/\n|;\s*/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+          // The worker gets the operator's whole message as the ask, not only the quoted words.
+          const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
+          const name = personaName(task.persona);
+          return {
+            done: `Started “${task.title}” with ${name} (task ${task.id}). Done when: ${task.acceptance.join("; ")}.`,
+            noteText: `Started “${task.title}” with ${name}`,
+            parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
+          };
+        })
+      },
+      {
+        name: "stop_task",
+        description: "Stop a running task's worker and set the task aside, when the operator's latest message asks to stop it. Use the task id from the conversation.",
+        params: { taskId: { type: "string", description: "The task's id." }, quote: QUOTE },
+        run: gated("stop_task", async ({ taskId }) => {
+          if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
+          const task = await opts.source.stopTask(turn.slug, taskId.trim());
+          return { done: `Stopped “${task.title}”; it is set aside.`, noteText: `Stopped “${task.title}”`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+        })
+      },
+      {
         name: "set_loop",
         description:
           "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",
@@ -322,6 +358,9 @@ async function settle(pulls: PullRequests, repo: string, number: number, waitMs:
   }
   return pr;
 }
+
+/** Personas that take tasks; Rowan coordinates, Sage reviews and Vida assesses, so none of them is started here. */
+const WORKERS = new Set<PersonaId>(["ellis", "mira", "iris", "nadia", "clara", "quinn"]);
 
 function personaName(id: PersonaId): string {
   return id.charAt(0).toUpperCase() + id.slice(1);

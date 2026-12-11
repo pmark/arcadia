@@ -58,6 +58,8 @@ export interface LoopPlan {
   proposalId: string | null;
   priority: number;
   approvedAt: string | null;
+  /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -116,6 +118,8 @@ export interface LoopTask {
   order: number;
   attempts: TaskAttempt[];
   openCardId: string | null;
+  /** The operator's own words that asked for it, when it came from the Project conversation. */
+  ask?: string;
   /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
   pendingMerges?: string[];
   createdAt?: string;
@@ -435,6 +439,15 @@ export interface ProposalDraft {
   body: string;
 }
 
+/** One piece of work asked for in the conversation (mirror src/loop/conversation.ts). */
+export interface ConversationTaskInput {
+  title: string;
+  acceptance: string[];
+  persona?: PersonaId | null;
+  /** The operator's own words that asked for it. */
+  ask: string;
+}
+
 export interface CardAnswerInput {
   /** null acknowledges an informational card that has no options. */
   optionId: string | null;
@@ -483,6 +496,15 @@ export interface OperatorSource {
 
   /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
   taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
+  /**
+   * Starts work the operator asked for in the Project's conversation: one task
+   * in its paused "From the conversation" plan, launched now. The loop's rails
+   * still decide; a refusal comes back as an error with its reason. Refused as
+   * unavailable when the host has launching off.
+   */
+  startTask(slug: string, input: ConversationTaskInput): Promise<LoopTask>;
+  /** Stops a task's running worker and sets the task aside. Refused as unavailable when the host has launching off. */
+  stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */

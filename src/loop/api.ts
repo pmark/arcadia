@@ -22,6 +22,7 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { prepareConversationTask, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   applyRefresh,
@@ -522,6 +523,36 @@ export class LoopApi {
       if (refusal) throw new Error(refusal);
       const taskId = this.mutate(slug, (fresh) => prepareFixTask(fresh, pr, this.clock()));
       return launchTaskLocked(full, slug, taskId, by);
+    });
+  }
+
+  // ---- the Project conversation ----
+
+  /**
+   * Work the operator asked for in a Project's conversation: one task in the
+   * paused "From the conversation" plan, started at once as the operator's
+   * own launch. Every hand-launch rail holds (OFF switch, pause, caps, spend
+   * guard); a refusal leaves nothing behind.
+   */
+  async startConversationTask(slug: string, input: ConversationTaskInput, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ task: LoopTask; launch: LaunchResult }> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      const refusal = launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const taskId = this.mutate(slug, (fresh) => prepareConversationTask(fresh, input, this.clock()));
+      let launch: LaunchResult;
+      try {
+        launch = await launchTaskLocked(full, slug, taskId, "operator");
+      } catch (error) {
+        // A worker that never started leaves no ready task behind for a later press to pick up by surprise.
+        this.mutate(slug, (fresh) => {
+          const task = requireTask(fresh, taskId);
+          if (task.status === "ready") task.status = "skipped";
+        });
+        throw error;
+      }
+      return { task: requireTask(this.store.requireProject(slug), taskId), launch };
     });
   }
 

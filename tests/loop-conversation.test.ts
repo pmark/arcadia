@@ -1,0 +1,87 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-convo-"));
+  temporary.push(dir);
+  return dir;
+}
+
+class FakeLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  started: WorkerStartRequest[] = [];
+  fail = false;
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    if (this.fail) throw new Error("claude isn't installed");
+    this.started.push(request);
+    return { id: `w${this.started.length}` };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return null;
+  }
+}
+
+function setup() {
+  const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-11T17:00:00Z"));
+  api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir() });
+  const launcher = new FakeLauncher();
+  const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+  return { api, launcher, deps };
+}
+
+const ASK = {
+  title: "Use the practice's name in the confirmation email",
+  acceptance: ["The email shows the practice's own name", "A test checks the name"],
+  persona: "ellis" as const,
+  ask: "The confirmation email shows our company name. Can you fix it?"
+};
+
+describe("work from the Project conversation", () => {
+  it("starts one worker at once, in a paused plan the ticks never start", async () => {
+    const { api, launcher, deps } = setup();
+    const { task, launch } = await api.startConversationTask("ppn", ASK, deps);
+    expect(launcher.started).toHaveLength(1);
+    expect(launch.persona).toBe("ellis");
+    expect(task).toMatchObject({ title: ASK.title, status: "running", acceptance: ASK.acceptance, ask: ASK.ask });
+    expect(task.attempts[0].launchedBy).toBe("operator");
+    const plan = api.getProject("ppn").plans.find((p) => p.id === task.planId)!;
+    expect(plan).toMatchObject({ title: "From the conversation", status: "paused", source: { kind: "conversation" } });
+    // The worker reads the operator's words, quoted, beside its criteria.
+    expect(launcher.started[0].brief).toContain("## What the operator asked, in their words\n> The confirmation email shows our company name. Can you fix it?");
+    expect(launcher.started[0].brief).toContain("1. The email shows the practice's own name");
+    // A second ask lands in the same plan (the one-worker cap is the operator's to raise).
+    await expect(api.startConversationTask("ppn", ASK, deps)).rejects.toThrow(/1 of 1 workers running/);
+    api.updateSettings("ppn", { maxConcurrent: 2 });
+    const second = await api.startConversationTask("ppn", { ...ASK, title: "Check the reminder email too", persona: null }, deps);
+    expect(second.task.planId).toBe(task.planId);
+  });
+
+  it("keeps every hand-launch rail and leaves nothing behind on a refusal", async () => {
+    const { api, deps, launcher } = setup();
+    await expect(api.startConversationTask("ppn", { ...ASK, acceptance: [" "] }, deps)).rejects.toThrow(/acceptance criterion/);
+    await expect(api.startConversationTask("ppn", { ...ASK, ask: "" }, deps)).rejects.toThrow(/operator's words/);
+    await expect(api.startConversationTask("ppn", { ...ASK, persona: "hal" as never }, deps)).rejects.toThrow(/Unknown persona/);
+    await expect(api.startConversationTask("ppn", ASK, { ...deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
+    api.turnOff("bed");
+    await expect(api.startConversationTask("ppn", ASK, deps)).rejects.toThrow(/OFF switch/);
+    api.turnOn();
+    api.updateSettings("ppn", { paused: true });
+    await expect(api.startConversationTask("ppn", ASK, deps)).rejects.toThrow(/paused/);
+    api.updateSettings("ppn", { paused: false });
+    expect(api.getProject("ppn").tasks).toHaveLength(0);
+
+    launcher.fail = true;
+    await expect(api.startConversationTask("ppn", ASK, deps)).rejects.toThrow();
+    // A worker that failed to start is a card in front of the operator, like any hand launch.
+    expect(api.getProject("ppn").tasks.map((t) => t.status)).toEqual(["needs-you"]);
+  });
+});

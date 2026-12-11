@@ -252,6 +252,39 @@ describe("the other verbs", () => {
   });
 });
 
+describe("starting work from the conversation", () => {
+  const WORDS = "New clients see our company name in the confirmation email. Can you fix it?";
+
+  it("starts a task on the operator's word, with their whole message as the ask, and shows it in the conversation", async () => {
+    const s = setup(WORDS);
+    const result = await s.verb("start_task").run({
+      title: "Name the practice in the reminder email",
+      acceptance: "- The email shows the practice's own name\n2. A test checks the name",
+      persona: "Ellis",
+      quote: "Can you fix it?"
+    });
+    expect(result).toMatch(/^Started “Name the practice in the reminder email” with Ellis \(task .+\)\. Done when: The email shows the practice's own name; A test checks the name\.$/);
+    const project = await s.source.project("ppn");
+    const task = project.tasks.find((t) => t.title === "Name the practice in the reminder email")!;
+    expect(task).toMatchObject({ status: "running", persona: "ellis", ask: WORDS, acceptance: ["The email shows the practice's own name", "A test checks the name"] });
+    expect(project.plans.find((p) => p.id === task.planId)).toMatchObject({ title: "From the conversation", status: "paused" });
+    const note = s.notes.at(-1)!;
+    expect(note.parts[0]).toEqual({ kind: "text", text: "Started “Name the practice in the reminder email” with Ellis (Rowan, on your words: “Can you fix it?”)" });
+    expect(note.parts[1]).toEqual({ kind: "ref", ref: { kind: "task", id: task.id } });
+
+    expect(await s.verb("stop_task").run({ taskId: task.id, quote: "fix it" })).toBe("Stopped “Name the practice in the reminder email”; it is set aside.");
+    expect((await s.source.project("ppn")).tasks.find((t) => t.id === task.id)?.status).toBe("skipped");
+  });
+
+  it("refuses without the operator's word, criteria, or a worker persona", async () => {
+    const s = setup(WORDS);
+    expect(await s.verb("start_task").run({ title: "Rewrite billing", acceptance: "Done", quote: "rewrite billing" })).toMatch(/^Not done\. Those words aren't/);
+    expect(await s.verb("start_task").run({ title: "Fix it", acceptance: " ", quote: "fix it" })).toMatch(/^Not done\. acceptance is required/);
+    expect(await s.verb("start_task").run({ title: "Fix it", acceptance: "Works", persona: "rowan", quote: "fix it" })).toMatch(/^Not done\. rowan isn't a worker/);
+    expect((await s.source.project("ppn")).tasks.some((t) => t.title === "Rewrite billing" || t.title === "Fix it")).toBe(false);
+  });
+});
+
 describe("the Agent SDK adapter with verbs", () => {
   it("adds only the arcadia server, allows only its verbs, and briefs the coordinator", async () => {
     const s = setup("merge it");

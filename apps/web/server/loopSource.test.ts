@@ -190,3 +190,38 @@ describe("task sessions", () => {
     await expect(source.resumeTask("ppn", "nope", "again")).rejects.toMatchObject({ code: "not_found" });
   });
 });
+
+describe("work from the conversation", () => {
+  const input = { title: "Fix the email", acceptance: ["It names the practice"], persona: null, ask: "Can you fix the email?" };
+
+  it("refuses to start or stop while the host has launching off, and says why", async () => {
+    const source = createLoopSource(fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(source.startTask("ppn", input)).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/ARCADIA_BOARD_LAUNCH=1/) });
+    await expect(source.stopTask("ppn", "t")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("starts and stops through the host and passes the loop's refusals through word for word", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const taskId = loop.projects[0].tasks[0].id;
+    let refuse: string | null = null;
+    const calls: string[] = [];
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      start: async (slug, given) => {
+        if (refuse) throw new Error(refuse);
+        calls.push(`start ${slug}: ${given.title}`);
+        return { task: { id: taskId } };
+      },
+      stop: async (slug, id) => {
+        calls.push(`stop ${slug}/${id}`);
+      }
+    });
+    expect((await source.startTask("ppn", input)).id).toBe(taskId);
+    refuse = "Private Practice Now can't start another worker: 1 of 1 workers running.";
+    await expect(source.startTask("ppn", input)).rejects.toMatchObject({ code: "conflict", message: refuse });
+    const live = loop.projects[0].tasks.find((t) => t.status === "running" || t.status === "ready" || t.status === "needs-you" || t.status === "failed")!;
+    await source.stopTask("ppn", live.id);
+    expect(calls).toEqual(["start ppn: Fix the email", `stop ppn/${live.id}`]);
+    await expect(source.stopTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+});
