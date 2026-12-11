@@ -111,8 +111,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoFixed = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
   const republished = new Set<string>();
-  /** Why the operator must merge a head himself (null: Arcadia may), by repo#number@sha. */
-  const reasons = new Map<string, string | null>();
+  /** The files each head changes, by repo#number@sha (a head's files are fixed; its labels are read fresh every sweep). */
+  const filesOf = new Map<string, PrFile[]>();
   /** Failed automatic merges per head; after three the operator gets it, with the reason. */
   const autoMergeFailures = new Map<string, number>();
   let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch, autoMerge: !!opts.autoMerge };
@@ -224,15 +224,17 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       for (const pr of prs) {
         if (pr.stage !== "ready") continue;
         const once = `${prKey(pr)}@${pr.headSha}`;
-        let reason = reasons.get(once);
-        if (reason === undefined) {
+        // A head's files never change, so they are read once; its labels can, so the reason is worked out every sweep.
+        let files = filesOf.get(once) ?? null;
+        if (!files && opts.files) {
           try {
-            reason = operatorMergeReason(opts.files ? await opts.files(pr.repo, pr.number) : null, pr.labels);
-            reasons.set(once, reason);
+            files = await opts.files(pr.repo, pr.number);
+            filesOf.set(once, files);
           } catch {
-            reason = operatorMergeReason(null, pr.labels);
+            files = null;
           }
         }
+        const reason = operatorMergeReason(files, pr.labels);
         const failed = autoMergeFailures.get(once) ?? 0;
         if (reason) pr.why = `Reviewed, green and merges cleanly. It needs your merge because ${reason}.`;
         else if (failed >= 3) pr.why = `Reviewed and green, but Arcadia couldn't merge it ${failed} times. ${pr.why}`;

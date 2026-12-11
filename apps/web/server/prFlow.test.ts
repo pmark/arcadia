@@ -269,6 +269,16 @@ describe("PR flow auto-merge", () => {
     expect(view.waiting).toBe(1);
   });
 
+  it("follows a label added after the first sweep on the same head", async () => {
+    const pr = open({ mergeableState: "clean" });
+    const h = harness({ autoMerge: true, prs: [pr], pull: { mergeableState: "blocked" }, republishSends: false });
+    expect((await h.flow.sweep()).prs[0].owner).toBe("arcadia");
+    pr.labels = ["arcadia:operator-merge"];
+    const view = await h.flow.sweep();
+    expect(view.prs[0]).toMatchObject({ owner: "operator" });
+    expect(view.prs[0].why).toMatch(/labelled arcadia:operator-merge/);
+  });
+
   it("leaves it to the operator when its files can't be read", async () => {
     const h = harness({ autoMerge: true, files: new Error("gh down") });
     const view = await h.flow.sweep();
