@@ -125,7 +125,16 @@ function Viewer({ picture, onClose }: { picture: { src: string; alt: string } | 
     if (picture && dialog && !dialog.open) dialog.showModal();
   }, [picture]);
   return (
-    <dialog ref={ref} className="evidence-viewer" aria-label="Picture, full size" onClose={onClose}>
+    <dialog
+      ref={ref}
+      className="evidence-viewer"
+      aria-label="Picture, full size"
+      onClose={onClose}
+      // Escape closes only the picture (the dialog's own default), not the sheet around it.
+      onKeyDown={(e) => {
+        if (e.key === "Escape") e.stopPropagation();
+      }}
+    >
       {picture && (
         <figure className="stack">
           <img src={picture.src} alt={picture.alt} />
