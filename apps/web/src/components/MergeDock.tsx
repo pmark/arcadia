@@ -284,7 +284,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
             )}
             <ul className="merge-list">
               {yours.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge}>
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
                   {pr.stage === "ready" ? (
                     <button
                       type="button"
@@ -322,7 +322,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
             </h3>
             <ul className="merge-list">
               {moving.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge}>
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
                   {pr.move === "fix" && view.canFix ? (
                     <button
                       type="button"
@@ -361,7 +361,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
             </summary>
             <ul className="merge-list">
               {drafts.map((pr) => (
-                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} />
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix} />
               ))}
             </ul>
           </details>
@@ -387,7 +387,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
   );
 }
 
-function PrRow({ pr, autoMerge, children }: { pr: FlowPr; autoMerge?: boolean; children?: React.ReactNode }) {
+function PrRow({ pr, autoMerge, canFix, children }: { pr: FlowPr; autoMerge?: boolean; canFix?: boolean; children?: React.ReactNode }) {
   const status = statusOf(pr);
   const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" && pr.stage === "ready" ? "Arcadia merges it" : pr.owner === "arcadia" && pr.move === "wait" ? "branch updated, waiting for review" : STAGE_WORD[pr.stage];
   return (
@@ -399,7 +399,7 @@ function PrRow({ pr, autoMerge, children }: { pr: FlowPr; autoMerge?: boolean; c
           {pr.repo.split("/")[1]} <ExtLink url={pr.url} /> at <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code> · {pr.why}
           {pr.waitingMinutes >= 15 && pr.owner === "operator" ? ` Waiting ${formatWait(pr.waitingMinutes)}.` : ""}
         </span>
-        <span className="t-small merge-next">{nextStep(pr, autoMerge)}</span>
+        <span className="t-small merge-next">{nextStep(pr, autoMerge, canFix ?? true)}</span>
       </div>
       {children}
     </li>

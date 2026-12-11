@@ -144,7 +144,7 @@ export interface PrFile {
 
 /** A label that always leaves the merge to the operator. */
 export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
-/** A label that lets Arcadia merge it even where the rules below would ask the operator. */
+/** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
 export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 
 /** Changed paths whose merge is consequential: the operator merges these himself. */
@@ -170,9 +170,9 @@ export const LARGE_PR_LINES = 1500;
 export function operatorMergeReason(files: PrFile[] | null, labels: string[] = []): string | null {
   const names = labels.map((l) => l.toLowerCase());
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
-  if (names.includes(AUTO_MERGE_LABEL)) return null;
   if (!files) return "Arcadia couldn't read which files it changes";
-  for (const rule of CONSEQUENTIAL) {
+  // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
+  for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {
     for (const f of files) {
       const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
       if (path) return `${rule.why} (${path})`;
@@ -330,7 +330,10 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
 export const FLOW_PLAN_TITLE = "PR flow";
 
 /** The task a fix worker gets: fix this pull request on its own branch, never a new one. */
-export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
+/** What a failing-CI fix worker may run beyond the default list: read runs and logs, re-run failed jobs. Never gh api, which reaches merge. */
+export const FIX_CI_ALLOW = ["Bash(gh run list:*)", "Bash(gh run view:*)", "Bash(gh run rerun:*)"];
+
+export function fixTask(pr: FlowPr): { title: string; acceptance: string[]; allowTools?: string[] } {
   return {
     title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
     acceptance: [
@@ -338,12 +341,13 @@ export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
       `Fix why it can't merge: ${pr.why}`,
       ...(pr.checks === "failing"
         ? [
-            `Read why CI fails before changing anything: list the head's check runs (gh api repos/${pr.repo}/commits/${pr.headSha}/check-runs?per_page=100) and read each failed job's log (gh api repos/${pr.repo}/actions/jobs/<job id>/logs). Fix the cause in the code or tests and run the failing tests locally first. Never skip, weaken or delete a test or check to get green. A job that was only cancelled or failed for infrastructure (runner lost, network) gets a re-run instead: gh api -X POST repos/${pr.repo}/actions/runs/<run id>/rerun-failed-jobs.`
+            `Read why CI fails before changing anything: list the head's runs (gh run list --repo ${pr.repo} --commit ${pr.headSha}) and read each failed run's log (gh run view <run id> --repo ${pr.repo} --log-failed). Fix the cause in the code or tests and run the failing tests locally first. Never skip, weaken or delete a test or check to get green. A job that was only cancelled or failed for infrastructure (runner lost, network) gets a re-run instead: gh run rerun <run id> --repo ${pr.repo} --failed.`
           ]
         : []),
       `${pr.url} has passing checks and merges cleanly with ${pr.baseRef} (update it from ${pr.baseRef} with a merge commit when it is behind or conflicts).`,
       "Report the pull request link when done; its new head gets a fresh independent review."
-    ]
+    ],
+    ...(pr.checks === "failing" ? { allowTools: FIX_CI_ALLOW } : {})
   };
 }
 
@@ -376,8 +380,10 @@ export function prepareFixTask(project: LoopProject, pr: FlowPr, now: Date): str
   }
   plan.status = "paused";
   plan.updatedAt = now.toISOString();
-  const { title, acceptance } = fixTask(pr);
-  return addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now).id;
+  const { title, acceptance, allowTools } = fixTask(pr);
+  const task = addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now);
+  if (allowTools) task.allowTools = allowTools;
+  return task.id;
 }
 
 /** True when this head already has a fix task in any state (the sweep starts at most one per head). */

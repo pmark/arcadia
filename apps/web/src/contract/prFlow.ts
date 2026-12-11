@@ -111,9 +111,10 @@ export const STAGE_WORD: Record<FlowStage, string> = {
  * `autoMerge` Arcadia merges everything but consequential pull requests;
  * without it, every road ends at the operator's Merge.
  */
-export function nextStep(pr: FlowPr, autoMerge = false): string {
+export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   const then = autoMerge ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
   if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
+  if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   if (pr.stage === "stale") return "Next: your Merge or Archive.";
   if (pr.stage === "draft") return `Next: its author marks it ready. Then review. ${then}`;
   if (pr.stage === "checking") return `Next: GitHub finishes its checks. ${then}`;
@@ -122,6 +123,7 @@ export function nextStep(pr: FlowPr, autoMerge = false): string {
   if (pr.fixing) return `Next: Ellis finishes the fix. Then review again. ${then}`;
   if (pr.owner === "author") return `Next: its author fixes it. Then review. ${then}`;
   if (pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
+  if (!canFix) return `Next: a fix on its branch (fix workers are off in this app). Then review. ${then}`;
   return `Next: a fix (press Fix to send Ellis). Then review. ${then}`;
 }
 

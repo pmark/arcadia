@@ -252,7 +252,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   closeForRestart = () => {
     server.close();
     // Open event streams keep close() waiting; the supervisor starts the new app either way.
-    setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500).unref();
+    // Referenced on purpose: once the server is closed this may be the last handle, and an early exit would be code 0.
+    process.exitCode = RESTART_EXIT_CODE;
+    setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is

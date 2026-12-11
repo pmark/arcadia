@@ -20,7 +20,7 @@ export const SUPERVISED_ENV = "ARCADIA_SERVE_SUPERVISED";
 
 /** Changed paths that need the app restarted to take effect (docs alone don't). */
 export function needsRestart(changed: string[]): boolean {
-  return changed.some((f) => /^(src|apps|packages|scripts)\//.test(f) || /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json)$/.test(f));
+  return changed.some((f) => !/\.(md|mdx|txt)$/i.test(f) && /^(src|apps|packages|scripts)\//.test(f) || /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig[^/]*\.json)$/.test(f));
 }
 
 type Run = (cmd: string, args: string[], cwd: string, timeoutMs: number) => Promise<{ ok: boolean; out: string }>;
@@ -87,12 +87,14 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
       const install = await exec("pnpm", ["install", "--frozen-lockfile"], opts.root, 10 * 60_000);
       const build = install.ok ? await exec("pnpm", ["--filter", "arcadia-web", "build"], opts.root, 10 * 60_000) : install;
       if (!install.ok || !build.ok) {
-        // Keep serving the old code; the next update tries again.
-        due = null;
+        // Keep serving the old code; the next update tries again. A newer update that arrived meanwhile stays due.
+        if (due === target) due = null;
         opts.log(`App: not restarting; ${install.ok ? "the build" : "pnpm install"} failed: ${(build.out.split("\n").filter(Boolean).at(-1) ?? "no output").slice(0, 300)}`);
         return;
       }
       built = target;
+      // A newer commit pulled during the build waits for its own install and build.
+      if (due !== target) return;
       if (opts.busy()) return; // something started while building: wait for the next quiet moment, without building again
       opts.log(`App: restarting to run ${target.slice(0, 7)}.`);
       opts.exit();
@@ -106,6 +108,9 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
     owns: (repoPath) => same(repoPath, opts.root),
     async moved(repoPath, from, to) {
       if (!same(repoPath, opts.root)) return;
+      // Only a move of the checked-out commit changes what runs; a ref-only update of another branch doesn't.
+      const head = await exec("git", ["rev-parse", "HEAD"], opts.root, 60_000);
+      if (!head.ok || head.out.trim() !== to) return;
       const diff = await exec("git", ["diff", "--name-only", from, to], opts.root, 60_000);
       if (!diff.ok || !needsRestart(diff.out.split("\n").filter(Boolean))) return;
       due = to;

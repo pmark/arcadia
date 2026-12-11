@@ -254,14 +254,15 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
         } catch (error) {
           receipt = failedReceipt(request, startedAt, error instanceof Error ? error.message : String(error));
         }
+        // Counted as active until its status and note are out, so a self-restart can't cut them off.
         try {
           record(receipt);
+          const published = statusOf(receipt);
+          await send(request, published.state, published.description, { phase: "done", receipt });
+          await Promise.resolve(opts.onDone?.(request, receipt)).catch(() => {});
         } finally {
           running.delete(key(request));
         }
-        const published = statusOf(receipt);
-        await send(request, published.state, published.description, { phase: "done", receipt });
-        await Promise.resolve(opts.onDone?.(request, receipt)).catch(() => {});
       })();
       return { state: "running", startedAt };
     }

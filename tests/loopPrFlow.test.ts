@@ -151,6 +151,8 @@ describe("fix tasks", () => {
     expect(task.persona).toBe("ellis");
     expect(task.sourceId).toBe(fixSourceId(flow));
     expect(task.acceptance.join(" ")).toContain("git push origin HEAD:refs/heads/pdf-export, never force");
+    // Failing CI: the worker may read runs and logs and re-run failed jobs, and nothing broader.
+    expect(task.allowTools).toEqual(["Bash(gh run list:*)", "Bash(gh run view:*)", "Bash(gh run rerun:*)"]);
     expect(() => prepareFixTask(project, { ...flow, headRepo: "someone/fork" }, NOW)).toThrow(/isn't one a worker may push to/);
     const plan = project.plans.find((p) => p.id === task.planId)!;
     expect(plan).toMatchObject({ status: "paused", source: { kind: "pr-flow" } });
@@ -188,6 +190,9 @@ describe("operatorMergeReason", () => {
   it("follows the labels first", () => {
     expect(operatorMergeReason([f("src/a.ts")], [OPERATOR_MERGE_LABEL])).toMatch(/labelled/);
     expect(operatorMergeReason([f(".github/workflows/ci.yml")], [AUTO_MERGE_LABEL])).toBeNull();
+    // The label overrides paths only: size and unreadable files still need the operator.
+    expect(operatorMergeReason([f("src/a.ts", 1600)], [AUTO_MERGE_LABEL])).toMatch(/large/);
+    expect(operatorMergeReason(null, [AUTO_MERGE_LABEL])).toMatch(/couldn't read/);
   });
   it("holds a rename out of a consequential path for the operator", () => {
     expect(operatorMergeReason([{ filename: "app/session.ts", previousFilename: "app/auth/session.ts", additions: 0, deletions: 0 }])).toContain("app/auth/session.ts");

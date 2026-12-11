@@ -48,7 +48,7 @@ export async function syncDefaultBranch(repoPath: string, git: GitRunner = runGi
   const top = await git(["rev-parse", "--show-toplevel"], repoPath);
   const elsewhere = trees.out
     .split("\n\n")
-    .some((block) => block.includes(`\nbranch refs/heads/${branch}`) && !block.startsWith(`worktree ${top.out}\n`));
+    .some((block) => block.split("\n").includes(`branch refs/heads/${branch}`) && !block.startsWith(`worktree ${top.out}\n`));
   if (elsewhere) return { state: "skipped", branch, why: `${branch} is checked out in another worktree` };
   const current = await git(["symbolic-ref", "--quiet", "--short", "HEAD"], repoPath);
   if (current.ok && current.out === branch) {

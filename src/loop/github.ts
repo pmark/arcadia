@@ -69,10 +69,17 @@ export async function headChecks(repo: string, sha: string): Promise<BoardPrStat
     }
     const status = (await ghJson(`${base}/commits/${sha}/status?per_page=100`)) as { statuses?: { state?: string; context?: string }[] };
     const statuses = (status.statuses ?? []).filter((item) => item.context !== REVIEW_STATUS_CONTEXT);
-    const workflows = (await ghJson(`${base}/actions/runs?head_sha=${sha}&per_page=100`)) as { workflow_runs?: Run[] };
-    // A workflow run that hasn't finished is CI still under way, even before its jobs show up as check runs.
-    const unfinished = (workflows.workflow_runs ?? []).filter((run) => run.status !== "completed" && run.status !== "waiting") // "waiting" is a deployment approval, not CI.map((run) => ({ status: run.status }));
-    return foldChecks([...runs, ...unfinished], statuses);
+    const workflows = (await ghJson(`${base}/actions/runs?head_sha=${sha}&per_page=100`)) as { workflow_runs?: (Run & { workflow_id?: number; event?: string; run_number?: number })[] };
+    // Each workflow's newest run for this head counts: unfinished is CI still under way (even before its jobs show up
+    // as check runs), and a finished one keeps its conclusion, so a run that failed to start can't pass as "no CI".
+    // "waiting" is a deployment approval, not CI.
+    const newest = new Map<string, Run & { run_number?: number }>();
+    for (const run of workflows.workflow_runs ?? []) {
+      const key = `${run.workflow_id ?? "?"}:${run.event ?? "?"}`;
+      if ((newest.get(key)?.run_number ?? -1) < (run.run_number ?? 0)) newest.set(key, run);
+    }
+    const workflowRuns = [...newest.values()].filter((run) => run.status !== "waiting").map((run) => ({ status: run.status, conclusion: run.conclusion }));
+    return foldChecks([...runs, ...workflowRuns], statuses);
   } catch {
     return "unknown";
   }

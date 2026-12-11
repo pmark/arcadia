@@ -17,6 +17,7 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; 
     everyMs: 60 * 60_000,
     run: async (cmd, args) => {
       ran.push(`${cmd} ${args.join(" ")}`);
+      if (cmd === "git" && args[0] === "rev-parse") return { ok: true, out: "bbbbbbb\n" };
       if (cmd === "git") return { ok: true, out: (opts.changed ?? ["src/loop/prFlow.ts"]).join("\n") };
       if (args.includes("build") && opts.busyAfterBuild) busy = true;
       if (args.includes("build")) return { ok: opts.buildOk ?? true, out: opts.buildOk === false ? "error TS2322" : "" };
@@ -30,7 +31,7 @@ describe("restarting the app to run newly pulled code", () => {
   it("installs, builds and exits when its own checkout moves and nothing is running", async () => {
     const h = harness();
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
-    expect(h.ran).toEqual(["git diff --name-only aaaaaaa bbbbbbb", "pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
+    expect(h.ran).toEqual(["git rev-parse HEAD", "git diff --name-only aaaaaaa bbbbbbb", "pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
     expect(h.exits()).toBe(1);
     h.restart.stop();
   });
@@ -52,6 +53,14 @@ describe("restarting the app to run newly pulled code", () => {
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
     expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
     expect(h.exits()).toBe(1);
+    h.restart.stop();
+  });
+
+  it("ignores a ref-only update that leaves the checked-out commit where it was", async () => {
+    const h = harness();
+    await h.restart.moved(h.root, "aaaaaaa", "ccccccc");
+    expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(h.restart.pending()).toBeNull();
     h.restart.stop();
   });
 
@@ -79,5 +88,6 @@ describe("restarting the app to run newly pulled code", () => {
     expect(needsRestart(["apps/web/server/prFlow.ts"])).toBe(true);
     expect(needsRestart(["pnpm-lock.yaml"])).toBe(true);
     expect(needsRestart(["docs/loop.md", "AGENTS.md"])).toBe(false);
+    expect(needsRestart(["apps/web/README.md"])).toBe(false);
   });
 });
