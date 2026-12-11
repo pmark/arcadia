@@ -403,7 +403,8 @@ setup_notifications() {
       topic="$(arcadia loop notify status --json | node_json 'd.ntfy.topic')" || die "Couldn't read the ntfy topic back."
       ok "ntfy is on. Your private topic: $BOLD$topic$OFF"
       if command -v pbcopy >/dev/null 2>&1; then printf '%s' "$topic" | pbcopy; note "It's on your clipboard, and on your iPhone's too if Handoff is on."; fi
-      note "On your iPhone: install 'ntfy' from the App Store, open it, tap +, paste the topic, Subscribe."
+      note "On your iPhone: install 'ntfy' from the App Store and open it. Tap + (top right),"
+      note "paste the topic into Topic, leave 'Use another server' off, and tap Subscribe."
       note "Allow notifications when it asks. Keep the topic private: anyone with it can read your pings."
       if interactive; then
         ask "Press Return once you've subscribed, and I'll send a test." ""

@@ -39,10 +39,10 @@ You can run the same line again at any time. It skips what is done and offers wh
 
 1. Install **ntfy** from the App Store.
 2. The installer shows a private topic such as `arcadia-rT6krKZXbwRriKKhNxgeGw` and puts it on your clipboard (with Handoff on, your iPhone's clipboard too).
-3. In ntfy, tap **+**, paste the topic, tap **Subscribe**, and allow notifications.
+3. In ntfy, tap **+** (top right). In **Topic**, paste the topic. Leave **Use another server** off. Tap **Subscribe**, and allow notifications when iOS asks.
 4. Press Return in Terminal; a test notification arrives.
 
-Treat the topic like a password: anyone who knows it can read your pings. Each ping is one line, such as "Arcadia: 1 needs you in ios-app.", and tapping it opens the app (over Tailscale). The pings pass through the public ntfy.sh server; your code and conversations never do.
+Treat the topic like a password: anyone who knows it can read your pings. Each ping is one line, such as "Arcadia: 1 needs you in ios-app.", and tapping it opens the app (over Tailscale). The pings pass through the public ntfy.sh server; your code and conversations never do. (A self-hosted ntfy server doesn't avoid ntfy.sh on an iPhone: Apple's push still goes through it.)
 
 **Pushover** (about $5 once): choose it in the installer and paste your Pushover user key and an application token (create one at <https://pushover.net/apps/build>, name it Arcadia).
 
