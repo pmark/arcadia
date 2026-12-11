@@ -43,7 +43,8 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       started.push(r);
       verdicts[r.headSha] = "running";
       return { state: "running", startedAt: "t0" };
-    }
+    },
+    republish: async () => false
   };
   const calls: string[] = [];
   const pull: PullState = { state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "abc1234", title: "Add PDF export", baseRef: "main", ...opts.pull };
@@ -143,7 +144,7 @@ describe("PR flow sweep", () => {
       },
       repos: async () => ["acme/gone"],
       projectOf: async () => null,
-      reviews: { status: () => ({ state: "none" }), start: () => ({ state: "running", startedAt: "t" }) },
+      reviews: { status: () => ({ state: "none" }), start: () => ({ state: "running", startedAt: "t" }), republish: async () => false },
       pulls: { read: async () => ({}) as PullState, markReady: async () => {}, merge: async () => {}, close: async () => {} },
       logFile: h.logFile
     });
