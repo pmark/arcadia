@@ -9,8 +9,10 @@
 #   arcadia-app update    update now without restarting
 #
 # Settings live in ~/.config/arcadia/app.env (switches, port, phone host name).
-# Updates only fast-forward a clean checkout of main; anything else is left
-# alone and said in the log. ARCADIA_AUTO_UPDATE=0 in app.env turns them off.
+# Updates follow the release channel, ARCADIA_CHANNEL in app.env (default
+# beta: the branch pmark promotes tested versions to, never main directly).
+# They only fast-forward a clean checkout of that branch; anything else is
+# left alone and said in the log. ARCADIA_AUTO_UPDATE=0 turns them off.
 set -euo pipefail
 
 main() {
@@ -46,25 +48,25 @@ load_env() {
   fi
 }
 
-# Fast-forwards a clean main to origin/main, then installs and rebuilds what
+# Fast-forwards a clean checkout of the channel's branch, then installs and rebuilds what
 # changed. On a failed install or build it returns to the commit it started
 # from, so the service keeps running the last version that worked.
 update() {
   load_env
   cd "$repo"
   if [ "${ARCADIA_AUTO_UPDATE:-1}" = 0 ]; then say "Updates are off (ARCADIA_AUTO_UPDATE=0)."; return 0; fi
-  local branch
+  local branch channel="${ARCADIA_CHANNEL:-beta}"
   branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
-  if [ "$branch" != main ]; then say "Not updating: the checkout is on '$branch', not main."; return 0; fi
+  if [ "$branch" != "$channel" ]; then say "Not updating: the checkout is on '$branch', not the '$channel' channel."; return 0; fi
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then say "Not updating: the checkout has local changes."; return 0; fi
-  if ! git fetch --quiet origin main; then say "Not updating: couldn't reach GitHub."; return 0; fi
+  if ! git fetch --quiet origin "$channel"; then say "Not updating: couldn't reach GitHub."; return 0; fi
   local before after
   before="$(git rev-parse HEAD)"
   after="$(git rev-parse FETCH_HEAD)"
   if [ "$before" = "$after" ]; then say "Up to date at ${before:0:7}."; ensure_built; return 0; fi
   local bad_file="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
-  if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer main."; ensure_built; return 0; fi
-  if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: main can't fast-forward to origin/main."; return 0; fi
+  if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer $channel."; ensure_built; return 0; fi
+  if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: $channel can't fast-forward to origin/$channel."; return 0; fi
   say "Updated ${before:0:7} -> ${after:0:7}."
   if ! build_all "$before"; then
     say "The new version didn't build; going back to ${before:0:7}."

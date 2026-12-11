@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Arcadia installer for pilot testers. One line:
 #
-#   curl -fsSL https://raw.githubusercontent.com/pmark/arcadia/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/pmark/arcadia/beta/install.sh | bash
 #
 # What it does, asking before anything that signs in or changes your login:
 #   1. Installs what is missing: mise (pins Node), Arcadia, its dependencies,
@@ -12,7 +12,8 @@
 #   4. Sets up notifications to your phone (ntfy by default; Pushover or
 #      Discord are options; or none).
 #   5. Optional: phone access to the app over Tailscale.
-#   6. Runs the app in the background at login. It updates itself from main
+#   6. Runs the app in the background at login. It updates itself from the
+#      beta branch (which pmark promotes to by hand, never straight from main)
 #      each time it restarts.
 #
 # Safe to run again: it skips what is done and offers what is missing.
@@ -24,7 +25,7 @@
 #   ARCADIA_NOTIFY    ntfy | pushover | none (default: ask; ntfy with ARCADIA_YES)
 #   ARCADIA_SKIP_SIGNIN=1  don't sign in to Claude or GitHub
 #   ARCADIA_NO_SERVICE=1   don't install the background service
-#   ARCADIA_GIT_URL, ARCADIA_BRANCH   where to clone from (default pmark/arcadia, main)
+#   ARCADIA_GIT_URL, ARCADIA_BRANCH   where to clone from (default pmark/arcadia, beta)
 #
 # Everything is wrapped in main() so a partly downloaded script never runs.
 set -euo pipefail
@@ -34,7 +35,7 @@ main() {
   REPO="$ARCADIA_HOME/arcadia"
   WORKSPACE="$ARCADIA_HOME/workspace"
   GIT_URL="${ARCADIA_GIT_URL:-https://github.com/pmark/arcadia.git}"
-  BRANCH="${ARCADIA_BRANCH:-main}"
+  BRANCH="${ARCADIA_BRANCH:-beta}"
   BIN="$HOME/.local/bin"
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/arcadia"
   APP_ENV="$CONFIG_DIR/app.env"
@@ -164,7 +165,7 @@ ensure_checkout() {
     fi
   else
     note "Downloading Arcadia..."
-    git clone --quiet --branch "$BRANCH" "$GIT_URL" "$REPO" || die "Couldn't download Arcadia from $GIT_URL."
+    git clone --quiet --branch "$BRANCH" "$GIT_URL" "$REPO" || die "Couldn't download Arcadia's '$BRANCH' branch from $GIT_URL."
     ok "Arcadia downloaded to $REPO"
   fi
 }
@@ -464,8 +465,10 @@ ARCADIA_PR_FLOW_PINGS=1
 ARCADIA_PORT=$PORT
 # This Mac's Tailscale name, for phone access (set by the installer).
 ARCADIA_ALLOW_HOSTS=$hosts
-# Update from main each time the app starts (0 turns it off).
+# Update from this branch each time the app starts (0 turns it off). beta only
+# moves when pmark promotes a tested version to it.
 ARCADIA_AUTO_UPDATE=1
+ARCADIA_CHANNEL=$BRANCH
 EOF
   chmod 0600 "$APP_ENV"
   ok "App settings: $APP_ENV"

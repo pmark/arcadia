@@ -17,7 +17,7 @@ This is a pilot. Expect rough edges, and please tell pmark about every one.
 Open Terminal and paste:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/pmark/arcadia/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/pmark/arcadia/beta/install.sh | bash
 ```
 
 It takes about five minutes and asks a few things on the way:
@@ -72,11 +72,11 @@ More steps go on the board from a file: `arcadia loop board import <file.json>` 
 ```sh
 arcadia-app status     # is it running, and where
 arcadia-app logs       # what it's doing (Ctrl-C to stop watching)
-arcadia-app restart    # restart; it updates itself from main on the way up
+arcadia-app restart    # restart; it picks up the latest beta on the way up
 arcadia-app stop       # stop until the next login (arcadia-app start to bring it back)
 ```
 
-Updates: each time the app starts (at login, or `arcadia-app restart`), it pulls the latest Arcadia from its `main` branch, installs what changed and rebuilds. If the new version fails to build, it goes back to the one that worked and skips that version. Updating means you run whatever pmark merges to `main`, on your Mac, with your sign-ins; set `ARCADIA_AUTO_UPDATE=0` if you'd rather update by hand (`arcadia-app update`).
+Updates: you're on Arcadia's **beta** channel. pmark promotes a version to beta only after it has passed review and its checks on main, so you never get work in progress. Each time the app starts (at login, or `arcadia-app restart`), it picks up the latest beta, installs what changed and rebuilds. If a new version fails to build, it goes back to the one that worked and skips that version. Updating means you run what pmark promotes, on your Mac, with your sign-ins; set `ARCADIA_AUTO_UPDATE=0` if you'd rather update by hand (`arcadia-app update`).
 
 Turn parts off in `~/.config/arcadia/app.env` (set a line to 0), then `arcadia-app restart`. `ARCADIA_AUTO_UPDATE=0` stops updates.
 
@@ -109,3 +109,14 @@ rm -rf ~/Arcadia ~/.config/arcadia
 ```
 
 Your project repositories are never touched by the uninstall. If you set up Tailscale access, also run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=3031 off`.
+
+## For pmark: releasing to beta
+
+Pilot testers install from, and update from, the `beta` branch. It only moves when you promote a commit of `main` that has passed its checks:
+
+```sh
+scripts/pilot/promote-beta.sh --dry-run   # what would go out
+scripts/pilot/promote-beta.sh             # promote main's head (or name a commit)
+```
+
+It refuses a commit that isn't on `main`, whose checks aren't all green, or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.

@@ -75,7 +75,7 @@ Discord is one way to hear from the loop, not a requirement. The same one-line d
 - **Privacy.** ntfy.sh and Pushover are third-party relays: they see each line (project names and headlines) and the link, never code or conversations. Self-host ntfy (`--server`) to keep even that in.
 - **Authority.** As with the Discord digest, switching any of these on for unattended production runs is messaging and needs a messaging Decision first; on a pilot tester's own host, the tester turning it on for themselves is that choice.
 
-The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default.
+The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default. Pilot installs follow the `beta` branch, promoted from `main` by hand with `scripts/pilot/promote-beta.sh`.
 
 ## Focus Board (hand launches)
 
