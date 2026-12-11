@@ -17,7 +17,6 @@ describe("plainRefusal", () => {
   it("a sign-in check that didn't answer says to try once more, and hands out no command", () => {
     const plain = plainRefusal(refusal(report("unknown", [], [{ id: "not_subscription_auth", status: "unknown", reason: "probe_failed" }])));
     expect(plain.retry).toBe(true);
-<<<<<<< HEAD
     expect(plain.text).toContain("whether it is signed in");
     expect(plain.text).toContain("once more");
     expect(plain.text).toContain("signed in");
@@ -30,13 +29,6 @@ describe("plainRefusal", () => {
     expect(plain.text).not.toContain("signed in");
   });
 
-=======
-    expect(plain.text).toContain("sign-in check");
-    expect(plain.text).toContain("once more");
-    expect(plain.text).not.toContain("arcadia spend check");
-  });
-
->>>>>>> 81c1fe8ba6bbafca8944df89752db77a4252c35f
   it("a missing Claude Code binary is not a one-off", () => {
     const plain = plainRefusal(refusal(report("unknown", [], [{ id: "not_subscription_auth", status: "unknown", reason: "binary_missing" }])));
     expect(plain.retry).toBe(false);
