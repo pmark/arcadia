@@ -536,6 +536,8 @@ export interface OperatorSource {
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
   readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+  /** Server side only: a project's development asset from the workspace store (.arcadia/assets.json names it), or null. */
+  readAsset?(slug: string, assetPath: string): Promise<{ bytes: Uint8Array; type: string } | null>;
 }
 
 /** Every picture file an artifact names (mirror src/loop/artifacts.ts). */
@@ -556,6 +558,15 @@ export function artifactFiles(artifact: CardArtifact): string[] {
 export const ARTIFACT_PATH = /^\/cards\/([^/]+)\/artifacts\/([^/]+)$/;
 export function artifactPath(cardId: string, file: string): string {
   return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
+}
+
+/**
+ * The API path of a project's workspace asset, by its repo path. Only a path
+ * the project's .arcadia/assets.json records is served.
+ */
+export const ASSET_PATH = /^\/projects\/([^/]+)\/assets\/(.+)$/;
+export function assetPath(slug: string, repoPath: string): string {
+  return `${OPERATOR_API_PREFIX}/projects/${encodeURIComponent(slug)}/assets/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */

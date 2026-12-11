@@ -45,6 +45,7 @@ import {
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
+import { assetFile } from "./assets.js";
 import { readTaskSession, type TaskSession } from "./session.js";
 import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
@@ -379,6 +380,17 @@ export class LoopApi {
   cardArtifactFile(cardId: string, name: string): { path: string; type: string } | null {
     const card = this.store.readCards().cards.find((item) => item.id === cardId);
     return card ? artifactFileFor(this.store.stateDir, card, name) : null;
+  }
+
+  /** The workspace copy of one of a project's recorded assets (.arcadia/assets.json), or null. */
+  projectAssetFile(slug: string, key: string): { path: string; type: string; bytes: number } | null {
+    let project: LoopProject | null;
+    try {
+      project = this.store.readProject(slug);
+    } catch {
+      return null;
+    }
+    return project ? assetFile(this.store.stateDir, project.repoPath, key) : null;
   }
 
   // ---- switches ----

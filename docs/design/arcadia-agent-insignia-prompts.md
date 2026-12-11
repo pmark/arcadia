@@ -1,5 +1,7 @@
 # Arcadia agent insignia — Astra’s design and generation prompts
 
+> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../loop.md) "Workspace assets").
+
 Design proposal, 23 October 2026. Requested adviser: Astra (`gpt-6-astra` launch request; actual runtime model metadata unavailable). Intake: [Issue #1720](https://github.com/pmark/arcadia/issues/1720). This is a visual exploration brief, not selected brand assets or validated production icons. Arcadia’s canonical Critic remains Nadia.
 
 ## Recommended direction

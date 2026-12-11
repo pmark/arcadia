@@ -96,6 +96,34 @@ Done means merged, so nothing ready may sit unmerged. The operator app's host pr
 
 `<state>/pr-flow.json` records when each pull request entered its stage (a new head restarts "ready"), so waits stay true across restarts. When the operator is the blocker, the app shows a floating merge button and, with `ARCADIA_PR_FLOW_PINGS=1`, Discord pings escalate at 15 minutes, 1 hour, 4 hours and 12 hours of the oldest wait, then every 12 hours, each one line with a link to the app's merge sheet. Merges pass the same gates as the coordinator's merge verb: a passing independent review of exactly the head, green checks, GitHub's clean mergeability, branch protection. With `ARCADIA_PR_FLOW_AUTO_MERGE=1` (operator, 2026-12-11: "Arcadia decides when I need to merge", the rest merge as soon as review and CI are green) the sweep merges a ready pull request itself, up to three a sweep, unless `operatorMergeReason` finds its merge consequential: the label `arcadia:operator-merge`; changes to `.github/`, CONSTITUTION/AGENTS/CLAUDE.md, `docs/decisions` or `docs/strategy`, migrations or SQL, sign-in/payments/secrets paths, deploy config, or app signing; more than 1,500 changed lines; or files it couldn't read. Those, and only those, wait for the operator's Merge, with the reason shown. `arcadia:auto-merge` lets Arcadia merge despite the path rules. A head whose automatic merge is refused three times goes to the operator. A branch that is only behind its base (same repository, not a draft) is brought up to date by the sweep through GitHub's update-branch, once per head, and its new head gets a fresh review; a real conflict (`dirty`) is never shown as ready and goes to Ellis. Each sweep also keeps every registered checkout's default branch at the latest merged code (`src/loop/syncMain.ts`; on with the PR flow, `ARCADIA_PR_FLOW_PULL=0` turns it off): fetch, then fast-forward only, and only with a clean working tree when it is checked out (another branch checked out: the default branch's ref alone moves, compare-and-swap). Local commits not on origin, uncommitted changes, or the branch checked out in another worktree leave it alone; the sheet lists why and the Project's conversation hears it once. With `ARCADIA_APP_SELF_RESTART=1`, `loop serve` supervises the app as a child: when a pull changes the app's own code it waits until no review or sweep runs, installs and builds, and exits 75; the supervisor starts it again with the same command (`apps/web/server/selfRestart.ts`). After an automatic merge the sweep reads GitHub again a minute later, so pull requests the merge left behind or conflicting don't show as ready for long. With `ARCADIA_REVIEW_COMMENTS=1` the review gate keeps one comment per pull request current with its review (waiting, reviewing, passed/blocking with findings) and links the status to it; the sweep marks heads waiting for a free reviewer as pending. `ARCADIA_PR_FLOW_AUTO_FIX=1` lets the sweep start one fix worker per sweep by itself. apps/web/README.md has the steps.
 
+## Workspace assets (big files stay out of git)
+
+Development assets (concept art, design mockups, QA and report screenshots,
+evidence receipts) live in the Arcadia workspace, not in the repository.
+Only files that ship with the product, such as the website's own images,
+stay committed. The repository keeps `.arcadia/assets.json`, which names
+each asset by its repo path with its SHA-256, size, type and the git blob
+it was last committed as. The bytes sit in `<loop state>/assets/sha256/`.
+
+- `pnpm arcadia loop asset add <files...>` moves files into the store,
+  records them and stages the change (the files leave git's index, the
+  manifest enters it). `--keep` keeps the working copies, hidden from git.
+- `pnpm arcadia loop asset get [files...]` puts them back in the checkout
+  (listed in `.git/info/exclude`, so they are never committed again). When
+  the store lacks one it is recovered from git history and checked against
+  its SHA-256, so any clone made before the move can restore them.
+  `--store-only` fills the store without touching the checkout.
+- `pnpm arcadia loop asset list` shows each asset as present, stored,
+  history or missing.
+- `--project <slug>` works on a registered loop project's checkout instead
+  of the current one.
+- The operator app serves a recorded asset at
+  `/api/v1/projects/<slug>/assets/<repo path>`, sandboxed like a card's
+  pictures; it never serves a path the manifest doesn't name.
+- `pnpm check:large-files` fails if a recorded asset is tracked again.
+
+Back the workspace up: an asset added after the move exists only there.
+
 ## Workers
 
 The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.

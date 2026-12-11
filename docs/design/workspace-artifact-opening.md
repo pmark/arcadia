@@ -1,5 +1,7 @@
 # Open linked workspace Artifacts
 
+> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../loop.md) "Workspace assets").
+
 Operator-directed request #1441; no governed Action is claimed. Project: Arcadia.
 Milestone: the Project's existing unattended-production milestone is unchanged;
 this direct product slice does not execute its current Action

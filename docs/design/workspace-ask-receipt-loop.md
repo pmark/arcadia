@@ -1,5 +1,7 @@
 # Workspace Ask receipt loop — implementation evidence
 
+> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../loop.md) "Workspace assets").
+
 Extension: [Open linked Artifacts](workspace-artifact-opening.md) implements
 image/text viewing from these cards. Artifact-delivery deferrals below describe
 the original PR #1440 snapshot; the new guide gives current limits and evidence.

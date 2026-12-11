@@ -20,3 +20,4 @@ export { githubOpenPrs, githubPrFiles } from "./github.js";
 export * from "./prFlow.js";
 export * from "./conversation.js";
 export { syncDefaultBranch, type SyncResult } from "./syncMain.js";
+export * from "./assets.js";

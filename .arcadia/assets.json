@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "assets": {
+    "artifacts/evidence/issue-847-container-2026-10-02/broker-receipt.json": {
+      "sha256": "6f9096ecd5fd04204b45936361dc0cd97e403d4fc15ccb6a19a281943763a91e",
+      "bytes": 1124922,
+      "type": "application/json",
+      "blob": "fc17c39376b9f238c18495216b3228bef57c64fc"
+    },
+    "artifacts/evidence/issue-847-container-2026-10-02/normal-receipt.json": {
+      "sha256": "c74bcce070eae32e22dc12b3e9b6dd37d81dd8adff4f90d1be9d204d5f23ec00",
+      "bytes": 1124221,
+      "type": "application/json",
+      "blob": "678ebb4e7792bd8e1d136a9579958e657bfecabc"
+    },
+    "assets/arcadia-conversational-workspace/concept-01-messaging-and-context.png": {
+      "sha256": "fe9b529261e80827bcb0ec6b6323ee1f0d1f6c7073a91567cf77d36b94a1ba4a",
+      "bytes": 1571066,
+      "type": "image/png",
+      "blob": "9e1a9b25e4acecdfede64706a6710659fe578a90"
+    },
+    "assets/arcadia-conversational-workspace/concept-02-moon-garden.png": {
+      "sha256": "c2545921c5517396fc7e4309b7fdb1dcc9e29c1fa743c70565eb86f654fe3b7b",
+      "bytes": 1936420,
+      "type": "image/png",
+      "blob": "0beeaea58fd3cf8d3f505f0d68b06635b46637c4"
+    },
+    "assets/arcadia-conversational-workspace/concept-03-mission-control-sky.png": {
+      "sha256": "86312b6da60e52a1e5b6e2e0407849eb541aeb35173e373e8718df97e338e486",
+      "bytes": 1832691,
+      "type": "image/png",
+      "blob": "f11533cc8424cc81c8bca7f87243293e93ee92b7"
+    },
+    "assets/arcadia-conversational-workspace/concept-04-mvp-four-views.png": {
+      "sha256": "773595e26dbecf74ad2dd7c0f459fe0e7186e2e27f9b75248d3c48b2b79e67f2",
+      "bytes": 1962465,
+      "type": "image/png",
+      "blob": "05853102bc980bac2dee11418c839399ef125ac1"
+    },
+    "assets/arcadia-conversational-workspace/concept-05-iphone-navigation.png": {
+      "sha256": "89787de6e80137b8023336a333f63e26899e98fdf15ea72910e6fb07c5f05d7c",
+      "bytes": 1649926,
+      "type": "image/png",
+      "blob": "2613190a6e1357fb8409629907f252f4203c352a"
+    },
+    "assets/arcadia-conversational-workspace/implementation-artifact-desktop.png": {
+      "sha256": "d46b1119111e371b160561233eccaea4c4ab83ce212053adfe8a7c55af3b3be2",
+      "bytes": 85491,
+      "type": "image/png",
+      "blob": "1743f458475112da3b40940ac8f362854d1dbbbf"
+    },
+    "assets/arcadia-conversational-workspace/implementation-artifact-error-phone.png": {
+      "sha256": "fc579e9a67e17bf6932c99617a220bc2cd90193b4a8ae424922b90b1e8279807",
+      "bytes": 57258,
+      "type": "image/png",
+      "blob": "37bd475f9db507960ae650b32ca600c747cee784"
+    },
+    "assets/arcadia-conversational-workspace/implementation-artifact-phone.png": {
+      "sha256": "54a95967a6cc3355aab87d3ea7cd8c043b5163b52b19e3b008db28dfb528acfa",
+      "bytes": 51816,
+      "type": "image/png",
+      "blob": "de0d70fa73f6befcaac2a9991396e11fcb8b2f92"
+    },
+    "assets/arcadia-conversational-workspace/implementation-ask-desktop-top.png": {
+      "sha256": "11990b8dd6f80d6e488ff9f60dbd849ec3ba64de8adf5e9d26e687a5d9e62413",
+      "bytes": 111731,
+      "type": "image/png",
+      "blob": "7a58d26226e8c7c98b8868016f56ed738242aec9"
+    },
+    "assets/arcadia-conversational-workspace/implementation-ask-desktop.png": {
+      "sha256": "86d0c8c200a70b7c7bbd4faa9b1865c1498bd914605c18876f27150c4e8e1131",
+      "bytes": 113510,
+      "type": "image/png",
+      "blob": "13debc2d419c3df65e8c4b855556d5774c841db8"
+    },
+    "assets/arcadia-conversational-workspace/implementation-ask-phone-top.png": {
+      "sha256": "f40a3142bb58b4626ed19be3c4965526a518bcc23db69338b4134882962e0749",
+      "bytes": 52865,
+      "type": "image/png",
+      "blob": "76a8a67a8a7feccc20a3fb35ceb0413534f1fd5e"
+    },
+    "assets/arcadia-conversational-workspace/implementation-ask-phone.png": {
+      "sha256": "919532cf4c8db405ada5a75e63a13f7380cf72dd32b446b210bb1f48f754b7e9",
+      "bytes": 83395,
+      "type": "image/png",
+      "blob": "4913e512590f873305b739065067c9a1781c12d4"
+    },
+    "assets/arcadia-conversational-workspace/operator-logo-reference.jpg": {
+      "sha256": "095b5cf36c7799556b09a1ee8206fac1880206e04462472a06ff546529c0f1f6",
+      "bytes": 10149,
+      "type": "image/jpeg",
+      "blob": "d006c1bc19fa2dea728c609376a1d7bf2ed7637e"
+    },
+    "assets/arcadia-conversational-workspace/workspace-shell-desktop.png": {
+      "sha256": "ba976f65f45f0b399c23a5be12ca02491876afa09c20d7a1a8441cbae88fb5da",
+      "bytes": 233412,
+      "type": "image/png",
+      "blob": "d7a3b86ac9596a581406c693a4a42393a243a7d8"
+    },
+    "assets/arcadia-conversational-workspace/workspace-shell-phone.png": {
+      "sha256": "e97e5bf43f20b8cba973748fd5078c7059078b397ae27ce3961f22f0432ecdc3",
+      "bytes": 85388,
+      "type": "image/png",
+      "blob": "d52e6e4d086e1d35a142775c60b1f43243266aab"
+    },
+    "docs/design/project-coordinator/1-room-working.jpg": {
+      "sha256": "f7935aaf77839ff7eb0ef51cab019924d09b967c66dbd32d6102e3d24565c48f",
+      "bytes": 313424,
+      "type": "image/jpeg",
+      "blob": "1aa938d2f6540fd530811c2636f53993ee66de05"
+    },
+    "docs/design/project-coordinator/2-work-finished.jpg": {
+      "sha256": "e368f3ce1fd8e131ff5e09588b748791f3950adfe6047d41e9bcc6938798c801",
+      "bytes": 338719,
+      "type": "image/jpeg",
+      "blob": "50ac0ecc0fe56cc720a73d184f045c189c2cbb4a"
+    },
+    "docs/design/project-coordinator/3-finished-detail.jpg": {
+      "sha256": "28f1b4c287f7811abc6d895f69e19c485907103aec275eef9cb66becd3c0b62a",
+      "bytes": 195248,
+      "type": "image/jpeg",
+      "blob": "d871195e27cbaab9aaa101e0ec0da5d64bf73e91"
+    },
+    "docs/design/project-coordinator/4-phone.jpg": {
+      "sha256": "b86e23e944c160fa3012be5f2ff30d909853a2b4c015af659e3cfb9a3fa9aa36",
+      "bytes": 179257,
+      "type": "image/jpeg",
+      "blob": "c3d31044ee2d3ef382be9fab30c9fe3bdacaa8e3"
+    },
+    "docs/design/task-session/1-task-live.jpg": {
+      "sha256": "67fee8a85649fb5c573313ccdb7824679f5f9f4939e1eb769827f183ae6cc22b",
+      "bytes": 76990,
+      "type": "image/jpeg",
+      "blob": "a3bb3606b26783240357dbb6d7538c99a1e68cf0"
+    },
+    "docs/design/task-session/2-session-live.jpg": {
+      "sha256": "45f8b69645feaa5508e1f1ea85ce90946e0765feda71ace20b855018d9c14b8f",
+      "bytes": 86885,
+      "type": "image/jpeg",
+      "blob": "d5151ff72858e41ee90e0e66e45a3ce607e08378"
+    },
+    "docs/design/task-session/3-session-ended.jpg": {
+      "sha256": "d4690962fb5389949ed1f0f41d2a638adf7d8f06854055518657b35a1ce1531a",
+      "bytes": 88278,
+      "type": "image/jpeg",
+      "blob": "447c8abed182866da20a897420fda2a321d753ef"
+    },
+    "docs/design/task-session/4-phone-session.jpg": {
+      "sha256": "247243f8e3cfaaa12ab0ed9b28605a56c390c2acc93a26668e0a93793964f77d",
+      "bytes": 48852,
+      "type": "image/jpeg",
+      "blob": "42b22d641bf951b2d1db133f0ea90044b6903e13"
+    },
+    "docs/qa/next-operator-action/confirm-off-path-g8-390.png": {
+      "sha256": "5a490d29e2a8989ceb18dae9b921efe5455df29332e310700b6f70cb957ffd97",
+      "bytes": 78940,
+      "type": "image/png",
+      "blob": "e2b510e9c542ca71508ee8ecc3abe4394c3ca259"
+    },
+    "docs/qa/next-operator-action/live-readonly-smoke-390.png": {
+      "sha256": "beebef3cba1e0866e15ad63edb19a149fbaa24d31b24005eb715ce536b737816",
+      "bytes": 70139,
+      "type": "image/png",
+      "blob": "81f57438d9bb881d0d8955aff0caf89384df9de7"
+    },
+    "docs/qa/next-operator-action/nothing-pending-390.png": {
+      "sha256": "623b10c3a9ee5aa7a4cfe01f7cf2a25fa413c73bdae37b6d2d3e3987bb6c9733",
+      "bytes": 62388,
+      "type": "image/png",
+      "blob": "61f454d0eab415a969f79399b81efd7243d5dcdb"
+    },
+    "docs/qa/next-operator-action/window-expired-390.png": {
+      "sha256": "2faffa878c0d115c8921a3db04f6d4dd5feec7c12954753821d850badd83778e",
+      "bytes": 61917,
+      "type": "image/png",
+      "blob": "e648732b1f65ef5a3562e2a4ae425a5088768bca"
+    },
+    "docs/qa/next-operator-action/window-open-390.png": {
+      "sha256": "1727d8dd12997d97496a4e96b137e5ea47d7c8f074a1bbb61757824e2f976d2e",
+      "bytes": 158420,
+      "type": "image/png",
+      "blob": "d196aafd2b1dbc03110896f0aa0cb7654f8dd48a"
+    },
+    "docs/qa/runs-information-architecture/actions-seeded-390.png": {
+      "sha256": "5200a9141d2ffd3e6a64376c1b99879b482d657de814e58106f4922c7039bf2d",
+      "bytes": 49005,
+      "type": "image/png",
+      "blob": "19fd071fecf237bbe9b2f7d20143fe503316d196"
+    },
+    "docs/qa/runs-information-architecture/runs-before-seeded-390.png": {
+      "sha256": "b884c810acb0cc35ac46408f9909193597cf435c9b480922f1cff4bbe5a6dae8",
+      "bytes": 52041,
+      "type": "image/png",
+      "blob": "41d88826e9fa16e67d66956171d4c800b097159f"
+    },
+    "docs/reports/go-workspace-design-2026-10-27/prototype/screenshots/desktop-drafting.jpg": {
+      "sha256": "9621ac16396189e6e17fe1339e044f6ee76a692a4ef01d084679c8d8652381a2",
+      "bytes": 204203,
+      "type": "image/jpeg",
+      "blob": "d673b30fd7f2f1e69e153ee213844a28f8a07d4d"
+    },
+    "docs/reports/go-workspace-design-2026-10-27/prototype/screenshots/desktop-stale-recommendation.jpg": {
+      "sha256": "ad7a3b9b8cd6c3681a846e1fba7a5398555530b589fe6a79175116d99558462f",
+      "bytes": 213235,
+      "type": "image/jpeg",
+      "blob": "5dadb6befcd82d9a30551acdd90de7ccf9c7b0d8"
+    },
+    "docs/reports/go-workspace-design-2026-10-27/prototype/screenshots/phone-feed.jpg": {
+      "sha256": "7ff1f10ce62ccd13a5fd4e24d1c7922a5ecde0f2bcb69ab539ec9f5d20f279e9",
+      "bytes": 53683,
+      "type": "image/jpeg",
+      "blob": "a706b921c232172ba579b1cf643067f0d0c74204"
+    },
+    "docs/reports/go-workspace-design-2026-10-27/prototype/screenshots/phone-work.jpg": {
+      "sha256": "785c9072e66c10659ecafafdc8660ed33362662b78ddc2bf3cd8bc3649056f2e",
+      "bytes": 59193,
+      "type": "image/jpeg",
+      "blob": "1ee71d636b658dd287dbd0256c198f2e0d8f8b95"
+    },
+    "docs/reports/journey-daily-evidence-2026-10-25/desktop.png": {
+      "sha256": "0f8f2fef61ef9b12658f54f04836c1d32ae3cd609855e5340cb7c90ac974804c",
+      "bytes": 208143,
+      "type": "image/png",
+      "blob": "aec2555d7ba0357b400db50b16a512a110eb260c"
+    },
+    "docs/reports/journey-daily-evidence-2026-10-25/mobile.png": {
+      "sha256": "7d0d7dc0d3e0f82025152ecc8175a4337efaa91f77a57618b781f8a03e531c42",
+      "bytes": 97627,
+      "type": "image/png",
+      "blob": "50f1df122bdfbb10c7e29c8170fa4feaee4c5c34"
+    }
+  }
+}

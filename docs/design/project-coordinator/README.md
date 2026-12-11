@@ -1,5 +1,7 @@
 # Give each Project its own coordinator
 
+> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../../loop.md) "Workspace assets").
+
 **Status:** design for the operator's review, 2026-12-11. Nothing is built from it until the operator approves. It grants no authority and changes no gate. Designed by Iris (design help, quick depth: no design brief kept). It follows [DESIGN.md](../../../DESIGN.md) and the UX vision in PR #3416 (`docs/design/UX-VISION.md`), and builds on the live coordinator chat (#3404), task sessions (#3422), card pictures (#3423) and the coordinator's operator verbs (#3425).
 
 **The ask (the operator's model, 2026-12-10 and 11):** the Focus Board is the launchpad; each Project needs one conversation with a coordinator very like a Claude Projects coordinator. It knows the Project's memory (its `docs/`, indexed by `docs/INDEX.md`), starts and tracks worker tasks, raises cards when something needs the operator, is done or has failed, and acts on the operator's explicit approvals. A portfolio-wide chat comes later and is out of scope. Private Practice Now goes first.
