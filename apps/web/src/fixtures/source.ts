@@ -374,6 +374,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (task && task.status !== "ready" && task.status !== "skipped" && task.status !== "failed") {
         throw new OperatorError("conflict", `${step.code} is ${task.status === "running" ? "already running" : task.status === "done" ? "already done" : "waiting on your card"}.`);
       }
+      if (!p.plans.some((pl) => pl.id === "board")) {
+        p.plans.push({ id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } });
+      }
       if (!task) {
         task = {
           id: id("board-t"),
@@ -392,6 +395,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       task.status = "running";
       task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
+      convo(step.project).push({ id: id("board"), project: step.project, at: now(), from: { kind: "system" }, parts: [{ kind: "text", text: `Launched from the Focus Board: ${step.code}, ${step.title}` }, { kind: "ref", ref: { kind: "task", id: task.id } }] });
       return wait(stepView(step));
     },
     startTask: async (slug, input) => {

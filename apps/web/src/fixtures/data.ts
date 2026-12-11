@@ -109,6 +109,7 @@ function ppn(): LoopProject {
       { id: "intake-v2", moduleId: "intake", title: "Ship intake v2", outcome: "New clients finish intake in one sitting, and practitioners see it at once.", status: "approved", proposalId: "p-intake-v2", priority: 1, approvedAt: t(48) },
       { id: "billing-sync", moduleId: "billing", title: "Stop duplicate invoices", outcome: "Each payment produces exactly one invoice.", status: "approved", proposalId: null, priority: 2, approvedAt: t(30) },
       { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
+      { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
       { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
       { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", status: "draft", proposalId: null, priority: 4, approvedAt: null }
     ],
