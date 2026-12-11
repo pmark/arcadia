@@ -149,19 +149,47 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
   });
 }
 
-/** Creates the pull request's review comment, or edits the one already there (found by its marker), through the host's gh. */
-export const ghReviewComment: ReviewCommentPublisher = async (request, body) => {
-  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !Number.isInteger(request.number) || request.number < 1) throw new Error("not a pull request gh can address");
-  let existing: number | null = null;
-  for (let page = 1; page <= 5 && existing === null; page += 1) {
-    const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string }[];
-    existing = batch.find((c) => (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
-    if (batch.length < 100) break;
+/** The signed-in gh account, read once: only its own marked comment is ever edited. */
+let ghLogin: Promise<string> | null = null;
+/** Each pull request's comment id once known, and a chain that keeps its publications in order. */
+const reviewCommentIds = new Map<string, number>();
+const reviewCommentChains = new Map<string, Promise<unknown>>();
+
+/**
+ * Creates the pull request's review comment, or edits the one already there, through the host's gh.
+ * Publications for one pull request run one at a time, so two heads can't both create one; the
+ * comment is found by its marker and the signed-in account as author, never someone else's.
+ */
+export const ghReviewComment: ReviewCommentPublisher = (request, body) => {
+  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/.test(request.repo) || !Number.isInteger(request.number) || request.number < 1) {
+    return Promise.reject(new Error("not a pull request gh can address"));
   }
-  const out = existing
-    ? await ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${existing}`, "-f", `body=${body}`, "--jq", ".html_url"])
-    : await ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", ".html_url"]);
-  return out.trim() || null;
+  const key = `${request.repo}#${request.number}`;
+  const run = async (): Promise<string | null> => {
+    ghLogin ??= ghText(["api", "user", "--jq", ".login"]).then((login) => login.trim());
+    const login = await ghLogin.catch((error: unknown) => {
+      ghLogin = null;
+      throw error;
+    });
+    let existing = reviewCommentIds.get(key) ?? null;
+    for (let page = 1; existing === null; page += 1) {
+      const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string; user?: { login?: string } }[];
+      existing = batch.find((c) => c.user?.login === login && (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
+      if (batch.length < 100) break;
+    }
+    const out = existing
+      ? await ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${existing}`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"])
+      : await ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"]);
+    const [id, url] = out.trim().split("\t");
+    if (Number.isInteger(Number(id)) && Number(id) > 0) reviewCommentIds.set(key, Number(id));
+    return url || null;
+  };
+  const next = (reviewCommentChains.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
+  reviewCommentChains.set(key, next);
+  void next.finally(() => {
+    if (reviewCommentChains.get(key) === next) reviewCommentChains.delete(key);
+  }).catch(() => undefined);
+  return next;
 };
 
 function ghText(args: string[]): Promise<string> {

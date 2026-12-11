@@ -121,6 +121,7 @@ export function nextStep(pr: FlowPr, autoMerge = false): string {
   if (pr.stage === "needs-review") return `Next: an independent review starts. ${then}`;
   if (pr.fixing) return `Next: Ellis finishes the fix. Then review again. ${then}`;
   if (pr.owner === "author") return `Next: its author fixes it. Then review. ${then}`;
+  if (pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   return `Next: a fix (press Fix to send Ellis). Then review. ${then}`;
 }
 

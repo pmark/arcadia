@@ -183,4 +183,8 @@ describe("operatorMergeReason", () => {
     expect(operatorMergeReason([f("src/a.ts")], [OPERATOR_MERGE_LABEL])).toMatch(/labelled/);
     expect(operatorMergeReason([f(".github/workflows/ci.yml")], [AUTO_MERGE_LABEL])).toBeNull();
   });
+  it("holds a rename out of a consequential path for the operator", () => {
+    expect(operatorMergeReason([{ filename: "app/session.ts", previousFilename: "app/auth/session.ts", additions: 0, deletions: 0 }])).toContain("app/auth/session.ts");
+    expect(operatorMergeReason([{ filename: "app/b.ts", previousFilename: "app/a.ts", additions: 1, deletions: 1 }])).toBeNull();
+  });
 });

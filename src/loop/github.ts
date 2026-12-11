@@ -169,8 +169,15 @@ export async function githubPrFiles(repo: string, number: number): Promise<PrFil
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
   const out: PrFile[] = [];
   for (let page = 1; page <= 30; page += 1) {
-    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; additions?: number; deletions?: number }[];
-    out.push(...batch.map((f) => ({ filename: String(f.filename ?? ""), additions: Number(f.additions ?? 0), deletions: Number(f.deletions ?? 0) })));
+    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number }[];
+    out.push(
+      ...batch.map((f) => ({
+        filename: String(f.filename ?? ""),
+        ...(typeof f.previous_filename === "string" ? { previousFilename: f.previous_filename } : {}),
+        additions: Number(f.additions ?? 0),
+        deletions: Number(f.deletions ?? 0)
+      }))
+    );
     if (batch.length < 100) return out;
   }
   throw new Error(`${repo}#${number} changes more files than GitHub lists (3,000).`);

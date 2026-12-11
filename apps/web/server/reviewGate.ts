@@ -144,7 +144,7 @@ export function reviewComment(request: ReviewRequest, now: ReviewPhase): string 
       const minor = findings("minor");
       if (minor.length) lines.push("", "Minor notes:", "", ...minor);
     } else {
-      lines.push(`⚠️ **The review didn't finish** at ${head}: ${(r.reason ?? "no reason given").replace(/\s+/g, " ").slice(0, 300)}. Another review starts on a later sweep.`);
+      lines.push(`⚠️ **The review didn't finish** at ${head}: ${(r.reason ?? "no reason given").replace(/\s+/g, " ").slice(0, 300)}. Press Review in the app to try again.`);
     }
     lines.push("", `Reviewed by ${r.skill} on ${r.model}.`);
   }

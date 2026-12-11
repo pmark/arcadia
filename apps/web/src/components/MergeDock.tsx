@@ -102,7 +102,7 @@ function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
   }, []);
 
   const quiet = view.waiting === 0;
-  const ready = view.prs.filter((pr) => pr.stage === "ready").length;
+  const ready = view.prs.filter((pr) => pr.stage === "ready" && pr.owner === "operator").length;
   const words = quiet
     ? `${view.prs.length} open`
     : ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
@@ -389,7 +389,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
 
 function PrRow({ pr, autoMerge, children }: { pr: FlowPr; autoMerge?: boolean; children?: React.ReactNode }) {
   const status = statusOf(pr);
-  const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" ? "Arcadia merges it" : STAGE_WORD[pr.stage];
+  const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" && pr.stage === "ready" ? "Arcadia merges it" : pr.owner === "arcadia" && pr.move === "wait" ? "branch updated, waiting for review" : STAGE_WORD[pr.stage];
   return (
     <li className="merge-row" data-stage={pr.stage} data-owner={pr.owner}>
       <StatusGlyph status={status} size="lg" label={word} />

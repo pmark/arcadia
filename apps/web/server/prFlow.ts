@@ -133,7 +133,6 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
   const republished = new Set<string>();
   /** The files each head changes, by repo#number@sha (a head's files are fixed; its labels are read fresh every sweep). */
-  const filesOf = new Map<string, PrFile[]>();
   /** Failed automatic merges per head; after three the operator gets it, with the reason. */
   const autoMergeFailures = new Map<string, number>();
   let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch, autoMerge: !!opts.autoMerge };
@@ -275,12 +274,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       for (const pr of prs) {
         if (pr.stage !== "ready") continue;
         const once = `${prKey(pr)}@${pr.headSha}`;
-        // A head's files never change, so they are read once; its labels can, so the reason is worked out every sweep.
-        let files = filesOf.get(once) ?? null;
-        if (!files && opts.files) {
+        // Files and labels are read afresh every sweep, so a list read while the head moved is never reused
+        // for another head; the merge itself is pinned to pr.headSha, so GitHub refuses it if the head moved.
+        let files: PrFile[] | null = null;
+        if (opts.files) {
           try {
             files = await opts.files(pr.repo, pr.number);
-            filesOf.set(once, files);
           } catch {
             files = null;
           }

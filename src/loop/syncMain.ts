@@ -27,8 +27,12 @@ export const runGit: GitRunner = (args, cwd) =>
 
 /** Fast-forwards the checkout's default branch to origin's, when that is safe. */
 export async function syncDefaultBranch(repoPath: string, git: GitRunner = runGit): Promise<SyncResult> {
-  const head = await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repoPath);
-  const branch = head.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : "main";
+  // Ask origin which branch is its default now (a fetch never refreshes origin/HEAD); fall back to origin/HEAD.
+  const live = await git(["ls-remote", "--symref", "origin", "HEAD"], repoPath);
+  const named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.ok ? live.out : "");
+  const head = named ? null : await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repoPath);
+  const branch = named ? named[1] : head?.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : null;
+  if (!branch) return { state: "skipped", branch: null, why: `couldn't tell origin's default branch${live.ok ? "" : `: ${lastLine(live.err)}`}` };
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) || branch.includes("..")) return { state: "skipped", branch: null, why: `origin's default branch (${branch}) isn't a plain name` };
   const fetched = await git(["fetch", "--quiet", "origin", `refs/heads/${branch}:refs/remotes/origin/${branch}`], repoPath);
   if (!fetched.ok) return { state: "skipped", branch, why: `git fetch failed: ${lastLine(fetched.err)}` };
@@ -51,7 +55,7 @@ export async function syncDefaultBranch(repoPath: string, git: GitRunner = runGi
     const dirty = await git(["status", "--porcelain", "--untracked-files=no"], repoPath);
     if (!dirty.ok) return { state: "skipped", branch, why: `git status failed: ${lastLine(dirty.err)}` };
     if (dirty.out) return { state: "skipped", branch, why: `${branch} is checked out with uncommitted changes` };
-    const ff = await git(["merge", "--ff-only", "--quiet", `refs/remotes/origin/${branch}`], repoPath);
+    const ff = await git(["merge", "--ff-only", "--quiet", remote.out], repoPath);
     if (!ff.ok) return { state: "skipped", branch, why: `fast-forward failed: ${lastLine(ff.err)}` };
   } else {
     // Another branch (or a detached head) is checked out: move only the default branch's ref, compare-and-swap on its old value.

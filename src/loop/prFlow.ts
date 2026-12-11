@@ -133,6 +133,8 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
 /** One changed file of a pull request, as GitHub lists it. */
 export interface PrFile {
   filename: string;
+  /** For a rename, the path it had before: the rules check both. */
+  previousFilename?: string;
   additions: number;
   deletions: number;
 }
@@ -168,8 +170,10 @@ export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [
   if (names.includes(AUTO_MERGE_LABEL)) return null;
   if (!files) return "Arcadia couldn't read which files it changes";
   for (const rule of CONSEQUENTIAL) {
-    const hit = files.find((f) => rule.test.test(f.filename));
-    if (hit) return `${rule.why} (${hit.filename})`;
+    for (const f of files) {
+      const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
+      if (path) return `${rule.why} (${path})`;
+    }
   }
   const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
   if (lines > LARGE_PR_LINES) return `it is large (${lines} lines changed)`;
