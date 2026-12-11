@@ -171,15 +171,27 @@ export const ghReviewComment: ReviewCommentPublisher = (request, body) => {
       ghLogin = null;
       throw error;
     });
-    let existing = reviewCommentIds.get(key) ?? null;
-    for (let page = 1; existing === null; page += 1) {
-      const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string; user?: { login?: string } }[];
-      existing = batch.find((c) => c.user?.login === login && (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
-      if (batch.length < 100) break;
+    const find = async (): Promise<number | null> => {
+      for (let page = 1; ; page += 1) {
+        const batch = JSON.parse(await ghText(["api", `repos/${request.repo}/issues/${request.number}/comments?per_page=100&page=${page}`])) as { id: number; body?: string; user?: { login?: string } }[];
+        const id = batch.find((c) => c.user?.login === login && (c.body ?? "").startsWith(REVIEW_COMMENT_MARKER))?.id ?? null;
+        if (id !== null || batch.length < 100) return id;
+      }
+    };
+    const publish = (id: number | null) =>
+      id
+        ? ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${id}`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"])
+        : ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"]);
+    const cached = reviewCommentIds.get(key) ?? null;
+    let out: string;
+    try {
+      out = await publish(cached ?? (await find()));
+    } catch (error) {
+      if (cached === null) throw error;
+      // The remembered comment may be gone (deleted by someone): forget it and look again, creating one if need be.
+      reviewCommentIds.delete(key);
+      out = await publish(await find());
     }
-    const out = existing
-      ? await ghText(["api", "-X", "PATCH", `repos/${request.repo}/issues/comments/${existing}`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"])
-      : await ghText(["api", "-X", "POST", `repos/${request.repo}/issues/${request.number}/comments`, "-f", `body=${body}`, "--jq", "[.id, .html_url] | @tsv"]);
     const [id, url] = out.trim().split("\t");
     if (Number.isInteger(Number(id)) && Number(id) > 0) reviewCommentIds.set(key, Number(id));
     return url || null;

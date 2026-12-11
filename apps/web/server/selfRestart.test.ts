@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createSelfRestart, needsRestart } from "./selfRestart.ts";
 
-function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean } = {}) {
+function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; busyAfterBuild?: boolean } = {}) {
   const root = mkdtempSync(`${tmpdir()}/app-root-`);
   const ran: string[] = [];
   const logs: string[] = [];
@@ -18,6 +18,7 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean }
     run: async (cmd, args) => {
       ran.push(`${cmd} ${args.join(" ")}`);
       if (cmd === "git") return { ok: true, out: (opts.changed ?? ["src/loop/prFlow.ts"]).join("\n") };
+      if (args.includes("build") && opts.busyAfterBuild) busy = true;
       if (args.includes("build")) return { ok: opts.buildOk ?? true, out: opts.buildOk === false ? "error TS2322" : "" };
       return { ok: true, out: "" };
     }
@@ -39,6 +40,18 @@ describe("restarting the app to run newly pulled code", () => {
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBe("bbbbbbb");
+    h.restart.stop();
+  });
+
+  it("builds once, then waits for a quiet moment without building again", async () => {
+    const h = harness({ busyAfterBuild: true });
+    await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    expect(h.exits()).toBe(0);
+    expect(h.restart.pending()).toBe("bbbbbbb");
+    h.setBusy(false);
+    await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
+    expect(h.exits()).toBe(1);
     h.restart.stop();
   });
 

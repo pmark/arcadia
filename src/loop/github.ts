@@ -71,7 +71,7 @@ export async function headChecks(repo: string, sha: string): Promise<BoardPrStat
     const statuses = (status.statuses ?? []).filter((item) => item.context !== REVIEW_STATUS_CONTEXT);
     const workflows = (await ghJson(`${base}/actions/runs?head_sha=${sha}&per_page=100`)) as { workflow_runs?: Run[] };
     // A workflow run that hasn't finished is CI still under way, even before its jobs show up as check runs.
-    const unfinished = (workflows.workflow_runs ?? []).filter((run) => run.status !== "completed").map((run) => ({ status: run.status }));
+    const unfinished = (workflows.workflow_runs ?? []).filter((run) => run.status !== "completed" && run.status !== "waiting") // "waiting" is a deployment approval, not CI.map((run) => ({ status: run.status }));
     return foldChecks([...runs, ...unfinished], statuses);
   } catch {
     return "unknown";

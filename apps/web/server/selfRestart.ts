@@ -68,6 +68,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
   };
   let due: string | null = null;
   let working = false;
+  /** The commit already installed and built, so a busy app waits without building again. */
+  let built: string | null = null;
   const timer = setInterval(() => void attempt(), opts.everyMs ?? 30_000);
   timer.unref?.();
 
@@ -76,6 +78,11 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
     working = true;
     const target = due;
     try {
+      if (built === target) {
+        opts.log(`App: restarting to run ${target.slice(0, 7)}.`);
+        opts.exit();
+        return;
+      }
       opts.log(`App: installing and building ${target.slice(0, 7)} before restarting.`);
       const install = await exec("pnpm", ["install", "--frozen-lockfile"], opts.root, 10 * 60_000);
       const build = install.ok ? await exec("pnpm", ["--filter", "arcadia-web", "build"], opts.root, 10 * 60_000) : install;
@@ -85,7 +92,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
         opts.log(`App: not restarting; ${install.ok ? "the build" : "pnpm install"} failed: ${(build.out.split("\n").filter(Boolean).at(-1) ?? "no output").slice(0, 300)}`);
         return;
       }
-      if (opts.busy()) return; // something started while building: wait for the next quiet moment
+      built = target;
+      if (opts.busy()) return; // something started while building: wait for the next quiet moment, without building again
       opts.log(`App: restarting to run ${target.slice(0, 7)}.`);
       opts.exit();
     } finally {

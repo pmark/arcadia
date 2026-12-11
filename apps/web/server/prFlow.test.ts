@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[] } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; project?: string | null; fixing?: boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -63,7 +63,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     savePrFlowLedger: (l) => {
       ledger = structuredClone(l);
     },
-    prFixing: () => false,
+    prFixing: () => opts.fixing ?? false,
     prFixTried: () => false,
     launchPrFix: async (slug, pr, _deps, by) => {
       fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
@@ -77,7 +77,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     api,
     list: async () => opts.prs ?? [open()],
     repos: async () => ["acme/storefront"],
-    projectOf: async (repo) => (repo === "acme/storefront" ? "storefront" : null),
+    projectOf: async (repo) => (opts.project !== undefined ? opts.project : repo === "acme/storefront" ? "storefront" : null),
     reviews,
     pulls: {
       read: async (repo, n) => {
@@ -148,6 +148,12 @@ describe("PR flow sweep", () => {
     expect(view.prs[0]).toMatchObject({ owner: "arcadia", move: "wait" });
     await h.flow.sweep();
     expect(h.calls.filter((c) => c.startsWith("update"))).toHaveLength(1);
+  });
+
+  it("never moves the head of a branch Ellis is fixing", async () => {
+    const h = harness({ prs: [open({ mergeableState: "behind" })], fixing: true });
+    await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("update"))).toEqual([]);
   });
 
   it("keeps local main current on each sweep and says when it couldn't", async () => {
@@ -334,6 +340,14 @@ describe("PR flow auto-merge", () => {
     view = await h.flow.sweep();
     expect(view.prs[0]).toMatchObject({ owner: "operator" });
     expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  });
+
+  it("leaves the merge to the operator when no registered Project owns the repository", async () => {
+    const h = harness({ autoMerge: true, project: null });
+    const view = await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+    expect(view.prs[0]).toMatchObject({ owner: "operator" });
+    expect(view.prs[0].why).toMatch(/no registered Project owns acme\/storefront/);
   });
 
   it("leaves every merge to the operator when auto-merge is off", async () => {

@@ -286,7 +286,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         }
         const reason = operatorMergeReason(files, pr.labels);
         const failed = autoMergeFailures.get(once) ?? 0;
-        if (reason) pr.why = `Reviewed, green and merges cleanly. It needs your merge because ${reason}.`;
+        // Arcadia merges only where it knows the Project; anything else stays the operator's.
+        if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;
+        else if (reason) pr.why = `Reviewed, green and merges cleanly. It needs your merge because ${reason}.`;
         else if (failed >= 3) pr.why = `Reviewed and green, but Arcadia couldn't merge it ${failed} times. ${pr.why}`;
         else Object.assign(pr, { owner: "arcadia", move: "merge", why: "Reviewed, green, merges cleanly and nothing in it is consequential. Arcadia merges it." });
       }
@@ -324,7 +326,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     if (opts.pulls.updateBranch) {
       for (const pr of prs) {
         const once = `${prKey(pr)}@${pr.headSha}`;
-        if (pr.mergeableState !== "behind" || pr.draft || !fixable(pr) || updated.has(once)) continue;
+        // Never move a head a fix worker is working on: its push would be refused.
+        if (pr.mergeableState !== "behind" || pr.draft || pr.fixing || !fixable(pr) || updated.has(once)) continue;
         updated.add(once);
         try {
           await opts.pulls.updateBranch(pr.repo, pr.number, pr.headSha);
