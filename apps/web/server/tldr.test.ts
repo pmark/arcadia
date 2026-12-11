@@ -177,6 +177,22 @@ describe("cards about finished work", () => {
     expect(text).not.toContain("first try");
   });
 
+  it("lets the newest result card speak, and trusts the task's own unmerged list over acknowledgement", () => {
+    const ready = info({ id: "a", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" });
+    const doneAgain = info({ id: "b", taskId: "t1", title: "Done: second try", createdAt: "2026-03-06T11:00:00Z" });
+    const text = snap([ready, doneAgain]);
+    expect(text).not.toContain("first try");
+    expect(text.match(/second try/g)).toHaveLength(1);
+    const merged = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: [] } : t)) };
+    const out = tldrSnapshot({ project: merged, cards: [ready], board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[1]).toContain("first try");
+  });
+
+  it("dates a wait older than six days", () => {
+    const text = snap([info({ id: "o2", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T18:00:00Z" })]);
+    expect(text).toContain("Fri, Feb 20, 10:00 AM");
+  });
+
   it("gives times in the operator's zone, as a voice reads them", () => {
     expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
     expect(snap([])).toContain("(America/Los_Angeles)");

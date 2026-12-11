@@ -64,7 +64,8 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
-  const when = (iso: string) => spoken(iso, timeZone);
+  // Older than six days: say the date too, so it can't pass for this week.
+  const when = (iso: string) => spoken(iso, timeZone, now.getTime() - Date.parse(iso) > 6 * DAY);
   /** Tasks already told through a card, so a task never shows twice. */
   const told = new Set<string>();
   /** What the board knows of each launched task's unmerged pull requests; the surest sign a merge still waits. */
@@ -75,13 +76,14 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
     const status = card.taskId ? project.tasks.find((t) => t.id === card.taskId)?.status : undefined;
     if (status && status !== "done") return false; // the task moved on (e.g. its PR closed unmerged); a newer card tells it
     const prs = card.taskId ? pending.get(card.taskId) : undefined;
-    return prs ? prs.length > 0 : !card.answer;
+    const own = card.taskId ? project.tasks.find((t) => t.id === card.taskId)?.pendingMerges : undefined;
+    return prs ? prs.length > 0 : own ? own.length > 0 : !card.answer;
   };
 
-  // A retried task raises a new "Ready to merge" card each time; only the newest speaks for it.
+  // A retried task raises a new result card ("Done:" or "Ready to merge:") each time; only the newest speaks for it.
   const newestReady = new Map<string, string>();
   for (const c of cards) {
-    if (c.taskId && c.options.length === 0 && c.title.startsWith("Ready to merge")) {
+    if (c.taskId && c.options.length === 0 && c.kind === "done") {
       const prev = cards.find((p) => p.id === newestReady.get(c.taskId!));
       if (!prev || c.createdAt > prev.createdAt) newestReady.set(c.taskId, c.id);
     }
@@ -95,8 +97,8 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
     if (card.options.length === 0) {
       // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
       const gist = `${oneLine(card.body)}${links(card.links)}`;
+      if (card.kind === "done" && card.taskId && newestReady.get(card.taskId) !== card.id) continue;
       if (card.title.startsWith("Ready to merge")) {
-        if (card.taskId && newestReady.get(card.taskId) !== card.id) continue;
         // A merge wait never ages out of the window. A task no longer done (e.g. its PR closed unmerged) has a newer card that tells it.
         if (waitsOnMerge(card)) {
           needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
