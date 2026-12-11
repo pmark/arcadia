@@ -68,6 +68,8 @@ describe("which repositories count", () => {
     expect(githubRepoOf("git@github.com:acme/ppn.git")).toBe("acme/ppn");
     expect(githubRepoOf("ssh://git@github.com/acme/ppn")).toBe("acme/ppn");
     expect(githubRepoOf("https://notgithub.com/acme/ppn.git")).toBeNull();
+    expect(githubRepoOf("https://github.comacme/ppn.git")).toBeNull();
+    expect(githubRepoOf("git@github.comacme/ppn.git")).toBeNull();
     expect(githubRepoOf("https://github.com.evil.io/acme/ppn")).toBeNull();
   });
 });

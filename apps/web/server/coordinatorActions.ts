@@ -297,7 +297,7 @@ export const ghPullRequests: PullRequests = {
 /** owner/name of a github.com remote URL (https, ssh:// or scp-style), lowercased, or null for any other host. */
 export function githubRepoOf(remote: string): string | null {
   const m =
-    /^(?:https:\/\/(?:[^@/]+@)?github\.com|ssh:\/\/git@github\.com(?::22)?|git@github\.com:?)\/?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote);
+    /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote);
   if (!m || m[1].startsWith(".") || m[2].startsWith(".")) return null;
   return `${m[1]}/${m[2]}`.toLowerCase();
 }
