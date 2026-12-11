@@ -169,6 +169,14 @@ describe("cards about finished work", () => {
     expect(text.split("Finished in the window:")[0]).toContain('Task "Task t5"');
   });
 
+  it("lets only a task's newest ready-to-merge card speak", () => {
+    const first = info({ id: "f1", taskId: "t1", title: "Ready to merge: first try", createdAt: "2026-03-06T08:00:00Z" });
+    const second = info({ id: "f2", taskId: "t1", title: "Ready to merge: second try", createdAt: "2026-03-06T11:00:00Z" });
+    const text = snap([second, first]);
+    expect(text).toContain("second try");
+    expect(text).not.toContain("first try");
+  });
+
   it("gives times in the operator's zone, as a voice reads them", () => {
     expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
     expect(snap([])).toContain("(America/Los_Angeles)");

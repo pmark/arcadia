@@ -78,6 +78,14 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
     return prs ? prs.length > 0 : !card.answer;
   };
 
+  // A retried task raises a new "Ready to merge" card each time; only the newest speaks for it.
+  const newestReady = new Map<string, string>();
+  for (const c of cards) {
+    if (c.taskId && c.options.length === 0 && c.title.startsWith("Ready to merge")) {
+      const prev = cards.find((p) => p.id === newestReady.get(c.taskId!));
+      if (!prev || c.createdAt > prev.createdAt) newestReady.set(c.taskId, c.id);
+    }
+  }
   const taskStatus = new Map(project.tasks.map((t) => [t.id, t.status]));
   /** Tasks with an open decision card; only these hide a task's own "waiting" line. */
   const asked = new Set<string>();
@@ -88,6 +96,7 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
       // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
       const gist = `${oneLine(card.body)}${links(card.links)}`;
       if (card.title.startsWith("Ready to merge")) {
+        if (card.taskId && newestReady.get(card.taskId) !== card.id) continue;
         // A merge wait never ages out of the window. A task no longer done (e.g. its PR closed unmerged) has a newer card that tells it.
         if (waitsOnMerge(card)) {
           needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
