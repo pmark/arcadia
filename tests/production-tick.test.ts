@@ -50,6 +50,7 @@ import {
   listLaunchBlockers,
   recordSpendLaunchBlocker,
   listOperatorEscalations,
+  countScopeEscalations,
   listProductionAttemptTokens,
   BASE_BRANCH_OBSERVATION_FAILURE_RETRY_MS
 } from "../src/production/tick.js";
@@ -411,6 +412,50 @@ describe("runManagedProductionTick", () => {
       const scoped = evidence.activations.at(-1)!;
       expect(scoped.scopeComplete).toEqual({ merged: 2, escalated: 0 });
       expect(isFailedBatch({ admitted: 1, scopeComplete: scoped.scopeComplete })).toBe(false);
+    });
+
+    // Issues #2941 and #2891, Decision 0282 A: an escalation resolved in the run (its Action merged, the row not yet pruned) or
+    // recorded while production was Off must not make an honest run read as a failed batch. Day-grant evidence reads it back.
+    it.each(["required_checks_failed", "awaiting_independent_verdicts", "repair_budget_exhausted"])(
+      "does not count a %s escalation on a done in-scope Action as a failed batch (Issues #2941, #2891)",
+      (kind) => {
+        const fixture = preparedFixture({ secondAction: true, skipPacket: true });
+        const tmux = new FakeTmux();
+        const planPath = path.join(fixture.repo, "docs", "plans", "copy-proof.md");
+        writeFileSync(planPath, readFileSync(planPath, "utf8").replaceAll("status: open", "status: done")
+          .replace("status: active", "status: complete").replace("current_action: define-contract\n", ""));
+        const projectPath = path.join(fixture.repo, "PROJECT.md");
+        writeFileSync(projectPath, readFileSync(projectPath, "utf8").replace("current_action: define-contract\n", ""));
+        activateActions(fixture, ["test-project/define-contract", "test-project/second-action"]);
+        // The run raised an escalation on an Action that then merged: the row is still there when the tick announces scope complete.
+        withDatabase(fixture.workspace, (db) => db.prepare(
+          `INSERT INTO production_operator_escalations (action_key, kind, message, remedy, first_detected_at, last_seen_at)
+             VALUES ('test-project/define-contract', ?, 'raised and resolved in the run', 'remedy', ?, ?)`
+        ).run(kind, fixture.now.toISOString(), fixture.now.toISOString()));
+
+        tickOnce(fixture, tmux);
+
+        const payloads = withReadOnlyDatabase(fixture.workspace, (db) =>
+          db.prepare("SELECT payload_json FROM events WHERE event_type = 'managed_production.scope_complete'").all()) as Array<{ payload_json: string }>;
+        expect(payloads).toHaveLength(1);
+        expect(JSON.parse(payloads[0].payload_json)).toMatchObject({ projectSlug: "test-project", merged: 2, escalated: 0, escalatedResolved: 1 });
+        const evidence = withReadOnlyDatabase(fixture.workspace, (db) => readDayGrantEvidence(db, "1970-01-01T00:00:00.000Z"));
+        const scoped = evidence.activations.at(-1)!;
+        expect(scoped.scopeComplete).toEqual({ merged: 2, escalated: 0 });
+        expect(isFailedBatch({ admitted: 1, scopeComplete: scoped.scopeComplete })).toBe(false);
+      }
+    );
+
+    it("counts only unresolved in-scope escalations: done Actions and out-of-scope rows are not failures (Issues #2941, #2891)", () => {
+      const scope = ["p/a", "p/b", "p/c"];
+      const done = new Set(["p/a", "p/b"]);
+      // Resolved in-run (a, b done) is evidence only; the unresolved in-scope row (c, not done) still fails the batch.
+      expect(countScopeEscalations(["p/a", "p/b", "p/c", "other/x"], scope, done)).toEqual({ escalated: 1, escalatedResolved: 2 });
+      expect(countScopeEscalations(["p/a"], scope, done)).toEqual({ escalated: 0, escalatedResolved: 1 });
+      expect(countScopeEscalations([], scope, done)).toEqual({ escalated: 0, escalatedResolved: 0 });
+      // The failed-batch test reads the count the event carries: unresolved fails, resolved-only is clean.
+      expect(isFailedBatch({ admitted: 1, scopeComplete: { merged: 3, ...countScopeEscalations(["p/c"], scope, done) } })).toBe(true);
+      expect(isFailedBatch({ admitted: 1, scopeComplete: { merged: 3, ...countScopeEscalations(["p/a", "p/b"], scope, done) } })).toBe(false);
     });
 
     it("announces nothing for a finished Plan while an in-scope Action is still open (Issue #2273)", () => {
