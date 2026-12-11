@@ -1,7 +1,5 @@
 # Open a task's live session
 
-> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../../loop.md) "Workspace assets").
-
 **Status:** design, 2026-12-11. The operator chose **Resume only** to start (2026-12-11, "Let's start with resume only."), and that slice is built behind `ARCADIA_TASK_SESSIONS=1` (see apps/web/README.md, "Read and resume a task's session"). Writing to a running worker is not built. It grants no authority and changes no gate. Designed by Iris (design help, quick depth: no design brief kept). It follows [DESIGN.md](../../../DESIGN.md) and the UX vision in PR #3416 (`docs/design/UX-VISION.md`).
 
 **The ask, in the operator's words (2026-12-11):** "From the task view (`#/p/ppn/task/task_0a7e2673e4`) I should be able to open the session. ... there's already code that lets me read and write to active sessions! Can you first have Iris design the simplest possible way to do this with excellent UX, abiding all constraints that the UI already is following so well?"

@@ -1,7 +1,5 @@
 # Arcadia conversational workspace UX design specification
 
-> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../loop.md) "Workspace assets").
-
 **Changed 2026-11-04:** the operator's layered direction changes two sections below, "The foreground is a conversation" and "The
 background carries orientation". The approved [Relay layer design](relay/workspace-layers.md) has the details. The rest of this
 spec stands.

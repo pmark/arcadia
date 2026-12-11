@@ -46,8 +46,6 @@ export { withCards };
 
 /** The slice of src/loop/api.ts LoopApi this adapter uses. */
 /** Picture types the app serves (src/loop/artifacts.ts ARTIFACT_TYPES), and their size cap. */
-/** Workspace assets the app will serve at once (src/loop/assets.ts). */
-const MAX_ASSET_BYTES = 64 * 1024 * 1024;
 const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon"]);
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
@@ -70,7 +68,6 @@ export interface LoopApiLike {
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
-  projectAssetFile?(slug: string, key: string): { path: string; type: string; bytes: number } | null;
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   switches?(): { enabled: boolean; killed: boolean; flag: boolean };
   setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
@@ -325,13 +322,6 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       // The loop checked it is a plain file in the card's folder; read it with a cap all the same.
       const bytes = await readFile(found.path);
       return bytes.length > MAX_ARTIFACT_BYTES ? null : { bytes, type: found.type };
-    },
-
-    readAsset: async (slug, assetPath) => {
-      const found = api.projectAssetFile?.(slug, assetPath) ?? null;
-      if (!found || found.bytes > MAX_ASSET_BYTES) return null;
-      const bytes = await readFile(found.path);
-      return bytes.length === found.bytes ? { bytes, type: found.type } : null;
     },
 
     taskSession: (slug, taskId, attemptId) =>

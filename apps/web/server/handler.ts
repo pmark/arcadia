@@ -5,7 +5,7 @@
  * browser client in src/client/http.ts reads the same table.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ARTIFACT_PATH, ASSET_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
+import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
@@ -106,8 +106,6 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       }
       const picture = req.method === "GET" ? ARTIFACT_PATH.exec(path) : null;
       if (picture) return await sendArtifact(res, source, decodeURIComponent(picture[1]), decodeURIComponent(picture[2]));
-      const asset = req.method === "GET" ? ASSET_PATH.exec(path) : null;
-      if (asset) return await sendAsset(res, source, decodeURIComponent(asset[1]), asset[2].split("/").map(decodeURIComponent).join("/"));
       const hit = matchRoute(req.method ?? "GET", path);
       if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -157,18 +155,6 @@ function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
 async function sendArtifact(res: ServerResponse, source: OperatorSource, cardId: string, file: string): Promise<void> {
   const found = source.readArtifact ? await source.readArtifact(cardId, file) : null;
   if (!found) return send(res, 404, { error: "not_found", message: "No such picture on that card" });
-  res.statusCode = 200;
-  res.setHeader("content-type", found.type);
-  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-  res.setHeader("x-content-type-options", "nosniff");
-  res.setHeader("cache-control", "private, max-age=300");
-  res.end(found.bytes);
-}
-
-/** A project's development asset from the workspace store. Same sandboxing as a card's picture. */
-async function sendAsset(res: ServerResponse, source: OperatorSource, slug: string, assetPath: string): Promise<void> {
-  const found = source.readAsset ? await source.readAsset(slug, assetPath) : null;
-  if (!found) return send(res, 404, { error: "not_found", message: "No such asset in that project's workspace" });
   res.statusCode = 200;
   res.setHeader("content-type", found.type);
   res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");

@@ -3,10 +3,9 @@ import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { operatorAppHandler } from "./host.ts";
-import { assetPath, type OperatorSource } from "../src/contract/operator.ts";
 
-async function withServer(fn: (port: number) => Promise<void>, source: OperatorSource = createFixtureSource()) {
-  const server = createServer(operatorAppHandler({ source, distDir: "/nonexistent-dist" }));
+async function withServer(fn: (port: number) => Promise<void>) {
+  const server = createServer(operatorAppHandler({ source: createFixtureSource(), distDir: "/nonexistent-dist" }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   try {
     await fn((server.address() as AddressInfo).port);
@@ -73,31 +72,6 @@ describe("operator handler hardening", () => {
       expect((await raw(port, { path: "/api/v1/cards/card-ppn-email/artifacts/harbor.svg" })).status).toBe(404);
       expect((await raw(port, { path: "/api/v1/cards/card-ppn-icons/artifacts/..%2Fcards.json" })).status).toBe(404);
       expect((await raw(port, { path: "/api/v1/cards/card-ppn-icons/artifacts/harbor.svg", headers: { host: "evil.example" } })).status).toBe(403);
-    });
-  });
-
-  it("serves a project's workspace asset by its repo path, sandboxed, and nothing else", async () => {
-    const asked: string[] = [];
-    const source: OperatorSource = {
-      ...createFixtureSource(),
-      readAsset: async (slug, file) => {
-        asked.push(`${slug}:${file}`);
-        return slug === "arcadia" && file === "docs/design/one two.png" ? { bytes: new TextEncoder().encode("png"), type: "image/png" } : null;
-      }
-    };
-    await withServer(async (port) => {
-      const ok = await raw(port, { path: assetPath("arcadia", "docs/design/one two.png") });
-      expect(ok.status).toBe(200);
-      expect(ok.headers["content-type"]).toBe("image/png");
-      expect(ok.headers["content-security-policy"]).toContain("sandbox");
-      expect(ok.body).toBe("png");
-      expect((await raw(port, { path: "/api/v1/projects/arcadia/assets/README.md" })).status).toBe(404);
-      expect((await raw(port, { path: "/api/v1/projects/arcadia/assets/docs/design/one%20two.png", headers: { host: "evil.example" } })).status).toBe(403);
-      expect(asked).toEqual(["arcadia:docs/design/one two.png", "arcadia:README.md"]);
-    }, source);
-    // A source without a workspace store answers 404.
-    await withServer(async (port) => {
-      expect((await raw(port, { path: assetPath("arcadia", "x.png") })).status).toBe(404);
     });
   });
 });

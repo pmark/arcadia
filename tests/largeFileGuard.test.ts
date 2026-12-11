@@ -13,8 +13,4 @@ describe("large file guard (#2488)", () => {
     const files = [{ path: "x", size: TREE_LIMIT + 1 }];
     expect(evaluate(files, { x: TREE_LIMIT + 1 }).errors[0]).toContain("cap");
   });
-  it("rejects a workspace asset that is tracked again", () => {
-    expect(evaluate([{ path: "docs/a.png", size: 10 }], {}, ["docs/a.png"]).errors[0]).toContain("workspace asset");
-    expect(evaluate([{ path: "docs/b.png", size: 10 }], {}, ["docs/a.png"]).errors).toHaveLength(0);
-  });
 });

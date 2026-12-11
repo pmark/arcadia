@@ -1,7 +1,5 @@
 # Design evidence for Arcadia conversational workspace
 
-> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../loop.md) "Workspace assets").
-
 Delivery update: the React sky and routing scaffold subsequently merged in [PR #1427](https://github.com/pmark/arcadia/pull/1427). Earlier entries below retain their original research-time limits. See [current design status](arcadia-conversational-workspace.md) and the [next integration handoff](../reports/handoffs/20261015T0621Z-01a13dbc-5c50-7ef1-b48b-a9678ff4fb9b.md).
 
 - Specification: docs/design/arcadia-conversational-workspace.md.

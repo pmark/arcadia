@@ -5,8 +5,6 @@
  */
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { ASSET_MANIFEST, addAssets, assetStoreDir, fetchAssets, listAssets } from "../loop/assets.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { LoopApi } from "../loop/api.js";
@@ -205,48 +203,6 @@ export function registerLoopCommands(program: Command): void {
     .action((cardId: string, optionId: string | undefined, options: Opts & { note?: string }) => run(() => {
       const card = api(options).answerCard(cardId, { optionId: optionId ?? null, note: options.note });
       print(options, card, () => [`Answered ${card.id}.`]);
-    })());
-
-  const asset = loop.command("asset").description("Keep big development files (concept art, screenshots, evidence) in the workspace instead of git; the repo keeps .arcadia/assets.json");
-  const assetRepo = (options: Opts & { project?: string }): { stateDir: string; repoPath: string } => {
-    const stateDir = resolveLoopStateDir(options.state);
-    if (options.project) return { stateDir, repoPath: new LoopApi(stateDir).getProject(options.project).repoPath };
-    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-    return { stateDir, repoPath: top };
-  };
-  const mib = (bytes: number) => `${(bytes / 1048576).toFixed(2)} MiB`;
-  common(asset.command("add <files...>").description("Move files into the workspace store and record them; commit the manifest and the deletions")
-    .option("--project <slug>", "Loop project whose checkout holds the files (default: this checkout)")
-    .option("--keep", "Keep the working copies (hidden from git) instead of deleting them"))
-    .action((files: string[], options: Opts & { project?: string; keep?: boolean }) => run(() => {
-      const { stateDir, repoPath } = assetRepo(options);
-      const added = addAssets(stateDir, repoPath, files, { keep: options.keep });
-      print(options, { added }, () => [
-        `${added.length} moved to the workspace store (${mib(added.reduce((sum, item) => sum + item.bytes, 0))}); ${ASSET_MANIFEST} records them.`,
-        options.keep ? "Working copies kept and hidden from git." : "Working copies removed: commit the deletions with the manifest."
-      ]);
-    })());
-  common(asset.command("get [files...]").description("Put assets back in this checkout from the workspace store, or from git history when the store lacks them")
-    .option("--project <slug>", "Loop project whose checkout to fill (default: this checkout)")
-    .option("--store-only", "Fill the workspace store without writing into the checkout"))
-    .action((files: string[], options: Opts & { project?: string; storeOnly?: boolean }) => run(() => {
-      const { stateDir, repoPath } = assetRepo(options);
-      const result = fetchAssets(stateDir, repoPath, files, { checkout: !options.storeOnly });
-      print(options, result, () => [
-        `${result.restored.length} put back in the checkout, ${result.stored.length} added to the store from git history.`,
-        ...result.missing.map((key) => `  missing: ${key} (not in this workspace or in git history)`)
-      ]);
-      if (result.missing.length > 0) process.exitCode = 1;
-    })());
-  common(asset.command("list").description("Show every recorded asset and where this machine has it")
-    .option("--project <slug>", "Loop project to list (default: this checkout)"))
-    .action((options: Opts & { project?: string }) => run(() => {
-      const { stateDir, repoPath } = assetRepo(options);
-      const assets = listAssets(stateDir, repoPath);
-      print(options, { store: assetStoreDir(stateDir), assets }, () => [
-        `${assets.length} assets, ${mib(assets.reduce((sum, item) => sum + item.bytes, 0))}; store ${assetStoreDir(stateDir)}`,
-        ...assets.map((item) => `  ${item.state.padEnd(8)} ${item.path}`)
-      ]);
     })());
 
   common(loop.command("attach <cardId> <spec>").description("Show pictures on a card: spec is a JSON file { \"artifacts\": [...] } whose files sit beside it (see src/loop/artifacts.ts)"))

@@ -1,7 +1,5 @@
 # Planning baseline QA
 
-> Pictures here are workspace assets, kept out of git. Run `pnpm arcadia loop asset get` to put them back in your checkout, or open them in the operator app ([docs/loop.md](../../loop.md) "Workspace assets").
-
 This PR prepares the information architecture and an inactive-Plan Ask. It
 does not serve the proposed new routes or change the production dashboard.
 
