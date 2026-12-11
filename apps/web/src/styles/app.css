@@ -282,6 +282,32 @@ a {
   border-color: transparent;
   color: var(--color-brand-accent-ink);
 }
+/* A two-state switch: the track shows the state in a word as well as by position and fill. */
+.switch .switch-track {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  inline-size: 3.5rem;
+  block-size: 1.75rem;
+  padding: 2px;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-sunken);
+}
+.switch .switch-word {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.9rem;
+  block-size: 100%;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-raised);
+  font-size: 0.75rem;
+}
+.switch[aria-checked="true"] .switch-track {
+  justify-content: flex-end;
+  background: var(--color-brand-accent);
+  border-color: transparent;
+}
 .btn-quiet {
   background: transparent;
   border-color: transparent;

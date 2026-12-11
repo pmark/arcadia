@@ -5,7 +5,8 @@
  * ARCADIA_OPERATOR_APP=1. Loopback only unless allowedHosts names more.
  *
  * Starting it changes nothing in the loop: it answers the operator's own verbs
- * (each one LoopApi call), and does not tick or enable anything. With
+ * (each one LoopApi call), and never ticks. The Loop switch enables the loop
+ * only when the operator presses it. With
  * `launch` (ARCADIA_BOARD_LAUNCH=1) the board's Launch button starts one
  * worker per press, and the process polls running workers to record results.
  */
@@ -65,6 +66,8 @@ export interface Served {
   url: string;
   /** "off", or the runtime named by ARCADIA_COORDINATOR_CHAT. */
   coordinator: string;
+  /** The coordinator's operator verbs are on (ARCADIA_COORDINATOR_ACTIONS=1). */
+  coordinatorActions: boolean;
   /** "off", "read" (sessions only) or "resume" (sessions and launching). */
   sessions: "off" | "read" | "resume";
   built: boolean;
@@ -123,6 +126,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server,
     url: `http://${host}:${port}/`,
     coordinator: coordinator ? (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() : "off",
+    coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
     built: existsSync(join(distDir, "index.html"))
   };
