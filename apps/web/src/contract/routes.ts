@@ -146,6 +146,23 @@ export const ROUTES = {
       return s.startTask(p(pr, "slug"), { title: str(b, "title", 200), acceptance: acceptance as string[], persona: worker, ask: str(b, "ask", 4000) });
     }
   },
+  raiseCard: {
+    method: "POST",
+    path: "/projects/:slug/cards",
+    call: (s, pr, _q, b) => {
+      const body = (b ?? {}) as Record<string, unknown>;
+      const options = body.options;
+      if (!Array.isArray(options) || options.length < 2 || options.length > 4) throw new OperatorError("invalid", "options must be 2 to 4 { label, consequence }");
+      const parsed = options.map((o: unknown) => {
+        const opt = (o ?? {}) as Record<string, unknown>;
+        if (typeof opt.label !== "string" || typeof opt.consequence !== "string" || opt.label.length > 40 || opt.consequence.length > 200) throw new OperatorError("invalid", "each option needs a label (40) and a consequence (200)");
+        return { label: opt.label, consequence: opt.consequence };
+      });
+      const rec = body.recommended;
+      if (rec != null && (typeof rec !== "number" || !Number.isInteger(rec))) throw new OperatorError("invalid", "recommended must be an option's index");
+      return s.raiseCard(p(pr, "slug"), { question: str(b, "question", 200), body: optStr(b, "body", 1000) ?? "", options: parsed, recommended: (rec) ?? null });
+    }
+  },
   stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
   resumeTask: {

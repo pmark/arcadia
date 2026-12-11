@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
@@ -177,6 +178,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
+  // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
+  const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
   if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
   const prFlow: PrFlow | undefined =
@@ -218,9 +221,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       busy = true;
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
-      launchApi
+      void launchApi
         .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
+        .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
           busy = false;
         });

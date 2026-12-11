@@ -1,0 +1,144 @@
+/**
+ * Rowan tells the operator when work it started ends
+ * (docs/design/project-coordinator, "Tells you when it ends").
+ *
+ * After each watch of the workers, the host looks for attempts of
+ * conversation tasks that ended since it last looked and starts one short
+ * coordinator turn per ending (CoordinatorChat.report). The coordinator says
+ * in a sentence what happened and what is the operator's to decide; it may
+ * raise a card (raise_card) and nothing else. When it can't answer, a plain
+ * sentence goes in its place, so an ending is never silent.
+ *
+ * Endings are remembered in one small JSON file, so a restart never repeats
+ * a report; the first run only takes note of what had already ended.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { DecisionCard, LoopProject, LoopTask, OperatorSource, Persona } from "../src/contract/operator.ts";
+import type { CoordinatorChat, CoordinatorReport } from "./coordinator.ts";
+
+export interface TaskReporterOptions {
+  source: OperatorSource;
+  chat: Pick<CoordinatorChat, "report">;
+  /** The ledger of reported attempts, one JSON file. */
+  file: string;
+  log?: (line: string) => void;
+}
+
+export interface TaskReporter {
+  /** Reports every new ending once. Safe to call often; overlapping calls share one run. */
+  check(): Promise<void>;
+}
+
+interface Ledger {
+  reported: string[];
+}
+
+const KEEP = 1000;
+const CANCELLED = "Cancelled by the operator.";
+
+export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
+  const log = opts.log ?? (() => undefined);
+  let running: Promise<void> | null = null;
+
+  const read = (): Ledger | null => {
+    if (!existsSync(opts.file)) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<Ledger>;
+      return { reported: Array.isArray(parsed.reported) ? parsed.reported.filter((id): id is string => typeof id === "string") : [] };
+    } catch {
+      return { reported: [] };
+    }
+  };
+  const write = (ledger: Ledger) => {
+    mkdirSync(dirname(opts.file), { recursive: true });
+    const tmp = `${opts.file}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ reported: ledger.reported.slice(-KEEP) }, null, 2)}\n`, "utf8");
+    renameSync(tmp, opts.file);
+  };
+
+  const once = async () => {
+    const portfolio = await opts.source.portfolio();
+    const projects: LoopProject[] = [];
+    for (const summary of portfolio.projects) projects.push(await opts.source.project(summary.slug));
+    const ledger = read();
+    if (!ledger) {
+      // First run: what already ended was before this feature; only later endings are news.
+      write({ reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)) });
+      return;
+    }
+    const done = new Set(ledger.reported);
+    const people = await opts.source.personas().catch(() => [] as Persona[]);
+    for (const project of projects) {
+      const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id));
+      if (endings.length === 0) continue;
+      const cards = await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]);
+      for (const { task, attempt } of endings) {
+        // A stop the operator pressed needs no report; they know.
+        if (attempt.summary !== CANCELLED) {
+          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people));
+          if (result === "busy") break; // the operator is talking with Rowan; report after that turn
+        }
+        done.add(attempt.id);
+        ledger.reported.push(attempt.id);
+        write(ledger);
+      }
+    }
+  };
+
+  return {
+    check() {
+      running ??= once()
+        .catch((error: unknown) => log(`Reporting finished work failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          running = null;
+        });
+      return running;
+    }
+  };
+}
+
+type Attempt = LoopTask["attempts"][number];
+
+/** Ended attempts of the Project's conversation tasks, oldest first. */
+export function endedAttempts(project: Pick<LoopProject, "plans" | "tasks">): { task: LoopTask; attempt: Attempt }[] {
+  const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation").map((p) => p.id));
+  return project.tasks
+    .filter((t) => plans.has(t.planId))
+    .flatMap((task) => task.attempts.filter((a) => a.endedAt !== null).map((attempt) => ({ task, attempt })))
+    .sort((a, b) => (a.attempt.endedAt ?? "").localeCompare(b.attempt.endedAt ?? ""));
+}
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const pullOf = (links: string[]) => links.filter((l) => /\/pull\/\d+/.test(l)).at(-1);
+
+/** The report turn for one ending: what happened, what to say, and the plain sentence if the coordinator can't. */
+export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[]): CoordinatorReport {
+  const who = people.find((p) => p.id === attempt.persona)?.name ?? attempt.persona;
+  const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
+  const pr = pullOf(attempt.links);
+  const summary = clip((attempt.summary ?? "").trim(), 600);
+  const how = attempt.outcome === "done" ? "finished" : attempt.outcome === "needs-you" ? "stopped to ask the operator something" : "couldn't finish";
+  const facts = [
+    `Task ${task.id}, “${task.title}”, done by ${who}, ${how}.`,
+    `Done when: ${task.acceptance.join("; ")}`,
+    ...(summary ? [`${who}'s summary: ${summary}`] : []),
+    ...(attempt.links.length ? [`Links: ${attempt.links.slice(0, 5).join(" ")}`] : []),
+    ...(card ? [`Open card ${card.id} (${card.kind}): “${card.title}”${card.options.length ? `; options: ${card.options.map((o) => o.label).join(", ")}` : ""}`] : []),
+    `The task is now ${task.status}.`
+  ];
+  const text = [
+    "The host reports: work started from this conversation has ended. This turn has no operator message, so don't start, stop, merge or answer anything.",
+    "",
+    ...facts,
+    "",
+    "Tell the operator in one sentence what happened and what, if anything, is theirs to decide. A worker's card already asks its own question: point to it, never raise a second one. If it couldn't finish, add one short sentence on what you would do next, and wait for their word. Use raise_card only for a decision no card asks yet."
+  ].join("\n");
+  const fallback =
+    attempt.outcome === "done"
+      ? `${who} finished “${task.title}”.${pr ? ` ${pr} is yours to decide.` : ""}`
+      : attempt.outcome === "needs-you"
+        ? `${who} needs you on “${task.title}”${card ? `: ${card.title}` : "."}`
+        : `${who} couldn't finish “${task.title}”${summary ? `: ${clip(summary, 200)}` : "."}`;
+  return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"] };
+}

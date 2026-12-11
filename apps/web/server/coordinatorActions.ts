@@ -331,6 +331,54 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       {
+        name: "raise_card",
+        description:
+          "Ask the operator a decision as a card pinned above the conversation, when something is theirs to decide and no open card already asks it (workers raise their own cards; never repeat one). Two to four options, each with what happens if chosen. Asking changes nothing; only their tap answers it. Needs no quote.",
+        params: {
+          question: { type: "string", description: "The question, verb first, in plain words (200 characters or fewer)." },
+          why: { type: "string", description: "One or two sentences of context the operator needs to choose.", optional: true },
+          options: { type: "string", description: "Two to four options, one per line, as \"Label: what happens if chosen\" (label 40 characters or fewer)." },
+          recommended: { type: "string", description: "The label of the option you recommend.", optional: true }
+        },
+        run: async (args) => {
+          const { question, why, options, recommended } = args;
+          const attempt = { project: turn.slug, verb: "raise_card", args };
+          try {
+            if (typeof question !== "string" || !question.trim()) throw new Error("question is required.");
+            if (typeof options !== "string") throw new Error("options is required: two to four lines of \"Label: what happens\".");
+            const parsed = options
+              .split(/\n/)
+              .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+              .filter(Boolean)
+              .map((line) => {
+                const at = line.indexOf(":");
+                if (at <= 0) throw new Error(`"${line}" needs a label and what happens, as "Label: what happens".`);
+                return { label: line.slice(0, at).trim(), consequence: line.slice(at + 1).trim() };
+              });
+            const rec = typeof recommended === "string" && recommended.trim() ? parsed.findIndex((o) => o.label.toLowerCase() === recommended.trim().toLowerCase()) : null;
+            if (rec === -1) throw new Error(`${String(recommended)} isn't one of the options.`);
+            record({ ...attempt, outcome: "attempt" });
+            const raised = await opts.source.raiseCard(turn.slug, { question, body: typeof why === "string" ? why : "", options: parsed, recommended: rec });
+            safeRecord({ ...attempt, outcome: "done", status: raised.status, cardId: raised.card.id });
+            if (raised.status === "already-answered") {
+              const label = raised.card.options.find((o) => o.id === raised.card.answer?.optionId)?.label ?? "an answer";
+              return `Not raised: the operator already answered “${raised.card.title}” with ${label}${raised.card.answer?.note ? ` (“${raised.card.answer.note}”)` : ""}. Use that answer.`;
+            }
+            if (raised.status === "reused-open") return `Not raised again: card ${raised.card.id} already asks “${raised.card.title}” and waits for the operator.`;
+            try {
+              await note(turn.slug, `${personaName(persona)} asked: ${raised.card.title}`, [{ kind: "card", cardId: raised.card.id }]);
+            } catch {
+              return `Raised card ${raised.card.id}, but its note couldn't be added to the conversation; mention it in your reply.`;
+            }
+            return `Raised card ${raised.card.id}: “${raised.card.title}”. It is pinned for the operator; only their tap answers it.`;
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            safeRecord({ ...attempt, outcome: "failed", reason });
+            return `Not done. ${reason}`;
+          }
+        }
+      },
+      {
         name: "set_loop",
         description:
           "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",

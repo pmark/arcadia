@@ -451,6 +451,21 @@ export interface ConversationTaskInput {
   ask: string;
 }
 
+/** A question the coordinator puts to the operator (the raise_card verb): two to four options; `recommended` is an index. */
+export interface CoordinatorCardInput {
+  question: string;
+  body: string;
+  options: { label: string; consequence: string }[];
+  recommended?: number | null;
+  links?: string[];
+}
+
+/** What raising a card did: a new card, the same question's open card, or the answer it already has. */
+export interface RaisedCard {
+  status: "raised" | "reused-open" | "already-answered";
+  card: DecisionCard;
+}
+
 export interface CardAnswerInput {
   /** null acknowledges an informational card that has no options. */
   optionId: string | null;
@@ -473,6 +488,8 @@ export interface OperatorSource {
 
   cards(opts?: { project?: string; open?: boolean }): Promise<DecisionCard[]>;
   answerCard(cardId: string, input: CardAnswerInput): Promise<DecisionCard>;
+  /** The coordinator's own question, as a needs-you card with no task behind it. Asking changes nothing; only the answer does. */
+  raiseCard(slug: string, input: CoordinatorCardInput): Promise<RaisedCard>;
 
   addTask(slug: string, oneLine: string): Promise<LoopTask>;
   addProposal(slug: string, draft: ProposalDraft): Promise<LoopProposal>;

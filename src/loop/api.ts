@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { answerCard as answerCardInFile } from "./cards.js";
+import { answerCard as answerCardInFile, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -97,6 +97,15 @@ export interface CardQuery {
 }
 
 const EMPTY_COUNTS: Record<TaskStatus, number> = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
+
+/** A question from the coordinator: two to four options, by position; `recommended` is an index. */
+export interface CoordinatorCardInput {
+  question: string;
+  body: string;
+  options: { label: string; consequence: string }[];
+  recommended?: number | null;
+  links?: string[];
+}
 
 /** A conversation task's start: the launch, or the reason its worker didn't start (the task then waits on its card). */
 export interface ConversationLaunch {
@@ -299,6 +308,46 @@ export class LoopApi {
       });
     }
     return card;
+  }
+
+  /**
+   * A question the Project's coordinator puts to the operator: a needs-you
+   * card with no task behind it. Asking changes nothing; only the operator's
+   * answer does. The same question (by its words) is never asked twice: an
+   * open card is reused and an answered one comes back with its answer.
+   */
+  raiseCoordinatorCard(slug: string, input: CoordinatorCardInput): RaiseResult {
+    this.store.requireProject(slug);
+    const question = input.question.trim().replace(/\s+/g, " ");
+    if (!question) throw new Error("A card needs a question.");
+    if (question.length > 200) throw new Error("Keep the question under 200 characters.");
+    const body = input.body.trim();
+    if (body.length > 1000) throw new Error("Keep the card's text under 1000 characters.");
+    const options = input.options.map((option) => ({ label: option.label.trim().replace(/\s+/g, " "), consequence: option.consequence.trim() }));
+    if (options.length < 2 || options.length > 4) throw new Error("A card needs two to four options.");
+    if (options.some((option) => !option.label || option.label.length > 40 || option.consequence.length > 200)) throw new Error("Each option needs a label (40 characters or fewer) and a consequence (200 or fewer).");
+    if (new Set(options.map((option) => option.label.toLowerCase())).size !== options.length) throw new Error("Each option needs its own label.");
+    const ids = options.map((_, index) => `o${index + 1}`);
+    const recommended = input.recommended == null ? null : ids[input.recommended];
+    if (input.recommended != null && !recommended) throw new Error("The recommended option must be one of the options.");
+    const key = question.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120);
+    return this.store.updateCards((file) =>
+      raiseCardInFile(
+        file,
+        {
+          project: slug,
+          taskId: null,
+          kind: "needs-you",
+          questionKey: `coordinator:${key}`,
+          title: question,
+          body,
+          links: input.links ?? [],
+          options: options.map((option, index) => ({ id: ids[index], ...option })),
+          recommended
+        },
+        this.clock()
+      )
+    );
   }
 
   /**
