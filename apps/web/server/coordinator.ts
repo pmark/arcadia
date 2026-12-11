@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { OperatorError, type ConversationMessage, type DecisionCard, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
+import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -37,6 +38,8 @@ export interface CoordinatorTurnInput {
   signal: AbortSignal;
   /** Operator verbs for this turn, each gated on the operator's words in `text`. Absent: read-only. */
   actions?: CoordinatorAction[];
+  /** A reply form for this one turn; "tldr" is Clara's TLDR skin (tldr.ts). */
+  skin?: "tldr";
 }
 
 export type RuntimeEvent =
@@ -112,6 +115,12 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
             if (card.answer && card.answer.answeredAt >= seenAt && !shown.has(card.id)) context.push(answeredLine(card));
           }
         }
+        // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
+        const skin = isTldrAsk(text) ? ("tldr" as const) : undefined;
+        if (skin) {
+          const board = await opts.source.board().catch(() => null);
+          context.push(...tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() }));
+        }
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
         await opts.log.append(said);
 
@@ -124,7 +133,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         let final = "";
         let failed: string | null = null;
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: opts.actions?.({ slug, operatorWords: text }) })) {
+        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: opts.actions?.({ slug, operatorWords: text }), skin })) {
           if (abort.signal.aborted) break;
           if (ev.kind === "session") sessions.set(slug, ev.id);
           else if (ev.kind === "delta") {

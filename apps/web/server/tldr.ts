@@ -1,0 +1,117 @@
+/**
+ * Clara's TLDR skin (.agents/skills/arcadia-tldr/SKILL.md) for the Project
+ * coordinator. When the operator's whole message is "TLDR", the turn gets a
+ * snapshot of what needs them, what finished and what is stuck, and the brief
+ * below for that one turn. Read-only: building the snapshot changes nothing.
+ */
+import type { Board, ConversationMessage, DecisionCard, LoopProject } from "../src/contract/operator.ts";
+
+/**
+ * The skin's rules. The same text sits between the tldr-brief markers in the
+ * skill, and a test fails when the two differ.
+ */
+export const TLDR_BRIEF = `The operator asked for a TLDR. Answer in Clara's TLDR form, and only that.
+Open with one sentence that counts what needs the operator, such as "Two things need you." or "Nothing needs you."
+Then up to three short sections, in this order, each a word heading on its own line followed by a colon: "Needs you:", "Done:", "Stuck:". Leave out a section with nothing in it.
+Needs you: decisions, approvals, restarts and steps only the operator can do. Each item is one sentence that starts with the move (Answer, Approve, Restart, Review, Merge, Do) and names where to do it. Put first the item that unblocks the most work, and say what it unblocks.
+Done: results that finished since the window began, one sentence each, with the link if there is one. Name the outcome, not the work that produced it.
+Stuck: what failed or cannot move, one sentence each: what, why in plain words, and who is on it or that nobody is.
+Never report work in progress, plans, process, how you found anything, or what you will do next. Running work belongs in a TLDR only when it is stuck.
+At most five items in a section; after that say "and N more". Aim for under 120 words in all.
+Write for listening as well as reading: plain full sentences, no tables, arrows, emoji, symbols or code formatting, no ids unless the operator needs one to act, and numbers a voice reads well (PR 42, not #42). Times in the operator's own time zone.
+Use only facts in the snapshot, the conversation and the repository. If something can't be confirmed, leave it out or say it is unconfirmed; never fill a gap with a guess.`;
+
+const ASK = /^\s*tl\s*;?\s*dr\s*[.?!]*\s*(please\s*[.?!]*)?\s*$/i;
+
+/** True when the operator's whole message asks for a TLDR. */
+export function isTldrAsk(text: string): boolean {
+  return ASK.test(text);
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Where the window starts: the operator's previous TLDR ask, but no earlier
+ * than a week ago and no later than a day ago, so a TLDR right after another
+ * still has something to say.
+ */
+export function tldrSince(thread: ConversationMessage[], now: Date): Date {
+  const floor = now.getTime() - 7 * DAY;
+  const ceiling = now.getTime() - DAY;
+  const last = [...thread]
+    .reverse()
+    .find((m) => m.from.kind === "operator" && isTldrAsk(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ")));
+  const at = last ? Date.parse(last.at) : NaN;
+  return new Date(Number.isFinite(at) ? Math.min(Math.max(at, floor), ceiling) : ceiling);
+}
+
+export interface TldrInput {
+  project: LoopProject;
+  cards: DecisionCard[];
+  /** The Focus Board, when this host has one; null when it couldn't be read. */
+  board: Board | null;
+  since: Date;
+  now: Date;
+}
+
+const after = (iso: string | null | undefined, since: Date) => !!iso && Date.parse(iso) >= since.getTime();
+const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
+
+/** The snapshot as plain lines, one list per heading; an empty list says "none". */
+export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): string[] {
+  const needs: string[] = [];
+  const done: string[] = [];
+  const stuck: string[] = [];
+
+  for (const card of cards) {
+    if (card.project !== project.slug || card.answer) continue;
+    if (card.options.length === 0) {
+      // Informational cards: a finished or failed result, not a question.
+      if (!after(card.createdAt, since)) continue;
+      (card.kind === "failed" ? stuck : done).push(`Card "${card.title}": ${oneLine(card.body)}${links(card.links)}`);
+      continue;
+    }
+    const options = card.options.map((o) => (o.id === card.recommended ? `${o.label} (recommended)` : o.label)).join(" / ");
+    needs.push(`Open decision card "${card.title}", raised ${card.createdAt}: options ${options}.${links(card.links)}`);
+  }
+
+  const cardTasks = new Set(cards.filter((c) => !c.answer && c.options.length > 0).map((c) => c.taskId));
+  for (const task of project.tasks) {
+    const last = task.attempts[task.attempts.length - 1];
+    if (task.status === "needs-you" && !cardTasks.has(task.id)) {
+      needs.push(`Task "${task.title}" (${task.persona}) is waiting on the operator${last?.summary ? `: ${oneLine(last.summary)}` : "."}`);
+    } else if (task.status === "done" && last && after(last.endedAt, since)) {
+      done.push(`Task "${task.title}" finished ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
+    } else if (task.status === "failed" && last && after(last.endedAt, since)) {
+      stuck.push(`Task "${task.title}" (${task.persona}) failed ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}`);
+    }
+  }
+  for (const plan of project.plans) {
+    if (plan.status === "draft") needs.push(`Plan "${plan.title}" is a draft awaiting the operator's approval.`);
+  }
+
+  if (board) {
+    for (const step of board.steps) {
+      if (step.project !== project.slug) continue;
+      if (step.doneAt) {
+        if (after(step.doneAt, since)) done.push(`Board step ${step.code} "${step.title}" done ${step.doneAt}${step.doneBy === "merged" ? " (its pull request merged)" : ""}.${links(step.prs)}`);
+      } else if (step.kind === "you") {
+        needs.push(`Board step ${step.code} "${step.title}" is the operator's to do${step.minutes ? ` (about ${step.minutes} minutes)` : ""}.`);
+      }
+    }
+    if (board.killed) stuck.push("The loop's OFF switch is set, so no work launches.");
+  }
+
+  const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
+  return [
+    `TLDR snapshot for "${project.title}", now ${now.toISOString()}, window since ${since.toISOString()}.${board ? "" : " The Focus Board couldn't be read."}`,
+    ...list("Waiting on the operator:", needs),
+    ...list("Finished in the window:", done),
+    ...list("Failed or stuck:", stuck)
+  ];
+}
+
+function oneLine(text: string, max = 240): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
