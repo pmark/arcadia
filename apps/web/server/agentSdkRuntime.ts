@@ -174,7 +174,9 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         ...(opts.model ? { model: opts.model } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
-      const prompt = withContext(input.context, input.text, !!input.resume);
+      const said = withContext(input.context, input.text, !!input.resume);
+      // The TLDR snapshot is live state for this turn, not conversation history, so it gets its own block.
+      const prompt = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
 
       let text = "";
       let blockHadText = false;

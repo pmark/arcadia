@@ -9,7 +9,7 @@ import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, type CoordinatorRuntime, type CoordinatorTurnInput } from "./coordinator.ts";
 import { coordinatorBrief } from "./agentSdkRuntime.ts";
 import { operatorAppHandler } from "./host.ts";
-import { isTldrAsk, TLDR_BRIEF, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { isTldrAsk, spoken, TLDR_BRIEF, tldrSince, tldrSnapshot } from "./tldr.ts";
 
 const NOW = new Date("2026-03-06T16:00:00Z");
 
@@ -137,6 +137,28 @@ describe("the snapshot", () => {
   });
 });
 
+describe("cards about finished work", () => {
+  const info = (over: Partial<DecisionCard>): DecisionCard => ({ ...card, id: "i", kind: "done", options: [], recommended: null, body: "Result.", ...over });
+  const since = new Date("2026-03-05T16:00:00Z");
+  const snap = (cards: DecisionCard[]) => tldrSnapshot({ project, cards, board: null, since, now: NOW, timeZone: "America/Los_Angeles" }).join("\n");
+
+  it("tells a finished task once, through its card", () => {
+    const text = snap([info({ taskId: "t1", title: "Done: Task t1" })]);
+    expect(text.match(/Task t1/g)).toHaveLength(1);
+  });
+
+  it("puts an unacknowledged ready-to-merge card under waiting, and keeps acknowledged results", () => {
+    const text = snap([info({ id: "m", taskId: "t9", title: "Ready to merge: Seed page" }), info({ id: "k", taskId: "t8", title: "Done: Tool shed", answer: { optionId: "ack" } as DecisionCard["answer"] })]);
+    expect(text.split("Finished in the window:")[0]).toContain("Ready to merge: Seed page");
+    expect(text.split("Finished in the window:")[1]).toContain("Done: Tool shed");
+  });
+
+  it("gives times in the operator's zone, as a voice reads them", () => {
+    expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
+    expect(snap([])).toContain("(America/Los_Angeles)");
+  });
+});
+
 describe("a TLDR turn through the coordinator", () => {
   it("hands the runtime the skin and the snapshot; an ordinary turn gets neither", async () => {
     const seen: CoordinatorTurnInput[] = [];
@@ -166,8 +188,9 @@ describe("a TLDR turn through the coordinator", () => {
     expect(seen[0].skin).toBe("tldr");
     expect(seen[0].actions).toBeUndefined();
     expect(seen[1].actions).toHaveLength(1);
-    expect(seen[0].context.join("\n")).toContain("Waiting on the operator:");
+    expect(seen[0].snapshot?.join("\n")).toContain("Waiting on the operator:");
+    expect(seen[0].context.join("\n")).not.toContain("TLDR snapshot");
     expect(seen[1].skin).toBeUndefined();
-    expect(seen[1].context.join("\n")).not.toContain("TLDR snapshot");
+    expect(seen[1].snapshot).toBeUndefined();
   });
 });

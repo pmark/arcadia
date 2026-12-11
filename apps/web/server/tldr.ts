@@ -52,38 +52,49 @@ export interface TldrInput {
   board: Board | null;
   since: Date;
   now: Date;
+  /** The operator's IANA time zone; the host's when absent (the host is the operator's own machine). */
+  timeZone?: string;
 }
 
 const after = (iso: string | null | undefined, since: Date) => !!iso && Date.parse(iso) >= since.getTime();
 const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
 
 /** The snapshot as plain lines, one list per heading; an empty list says "none". */
-export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): string[] {
+export function tldrSnapshot({ project, cards, board, since, now, timeZone }: TldrInput): string[] {
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
+  const when = (iso: string) => spoken(iso, timeZone);
+  /** Tasks already told through a card, so a task never shows twice. */
+  const told = new Set<string>();
 
   for (const card of cards) {
-    if (card.project !== project.slug || card.answer) continue;
+    if (card.project !== project.slug) continue;
     if (card.options.length === 0) {
-      // Informational cards: a finished or failed result, not a question.
+      // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
       if (!after(card.createdAt, since)) continue;
-      (card.kind === "failed" ? stuck : done).push(`Card "${card.title}": ${oneLine(card.body)}${links(card.links)}`);
+      if (card.taskId) told.add(card.taskId);
+      const gist = `${oneLine(card.body)}${links(card.links)}`;
+      if (card.kind === "failed") stuck.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
+      else if (card.title.startsWith("Ready to merge") && !card.answer) needs.push(`Ready to merge, not yet acknowledged, so it may still need the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
+      else done.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
       continue;
     }
+    if (card.answer) continue;
+    if (card.taskId) told.add(card.taskId);
     const options = card.options.map((o) => (o.id === card.recommended ? `${o.label} (recommended)` : o.label)).join(" / ");
-    needs.push(`Open decision card "${card.title}", raised ${card.createdAt}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
+    needs.push(`Open decision card "${card.title}", raised ${when(card.createdAt)}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
   }
 
-  const cardTasks = new Set(cards.filter((c) => !c.answer && c.options.length > 0).map((c) => c.taskId));
   for (const task of project.tasks) {
+    if (told.has(task.id)) continue;
     const last = task.attempts[task.attempts.length - 1];
-    if (task.status === "needs-you" && !cardTasks.has(task.id)) {
+    if (task.status === "needs-you") {
       needs.push(`Task "${task.title}" (${task.persona}) is waiting on the operator${last?.summary ? `: ${oneLine(last.summary)}` : "."}`);
-    } else if (task.status === "done" && last && after(last.endedAt, since)) {
-      done.push(`Task "${task.title}" finished ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
-    } else if (task.status === "failed" && last && after(last.endedAt, since)) {
-      stuck.push(`Task "${task.title}" (${task.persona}) failed ${last.endedAt}${last.summary ? `: ${oneLine(last.summary)}` : "."}`);
+    } else if (task.status === "done" && last?.endedAt && after(last.endedAt, since)) {
+      done.push(`Task "${task.title}" finished ${when(last.endedAt)}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
+    } else if (task.status === "failed" && last?.endedAt && after(last.endedAt, since)) {
+      stuck.push(`Task "${task.title}" (${task.persona}) failed ${when(last.endedAt)}${last.summary ? `: ${oneLine(last.summary)}` : "."}`);
     }
   }
   for (const plan of project.plans) {
@@ -94,7 +105,7 @@ export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): 
     for (const step of board.steps) {
       if (step.project !== project.slug) continue;
       if (step.doneAt) {
-        if (after(step.doneAt, since)) done.push(`Board step ${step.code} "${step.title}" done ${step.doneAt}${step.doneBy === "merged" ? " (its pull request merged)" : ""}.${links(step.prs)}`);
+        if (after(step.doneAt, since)) done.push(`Board step ${step.code} "${step.title}" done ${when(step.doneAt)}${step.doneBy === "merged" ? " (its pull request merged)" : ""}.${links(step.prs)}`);
       } else if (step.kind === "you") {
         needs.push(`Board step ${step.code} "${step.title}" is the operator's to do${step.minutes ? ` (about ${step.minutes} minutes)` : ""}.`);
       }
@@ -104,11 +115,18 @@ export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): 
 
   const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
   return [
-    `TLDR snapshot for "${project.title}", now ${now.toISOString()}, window since ${since.toISOString()}.${board ? "" : " The Focus Board couldn't be read."}`,
+    `TLDR snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${when(since.toISOString())}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
     ...list("Waiting on the operator:", needs),
     ...list("Finished in the window:", done),
     ...list("Failed or stuck:", stuck)
   ];
+}
+
+/** A time as a voice reads it, in the operator's zone: "Thu 9:18 PM". */
+export function spoken(iso: string, timeZone?: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(d);
 }
 
 function oneLine(text: string, max = 240): string {

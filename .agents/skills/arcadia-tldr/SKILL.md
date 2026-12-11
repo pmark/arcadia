@@ -30,6 +30,12 @@ kept between one day and one week back (the last day when there was none):
 - tasks and steps that finished in the window, with their links;
 - tasks that failed in the window, with the worker's own summary.
 
+Each task appears once: when a card tells it, the task's own line is left out.
+A "Ready to merge" card the operator hasn't acknowledged counts as waiting on
+them, and an acknowledged result still counts as done. Times arrive already
+written in the operator's time zone ("Thu 9:18 PM"). The snapshot is its own
+block in the prompt, apart from the conversation.
+
 Anything else (the recent conversation, the repository) is context, read only
 when the snapshot leaves a "Needs you" item unclear. Outside the operator app,
 an agent using this skin gathers the same five lists from the records it can

@@ -40,6 +40,8 @@ export interface CoordinatorTurnInput {
   actions?: CoordinatorAction[];
   /** A reply form for this one turn; "tldr" is Clara's TLDR skin (tldr.ts). */
   skin?: "tldr";
+  /** Live state for this turn only (the TLDR snapshot), kept apart from the conversation lines in context. */
+  snapshot?: string[];
 }
 
 export type RuntimeEvent =
@@ -117,9 +119,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         }
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
         const skin = isTldrAsk(text) ? ("tldr" as const) : undefined;
+        let snapshot: string[] | undefined;
         if (skin) {
           const board = await opts.source.board().catch(() => null);
-          context.push(...tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() }));
+          snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
         }
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
         await opts.log.append(said);
@@ -133,7 +136,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         let final = "";
         let failed: string | null = null;
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin })) {
+        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot })) {
           if (abort.signal.aborted) break;
           if (ev.kind === "session") sessions.set(slug, ev.id);
           else if (ev.kind === "delta") {
