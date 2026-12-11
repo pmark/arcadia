@@ -159,6 +159,16 @@ describe("cards about finished work", () => {
     expect(text.split("Finished in the window:")[1]).toContain("Ready to merge: Seed page");
   });
 
+  it("keeps an old merge wait, drops a ready card whose task is no longer done, and still shows a waiting task", () => {
+    const old = info({ id: "o", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T10:00:00Z" });
+    const reopened = info({ id: "r", taskId: "t3", title: "Ready to merge: Task t3" });
+    const doneThenAsked = info({ id: "d", taskId: "t5", title: "Done: Task t5" });
+    const text = snap([old, reopened, doneThenAsked]);
+    expect(text.split("Finished in the window:")[0]).toContain("Ready to merge: Old page");
+    expect(text).not.toContain("Ready to merge: Task t3");
+    expect(text.split("Finished in the window:")[0]).toContain('Task "Task t5"');
+  });
+
   it("gives times in the operator's zone, as a voice reads them", () => {
     expect(spoken("2026-03-06T05:18:00Z", "America/Los_Angeles")).toBe("Thu 9:18 PM");
     expect(snap([])).toContain("(America/Los_Angeles)");

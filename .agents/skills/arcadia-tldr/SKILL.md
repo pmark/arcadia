@@ -30,7 +30,9 @@ kept between one day and one week back (the last day when there was none):
 - tasks and steps that finished in the window, with their links;
 - tasks that failed in the window, with the worker's own summary.
 
-Each task appears once: when a card tells it, the task's own line is left out.
+Each task appears once: when a card tells it, the task's own line is left out,
+except that a task waiting on the operator is listed unless an open decision
+card asks for it. A merge wait is listed however old it is.
 A "Ready to merge" card counts as waiting on them while the board shows its
 pull requests unmerged (or, without board facts, until they acknowledge it), and an acknowledged result still counts as done. Times arrive already
 written in the operator's time zone, which is the host's, since the host is

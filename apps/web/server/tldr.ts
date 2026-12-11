@@ -72,30 +72,47 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
 
   // A ready-to-merge card waits while its pull requests are unmerged; without board facts, until the operator acknowledges it.
   const waitsOnMerge = (card: DecisionCard) => {
+    const status = card.taskId ? project.tasks.find((t) => t.id === card.taskId)?.status : undefined;
+    if (status && status !== "done") return false; // the task moved on (e.g. its PR closed unmerged); a newer card tells it
     const prs = card.taskId ? pending.get(card.taskId) : undefined;
     return prs ? prs.length > 0 : !card.answer;
   };
+
+  const taskStatus = new Map(project.tasks.map((t) => [t.id, t.status]));
+  /** Tasks with an open decision card; only these hide a task's own "waiting" line. */
+  const asked = new Set<string>();
 
   for (const card of cards) {
     if (card.project !== project.slug) continue;
     if (card.options.length === 0) {
       // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
+      const gist = `${oneLine(card.body)}${links(card.links)}`;
+      if (card.title.startsWith("Ready to merge")) {
+        // A merge wait never ages out of the window. A task no longer done (e.g. its PR closed unmerged) has a newer card that tells it.
+        if (waitsOnMerge(card)) {
+          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
+          if (card.taskId) told.add(card.taskId);
+          continue;
+        }
+        if (card.taskId && taskStatus.has(card.taskId) && taskStatus.get(card.taskId) !== "done") continue;
+      }
       if (!after(card.createdAt, since)) continue;
       if (card.taskId) told.add(card.taskId);
-      const gist = `${oneLine(card.body)}${links(card.links)}`;
       if (card.kind === "failed") stuck.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
-      else if (card.title.startsWith("Ready to merge") && waitsOnMerge(card)) needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
       else done.push(`Card "${card.title}" (${when(card.createdAt)}): ${gist}`);
       continue;
     }
     if (card.answer) continue;
-    if (card.taskId) told.add(card.taskId);
+    if (card.taskId) {
+      told.add(card.taskId);
+      asked.add(card.taskId);
+    }
     const options = card.options.map((o) => (o.id === card.recommended ? `${o.label} (recommended)` : o.label)).join(" / ");
     needs.push(`Open decision card "${card.title}", raised ${when(card.createdAt)}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
   }
 
   for (const task of project.tasks) {
-    if (told.has(task.id)) continue;
+    if (task.status === "needs-you" ? asked.has(task.id) : told.has(task.id)) continue;
     const last = task.attempts[task.attempts.length - 1];
     if (task.status === "needs-you") {
       needs.push(`Task "${task.title}" (${task.persona}) is waiting on the operator${last?.summary ? `: ${oneLine(last.summary)}` : "."}`);
