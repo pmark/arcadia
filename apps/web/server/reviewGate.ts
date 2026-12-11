@@ -10,12 +10,14 @@
  * push after the review needs a new one.
  *
  * Which review it runs is a per-Project setting (`reviewSkill`):
- *   - "auto" (the default): the coding agent's own `code-review` skill when it
- *     has one, otherwise Arcadia's (.agents/skills/arcadia-code-review);
- *   - any other skill name: that skill;
- *   - a path ending in .md: the procedure in that file, read from the PR's checkout.
- * The reviewer always ends with the same verdict line, so swapping the skill
- * never changes the gate.
+ *   - "auto" (the default): the coding agent's built-in `code-review` skill
+ *     when it has one, otherwise Arcadia's (.agents/skills/arcadia-code-review);
+ *   - any other skill name: that skill's text, found on the host;
+ *   - a path ending in .md: that procedure, from the Project's own checkout.
+ * The procedure always comes from the host, never from the PR under review,
+ * and the reviewer loads no settings, hooks, MCP servers or skills from the
+ * PR or the host (`--setting-sources ""`). Every review ends with the same
+ * verdict line, so swapping the skill never changes the gate.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -83,8 +85,8 @@ export interface ReviewGateOptions {
   /** Append-only receipts, one JSON line per finished review. */
   file: string;
   runner: ReviewRunner;
-  /** The Project's review skill setting; "auto" when unset. */
-  settingFor: (slug: string) => Promise<string>;
+  /** The review skill setting of the Project that owns the PR's repository; "auto" when unset. */
+  settingFor: (request: ReviewRequest) => Promise<string>;
   /** Told when a review finishes, to put the result in the conversation. */
   onDone?: (request: ReviewRequest, receipt: ReviewReceipt) => void | Promise<void>;
 }
@@ -130,7 +132,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       void (async () => {
         let receipt: ReviewReceipt;
         try {
-          const setting = (await opts.settingFor(request.slug).catch(() => AUTO_REVIEW)) || AUTO_REVIEW;
+          const setting = (await opts.settingFor(request).catch(() => AUTO_REVIEW)) || AUTO_REVIEW;
           receipt = await opts.runner(request, setting);
         } catch (error) {
           receipt = failedReceipt(request, startedAt, error instanceof Error ? error.message : String(error));
@@ -192,7 +194,12 @@ export function parseVerdict(output: string): { verdict: "pass" | "blocking"; fi
   return null;
 }
 
-/** Read-only: look, search, read the PR. Nothing that writes, pushes, merges or comments. */
+/**
+ * Read-only: read files and git history, read the PR. No find, rg or shell
+ * readers (their flags can run programs or delete), nothing that writes,
+ * pushes, merges or comments. Matching is by command prefix, so the deny list
+ * also names write-capable flags of the allowed git readers.
+ */
 export const REVIEWER_ALLOW = [
   "Read",
   "Grep",
@@ -208,20 +215,15 @@ export const REVIEWER_ALLOW = [
   "Bash(git merge-base:*)",
   "Bash(git blame:*)",
   "Bash(gh pr view:*)",
-  "Bash(gh pr diff:*)",
-  "Bash(ls:*)",
-  "Bash(cat:*)",
-  "Bash(head:*)",
-  "Bash(tail:*)",
-  "Bash(wc:*)",
-  "Bash(rg:*)",
-  "Bash(find:*)"
+  "Bash(gh pr diff:*)"
 ];
 
 export const REVIEWER_DENY = [
   "Edit",
   "Write",
   "NotebookEdit",
+  "Bash(git * --output*)",
+  "Bash(git * --ext-diff*)",
   "Bash(git push:*)",
   "Bash(git commit:*)",
   "Bash(git checkout:*)",
@@ -234,35 +236,77 @@ export const REVIEWER_DENY = [
   "Bash(gh api:*)"
 ];
 
-/** Arcadia's own review procedure, the fallback when the agent has no code-review skill. */
-export function arcadiaReviewSkillText(): string {
-  const file = fileURLToPath(new URL("../../../.agents/skills/arcadia-code-review/SKILL.md", import.meta.url));
+/**
+ * Files in the PR's checkout that would configure the reviewer itself (hooks,
+ * permissions, MCP servers, skills, standing instructions). They are removed
+ * from the working folder before the reviewer starts; it still reviews them
+ * through git, which reads commits, not the working folder.
+ */
+export const REVIEWER_CONFIG_PATHS = [".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
+
+const ARCADIA_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+function skillBody(file: string): string | null {
   try {
     return readFileSync(file, "utf8").replace(/^---[\s\S]*?---\s*/, "");
   } catch {
-    return "Review the diff against its base for correctness bugs, security problems, data loss and broken project rules (CLAUDE.md, AGENTS.md). Read the surrounding code before judging. Mark a finding blocking only when merging it would ship a real defect.";
+    return null;
   }
 }
 
-/** The brief a reviewer reads on stdin. */
-export function reviewerBrief(request: ReviewRequest, setting: string, hasCheckout: boolean, fallback = arcadiaReviewSkillText()): string {
+/** Arcadia's own review procedure, the fallback when the agent has no code-review skill. */
+export function arcadiaReviewSkillText(): string {
+  return (
+    skillBody(join(ARCADIA_ROOT, ".agents/skills/arcadia-code-review/SKILL.md")) ??
+    "Review the diff against its base for correctness bugs, security problems, data loss and broken project rules (CLAUDE.md, AGENTS.md). Read the surrounding code before judging. Mark a finding blocking only when merging it would ship a real defect."
+  );
+}
+
+/**
+ * The procedure a setting names, read on the host, never from the PR under
+ * review: a skill from Arcadia's or the Project's own checkout or the host's
+ * ~/.claude/skills, or a .md file in the Project's own checkout. null for
+ * "auto" and for the agent's built-in code-review; throws when it can't be found.
+ */
+export function resolveProcedure(setting: string, projectCheckout: string | null, home = process.env.HOME ?? ""): string | null {
+  if (setting === AUTO_REVIEW) return null;
+  if (/\.md$/.test(setting)) {
+    const text = projectCheckout ? skillBody(join(projectCheckout, setting)) : null;
+    if (text === null) throw new Error(`The review procedure ${setting} isn't in the Project's checkout on this host.`);
+    return text;
+  }
+  const places = [
+    join(ARCADIA_ROOT, ".agents/skills", setting, "SKILL.md"),
+    ...(projectCheckout ? [join(projectCheckout, ".agents/skills", setting, "SKILL.md"), join(projectCheckout, ".claude/skills", setting, "SKILL.md")] : []),
+    ...(home ? [join(home, ".claude/skills", setting, "SKILL.md")] : [])
+  ];
+  for (const file of places) {
+    const text = skillBody(file);
+    if (text !== null) return text;
+  }
+  if (setting === "code-review") return null;
+  throw new Error(`No review skill named ${setting} on this host (looked in ${places.join(", ")}).`);
+}
+
+/** The brief a reviewer reads on stdin. procedure: null lets it use its built-in code-review skill, else Arcadia's. */
+export function reviewerBrief(request: ReviewRequest, setting: string, procedure: string | null, fallback = arcadiaReviewSkillText()): string {
   const target = `https://github.com/${request.repo}/pull/${request.number}`;
-  const where = hasCheckout
-    ? `Your working folder is a private clone checked out at the PR's head ${request.headSha}.${request.baseRef ? ` Its base is origin/${request.baseRef}; the change is \`git diff origin/${request.baseRef}...HEAD\`.` : ""}`
-    : `There is no local checkout. Read the PR with \`gh pr view ${request.number} --repo ${request.repo}\` and \`gh pr diff ${request.number} --repo ${request.repo}\`.`;
+  const range = request.baseRef ? `origin/${request.baseRef}...HEAD` : null;
+  const where = [
+    `Your working folder is a private clone checked out at the PR's head ${request.headSha}.${range ? ` The change is \`git diff ${range}\`.` : ""}`,
+    `Review exactly this commit. ${REVIEWER_CONFIG_PATHS.join(", ")} were removed from the working folder so the change can't configure you; read them with \`git show HEAD:<path>\` and review them like any other file.`
+  ].join(" ");
   const how =
-    setting === AUTO_REVIEW
+    procedure === null
       ? [
-          `If the Skill tool offers a skill named \`code-review\`, run it on this pull request (target: ${request.number}) and report what it finds. Set "skill" to "code-review".`,
+          `If you have a built-in skill named \`code-review\`, run it on this change${range ? ` (${range}, the PR's head against its base)` : ""} and report what it finds. Set "skill" to "code-review".`,
           "Otherwise follow Arcadia's review procedure below, and set \"skill\" to \"arcadia-code-review\".",
           "",
           "--- Arcadia's review procedure ---",
           fallback.trim(),
           "--- end ---"
         ]
-      : /\.md$/.test(setting)
-        ? [`Follow the review procedure in the file \`${setting}\` in your working folder. Set "skill" to "${setting}".`]
-        : [`Run the skill \`${setting}\` on this pull request (target: ${request.number}). If you have no skill by that name, say so in a blocking finding. Set "skill" to "${setting}".`];
+      : [`Follow this review procedure, and set "skill" to "${setting}".`, "", "--- Review procedure ---", procedure.trim(), "--- end ---"];
   return [
     `You are an independent code reviewer for pull request ${target} ("${request.title}"), at head ${request.headSha}.`,
     "You did not write this change and must not change it: read only. Never edit files, commit, push, merge, comment on GitHub or message anyone.",
@@ -276,6 +320,33 @@ export function reviewerBrief(request: ReviewRequest, setting: string, hasChecko
     "End your reply with exactly one line of JSON, nothing after it:",
     `{"kind":"review","head":"${request.headSha}","verdict":"pass" or "blocking","skill":"<the skill you used>","findings":[{"severity":"blocking" or "minor","file":"path","line":12,"summary":"what is wrong and what it breaks"}]}`
   ].join("\n");
+}
+
+/**
+ * The reviewer's command: Claude Code in print mode with no settings sources,
+ * so neither the PR's files nor the host's own settings can add hooks,
+ * permissions, MCP servers or skills; only the lists above apply.
+ */
+export function reviewerCommand(model: string, sessionId: string): string[] {
+  return [
+    "claude",
+    "-p",
+    "--output-format",
+    "text",
+    "--model",
+    model,
+    "--session-id",
+    sessionId,
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "default",
+    "--allowedTools",
+    REVIEWER_ALLOW.join(","),
+    "--disallowedTools",
+    REVIEWER_DENY.join(",")
+  ];
 }
 
 export interface CliReviewRunnerOptions {
@@ -297,81 +368,88 @@ export function cliReviewRunner(opts: CliReviewRunnerOptions): ReviewRunner {
     const sessionId = randomUUID();
     const scratch = mkdtempSync(join(tmpdir(), "arcadia-review-"));
     const clone = join(scratch, "pr");
-    let checkout = false;
+    const base = { setting, model, sessionId, startedAt };
     try {
+      // Review needs the exact commit on disk: with no host checkout of the repository, there is no review (and no merge).
       const repoPath = await opts.checkoutFor(request.repo);
-      if (repoPath) {
-        // A private clone that borrows the host checkout's objects (--shared) and writes nothing into it:
-        // reviewers never add worktrees, check out or fetch in a live checkout (docs/agent-guidance/pull-requests.md).
-        const git = (args: string[], cwd?: string) => spawnSync("git", cwd ? ["-C", cwd, ...args] : args, { encoding: "utf8", timeout: 180_000 });
-        const origin = git(["remote", "get-url", "origin"], repoPath).stdout.trim();
-        const steps: string[][] = [
-          ["clone", "--quiet", "--shared", "--no-checkout", repoPath, clone],
-          ["-C", clone, "remote", "set-url", "origin", origin],
-          ["-C", clone, "fetch", "--quiet", "--no-tags", "origin", `+refs/pull/${request.number}/head:refs/remotes/origin/pr-${request.number}`, ...(request.baseRef ? [`+refs/heads/${request.baseRef}:refs/remotes/origin/${request.baseRef}`] : [])],
-          ["-C", clone, "checkout", "--quiet", "--detach", request.headSha]
-        ];
-        for (const step of steps) {
-          const result = origin ? git(step) : { status: 1, stderr: "the checkout has no origin remote", stdout: "" };
-          if (result.status !== 0) throw new Error(`Couldn't check out the PR's head: ${(result.stderr || result.stdout || "").trim().slice(0, 300)}`);
-        }
-        checkout = true;
-      }
-      const cwd = checkout ? clone : scratch;
-      const command = opts.command?.({ model, sessionId }) ?? [
-        "claude",
-        "-p",
-        "--output-format",
-        "text",
-        "--model",
-        model,
-        "--session-id",
-        sessionId,
-        "--allowedTools",
-        REVIEWER_ALLOW.join(","),
-        "--disallowedTools",
-        REVIEWER_DENY.join(",")
+      if (!repoPath) throw new Error(`No Project on this host has a checkout of ${request.repo} to review from.`);
+      const procedure = resolveProcedure(setting, repoPath);
+      // A private clone that borrows the host checkout's objects (--shared) and writes nothing into it:
+      // reviewers never add worktrees, check out or fetch in a live checkout (docs/agent-guidance/pull-requests.md).
+      const git = (args: string[], cwd?: string) => spawnSync("git", cwd ? ["-C", cwd, ...args] : args, { encoding: "utf8", timeout: 180_000 });
+      const origin = git(["remote", "get-url", "origin"], repoPath).stdout.trim();
+      if (!origin) throw new Error(`The checkout of ${request.repo} has no origin remote.`);
+      const steps: string[][] = [
+        ["clone", "--quiet", "--shared", "--no-checkout", repoPath, clone],
+        ["-C", clone, "remote", "set-url", "origin", origin],
+        ["-C", clone, "fetch", "--quiet", "--no-tags", "origin", `+refs/pull/${request.number}/head:refs/remotes/origin/pr-${request.number}`, ...(request.baseRef ? [`+refs/heads/${request.baseRef}:refs/remotes/origin/${request.baseRef}`] : [])],
+        ["-C", clone, "checkout", "--quiet", "--detach", request.headSha]
       ];
+      for (const step of steps) {
+        const result = git(step);
+        if (result.status !== 0) throw new Error(`Couldn't check out the PR's head: ${(result.stderr || result.stdout || "").trim().slice(0, 300)}`);
+      }
+      for (const rel of REVIEWER_CONFIG_PATHS) rmSync(join(clone, rel), { recursive: true, force: true });
+      const command = opts.command?.({ model, sessionId }) ?? reviewerCommand(model, sessionId);
       // Every billing variable removed, the same rule as every Arcadia launcher.
       const env = stripBillingEnv(opts.env ?? process.env);
-      const output = await run(command, cwd, env, reviewerBrief(request, setting, checkout), (opts.timeoutMinutes ?? 30) * 60_000);
+      const output = await run(command, clone, env, reviewerBrief(request, setting, procedure), (opts.timeoutMinutes ?? 30) * 60_000);
       const verdict = parseVerdict(output.text);
-      const base = { setting, model, sessionId, startedAt };
       if (!verdict) {
         const tail = output.text.trim().split("\n").slice(-3).join(" ").slice(0, 300);
         return failedReceipt(request, startedAt, `The reviewer ${output.timedOut ? "ran out of time" : `exited ${output.code}`} without a verdict line. ${tail}`.trim(), base);
       }
-      if (verdict.headSha && verdict.headSha !== request.headSha) {
-        return failedReceipt(request, startedAt, `The reviewer reported head ${verdict.headSha}, not ${request.headSha}.`, base);
+      if (verdict.headSha !== request.headSha) {
+        return failedReceipt(request, startedAt, `The reviewer reported head ${verdict.headSha || "(none)"}, not ${request.headSha}.`, base);
       }
       return { repo: request.repo, number: request.number, headSha: request.headSha, verdict: verdict.verdict, findings: verdict.findings, skill: verdict.skill, ...base, endedAt: new Date().toISOString() };
     } catch (error) {
-      return failedReceipt(request, startedAt, error instanceof Error ? error.message : String(error), { setting, model, sessionId });
+      return failedReceipt(request, startedAt, error instanceof Error ? error.message : String(error), base);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   };
 }
 
+/**
+ * Runs the reviewer in its own process group. On timeout the whole group gets
+ * SIGTERM, then SIGKILL; the result comes on exit (plus a short grace for
+ * output), so a leftover grandchild holding the pipes can't hang the review.
+ */
 function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, stdin: string, timeoutMs: number): Promise<{ text: string; code: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
-    const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     let text = "";
     let timedOut = false;
+    let settled = false;
+    const group = (signal: NodeJS.Signals) => {
+      try {
+        if (child.pid) process.kill(-child.pid, signal);
+      } catch {
+        // Already gone.
+      }
+    };
+    const finish = (code: number | null, extra = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killer);
+      group("SIGKILL");
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({ text: `${text}${extra}`, code, timedOut });
+    };
+    let killer: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      group("SIGTERM");
+      killer = setTimeout(() => finish(null), 10_000);
     }, timeoutMs);
     child.stdout.on("data", (d: Buffer) => (text += d.toString("utf8")));
     child.stderr.on("data", (d: Buffer) => (text += d.toString("utf8")));
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      resolve({ text: `${text}\n${error.message}`, code: null, timedOut });
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ text, code, timedOut });
-    });
+    child.on("error", (error) => finish(null, `\n${error.message}`));
+    child.on("exit", (code) => setTimeout(() => finish(code), 500));
+    child.stdin.on("error", () => {});
     child.stdin.end(stdin);
   });
 }

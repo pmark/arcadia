@@ -23,7 +23,7 @@ import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
-import { createCoordinatorActions, ghPullRequests, projectCheckout, projectRepos, type PullRequests } from "./coordinatorActions.ts";
+import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, type ReviewGate, type ReviewRunner } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 
@@ -124,7 +124,11 @@ function reviewGateFor(opts: { source: OperatorSource; log: ConversationLog; sta
   return createReviewGate({
     file: joinPath(opts.stateDir, "reviews.jsonl"),
     runner: opts.reviewRunner ?? cliReviewRunner({ checkoutFor: projectCheckout(opts.source), model: opts.env.ARCADIA_REVIEW_MODEL || undefined, env: opts.env }),
-    settingFor: async (slug) => (await opts.source.project(slug)).settings.reviewSkill ?? "auto",
+    // The setting of the Project that owns the PR's repository; the asking conversation's when none does.
+    settingFor: async (request) => {
+      const owner = (await projectOfRepo(opts.source)(request.repo)) ?? request.slug;
+      return (await opts.source.project(owner)).settings.reviewSkill ?? "auto";
+    },
     onDone: (request, receipt) =>
       opts.log.append({
         id: `review-${Date.now().toString(36)}-${(seq += 1).toString(36)}`,

@@ -379,17 +379,25 @@ export function projectRepos(source: OperatorSource, extra: string[] = []): () =
   };
 }
 
-/** The host checkout of a repository (owner/name), from the registered Projects, or null. */
-export function projectCheckout(source: OperatorSource): (repo: string) => Promise<string | null> {
+/** The registered Project whose checkout's origin is this repository (owner/name), or null. */
+export function projectOfRepo(source: OperatorSource): (repo: string) => Promise<string | null> {
   return async (repo) => {
     for (const p of (await source.portfolio()).projects) {
       try {
-        const { repoPath } = await source.project(p.slug);
-        if ((await originRepo(repoPath)) === repo) return repoPath;
+        if ((await originRepo((await source.project(p.slug)).repoPath)) === repo) return p.slug;
       } catch (error) {
         if (!(error instanceof OperatorError)) throw error;
       }
     }
     return null;
+  };
+}
+
+/** The host checkout of a repository (owner/name), from the registered Projects, or null. */
+export function projectCheckout(source: OperatorSource): (repo: string) => Promise<string | null> {
+  const find = projectOfRepo(source);
+  return async (repo) => {
+    const slug = await find(repo);
+    return slug ? (await source.project(slug)).repoPath : null;
   };
 }
