@@ -12,6 +12,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 
 ## The simplified loop (new direction, 2026-12)
 
+- [pilot/GETTING_STARTED.md](pilot/GETTING_STARTED.md): the pilot tester's guide to the one-line installer (`install.sh`), phone notifications and the app service. Read before changing the installer or `scripts/pilot/`.
 - [loop.md](loop.md): the simplified production loop. It covers projects, modules, proposals, plans, tasks, personas, cards and rails. Read it before changing `src/loop/`.
 - [design/UX-VISION.md](design/UX-VISION.md): Arcadia's UX vision. UX is the differentiator; the core loop by voice, best-in-class accessibility for blind and deaf operators, and phone-plus-big-screen as one session. Read before designing any operator surface or the API it uses.
 - [design/](design/): design documents, including Relay UX and the operator web app's look. The root DESIGN.md and its tokens are proposed in PR #3398.

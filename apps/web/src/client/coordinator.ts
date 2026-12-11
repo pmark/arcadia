@@ -8,6 +8,7 @@ import {
   type CoordinatorEvent,
   type CoordinatorStatus
 } from "../contract/coordinator.ts";
+import type { TurnInput } from "../contract/ask.ts";
 
 const OFF: CoordinatorStatus = { live: false, persona: null };
 let cached: Promise<CoordinatorStatus> | null = null;
@@ -32,12 +33,12 @@ export function useCoordinatorStatus(enabled: boolean): CoordinatorStatus {
   return status;
 }
 
-/** One turn: posts the operator's words and yields the coordinator's events as they arrive. */
-export async function* streamTurn(slug: string, text: string, signal?: AbortSignal, base = ""): AsyncGenerator<CoordinatorEvent> {
+/** One turn: posts the operator's words (with what they are about and their pictures) and yields the coordinator's events as they arrive. */
+export async function* streamTurn(slug: string, input: TurnInput, signal?: AbortSignal, base = ""): AsyncGenerator<CoordinatorEvent> {
   const res = await fetch(`${base}${OPERATOR_API_PREFIX}${coordinatorStreamPath(slug)}`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(input),
     signal
   });
   if (!res.ok || !res.body) {

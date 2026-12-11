@@ -27,6 +27,9 @@ export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
+import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
+import { createAskRouter, type AskRouter } from "./askRoute.ts";
+import type { PictureStore } from "./pictures.ts";
 
 /** Turns on the coordinator's operator verbs (merge, answer a card, launch a step, loop switch). Needs the chat on. */
 export const COORDINATOR_ACTIONS_ENV = "ARCADIA_COORDINATOR_ACTIONS";
@@ -96,7 +99,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -118,7 +121,21 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl")
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures });
+}
+
+/**
+ * Works out which Project a companion message is about when no item is in
+ * view. Plain reading always; with the Agent SDK coordinator on, a no-tools
+ * model turn that sees the pictures (ARCADIA_ROUTE_MODEL, default haiku) when
+ * plain reading finds nothing. Undefined when the live coordinator is off.
+ */
+export function askRouterFromEnv(opts: { source: OperatorSource; pictures?: PictureStore; env?: NodeJS.ProcessEnv }): AskRouter | undefined {
+  const env = opts.env ?? process.env;
+  const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
+  if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
+  const classify = mode === "echo" ? undefined : createAgentSdkClassifier({ model: env.ARCADIA_ROUTE_MODEL || "haiku" });
+  return createAskRouter({ source: opts.source, held: (id) => opts.pictures?.held(id) ?? null, classify });
 }
 
 /**

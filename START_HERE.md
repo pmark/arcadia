@@ -12,6 +12,10 @@ up when you need it.
   question. To set Arcadia up from scratch, tell your agent to follow
   [`INSTALL_WITH_A_CODING_AGENT.md`](INSTALL_WITH_A_CODING_AGENT.md). That file
   is written for the agent, not for you.
+- **Trying Arcadia as a pilot tester (Mac).** One line in Terminal installs the
+  app, signs you in, registers your projects and sets up phone notifications
+  (ntfy, no Discord needed): see
+  [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
 - **Adding a Project (including a client's).** Ask your agent to add it. For an
   existing repository the agent uses `arcadia project import`, then
   `arcadia project metadata` to link the repository, then

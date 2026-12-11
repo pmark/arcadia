@@ -19,12 +19,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
-import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { askRouterFromEnv, coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createPictureStore } from "./pictures.ts";
 import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import type { ConversationTaskInput } from "../src/contract/operator.ts";
@@ -64,6 +66,10 @@ export interface LaunchDeps {
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
+  /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
+  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
+  notifyOn?: () => boolean;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */
@@ -184,7 +190,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
+  // Pictures pasted into the companion: held in memory, then kept in the workspace asset store when sent.
+  const pictures = opts.assetsDir ? createPictureStore({ assetsDir: opts.assetsDir }) : undefined;
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures });
+  const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
@@ -243,7 +252,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -268,7 +277,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
@@ -301,7 +310,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

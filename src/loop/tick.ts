@@ -26,6 +26,8 @@ export interface TickDeps {
   spendCheck?: SpendCheck;
   /** Called with each digest of new cards. Keep it short: a line and links. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
+  notifyOn?: () => boolean;
   /**
    * Reports a pull request's state. Without it, PRs a worker opened stay
    * pending: dependents never start on an unmerged change.
@@ -84,26 +86,12 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
-    const window = deps.store.readConfig().digestEveryMinutes;
-    batch = deps.store.updateCards((file) => {
-      const last = file.batches.at(-1);
-      if (last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
-      return batchPending(file, now());
-    });
+    batch = takeDigest(deps, now);
   } finally {
     release();
   }
 
-  if (batch && deps.notify) {
-    const delivered = batch;
-    const cards = deps.store.readCards().cards.filter((card) => delivered.cardIds.includes(card.id));
-    try {
-      await deps.notify(delivered, cards);
-    } catch (error) {
-      // The batch is already committed; a failed ping must not fail the tick.
-      process.stderr.write(`Digest notification failed: ${(error as Error).message}\n`);
-    }
-  }
+  await deliverDigest(deps, batch);
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
 
@@ -595,6 +583,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   const release = deps.store.acquireTickLock(now());
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
+  let batch: CardBatch | null = null;
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -607,10 +596,35 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
+    // With a notifier (the operator app passes one when asked to), hand-launched
+    // work is digested here too, so a phone hears about it while the loop is off.
+    if (deps.notify && (deps.notifyOn?.() ?? true)) batch = takeDigest(deps, now);
   } finally {
     release();
   }
+  await deliverDigest(deps, batch);
   return reports;
+}
+
+/** Batches pending cards into a digest, at most one per the config's window. Call under the tick lock. */
+function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
+  const window = deps.store.readConfig().digestEveryMinutes;
+  return deps.store.updateCards((file) => {
+    const last = file.batches.at(-1);
+    if (last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
+    return batchPending(file, now());
+  });
+}
+
+async function deliverDigest(deps: TickDeps, batch: CardBatch | null): Promise<void> {
+  if (!batch || !deps.notify) return;
+  const cards = deps.store.readCards().cards.filter((card) => batch.cardIds.includes(card.id));
+  try {
+    await deps.notify(batch, cards);
+  } catch (error) {
+    // The batch is already committed; a failed ping must not fail the tick.
+    process.stderr.write(`Digest notification failed: ${(error as Error).message}\n`);
+  }
 }
 
 /** Puts the worker's handle (and its session id, when known) on its attempt. */

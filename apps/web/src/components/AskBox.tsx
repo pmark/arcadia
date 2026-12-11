@@ -1,0 +1,335 @@
+/**
+ * The composer for asking the coordinator, shared by the companion and the
+ * "Ask about this" box on a step or task: words, an optional item it is
+ * about (shown as a chip), and pictures pasted, dropped or attached.
+ *
+ * With a Project given, the message goes to that Project's coordinator. With
+ * none ("work it out"), the host reads the words and pictures for the Project
+ * and step (askRoute.ts); when it can't tell, it asks one short question here
+ * with up to four choices, and the message waits until the operator picks.
+ *
+ * Accessibility: every control has a name; pictures are a list with a Remove
+ * button each; what happens (picture added, couldn't be added, which Project
+ * it went to) is announced politely; the question takes focus.
+ */
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import type { About } from "../contract/operator.ts";
+import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
+import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
+import { useTalk } from "../client/talk.tsx";
+import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { useOverHttp } from "../client/data.tsx";
+
+interface Tray {
+  key: string;
+  name: string;
+  url: string;
+  held: HeldPicture | null;
+  problem: string | null;
+}
+
+export interface AskBoxProps {
+  /** The Project to send to, or null to let the host work it out. */
+  slug: string | null;
+  about?: About | null;
+  /** The chip's words for `about`. */
+  aboutLabel?: string;
+  /** Takes the item off (the companion's chip has an ×). Absent, the chip stays. */
+  onClearAbout?: () => void;
+  /** Sent, to this Project (the routed one when slug was null). */
+  onSent?: (slug: string) => void;
+  /** Who answers, for labels: "Rowan". */
+  name: string;
+  /** For labels when slug is given. */
+  projectTitle?: string;
+  /** A Project's title, to say where a worked-out message went. */
+  titleOf?: (slug: string) => string;
+  placeholder: string;
+  field?: RefObject<HTMLTextAreaElement | null>;
+  /** The id of the textarea, for an outside label. */
+  id?: string;
+  rows?: number;
+}
+
+export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, projectTitle, titleOf, placeholder, field, id, rows = 2 }: AskBoxProps) {
+  const { send, busy } = useTalk();
+  const status = useCoordinatorStatus(useOverHttp());
+  const canPicture = !!status.live && !!status.pictures;
+  const [text, setText] = useState("");
+  const [tray, setTray] = useState<Tray[]>([]);
+  const trayNow = useRef<Tray[]>([]);
+  trayNow.current = tray;
+  const [announce, setAnnounce] = useState("");
+  const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
+  const [routing, setRouting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  /** Where the last worked-out message went, said on screen. */
+  const [went, setWent] = useState<string | null>(null);
+  const own = useRef<HTMLTextAreaElement>(null);
+  const area = field ?? own;
+  const file = useRef<HTMLInputElement>(null);
+  const firstChoice = useRef<HTMLButtonElement>(null);
+  const uid = useId();
+  const hintId = `${uid}-hint`;
+  const questionId = `${uid}-q`;
+
+  // Object URLs are released when a picture leaves the tray or the box goes.
+  const urls = useRef(new Set<string>());
+  useEffect(() => {
+    const all = urls.current;
+    return () => all.forEach((u) => URL.revokeObjectURL(u));
+  }, []);
+  useEffect(() => {
+    if (asking) firstChoice.current?.focus();
+  }, [asking]);
+  // "Sent to …" belongs to a worked-out message; it goes once the box is scoped again.
+  useEffect(() => {
+    if (slug || about) setWent(null);
+  }, [slug, about]);
+
+  const add = (files: File[]) => {
+    if (!canPicture || files.length === 0) return;
+    // Failed pictures don't take a place; a second paste before the next render sees the first (trayNow).
+    const room = MAX_PICTURES - trayNow.current.filter((p) => !p.problem).length;
+    if (room <= 0) {
+      setAnnounce(`Up to ${MAX_PICTURES} pictures per message.`);
+      return;
+    }
+    for (const f of files.slice(0, room)) {
+      const key = `${f.name}-${f.size}-${Math.random().toString(36).slice(2, 8)}`;
+      const url = URL.createObjectURL(f);
+      urls.current.add(url);
+      const early = pictureProblem(f);
+      const label = f.name && f.name !== "image.png" ? f.name : "Pasted picture";
+      const entry = { key, name: label, url, held: null, problem: early };
+      trayNow.current = [...trayNow.current, entry];
+      setTray((t) => [...t, entry]);
+      if (early) {
+        setAnnounce(`${label} couldn't be added: ${early}`);
+        continue;
+      }
+      void holdPicture(f).then(
+        (held) => {
+          setTray((t) => t.map((p) => (p.key === key ? { ...p, held } : p)));
+          setAnnounce(`${label} added.`);
+        },
+        (error: unknown) => {
+          const why = error instanceof Error ? error.message : String(error);
+          setTray((t) => t.map((p) => (p.key === key ? { ...p, problem: why } : p)));
+          setAnnounce(`${label} couldn't be added: ${why}`);
+        }
+      );
+    }
+    if (files.length > room) setAnnounce(`Only ${room} more picture${room === 1 ? "" : "s"} fit in one message.`);
+  };
+  const remove = (key: string) =>
+    setTray((t) => {
+      const gone = t.find((p) => p.key === key);
+      if (gone) {
+        URL.revokeObjectURL(gone.url);
+        urls.current.delete(gone.url);
+        setAnnounce(`${gone.name} removed.`);
+      }
+      return t.filter((p) => p.key !== key);
+    });
+
+  const uploading = tray.some((p) => !p.held && !p.problem);
+  const ready = tray.filter((p) => p.held).map((p) => p.held!.id);
+  const hasSomething = !!text.trim() || ready.length > 0;
+
+  const deliver = async (to: string, what: About | undefined) => {
+    const words = text.trim() || "What do you make of this?";
+    const keep = text;
+    setText("");
+    setAsking(null);
+    const ok = await send(to, words, { about: what ?? undefined, pictures: ready });
+    if (!ok) {
+      setText(keep);
+      return;
+    }
+    tray.forEach((p) => URL.revokeObjectURL(p.url));
+    setTray([]);
+    if (!slug) setWent(`Sent to ${titleOf?.(to) ?? to}${what?.kind === "step" ? `, about ${what.code}` : ""}.`);
+    onSent?.(to);
+  };
+
+  const submit = async () => {
+    if (!hasSomething || busy || uploading || routing) return;
+    setProblem(null);
+    setWent(null);
+    if (slug) return deliver(slug, about ?? undefined);
+    if (!status.route) {
+      setProblem("Pick a Project first: this host can't work it out.");
+      return;
+    }
+    setRouting(true);
+    try {
+      const route = await routeAsk(text, ready);
+      if (route.kind === "sure") {
+        setAnnounce(`Sending to ${route.slug}. ${route.why}`);
+        await deliver(route.slug, route.about);
+      } else setAsking(route);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRouting(false);
+    }
+  };
+
+  const pick = (c: AskChoice) => void deliver(c.slug, c.about);
+
+  return (
+    <div className="ask-box stack">
+      <p className="sr-only" role="status" aria-live="polite">
+        {announce}
+      </p>
+      {about && aboutLabel && (
+        <span className="ask-about row-tight">
+          <span className="t-label">About</span>
+          <span className="ask-about-text">{aboutLabel}</span>
+          {onClearAbout && (
+            <button type="button" className="btn btn-quiet ask-x" onClick={onClearAbout} aria-label={`Stop asking about ${aboutLabel}`}>
+              <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </span>
+      )}
+
+      {asking && (
+        <div className="ask-question stack" role="group" aria-labelledby={questionId}>
+          <p id={questionId} className="t-small" style={{ margin: 0 }}>
+            <strong>{name}:</strong> {asking.question}
+          </p>
+          <div className="ask-choices">
+            {asking.choices.map((c, i) => (
+              <button key={`${c.slug}-${i}`} ref={i === 0 ? firstChoice : undefined} type="button" className="btn" onClick={() => pick(c)} disabled={busy}>
+                {c.label}
+              </button>
+            ))}
+            <button type="button" className="btn btn-quiet" onClick={() => setAsking(null)}>
+              Not these
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tray.length > 0 && (
+        <ul className="ask-tray" aria-label="Pictures to send">
+          {tray.map((p, i) => (
+            <li key={p.key} className="ask-pic" data-state={p.problem ? "failed" : p.held ? "ready" : "sending"}>
+              <img src={p.url} alt={`Picture ${i + 1} of ${tray.length}: ${p.name}`} />
+              {!p.held && !p.problem && <span className="ask-pic-state t-label">Adding…</span>}
+              {p.problem && (
+                <span className="ask-pic-state t-label" title={p.problem}>
+                  Not added
+                </span>
+              )}
+              <button type="button" className="ask-pic-x" onClick={() => remove(p.key)} aria-label={`Remove picture ${i + 1}, ${p.name}`}>
+                <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form
+        className="companion-composer ask-composer"
+        data-dragging={dragging ? "" : undefined}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+        onDragOver={(e) => {
+          if (!canPicture || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          setDragging(false);
+          const files = picturesIn(e.dataTransfer);
+          if (!canPicture || files.length === 0) return;
+          e.preventDefault();
+          add(files);
+        }}
+      >
+        <label className="sr-only" htmlFor={id ?? `${uid}-say`}>
+          {about && aboutLabel ? `Ask ${name} about ${aboutLabel}` : slug ? `Message ${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `Message ${name}; it works out the Project`}
+        </label>
+        {canPicture && (
+          <>
+            <input
+              ref={file}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              onChange={(e) => {
+                add([...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+            <button type="button" className="btn btn-quiet ask-attach" onClick={() => file.current?.click()} aria-label="Add a picture" title="Add a picture (or paste or drop one)">
+              <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="5.5" cy="6.5" r="1.3" fill="currentColor" />
+                <path d="M2.5 12 L6.5 8.5 L9 10.5 L11 9 L14 11.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </>
+        )}
+        <textarea
+          id={id ?? `${uid}-say`}
+          ref={area}
+          rows={rows}
+          value={text}
+          placeholder={placeholder}
+          aria-describedby={canPicture ? hintId : undefined}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const files = picturesIn(e.clipboardData);
+            if (!canPicture || files.length === 0) return;
+            e.preventDefault();
+            add(files);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        <button type="submit" className="btn btn-primary" disabled={busy || routing || uploading || !hasSomething} aria-label={uploading ? "Send (waiting for pictures)" : "Send"}>
+          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
+          </svg>
+        </button>
+      </form>
+      {canPicture && (
+        <p id={hintId} className="sr-only">
+          Paste or drop a screenshot here, or use Add a picture. Up to {MAX_PICTURES}.
+        </p>
+      )}
+      {went && !routing && !asking && (
+        <p className="t-small" style={{ margin: 0 }}>
+          {went}
+        </p>
+      )}
+      {routing && (
+        <p className="t-small" role="status" style={{ margin: 0 }}>
+          Working out which Project this is about…
+        </p>
+      )}
+      {problem && (
+        <p className="t-small" role="alert" style={{ margin: 0 }}>
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}

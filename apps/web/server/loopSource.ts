@@ -37,7 +37,8 @@ import {
   type RaisedCard,
   type Status,
   type TaskSession,
-  type TaskStatus
+  type TaskStatus,
+  type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { withCards } from "../src/contract/conversation.ts";
@@ -66,6 +67,7 @@ export interface LoopApiLike {
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
@@ -335,6 +337,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
         guard(() => api.markBoardStep!(code, patch));
+        return stepOf(code);
+      }),
+
+    reviseStep: (code, revision) =>
+      Promise.resolve().then(() => {
+        if (!api.reviseBoardStep) throw new OperatorError("unavailable", "This loop can't rewrite board steps.");
+        guard(() => api.reviseBoardStep!(code, { ...revision, by: "rowan" }));
         return stepOf(code);
       }),
 
