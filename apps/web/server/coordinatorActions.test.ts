@@ -11,6 +11,8 @@ import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./r
 /** A review gate whose verdicts the test sets; "pass" reviews head abc123 by default. */
 function fakeReviews(verdicts: Record<string, ReviewReceipt["verdict"] | "running"> = { abc123: "pass" }) {
   const started: ReviewRequest[] = [];
+  const republished: ReviewRequest[] = [];
+  let onRepublish = () => {};
   const receipt = (r: ReviewRequest, verdict: ReviewReceipt["verdict"]): ReviewReceipt => ({
     repo: r.repo,
     number: r.number,
@@ -34,14 +36,22 @@ function fakeReviews(verdicts: Record<string, ReviewReceipt["verdict"] | "runnin
       started.push(r);
       verdicts[r.headSha] = "running";
       return { state: "running", startedAt: "t0" };
+    },
+    republish: async (r) => {
+      republished.push(r);
+      onRepublish();
+      return verdicts[r.headSha] === "pass";
     }
   };
-  return { reviews, started };
+  return { reviews, started, republished, whenRepublished: (fn: () => void) => (onRepublish = fn) };
 }
 
 function fakePulls(initial: Partial<PullState> = {}) {
   const calls: string[] = [];
   let pr: PullState = { state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "abc123", title: "Icons for every site", ...initial };
+  const set = (change: Partial<PullState>) => {
+    pr = { ...pr, ...change };
+  };
   const pulls: PullRequests = {
     read: async (repo, n) => {
       calls.push(`read ${repo}#${n}`);
@@ -56,14 +66,14 @@ function fakePulls(initial: Partial<PullState> = {}) {
       pr = { ...pr, merged: true, state: "closed" };
     }
   };
-  return { pulls, calls };
+  return { pulls, calls, set };
 }
 
 function setup(words: string, pullOpts: Partial<PullState> = {}, verdicts?: Parameters<typeof fakeReviews>[0]) {
   const notes: ConversationMessage[] = [];
   const source = createFixtureSource();
-  const { pulls, calls } = fakePulls(pullOpts);
-  const { reviews, started } = fakeReviews(verdicts);
+  const { pulls, calls, set } = fakePulls(pullOpts);
+  const { reviews, started, republished, whenRepublished } = fakeReviews(verdicts);
   const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
   const factory = createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls, reviews, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 });
   const verbs = factory({ slug: "ppn", operatorWords: words });
@@ -73,7 +83,7 @@ function setup(words: string, pullOpts: Partial<PullState> = {}, verdicts?: Para
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { source, verb, calls, notes, log, started, pulls };
+  return { source, verb, calls, notes, log, started, pulls, republished, whenRepublished, set };
 }
 
 describe("the quote gate", () => {
@@ -128,6 +138,14 @@ describe("merge_pull_request", () => {
     };
     const out = await s.verb("merge_pull_request").run({ url: "https://github.com/acme/ppn/pull/1009", quote: "merge #1009" });
     expect(out).toMatch(/^Merged acme\/ppn#1009/);
+  });
+
+  it("publishes an older pass as the review status again when GitHub blocks the merge for want of it", async () => {
+    const s = setup("merge #1009", { mergeableState: "blocked" });
+    s.whenRepublished(() => s.set({ mergeableState: "clean" }));
+    const out = await s.verb("merge_pull_request").run({ url: "https://github.com/acme/ppn/pull/1009", quote: "merge #1009" });
+    expect(out).toMatch(/^Merged acme\/ppn#1009/);
+    expect(s.republished).toHaveLength(1);
   });
 
   it("does nothing without the operator's words, and logs the refusal", async () => {

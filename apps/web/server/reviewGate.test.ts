@@ -14,6 +14,8 @@ import {
   REVIEWER_DENY,
   reviewerBrief,
   reviewerCommand,
+  REVIEW_STATUS_CONTEXT,
+  statusOf,
   type ReviewReceipt,
   type ReviewRequest
 } from "./reviewGate.ts";
@@ -210,5 +212,47 @@ describe("the CLI runner", () => {
     expect(await unknownSkill({ ...request, headSha: head }, "no-such-review")).toMatchObject({ verdict: "failed", reason: expect.stringMatching(/No review skill named/) });
     const missing = cliReviewRunner({ checkoutFor: async () => primary, command: () => ["true"] });
     expect(await missing({ ...request, headSha: "0".repeat(40) }, "auto")).toMatchObject({ verdict: "failed", reason: expect.stringMatching(/Couldn't check out/) });
+  });
+});
+
+describe("the review's GitHub status", () => {
+  const receipt = (verdict: ReviewReceipt["verdict"]): ReviewReceipt => ({
+    repo: request.repo, number: request.number, headSha: request.headSha, verdict,
+    findings: verdict === "blocking" ? [{ severity: "blocking", summary: "x".repeat(300) }] : [],
+    skill: "code-review", setting: "auto", model: "sonnet", sessionId: "s", startedAt: "a", endedAt: "b", ...(verdict === "failed" ? { reason: "timed out" } : {})
+  });
+
+  it("maps pass, blocking and unfinished to success, failure and error, within GitHub's 140 characters", () => {
+    expect(REVIEW_STATUS_CONTEXT).toBe("arcadia/independent-review");
+    expect(statusOf(receipt("pass")).state).toBe("success");
+    const blocking = statusOf(receipt("blocking"));
+    expect(blocking.state).toBe("failure");
+    expect(blocking.description.length).toBeLessThanOrEqual(140);
+    expect(statusOf(receipt("failed")).state).toBe("error");
+  });
+
+  it("publishes pending when a review starts and the verdict when it ends, and can publish it again", async () => {
+    const sent: string[] = [];
+    const warnings: string[] = [];
+    let fail = false;
+    const gate = createReviewGate({
+      file: join(mkdtempSync(join(tmpdir(), "status-")), "reviews.jsonl"),
+      settingFor: async () => "auto",
+      runner: async () => receipt("pass"),
+      publish: async (r, state) => {
+        if (fail) throw new Error("HTTP 403");
+        sent.push(`${r.headSha} ${state}`);
+      },
+      warn: (m) => void warnings.push(m)
+    });
+    gate.start(request);
+    for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual(["abc1234def pending", "abc1234def success"]);
+    expect(await gate.republish(request)).toBe(true);
+    expect(sent.at(-1)).toBe("abc1234def success");
+    expect(await gate.republish({ ...request, headSha: "fff0000" })).toBe(false);
+    fail = true;
+    expect(await gate.republish(request)).toBe(false);
+    expect(warnings[0]).toMatch(/Couldn't publish the review status of acme\/demo#7 at abc1234: HTTP 403/);
   });
 });
