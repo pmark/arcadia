@@ -1,0 +1,392 @@
+/**
+ * The PR flow in the app: a floating button that appears whenever pull
+ * requests wait on the operator, and the sheet it opens, where one tap merges.
+ *
+ * Modelled on the Mission Control site's floating "What's possible" pill: one
+ * pill pinned to the bottom corner, arriving once a moment after the page
+ * settles, folding to a round button while the operator scrolls down and
+ * opening again on the way up or at rest. Where it departs (DESIGN.md): it is
+ * shown only while something really waits on the operator, its mark is the
+ * amber `attention` triangle (needs you), and its pulse is the one arrival
+ * pulse, replayed only when the count grows or the wait climbs a rung. From
+ * the third rung (4 hours) its edge turns amber and the page title carries
+ * the count, so a forgotten tab says so too.
+ *
+ * `#/merge` (the Discord ping's link) opens the sheet over wherever you are.
+ */
+import { useEffect, useRef, useState } from "react";
+import { STAGE_WORD, formatWait, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
+import type { Status } from "../contract/operator.ts";
+import { usePrFlow } from "../client/prFlow.ts";
+import { useBump } from "../client/data.tsx";
+import { ExtLink } from "./ExtLink.tsx";
+import { Insignia } from "./Insignia.tsx";
+import { StatusGlyph } from "./StatusGlyph.tsx";
+
+const MERGE_HASH = "#/merge";
+
+export function MergeDock() {
+  const { view, act } = usePrFlow();
+  const [open, setOpen] = useState(() => window.location.hash === MERGE_HASH);
+  useEffect(() => {
+    const on = () => {
+      if (window.location.hash === MERGE_HASH) setOpen(true);
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const close = () => {
+    setOpen(false);
+    // Leave the merge link's place for the Focus Board, so Back doesn't reopen it.
+    if (window.location.hash === MERGE_HASH) window.history.replaceState(null, "", "#/");
+  };
+  usePageTitle(view);
+  if (!view.on) return null;
+  return (
+    <>
+      {!open && view.waiting > 0 && <MergeFab view={view} onOpen={() => setOpen(true)} />}
+      {open && <MergeSheet view={view} act={act} onClose={close} />}
+    </>
+  );
+}
+
+/** "(3) arcadia" while pull requests wait on the operator for 4 hours or more. */
+function usePageTitle(view: PrFlowView) {
+  const count = view.on && view.waiting > 0 && view.rung >= 3 ? view.waiting : 0;
+  useEffect(() => {
+    if (!count) return;
+    const prefix = `(${count}) `;
+    // Prefix whatever the page's title is, and take only our prefix off again.
+    document.title = prefix + document.title.replace(/^\(\d+\)\s+/, "");
+    return () => {
+      if (document.title.startsWith(prefix)) document.title = document.title.slice(prefix.length);
+    };
+  }, [count]);
+}
+
+function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
+  const [shown, setShown] = useState(false);
+  const [folded, setFolded] = useState(false);
+  const [pulse, setPulse] = useState(0);
+  const last = useRef({ waiting: 0, rung: 0 });
+
+  // Arrive once, after the page has settled.
+  useEffect(() => {
+    const t = window.setTimeout(() => setShown(true), 1200);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // One arrival pulse, again only when more waits or the wait climbs a rung.
+  useEffect(() => {
+    if (view.waiting > last.current.waiting || view.rung > last.current.rung) setPulse((n) => n + 1);
+    last.current = { waiting: view.waiting, rung: view.rung };
+  }, [view.waiting, view.rung]);
+
+  // Fold while scrolling down; open on the way back up or at rest.
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let rest = 0;
+    const on = () => {
+      const y = window.scrollY;
+      if (Math.abs(y - lastY) < 8) return;
+      setFolded(y > lastY && y > 240);
+      lastY = y;
+      window.clearTimeout(rest);
+      rest = window.setTimeout(() => setFolded(false), 1600);
+    };
+    window.addEventListener("scroll", on, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", on);
+      window.clearTimeout(rest);
+    };
+  }, []);
+
+  const ready = view.prs.filter((pr) => pr.stage === "ready").length;
+  const words = ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
+  const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
+  const label = `${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
+  return (
+    <button
+      type="button"
+      className="merge-fab"
+      data-shown={shown ? "" : undefined}
+      data-folded={folded ? "" : undefined}
+      data-loud={view.rung >= 3 ? "" : undefined}
+      onClick={onOpen}
+      aria-label={label}
+      title={label}
+      inert={!shown}
+    >
+      <span key={pulse} className="merge-fab-mark">
+        <StatusGlyph status="attention" size="lg" label="needs you" />
+      </span>
+      <span className="merge-fab-label" aria-hidden="true">
+        {words}
+      </span>
+      {wait && (
+        <span className="merge-fab-wait t-label" aria-hidden="true">
+          {wait}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function spokenWait(minutes: number): string {
+  if (minutes < 60) return `${minutes} minutes`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)} hours`;
+  return `${Math.floor(minutes / (24 * 60))} days`;
+}
+
+const STAGE_STATUS: Record<FlowStage, Status> = {
+  ready: "attention",
+  stale: "attention",
+  "needs-fix": "blocked",
+  "needs-review": "waiting",
+  reviewing: "working",
+  checking: "working",
+  draft: "idle"
+};
+
+function statusOf(pr: FlowPr): Status {
+  if (pr.stage === "needs-fix") return pr.fixing ? "working" : pr.checks === "failing" || pr.review.state === "blocking" ? "failed" : "blocked";
+  return STAGE_STATUS[pr.stage];
+}
+
+type Act = (input: PrActInput) => Promise<{ ok: boolean; line: string }>;
+
+function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const bump = useBump();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
+  // Merge all is several merges that can't be undone here: the first tap arms it, the second merges.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      opener?.focus?.();
+    };
+  }, []);
+
+  const press = async (key: string, input: PrActInput) => {
+    setBusy(key);
+    setSaid(null);
+    try {
+      setSaid(await act(input));
+      bump();
+    } catch (error) {
+      setSaid({ ok: false, line: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const mergeAll = async (prs: FlowPr[]) => {
+    setBusy("all");
+    setSaid(null);
+    const lines: string[] = [];
+    let ok = true;
+    for (const pr of prs) {
+      try {
+        const r = await act({ move: "merge", repo: pr.repo, number: pr.number, headSha: pr.headSha });
+        lines.push(r.line);
+        ok &&= r.ok;
+      } catch (error) {
+        ok = false;
+        lines.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    setSaid({ ok, line: lines.join(" ") });
+    bump();
+    setBusy(null);
+  };
+
+  const yours = view.prs.filter((pr) => pr.owner === "operator");
+  const ready = yours.filter((pr) => pr.stage === "ready");
+  const moving = view.prs.filter((pr) => pr.owner !== "operator" && pr.stage !== "draft");
+  const drafts = view.prs.filter((pr) => pr.stage === "draft");
+  const headline =
+    view.waiting === 0
+      ? view.prs.length === 0
+        ? "No open pull requests."
+        : "Nothing waits on you. Everything open is moving."
+      : `${view.waiting} wait${view.waiting === 1 ? "s" : ""} on you${view.oldestMinutes >= 15 ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}.`;
+
+  return (
+    <>
+      <div className="scrim" onClick={onClose} aria-hidden="true" />
+      <div className="sheet stack-group merge-sheet" role="dialog" aria-modal="true" aria-labelledby="merge-sheet-title" tabIndex={-1} ref={ref}>
+        <div className="spread">
+          <span className="t-label">pull requests</span>
+          <button type="button" className="btn btn-quiet" onClick={onClose} aria-label="Close">
+            <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <h2 id="merge-sheet-title" className="t-title">
+          {view.waiting > 0 ? <span className="t-accent">Merge</span> : "Pull requests"}
+        </h2>
+        <p className="t-body" style={{ margin: 0 }}>
+          {headline}
+        </p>
+        {said && (
+          <p className="t-small merge-said" role={said.ok ? "status" : "alert"} data-ok={said.ok ? "" : undefined}>
+            {said.line}
+          </p>
+        )}
+
+        {yours.length > 0 && (
+          <section className="stack" aria-label="Waiting on you">
+            {ready.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-large"
+                disabled={busy !== null}
+                onClick={() => {
+                  if (!armed) return setArmed(true);
+                  setArmed(false);
+                  void mergeAll(ready);
+                }}
+              >
+                {busy === "all" ? "Merging…" : armed ? `Tap again to merge all ${ready.length}` : `Merge all ${ready.length}`}
+              </button>
+            )}
+            <ul className="merge-list">
+              {yours.map((pr) => (
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr}>
+                  {pr.stage === "ready" ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy !== null}
+                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "merge", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                      aria-label={`Merge #${pr.number}, ${pr.title}`}
+                    >
+                      {busy === `${pr.repo}#${pr.number}` ? "Merging…" : "Merge"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy !== null}
+                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "archive", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                      aria-label={`Archive #${pr.number}, ${pr.title}: close it and keep its branch`}
+                    >
+                      {busy === `${pr.repo}#${pr.number}` ? "Archiving…" : "Archive"}
+                    </button>
+                  )}
+                </PrRow>
+              ))}
+            </ul>
+            <p className="t-small" style={{ margin: 0 }}>
+              Merge goes through GitHub's own rules at the reviewed head and can't be undone here. Archive closes it and keeps its branch.
+            </p>
+          </section>
+        )}
+
+        {moving.length > 0 && (
+          <section className="stack" aria-labelledby="merge-moving">
+            <h3 id="merge-moving" className="t-label" style={{ margin: 0 }}>
+              Moving
+            </h3>
+            <ul className="merge-list">
+              {moving.map((pr) => (
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr}>
+                  {pr.move === "fix" && view.canFix ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy !== null}
+                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "fix", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                      aria-label={`Send Ellis to fix #${pr.number}`}
+                    >
+                      <Insignia persona="ellis" size="md" />
+                      {busy === `${pr.repo}#${pr.number}` ? "Starting…" : "Fix"}
+                    </button>
+                  ) : pr.move === "review" ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy !== null}
+                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "review", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                      aria-label={`Start an independent review of #${pr.number}`}
+                    >
+                      <Insignia persona="sage" size="md" />
+                      {busy === `${pr.repo}#${pr.number}` ? "Starting…" : "Review"}
+                    </button>
+                  ) : pr.owner === "ellis" || pr.owner === "sage" ? (
+                    <Insignia persona={pr.owner} size="lg" />
+                  ) : null}
+                </PrRow>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {drafts.length > 0 && (
+          <details className="stand">
+            <summary className="t-small">
+              {drafts.length} draft{drafts.length === 1 ? "" : "s"}
+            </summary>
+            <ul className="merge-list">
+              {drafts.map((pr) => (
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} />
+              ))}
+            </ul>
+          </details>
+        )}
+
+        <div className="spread">
+          <span className="t-small" role="status">
+            {view.sweptAt ? `Read from GitHub ${ago(view.sweptAt)}.` : "Reading GitHub…"}
+          </span>
+          <button type="button" className="btn btn-quiet" disabled={busy !== null} onClick={() => void press("sweep", { move: "sweep" })}>
+            {busy === "sweep" ? "Reading…" : "Read again"}
+          </button>
+        </div>
+        {view.problems.length > 0 && (
+          <ul className="t-small">
+            {view.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+function PrRow({ pr, children }: { pr: FlowPr; children?: React.ReactNode }) {
+  const status = statusOf(pr);
+  const word = pr.fixing ? "being fixed" : STAGE_WORD[pr.stage];
+  return (
+    <li className="merge-row" data-stage={pr.stage}>
+      <StatusGlyph status={status} size="lg" label={word} />
+      <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
+        <span className="merge-title">{pr.title}</span>
+        <span className="t-small">
+          {pr.repo.split("/")[1]} <ExtLink url={pr.url} /> at <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code> · {pr.why}
+          {pr.waitingMinutes >= 15 && pr.owner === "operator" ? ` Waiting ${formatWait(pr.waitingMinutes)}.` : ""}
+        </span>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+function ago(iso: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  return minutes < 1 ? "just now" : `${formatWait(minutes)} ago`;
+}

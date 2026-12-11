@@ -1,0 +1,110 @@
+/**
+ * The PR flow's HTTP shape, shared by server/prFlow.ts and the browser.
+ * Shapes copy src/loop/prFlow.ts (the app doesn't import the loop).
+ *
+ *   GET  /prs        the latest sweep: every open pull request, its stage and its one move
+ *   POST /prs/act    the operator's press: merge, review, fix, archive, or sweep now
+ */
+
+export const PR_FLOW_PATH = "/prs" as const;
+export const PR_FLOW_ACT_PATH = "/prs/act" as const;
+
+export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
+export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github";
+export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
+
+export type FlowReview =
+  | { state: "none" }
+  | { state: "running"; startedAt: string }
+  | { state: "pass" | "blocking" | "failed"; at: string; summary: string };
+
+export interface FlowPr {
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string | null;
+  draft: boolean;
+  headSha: string;
+  headRef: string;
+  headRepo: string | null;
+  baseRef: string;
+  createdAt: string;
+  updatedAt: string;
+  checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  mergeableState: string;
+  stage: FlowStage;
+  owner: FlowOwner;
+  move: FlowMove;
+  why: string;
+  review: FlowReview;
+  since: string;
+  waitingMinutes: number;
+  fixing?: boolean;
+}
+
+export interface PrFlowView {
+  /** False when the host runs without the PR flow (ARCADIA_PR_FLOW unset); nothing else is filled. */
+  on: boolean;
+  sweptAt: string | null;
+  prs: FlowPr[];
+  /** How many wait on the operator (ready to merge, or stale to archive). */
+  waiting: number;
+  /** The oldest of those, in minutes. */
+  oldestMinutes: number;
+  /** The escalation rung reached (0 none, 1 nudge … 4+ loudest). */
+  rung: number;
+  /** The host can start fix workers (ARCADIA_BOARD_LAUNCH=1). */
+  canFix: boolean;
+  /** Repositories it sweeps. */
+  repos: string[];
+  /** Why the last sweep fell short, e.g. a repository gh couldn't read. */
+  problems: string[];
+}
+
+export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, repos: [], problems: [] };
+
+export type PrMove = "merge" | "review" | "fix" | "archive";
+
+export interface PrActInput {
+  move: PrMove | "sweep";
+  repo?: string;
+  number?: number;
+  /** The head the operator saw. A merge refuses when the head has moved since. */
+  headSha?: string;
+}
+
+export interface PrActResult {
+  ok: boolean;
+  /** One plain sentence: what happened, or why not. */
+  line: string;
+  view: PrFlowView;
+}
+
+/** Checks a press's body; returns the input or why it's refused. */
+export function checkPrAct(body: unknown): PrActInput | string {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const move = b.move;
+  if (move === "sweep") return { move };
+  if (move !== "merge" && move !== "review" && move !== "fix" && move !== "archive") return "move must be merge, review, fix, archive or sweep";
+  if (typeof b.repo !== "string" || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(b.repo)) return "repo must be owner/name";
+  if (typeof b.number !== "number" || !Number.isInteger(b.number) || b.number < 1) return "number must be a pull request number";
+  if (typeof b.headSha !== "string" || !/^[0-9a-f]{7,64}$/i.test(b.headSha)) return "headSha must be the head commit you saw";
+  return { move, repo: b.repo.toLowerCase(), number: b.number, headSha: b.headSha };
+}
+
+export const STAGE_WORD: Record<FlowStage, string> = {
+  ready: "ready to merge",
+  stale: "stale",
+  "needs-fix": "needs a fix",
+  "needs-review": "needs review",
+  reviewing: "in review",
+  checking: "checks running",
+  draft: "draft"
+};
+
+export function formatWait(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / (24 * 60))}d`;
+}

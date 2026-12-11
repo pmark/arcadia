@@ -122,6 +122,11 @@ export function useWrite() {
   return { run, busy: pending > 0, error };
 }
 
+/** Makes every read refetch, after a write that went around the source (e.g. the PR flow's merge). */
+export function useBump(): () => void {
+  return useCtx().bump;
+}
+
 export function useOverHttp(): boolean {
   return useCtx().overHttp;
 }

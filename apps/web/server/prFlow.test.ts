@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FlowLedger, FlowPing, OpenPr } from "../../../src/loop/prFlow.ts";
+import type { PullState } from "./coordinatorActions.ts";
+import { createPrFlow, type PrFlowApiLike } from "./prFlow.ts";
+import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
+
+const NOW = new Date("2026-12-11T12:00:00Z");
+
+function open(over: Partial<OpenPr> = {}): OpenPr {
+  return {
+    repo: "acme/storefront",
+    number: 12,
+    url: "https://github.com/acme/storefront/pull/12",
+    title: "Add PDF export",
+    author: "claudia-atlas",
+    draft: false,
+    headSha: "abc1234",
+    headRef: "pdf-export",
+    headRepo: "acme/storefront",
+    baseRef: "main",
+    createdAt: "2026-12-11T00:00:00Z",
+    updatedAt: "2026-12-11T11:00:00Z",
+    checks: "passing",
+    mergeableState: "clean",
+    ...over
+  };
+}
+
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean } = {}) {
+  const verdicts = opts.verdicts ?? { abc1234: "pass" };
+  const started: ReviewRequest[] = [];
+  const reviews: ReviewGate = {
+    status: (r): ReviewStatus => {
+      const v = verdicts[r.headSha];
+      if (!v) return { state: "none" };
+      if (v === "running") return { state: "running", startedAt: "t0" };
+      return { state: "done", receipt: { repo: r.repo, number: r.number, headSha: r.headSha, verdict: v, findings: [], skill: "code-review", setting: "auto", model: "sonnet", sessionId: "s", startedAt: "t0", endedAt: "t1" } };
+    },
+    start: (r) => {
+      started.push(r);
+      verdicts[r.headSha] = "running";
+      return { state: "running", startedAt: "t0" };
+    }
+  };
+  const calls: string[] = [];
+  const pull: PullState = { state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "abc1234", title: "Add PDF export", baseRef: "main", ...opts.pull };
+  let ledger: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
+  const fixes: string[] = [];
+  const api: PrFlowApiLike = {
+    prFlowLedger: () => structuredClone(ledger),
+    savePrFlowLedger: (l) => {
+      ledger = structuredClone(l);
+    },
+    prFixing: () => false,
+    prFixTried: () => false,
+    launchPrFix: async (slug, pr, _deps, by) => {
+      fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
+      return { taskId: "t1", persona: "ellis" };
+    }
+  };
+  const pings: FlowPing[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
+  let clock = NOW;
+  const flow = createPrFlow({
+    api,
+    list: async () => opts.prs ?? [open()],
+    repos: async () => ["acme/storefront"],
+    projectOf: async (repo) => (repo === "acme/storefront" ? "storefront" : null),
+    reviews,
+    pulls: {
+      read: async (repo, n) => {
+        calls.push(`read ${repo}#${n}`);
+        return { ...pull };
+      },
+      markReady: async () => {},
+      merge: async (repo, n, sha) => {
+        calls.push(`merge ${repo}#${n}@${sha}`);
+      },
+      close: async (repo, n) => {
+        calls.push(`close ${repo}#${n}`);
+      }
+    },
+    launch: opts.launch ? {} : undefined,
+    autoFix: opts.autoFix,
+    ping: (p) => {
+      pings.push(p);
+    },
+    appUrl: "http://mac.local:3031",
+    logFile: join(dir, "log.jsonl"),
+    now: () => clock
+  });
+  return { flow, calls, started, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+}
+
+describe("PR flow sweep", () => {
+  it("counts a ready pull request as waiting on the operator and escalates as it waits", async () => {
+    const h = harness();
+    const view = await h.flow.sweep();
+    expect(view).toMatchObject({ on: true, waiting: 1, rung: 0 });
+    expect(view.prs[0]).toMatchObject({ stage: "ready", move: "merge" });
+    expect(h.pings).toEqual([]);
+    h.setClock(new Date(NOW.getTime() + 20 * 60_000));
+    await h.flow.sweep();
+    expect(h.pings.map((p) => p.message)).toEqual(["Arcadia: 1 PR ready to merge."]);
+    expect(h.pings[0].link).toBe("http://mac.local:3031/#/merge");
+    h.setClock(new Date(NOW.getTime() + 25 * 60_000));
+    await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("starts a review of a head that needs one, once per head", async () => {
+    const h = harness({ verdicts: {} });
+    const view = await h.flow.sweep();
+    expect(h.started.map((r) => `${r.repo}#${r.number}@${r.headSha}`)).toEqual(["acme/storefront#12@abc1234"]);
+    expect(h.started[0].slug).toBe("storefront");
+    expect(view.prs[0].stage).toBe("reviewing");
+    await h.flow.sweep();
+    expect(h.started).toHaveLength(1);
+  });
+
+  it("with auto-fix on, starts Ellis once per head as the loop, not the operator", async () => {
+    const h = harness({ prs: [open({ checks: "failing" })], launch: true, autoFix: true });
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.fixes).toEqual(["storefront acme/storefront#12 loop"]);
+  });
+
+  it("leaves fixes to a press unless auto-fix is on", async () => {
+    const h = harness({ prs: [open({ checks: "failing" })], launch: true });
+    expect((await h.flow.sweep()).prs[0]).toMatchObject({ stage: "needs-fix", move: "fix" });
+    expect(h.fixes).toEqual([]);
+  });
+
+  it("says which repository it couldn't read and keeps going", async () => {
+    const h = harness();
+    const flow = createPrFlow({
+      api: { prFlowLedger: () => ({ prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null }), savePrFlowLedger: () => {}, prFixing: () => false, prFixTried: () => false, launchPrFix: async () => ({ taskId: "", persona: "" }) },
+      list: async () => {
+        throw new Error("HTTP 404");
+      },
+      repos: async () => ["acme/gone"],
+      projectOf: async () => null,
+      reviews: { status: () => ({ state: "none" }), start: () => ({ state: "running", startedAt: "t" }) },
+      pulls: { read: async () => ({}) as PullState, markReady: async () => {}, merge: async () => {}, close: async () => {} },
+      logFile: h.logFile
+    });
+    expect((await flow.sweep()).problems).toEqual(["acme/gone: HTTP 404"]);
+  });
+});
+
+describe("PR flow presses", () => {
+  it("merges at the head the operator saw, after a passing review", async () => {
+    const h = harness();
+    await h.flow.sweep();
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(true);
+    expect(h.calls).toContain("merge acme/storefront#12@abc1234");
+    expect(result.view.prs).toEqual([]);
+    const lines = readFileSync(h.logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { outcome: string });
+    expect(lines.map((l) => l.outcome)).toEqual(["attempt", "done"]);
+  });
+
+  it("refuses a head that moved since the operator looked", async () => {
+    const h = harness({ pull: { headSha: "fff9999" } });
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(false);
+    expect(result.line).toMatch(/changed since you looked/);
+    expect(h.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
+  it("refuses without a passing review of that head, and starts one", async () => {
+    const h = harness({ verdicts: {} });
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(false);
+    expect(result.line).toMatch(/hasn't had an independent code review/);
+    expect(h.started).toHaveLength(1);
+    expect(h.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
+  it("refuses when GitHub won't merge it cleanly", async () => {
+    const h = harness({ pull: { mergeableState: "blocked" } });
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result).toMatchObject({ ok: false });
+    expect(result.line).toMatch(/blocked/);
+  });
+
+  it("refuses repositories the host doesn't own", async () => {
+    const h = harness();
+    const result = await h.flow.act({ move: "merge", repo: "someone/else", number: 1, headSha: "abc1234" });
+    expect(result.ok).toBe(false);
+    expect(h.calls).toEqual([]);
+  });
+
+  it("archives by closing the pull request and nothing else", async () => {
+    const h = harness();
+    await h.flow.sweep();
+    const result = await h.flow.act({ move: "archive", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(true);
+    expect(h.calls.filter((c) => !c.startsWith("read"))).toEqual(["close acme/storefront#12"]);
+  });
+
+  it("starts Ellis on a press only when launching is on", async () => {
+    const off = harness({ prs: [open({ checks: "failing" })] });
+    await off.flow.sweep();
+    expect((await off.flow.act({ move: "fix", repo: "acme/storefront", number: 12, headSha: "abc1234" })).line).toMatch(/Fix workers are off/);
+    const on = harness({ prs: [open({ checks: "failing" })], launch: true });
+    await on.flow.sweep();
+    const result = await on.flow.act({ move: "fix", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result.ok).toBe(true);
+    expect(on.fixes).toEqual(["storefront acme/storefront#12"]);
+    expect(result.view.prs[0]).toMatchObject({ fixing: true, move: "wait" });
+  });
+});

@@ -559,7 +559,7 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
 }
 
 /** launchTask's body, for a caller that already holds the lock. */
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string): Promise<LaunchResult> {
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator"): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -571,7 +571,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const refusal = launchRefusal(deps, project, at);
   if (refusal) throw new Error(refusal);
   const report = { skipped: null as string | null };
-  const started = await startTask(deps, slug, task.planId, task.id, "operator", at, report);
+  const started = await startTask(deps, slug, task.planId, task.id, by, at, report);
   if (!started) throw new Error(report.skipped ?? "The worker did not start.");
   return started;
 }

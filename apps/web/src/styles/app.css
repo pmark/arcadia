@@ -1545,3 +1545,113 @@ main[data-labs] {
 .remote .spread.panel {
   padding: var(--space-gap-tight);
 }
+
+/* ---------- PR flow: the floating merge button and its sheet ---------- */
+/* Modelled on Mission Control's floating "What's possible" pill; see MergeDock.tsx. */
+.merge-fab {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  right: max(var(--space-gap-group), env(safe-area-inset-right));
+  bottom: max(var(--space-gap-group), env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  max-width: min(22rem, calc(100vw - 2 * var(--space-gap-group)));
+  padding: 0 var(--space-inset-card) 0 var(--space-inset-control);
+  overflow: hidden;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--elevation-overlay-shadow);
+  opacity: 0;
+  transform: translateY(1rem);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-duration-settle) var(--motion-ease-enter),
+    transform var(--motion-duration-settle) var(--motion-ease-enter),
+    filter var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.merge-fab[data-shown] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.merge-fab:hover {
+  filter: brightness(var(--state-hover));
+}
+.merge-fab:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 3px;
+}
+/* Waiting four hours or more: the edge turns amber too. */
+.merge-fab[data-loud] {
+  border: 3px solid var(--color-status-attention);
+}
+.merge-fab-mark {
+  display: inline-grid;
+  place-items: center;
+}
+.merge-fab-wait {
+  color: var(--color-ink-secondary);
+}
+/* Folded while scrolling down: just the mark. */
+.merge-fab[data-folded]:not(:hover):not(:focus-visible) {
+  max-width: calc(var(--size-target-min) + var(--space-gap-related));
+  justify-content: center;
+  padding: 0;
+}
+.merge-fab[data-folded]:not(:hover):not(:focus-visible) .merge-fab-label,
+.merge-fab[data-folded]:not(:hover):not(:focus-visible) .merge-fab-wait {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .merge-fab {
+    transition: none;
+  }
+}
+@media print {
+  .merge-fab {
+    display: none;
+  }
+}
+.merge-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.merge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+.merge-row[data-stage="ready"],
+.merge-row[data-stage="stale"] {
+  border-left: 4px solid var(--color-status-attention);
+}
+.merge-title {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  overflow-wrap: anywhere;
+}
+.merge-said {
+  margin: 0;
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  border-left: 4px solid var(--color-status-failed);
+  background: var(--color-surface-sunken);
+}
+.merge-said[data-ok] {
+  border-left-color: var(--color-status-done);
+}
