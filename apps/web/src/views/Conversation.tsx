@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type PersonaId, type RecordRef } from "../contract/operator.ts";
-import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
-import { streamTurn, useCoordinatorStatus } from "../client/coordinator.ts";
+import { useOverHttp, useRead } from "../client/data.tsx";
+import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { openCompanion, useTalk, useTurn, type Pending } from "../client/talk.tsx";
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
@@ -10,31 +11,24 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
+import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
  * Cards appear inline where they were raised; the open one is also pinned
  * above the thread, since at most one thing calls for the operator at a time.
  *
- * When the host runs the live coordinator, the operator's words go to it and
- * its reply streams into the thread as it is written; otherwise they are
- * stored with the plain say verb.
+ * The operator writes in the floating companion, not here: a turn sent there
+ * streams into this thread as it is written (client/talk.tsx).
  */
 export function Conversation({ project, people }: { project: FullProject; people: Persona[] }) {
   const slug = project.slug;
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
-  const { run, busy, error } = useWrite();
+  const { error } = useTalk();
   const coordinator = useCoordinatorStatus(useOverHttp());
-  const [pending, setPending] = useState<Pending | null>(null);
-  const turn = useRef<AbortController | null>(null);
-  useEffect(() => () => turn.current?.abort(), []);
+  const pending = useTurn(slug, messages.data);
   const replyId = pending?.reply?.id;
-  const arrived = !!replyId && !!messages.data?.some((m) => m.id === replyId);
-  useEffect(() => {
-    if (arrived) setPending(null);
-  }, [arrived]);
-  const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const count = (messages.data?.length ?? 0) + (pending ? 1 + Math.floor(pending.text.length / 200) : 0);
 
@@ -50,48 +44,11 @@ export function Conversation({ project, people }: { project: FullProject; people
   // The newest open question is pinned above the thread; where it was raised, it shows as a chip.
   const pinned = (cards.data ?? []).filter((c) => isOpenCard(c) && c.kind === "needs-you").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
-  const send = async () => {
-    const t = text.trim();
-    if (!t || busy) return;
-    setText("");
-    if (!coordinator.live) {
-      const ok = await run((s) => s.say(slug, t));
-      if (!ok) setText(t);
-      return;
-    }
-    const abort = new AbortController();
-    turn.current = abort;
-    setPending({ said: null, text: "", tool: null, reply: null });
-    let stored: ConversationMessage | null = null;
-    await run(async () => {
-      let said = false;
-      try {
-        for await (const ev of streamTurn(slug, t, abort.signal)) {
-          if (ev.kind === "said") {
-            said = true;
-            setPending((p) => p && { ...p, said: ev.message });
-          } else if (ev.kind === "delta") setPending((p) => p && { ...p, text: p.text + ev.text, tool: null });
-          else if (ev.kind === "tool") setPending((p) => p && { ...p, tool: ev.name });
-          else if (ev.kind === "reply" || (ev.kind === "error" && ev.reply)) {
-            stored = ev.kind === "reply" ? ev.message : ev.reply!;
-            const message = stored;
-            setPending((p) => p && { ...p, reply: message, tool: null });
-          }
-          if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
-        }
-      } catch (e) {
-        if (!said) setText(t); // nothing was stored, so the words go back in the composer
-        if (abort.signal.aborted) return false;
-        throw e;
-      }
-      return true;
-    });
-    // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
-    if (!stored) setPending(null);
-  };
+  const coordinatorName = people.find((p) => p.id === (coordinator.persona ?? "rowan"))?.name ?? "The coordinator";
 
   return (
     <div className="convo">
+      <WorkList project={project} people={people} />
       {pinned && (
         <div id={`pinned-${pinned.id}`} tabIndex={-1}>
           <DecisionCardView key={pinned.id} card={pinned} />
@@ -108,52 +65,26 @@ export function Conversation({ project, people }: { project: FullProject; people
         {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
       <div ref={end} />
-      <form
-        className="composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <label className="sr-only" htmlFor={`say-${slug}`}>
-          Message {project.title}
-        </label>
-        <textarea
-          id={`say-${slug}`}
-          rows={1}
-          value={text}
-          placeholder={coordinator.live ? "Talk to the coordinator…" : `Talk to ${project.title}…`}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()} aria-label="Send">
-          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
-          </svg>
-        </button>
-      </form>
-      {error && <Failed error={error} />}
+      {/* The composer lives in the floating companion (components/Companion.tsx), folded until it's wanted. */}
+      <button type="button" className="btn convo-reply" onClick={() => openCompanion({ open: true, slug })}>
+        <ReplyGlyph />
+        {coordinator.actions ? `Ask ${coordinatorName}, or give it work` : coordinator.live ? `Talk to ${coordinatorName}` : `Talk to ${project.title}`}
+      </button>
+      {error?.slug === slug && <Failed error={error.error} />}
     </div>
   );
 }
 
-interface Pending {
-  /** The operator's stored message, once the host confirms it. */
-  said: ConversationMessage | null;
-  /** The coordinator's reply so far. */
-  text: string;
-  /** A tool the coordinator is using right now, e.g. Read. */
-  tool: string | null;
-  /** The stored reply, held until the refetched thread carries it. */
-  reply: ConversationMessage | null;
+/** A speech bubble with a tail: the way into the companion's composer. */
+export function ReplyGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 3.5 Q2.5 2 4 2 H12 Q13.5 2 13.5 3.5 V9 Q13.5 10.5 12 10.5 H7 L4 13.5 V10.5 Q2.5 10.5 2.5 9 Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
 }
 
-const TOOL_WORDS: Record<string, string> = {
+export const TOOL_WORDS: Record<string, string> = {
   Read: "Reading",
   Grep: "Searching",
   Glob: "Looking through files",
@@ -164,7 +95,7 @@ const TOOL_WORDS: Record<string, string> = {
 };
 
 /** The coordinator's reply while it is being written: its insignia, the text so far, and what it is doing. */
-function Streaming({ pending, persona, people }: { pending: Pending; persona: PersonaId; people: Persona[] }) {
+export function Streaming({ pending, persona, people }: { pending: Pending; persona: PersonaId; people: Persona[] }) {
   const who = people.find((p) => p.id === persona);
   const doing = pending.tool ? (TOOL_WORDS[pending.tool] ?? "Working") : pending.text ? null : "Thinking";
   return (
@@ -223,7 +154,7 @@ function Message({
           </div>
         )}
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} />
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -234,7 +165,14 @@ function Message({
   );
 }
 
-function Part({ part, project, cards, pinnedId }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string }) {
+function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
+  // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
+  if (part.kind === "ref" && part.ref.kind === "task") {
+    const id = part.ref.id;
+    const task = project.tasks.find((t) => t.id === id);
+    const from = task ? rowSource(project, task) : null;
+    if (task && from) return <TaskRow slug={project.slug} task={task} people={people} from={from} />;
+  }
   switch (part.kind) {
     case "card": {
       const card = cards.get(part.cardId);

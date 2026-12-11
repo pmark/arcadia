@@ -19,7 +19,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, type ConversationMessage, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, TASK_WORKERS, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 
@@ -124,13 +124,13 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       return false;
     }
   };
-  const note = async (slug: string, text: string) => {
+  const note = async (slug: string, text: string, extra: MessagePart[] = []) => {
     const message: ConversationMessage = {
       id: `coord-act-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
       project: slug,
       at: now().toISOString(),
       from: { kind: "system" },
-      parts: [{ kind: "text", text }]
+      parts: [{ kind: "text", text }, ...extra]
     };
     await opts.log.append(message);
   };
@@ -138,7 +138,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
   return (turn) => {
     /** Runs one verb behind the quote gate, logging every attempt. */
     const gated =
-      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string }>) =>
+      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[] }>) =>
       async (args: Record<string, unknown>): Promise<string> => {
         const { quote, ...rest } = args;
         const refused = checkQuote(quote, turn.operatorWords);
@@ -152,7 +152,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
         }
-        let result: { done: string; noteText: string };
+        let result: { done: string; noteText: string; parts?: MessagePart[] };
         try {
           result = await body(rest);
         } catch (error) {
@@ -164,7 +164,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         const problems: string[] = [];
         if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
-          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`);
+          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`, result.parts);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
@@ -273,6 +273,112 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       {
+        name: "start_task",
+        description:
+          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging, deploying and anything that can't be undone are never part of a task.",
+        params: {
+          title: { type: "string", description: "What will be true when it's done, in a few plain words, e.g. \"Use the practice's name in the confirmation email\"." },
+          acceptance: { type: "string", description: "One to eight observable acceptance criteria, one per line." },
+          persona: { type: "string", description: "Who does it: ellis, mira, iris, nadia, clara or quinn. Omit to let the loop choose.", optional: true },
+          quote: QUOTE
+        },
+        run: gated("start_task", async ({ title, acceptance, persona, quote }) => {
+          if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
+          if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
+          const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
+          if (who && !TASK_WORKERS.includes(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
+          const criteria = acceptance.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+          // The worker gets the operator's whole message as the ask, not only the quoted words.
+          const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
+          const name = personaName(task.persona);
+          if (task.status === "needs-you") {
+            // The worker didn't start; the task waits on its failed card rather than vanishing.
+            return {
+              done: `Made the task “${task.title}” (task ${task.id}), but ${name}'s worker didn't start; its card says why. Once the card is answered, restart_task starts it again. Don't start it a second time.`,
+              noteText: `${name}'s worker for “${task.title}” didn't start`,
+              parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
+            };
+          }
+          return {
+            done: `Started “${task.title}” with ${name} (task ${task.id}). Done when: ${task.acceptance.join("; ")}.`,
+            noteText: `Started “${task.title}” with ${name}`,
+            parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
+          };
+        })
+      },
+      {
+        name: "stop_task",
+        description:
+          "Stop a task this conversation started (running or not yet started) and set it aside, when the operator's latest message asks to stop it. Use the task id from the conversation. Tasks from plans or the Focus Board, and tasks waiting on a card, are refused.",
+        params: { taskId: { type: "string", description: "The task's id." }, quote: QUOTE },
+        run: gated("stop_task", async ({ taskId }) => {
+          if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
+          const task = await opts.source.stopTask(turn.slug, taskId.trim());
+          return { done: `Stopped “${task.title}”; it is set aside.`, noteText: `Stopped “${task.title}”`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+        })
+      },
+      {
+        name: "restart_task",
+        description:
+          "Start a task this conversation started again, once it is ready (its card was answered or its worker failed to start), when the operator's latest message asks for it. Never start a second task for the same work.",
+        params: { taskId: { type: "string", description: "The task's id." }, quote: QUOTE },
+        run: gated("restart_task", async ({ taskId }) => {
+          if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
+          const task = await opts.source.restartTask(turn.slug, taskId.trim());
+          const name = personaName(task.persona);
+          if (task.status === "needs-you") return { done: `${name}'s worker for “${task.title}” didn't start again; its card says why.`, noteText: `${name}'s worker for “${task.title}” didn't start`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+          return { done: `Started “${task.title}” again with ${name}.`, noteText: `Started “${task.title}” again with ${name}`, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }] };
+        })
+      },
+      {
+        name: "raise_card",
+        description:
+          "Ask the operator a decision as a card pinned above the conversation, when something is theirs to decide and no open card already asks it (workers raise their own cards; never repeat one). Two to four options, each with what happens if chosen. Asking changes nothing; only their tap answers it. Needs no quote.",
+        params: {
+          question: { type: "string", description: "The question, verb first, in plain words (200 characters or fewer)." },
+          why: { type: "string", description: "One or two sentences of context the operator needs to choose.", optional: true },
+          options: { type: "string", description: "Two to four options, one per line, as \"Label: what happens if chosen\" (label 40 characters or fewer)." },
+          recommended: { type: "string", description: "The label of the option you recommend.", optional: true }
+        },
+        run: async (args) => {
+          const { question, why, options, recommended } = args;
+          const attempt = { project: turn.slug, verb: "raise_card", args };
+          try {
+            if (typeof question !== "string" || !question.trim()) throw new Error("question is required.");
+            if (typeof options !== "string") throw new Error("options is required: two to four lines of \"Label: what happens\".");
+            const parsed = options
+              .split(/\n/)
+              .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+              .filter(Boolean)
+              .map((line) => {
+                const at = line.indexOf(":");
+                if (at <= 0) throw new Error(`"${line}" needs a label and what happens, as "Label: what happens".`);
+                return { label: line.slice(0, at).trim(), consequence: line.slice(at + 1).trim() };
+              });
+            const rec = typeof recommended === "string" && recommended.trim() ? parsed.findIndex((o) => o.label.toLowerCase() === recommended.trim().toLowerCase()) : null;
+            if (rec === -1) throw new Error(`${String(recommended)} isn't one of the options.`);
+            record({ ...attempt, outcome: "attempt" });
+            const raised = await opts.source.raiseCard(turn.slug, { question, body: typeof why === "string" ? why : "", options: parsed, recommended: rec });
+            safeRecord({ ...attempt, outcome: "done", status: raised.status, cardId: raised.card.id });
+            if (raised.status === "already-answered") {
+              const label = raised.card.options.find((o) => o.id === raised.card.answer?.optionId)?.label ?? "an answer";
+              return `Not raised: the operator already answered “${raised.card.title}” with ${label}${raised.card.answer?.note ? ` (“${raised.card.answer.note}”)` : ""}. Use that answer.`;
+            }
+            if (raised.status === "reused-open") return `Not raised again: card ${raised.card.id} already asks “${raised.card.title}” and waits for the operator.`;
+            try {
+              await note(turn.slug, `${personaName(persona)} asked: ${raised.card.title}`, [{ kind: "card", cardId: raised.card.id }]);
+            } catch {
+              return `Raised card ${raised.card.id}, but its note couldn't be added to the conversation; mention it in your reply.`;
+            }
+            return `Raised card ${raised.card.id}: “${raised.card.title}”. It is pinned for the operator; only their tap answers it.`;
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            safeRecord({ ...attempt, outcome: "failed", reason });
+            return `Not done. ${reason}`;
+          }
+        }
+      },
+      {
         name: "set_loop",
         description:
           "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",
@@ -322,6 +428,8 @@ async function settle(pulls: PullRequests, repo: string, number: number, waitMs:
   }
   return pr;
 }
+
+/** Personas that take tasks; Rowan coordinates, Sage reviews and Vida assesses, so none of them is started here. */
 
 function personaName(id: PersonaId): string {
   return id.charAt(0).toUpperCase() + id.slice(1);

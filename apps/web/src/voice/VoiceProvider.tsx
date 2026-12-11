@@ -16,6 +16,7 @@ import type { DecisionCard } from "../contract/operator.ts";
 import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
+import { openCompanion } from "../client/talk.tsx";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
 import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
@@ -326,6 +327,9 @@ function Voice({ children }: { children: ReactNode }) {
         else go({ name: "project", slug, tab: t.tab, sheet: null });
         return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Map." : t.tab === "docs" ? "Docs." : "Crew.");
       }
+      case "companion":
+        openCompanion({ open: cmd.open });
+        return say(cmd.open ? "Messages open. Type your message, or say tell Rowan." : "Messages folded.");
       case "unknown": {
         const slug = currentSlug();
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");

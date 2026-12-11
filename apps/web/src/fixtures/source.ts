@@ -11,6 +11,7 @@ import {
   loopSwitchLine,
   type Board,
   type BoardStep,
+  type DecisionCard,
   type Brand,
   type ConversationMessage,
   type LoopProject,
@@ -250,6 +251,34 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       return wait(card);
     },
+    raiseCard: (slug, input) => {
+      get(slug);
+      const question = input.question.trim().replace(/\s+/g, " ");
+      if (!question || input.options.length < 2 || input.options.length > 4) throw new OperatorError("invalid", "A card needs a question and two to four options.");
+      const same = (c: DecisionCard) => c.project === slug && c.taskId === null && c.title.toLowerCase() === question.toLowerCase();
+      const answered = cards.find((c) => same(c) && c.answer);
+      if (answered) return wait({ status: "already-answered" as const, card: answered });
+      const open = cards.find((c) => same(c) && !c.answer);
+      if (open) return wait({ status: "reused-open" as const, card: open });
+      const options = input.options.map((o, i) => ({ id: `o${i + 1}`, label: o.label.trim(), consequence: o.consequence.trim() }));
+      const card: DecisionCard = {
+        id: id("card"),
+        project: slug,
+        taskId: null,
+        kind: "needs-you",
+        questionKey: `coordinator:${question.toLowerCase()}`,
+        title: question,
+        body: input.body.trim(),
+        links: input.links ?? [],
+        options,
+        recommended: input.recommended == null ? null : (options[input.recommended]?.id ?? null),
+        createdAt: now(),
+        batchId: null,
+        answer: null
+      };
+      cards.push(card);
+      return wait({ status: "raised" as const, card });
+    },
     addTask: (slug, oneLine) => {
       const p = get(slug);
       const plan = p.plans.find((pl) => pl.status === "approved") ?? p.plans[0];
@@ -345,6 +374,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (task && task.status !== "ready" && task.status !== "skipped" && task.status !== "failed") {
         throw new OperatorError("conflict", `${step.code} is ${task.status === "running" ? "already running" : task.status === "done" ? "already done" : "waiting on your card"}.`);
       }
+      if (!p.plans.some((pl) => pl.id === "board")) {
+        p.plans.push({ id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } });
+      }
       if (!task) {
         task = {
           id: id("board-t"),
@@ -363,7 +395,59 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       task.status = "running";
       task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
+      convo(step.project).push({ id: id("board"), project: step.project, at: now(), from: { kind: "system" }, parts: [{ kind: "text", text: `Launched from the Focus Board: ${step.code}, ${step.title}` }, { kind: "ref", ref: { kind: "task", id: task.id } }] });
       return wait(stepView(step));
+    },
+    startTask: async (slug, input) => {
+      settleWorkers();
+      const p = get(slug);
+      if (p.settings.paused) throw new OperatorError("conflict", `${p.title} is paused.`);
+      const title = input.title.trim();
+      const acceptance = input.acceptance.map((a) => a.trim()).filter(Boolean);
+      if (!title || acceptance.length === 0 || !input.ask.trim()) throw new OperatorError("invalid", "A task needs a title, acceptance criteria and the operator's words.");
+      let plan = p.plans.find((pl) => pl.source?.kind === "conversation");
+      if (!plan) {
+        plan = { id: id("talk"), moduleId: null, title: "From the conversation", outcome: `Work the operator asked for in ${p.title}'s conversation.`, status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } };
+        p.plans.push(plan);
+      }
+      const persona = input.persona ?? "ellis";
+      const task: LoopTask = {
+        id: id("talk-t"),
+        planId: plan.id,
+        title,
+        acceptance,
+        persona,
+        status: "running",
+        dependsOn: [],
+        order: p.tasks.filter((t) => t.planId === plan.id).length + 1,
+        attempts: [{ id: id("att"), persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() }],
+        openCardId: null,
+        ask: input.ask.trim()
+      };
+      p.tasks.push(task);
+      return wait(task);
+    },
+    stopTask: async (slug, taskId) => {
+      const p = get(slug);
+      const task = p.tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (p.plans.find((pl) => pl.id === task.planId)?.source?.kind !== "conversation") throw new OperatorError("conflict", `"${task.title}" wasn't started from the conversation, so the conversation can't stop it.`);
+      if (task.status !== "running" && task.status !== "ready") throw new OperatorError("conflict", `"${task.title}" can't be stopped while it is ${task.status}.`);
+      const attempt = task.attempts.at(-1);
+      if (task.status === "running" && attempt && !attempt.endedAt) Object.assign(attempt, { endedAt: now(), outcome: "failed", summary: "Cancelled by the operator." });
+      task.status = "skipped";
+      task.openCardId = null;
+      return wait(task);
+    },
+    restartTask: async (slug, taskId) => {
+      settleWorkers();
+      const p = get(slug);
+      const task = p.tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (p.plans.find((pl) => pl.id === task.planId)?.source?.kind !== "conversation" || task.status !== "ready") throw new OperatorError("conflict", `"${task.title}" can only start again when it came from the conversation and is ready.`);
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
+      return wait(task);
     },
     taskSession: async (slug, taskId) => {
       const task = get(slug).tasks.find((t) => t.id === taskId);

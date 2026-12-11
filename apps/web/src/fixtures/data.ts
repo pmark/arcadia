@@ -77,8 +77,13 @@ function ppn(): LoopProject {
     task("scheduling", "Show practitioner availability by week", "ellis", "done", ["Week view renders availability", "Timezone shown on every slot"]),
     task("scheduling", "Let clients book from the week view", "ellis", "done", ["Booking creates an appointment", "Double booking is refused"]),
     task("scheduling", "Write the booking help article", "clara", "done", ["Article published in the help centre"]),
-    task("board", "PPN-3: Finish the favicons PR", "sage", "needs-you", ["The PR is review-clean and ready to merge"], { id: "board-ppn-3", openCardId: "card-ppn-icons" })
+    task("board", "PPN-3: Finish the favicons PR", "sage", "needs-you", ["The PR is review-clean and ready to merge"], { id: "board-ppn-3", openCardId: "card-ppn-icons" }),
+    task("talk", "Use the practice's name in the confirmation email", "ellis", "running", ["The email shows the practice's own name, not ours", "A test sends one and checks the name"], {
+      id: "talk-email",
+      ask: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?"
+    })
   ];
+  Object.assign(tasks[tasks.length - 1].attempts[0], { startedAt: t(0.4), links: [] });
   tasks[3].dependsOn = [tasks[1].id, tasks[2].id];
   tasks[5].dependsOn = [tasks[4].id];
   return {
@@ -104,6 +109,8 @@ function ppn(): LoopProject {
       { id: "intake-v2", moduleId: "intake", title: "Ship intake v2", outcome: "New clients finish intake in one sitting, and practitioners see it at once.", status: "approved", proposalId: "p-intake-v2", priority: 1, approvedAt: t(48) },
       { id: "billing-sync", moduleId: "billing", title: "Stop duplicate invoices", outcome: "Each payment produces exactly one invoice.", status: "approved", proposalId: null, priority: 2, approvedAt: t(30) },
       { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
+      { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
+      { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
       { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", status: "draft", proposalId: null, priority: 4, approvedAt: null }
     ],
     tasks
@@ -351,7 +358,13 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
         { kind: "text", text: "The duplicate invoices come from Stripe retrying the webhook. I couldn't reproduce it in a test yet." },
         { kind: "ref", ref: { kind: "task", id: "billing-sync-t5" } }
       ]),
-      m("ppn-6", 2, rowan, [{ kind: "text", text: "One question before Ellis can finish intake." }, { kind: "card", cardId: "card-ppn-email" }])
+      m("ppn-6", 2, rowan, [{ kind: "text", text: "One question before Ellis can finish intake." }, { kind: "card", cardId: "card-ppn-email" }]),
+      m("ppn-7", 0.42, { kind: "operator" }, [{ kind: "text", text: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?" }]),
+      m("ppn-8", 0.41, { kind: "system" }, [
+        { kind: "text", text: "Started “Use the practice's name in the confirmation email” with Ellis (Rowan, on your words: “Can you fix it?”)" },
+        { kind: "ref", ref: { kind: "task", id: "talk-email" } }
+      ]),
+      m("ppn-9", 0.4, rowan, [{ kind: "text", text: "On it. Ellis is fixing it now. It's done when the email shows the practice's own name and a test proves it." }])
     ];
   }
   if (slug === "arcadia") {

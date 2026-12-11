@@ -58,6 +58,8 @@ export interface LoopPlan {
   proposalId: string | null;
   priority: number;
   approvedAt: string | null;
+  /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -116,6 +118,8 @@ export interface LoopTask {
   order: number;
   attempts: TaskAttempt[];
   openCardId: string | null;
+  /** The operator's own words that asked for it, when it came from the Project conversation. */
+  ask?: string;
   /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
   pendingMerges?: string[];
   createdAt?: string;
@@ -427,12 +431,39 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
     : "Off. The loop starts nothing on its own; Focus Board launches still work.";
 }
 
+/** The personas that take work from the conversation. */
+export const TASK_WORKERS: readonly PersonaId[] = ["ellis", "mira", "iris", "nadia", "clara", "quinn"];
+
 /* ---------- The source ---------- */
 
 export interface ProposalDraft {
   moduleId: string | null;
   title: string;
   body: string;
+}
+
+/** One piece of work asked for in the conversation (mirror src/loop/conversation.ts). */
+export interface ConversationTaskInput {
+  title: string;
+  acceptance: string[];
+  persona?: PersonaId | null;
+  /** The operator's own words that asked for it. */
+  ask: string;
+}
+
+/** A question the coordinator puts to the operator (the raise_card verb): two to four options; `recommended` is an index. */
+export interface CoordinatorCardInput {
+  question: string;
+  body: string;
+  options: { label: string; consequence: string }[];
+  recommended?: number | null;
+  links?: string[];
+}
+
+/** What raising a card did: a new card, the same question's open card, or the answer it already has. */
+export interface RaisedCard {
+  status: "raised" | "reused-open" | "already-answered";
+  card: DecisionCard;
 }
 
 export interface CardAnswerInput {
@@ -457,6 +488,8 @@ export interface OperatorSource {
 
   cards(opts?: { project?: string; open?: boolean }): Promise<DecisionCard[]>;
   answerCard(cardId: string, input: CardAnswerInput): Promise<DecisionCard>;
+  /** The coordinator's own question, as a needs-you card with no task behind it. Asking changes nothing; only the answer does. */
+  raiseCard(slug: string, input: CoordinatorCardInput): Promise<RaisedCard>;
 
   addTask(slug: string, oneLine: string): Promise<LoopTask>;
   addProposal(slug: string, draft: ProposalDraft): Promise<LoopProposal>;
@@ -483,6 +516,20 @@ export interface OperatorSource {
 
   /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
   taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
+  /**
+   * Starts work the operator asked for in the Project's conversation: one task
+   * in its paused "From the conversation" plan, launched now. The loop's rails
+   * still decide; a refusal comes back as an error with its reason. Refused as
+   * unavailable when the host has launching off.
+   */
+  startTask(slug: string, input: ConversationTaskInput): Promise<LoopTask>;
+  /**
+   * Stops a conversation task (running or queued) and sets it aside. Tasks from
+   * other plans, and tasks waiting on a card, are refused. Unavailable when the host has launching off.
+   */
+  stopTask(slug: string, taskId: string): Promise<LoopTask>;
+  /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
+  restartTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
