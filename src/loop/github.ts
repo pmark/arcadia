@@ -22,7 +22,9 @@ function ghJson(apiPath: string): Promise<unknown> {
     execFile("gh", ["api", apiPath], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const said = `${stderr ?? ""}`.trim().split("\n").filter(Boolean).at(-1);
-        return reject(new Error(said || error.message));
+        const why = said || error.message;
+        // gh's own words, kept short enough for one line on the board.
+        return reject(new Error(why.length > 200 ? `${why.slice(0, 199)}…` : why));
       }
       try {
         resolve(JSON.parse(stdout));
