@@ -50,7 +50,7 @@ export function createFixturePrFlow(prs = fixturePrs()) {
       const pr = view.prs.find((p) => p.repo === input.repo && p.number === input.number);
       if (!pr) return { ok: false, line: "That pull request isn't open any more.", view };
       let line: string;
-      let next = view.prs;
+      let next: FlowPr[];
       if (input.move === "merge" || input.move === "archive") {
         next = view.prs.filter((p) => p !== pr);
         line = input.move === "merge" ? `Merged ${pr.repo}#${pr.number} “${pr.title}”.` : `Archived ${pr.repo}#${pr.number}: closed, its branch kept.`;
