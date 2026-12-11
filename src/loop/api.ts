@@ -317,7 +317,8 @@ export class LoopApi {
    * Neither sets ARCADIA_LOOP or runs a tick.
    */
   setLoopOn(on: boolean): LoopSwitches {
-    this.setEnabled(on);
+    // Config only: a full status read could fail on an unrelated project file after the write.
+    this.store.writeConfig({ ...this.store.readConfig(), enabled: on });
     if (on && this.store.isKilled()) this.store.unkill();
     return this.switches();
   }

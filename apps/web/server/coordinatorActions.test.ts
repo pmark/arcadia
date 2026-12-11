@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import { checkQuote, createCoordinatorActions, type CoordinatorAction, type PullRequests, type PullState } from "./coordinatorActions.ts";
+import { checkQuote, createCoordinatorActions, githubRepoOf, type CoordinatorAction, type PullRequests, type PullState } from "./coordinatorActions.ts";
 import { ACTIONS_SERVER, canUseCoordinatorTools, coordinatorBrief, createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 
 function fakePulls(initial: Partial<PullState> = {}) {
@@ -53,6 +53,21 @@ describe("the quote gate", () => {
     expect(checkQuote("y", "y")).toMatch(/too short/);
     expect(checkQuote("merge everything", "merge #12")).toMatch(/aren't in/);
   });
+  it("matches whole words only", () => {
+    expect(checkQuote("on", "What is the condition?")).toMatch(/aren't in/);
+    expect(checkQuote("on", "turn it on")).toBeNull();
+    expect(checkQuote("merge #1009", "ok, merge #1009.")).toBeNull();
+  });
+});
+
+describe("which repositories count", () => {
+  it("reads only github.com origins", () => {
+    expect(githubRepoOf("https://github.com/Acme/PPN.git")).toBe("acme/ppn");
+    expect(githubRepoOf("git@github.com:acme/ppn.git")).toBe("acme/ppn");
+    expect(githubRepoOf("ssh://git@github.com/acme/ppn")).toBe("acme/ppn");
+    expect(githubRepoOf("https://notgithub.com/acme/ppn.git")).toBeNull();
+    expect(githubRepoOf("https://github.com.evil.io/acme/ppn")).toBeNull();
+  });
 });
 
 describe("merge_pull_request", () => {
@@ -61,7 +76,7 @@ describe("merge_pull_request", () => {
     const out = await s.verb("merge_pull_request").run({ url: "https://github.com/Acme/PPN/pull/1009", quote: "mark it ready and merge #1009" });
     expect(out).toMatch(/^Merged acme\/ppn#1009 .* \(marked ready first\)\.$/);
     expect(s.calls).toEqual(["read acme/ppn#1009", "ready acme/ppn#1009", "read acme/ppn#1009", "merge acme/ppn#1009@abc123"]);
-    expect(s.log()).toEqual([expect.objectContaining({ project: "ppn", verb: "merge_pull_request", outcome: "done", quote: "mark it ready and merge #1009" })]);
+    expect(s.log()).toEqual([expect.objectContaining({ outcome: "attempt" }), expect.objectContaining({ project: "ppn", verb: "merge_pull_request", outcome: "done", quote: "mark it ready and merge #1009" })]);
     expect(s.notes).toHaveLength(1);
     expect(s.notes[0]).toMatchObject({ from: { kind: "system" }, project: "ppn" });
     expect(JSON.stringify(s.notes[0].parts)).toContain("on your words");
@@ -85,7 +100,26 @@ describe("merge_pull_request", () => {
     expect(red.calls.some((c) => c.startsWith("merge"))).toBe(false);
     const dirty = setup("merge it", { mergeableState: "dirty" });
     expect(await dirty.verb("merge_pull_request").run({ url: "https://github.com/acme/ppn/pull/3", quote: "merge it" })).toMatch(/conflicts/);
-    expect(dirty.log()[0]).toMatchObject({ outcome: "failed" });
+    expect(dirty.log().map((l) => l.outcome)).toEqual(["attempt", "failed"]);
+  });
+});
+
+describe("the record", () => {
+  it("runs nothing when the log can't be written", async () => {
+    const { pulls, calls } = fakePulls();
+    const dir = mkdtempSync(join(tmpdir(), "acts-"));
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls, allowedRepos: async () => ["acme/ppn"], logFile: dir, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
+    expect(await verbs[0].run({ url: "https://github.com/acme/ppn/pull/1", quote: "merge it" })).toMatch(/log couldn't be written/);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps a done action done when the conversation note fails", async () => {
+    const { pulls } = fakePulls();
+    const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "a.jsonl");
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => { throw new Error("disk"); } }, pulls, allowedRepos: async () => ["acme/ppn"], logFile, settleMs: 0 })({ slug: "ppn", operatorWords: "merge it" });
+    const out = await verbs[0].run({ url: "https://github.com/acme/ppn/pull/1", quote: "merge it" });
+    expect(out).toMatch(/^Merged .*Done, but its note couldn't be added/);
+    expect(readFileSync(logFile, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { outcome: string }).outcome)).toEqual(["attempt", "done"]);
   });
 });
 
@@ -104,7 +138,7 @@ describe("the other verbs", () => {
     expect(await s.verb("launch_step").run({ code: "PPN-1", quote: "launch PPN-1" })).toMatch(/^Launched PPN-1/);
     expect(await s.verb("set_loop").run({ on: true, quote: "turn the loop on" })).toMatch(/^On\./);
     expect((await s.source.loopSwitch()).on).toBe(true);
-    expect(s.log().map((l) => l.outcome)).toEqual(["done", "done"]);
+    expect(s.log().map((l) => l.outcome)).toEqual(["attempt", "done", "attempt", "done"]);
   });
 });
 

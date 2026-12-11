@@ -377,7 +377,7 @@ export interface LoopSwitch {
   enabled: boolean;
   /** The OFF switch is set: nothing starts, hand launches included. */
   killed: boolean;
-  /** This host's process has ARCADIA_LOOP=1, so ticks run from it can start work. */
+  /** The app's own process has ARCADIA_LOOP=1. Says nothing about separate tick runners. */
   flag: boolean;
   /** One plain sentence on what the state means right now. */
   line: string;
@@ -388,7 +388,7 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
   if (s.enabled && !s.killed) {
     return s.flag
       ? "On. Each loop tick starts ready tasks from approved plans, within the caps."
-      : "On. Ticks may start ready tasks from approved plans, but this host doesn't run ticks yet (ARCADIA_LOOP isn't set here), so nothing starts on its own.";
+      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where a timer runs `ARCADIA_LOOP=1 arcadia loop tick`.";
   }
   return s.killed
     ? "Off. The OFF switch is also set, so Focus Board launches are stopped too. Turning the loop on clears it."

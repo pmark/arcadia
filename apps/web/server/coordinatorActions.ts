@@ -94,7 +94,9 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
   if (typeof quote !== "string" || !quote.trim()) return "No quote: give the operator's own words that ask for this.";
   const q = normalizeWords(quote).replace(/^["']|["']$/g, "");
   if (q.length < 2) return "The quote is too short to stand for the operator's word.";
-  if (!normalizeWords(operatorWords).includes(q)) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
+  // Whole words only: "on" must not match inside "condition".
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
   return null;
 }
 
@@ -105,6 +107,14 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
   const record = (entry: Record<string, unknown>) => {
     mkdirSync(dirname(opts.logFile), { recursive: true });
     appendFileSync(opts.logFile, `${JSON.stringify({ at: now().toISOString(), ...entry })}\n`, "utf8");
+  };
+  const safeRecord = (entry: Record<string, unknown>): boolean => {
+    try {
+      record(entry);
+      return true;
+    } catch {
+      return false;
+    }
   };
   const note = async (slug: string, text: string) => {
     const message: ConversationMessage = {
@@ -125,19 +135,32 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         const { quote, ...rest } = args;
         const refused = checkQuote(quote, turn.operatorWords);
         if (refused) {
-          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "refused", reason: refused });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "refused", reason: refused });
           return `Not done. ${refused}`;
         }
+        // The attempt is on record before anything changes; if it can't be written, nothing runs.
         try {
-          const { done, noteText } = await body(rest);
-          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: done });
-          await note(turn.slug, `${noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`);
-          return done;
+          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "attempt" });
+        } catch (error) {
+          return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        let result: { done: string; noteText: string };
+        try {
+          result = await body(rest);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
-          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
           return `Not done. ${reason}`;
         }
+        // From here the action happened: a log or note failure is reported beside it, never as "not done".
+        const problems: string[] = [];
+        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
+        try {
+          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`);
+        } catch {
+          problems.push("its note couldn't be added to the conversation; mention it in your reply");
+        }
+        return problems.length ? `${result.done} (Done, but ${problems.join(" and ")}.)` : result.done;
       };
 
     const verbs: CoordinatorAction[] = [
@@ -270,13 +293,19 @@ export const ghPullRequests: PullRequests = {
   }
 };
 
+/** owner/name of a github.com remote URL (https, ssh:// or scp-style), lowercased, or null for any other host. */
+export function githubRepoOf(remote: string): string | null {
+  const m =
+    /^(?:https:\/\/(?:[^@/]+@)?github\.com|ssh:\/\/git@github\.com(?::22)?|git@github\.com:?)\/?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote);
+  if (!m || m[1].startsWith(".") || m[2].startsWith(".")) return null;
+  return `${m[1]}/${m[2]}`.toLowerCase();
+}
+
 /** owner/name of a checkout's origin, lowercased, or null. */
 export function originRepo(repoPath: string): Promise<string | null> {
   return new Promise((resolve) => {
     execFile("git", ["-C", repoPath, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 10_000 }, (error, stdout) => {
-      if (error) return resolve(null);
-      const m = /github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(stdout.trim());
-      resolve(m ? `${m[1]}/${m[2]}`.toLowerCase() : null);
+      resolve(error ? null : githubRepoOf(stdout.trim()));
     });
   });
 }

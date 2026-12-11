@@ -186,13 +186,13 @@ export function describe(message: ConversationMessage, cards: DecisionCard[]): s
     if (part.kind === "card") {
       const card = cards.find((c) => c.id === part.cardId);
       if (!card) continue;
-      const options = card.options.map((o) => o.label).join(" / ");
+      const options = card.options.map((o) => `${o.label} (option id ${o.id})`).join(" / ");
       const answer = card.answer
         ? `answered: ${card.options.find((o) => o.id === card.answer!.optionId)?.label ?? "acknowledged"}${card.answer.note ? ` (note: ${card.answer.note})` : ""}`
         : options
           ? "still open"
           : "for information";
-      lines.push(`Card raised: "${card.title}"${options ? `, options ${options}` : ""}; ${answer}.`);
+      lines.push(`Card raised: "${card.title}" (card id ${card.id})${options ? `, options ${options}` : ""}; ${answer}.`);
     } else if (part.kind === "ref") {
       const ref = part.ref;
       lines.push(`${who} pointed to ${ref.kind} ${ref.kind === "doc" ? ref.path : ref.id}.`);

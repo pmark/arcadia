@@ -1,6 +1,6 @@
 import { useRead, useWrite } from "../client/data.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
-import { Failed } from "./Reading.tsx";
+import { Failed, Stale } from "./Reading.tsx";
 
 /**
  * The loop's own On/Off. A real switch (role="switch", aria-checked), its
@@ -15,6 +15,7 @@ export function LoopSwitch() {
   const { on, killed, line } = sw.data;
   return (
     <section className="panel stack loop-switch" aria-labelledby="loop-switch-label">
+      <Stale read={sw} />
       <div className="row" style={{ flexWrap: "wrap" }}>
         <StatusGlyph status={on ? "working" : killed ? "blocked" : "idle"} size="lg" />
         <h2 id="loop-switch-label" className="t-heading grow" style={{ margin: 0 }}>
