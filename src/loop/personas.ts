@@ -123,7 +123,9 @@ export function buildPersonaBrief(input: BriefInput): string {
   const lines = [
     `You are ${persona.name}, the ${persona.role}, working for Rowan on project "${project.title}".`,
     persona.stance,
-    persona.mutates
+    persona.mutates && task.sourceId?.startsWith("pr-flow:")
+      ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge, deploy or message anyone."
+      : persona.mutates
       ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge, deploy or message anyone."
       : "Do not change code or push. Report in words only.",
     "",

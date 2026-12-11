@@ -23,6 +23,7 @@ function pr(over: Partial<OpenPr> = {}): OpenPr {
     draft: false,
     headSha: "abc1234",
     headRef: "pdf-export",
+    headRepo: "acme/storefront",
     baseRef: "main",
     createdAt: minutesBefore(600),
     updatedAt: minutesBefore(30),
@@ -56,8 +57,18 @@ describe("classifyPr", () => {
   it("proposes archiving anything untouched for a week, draft or not", () => {
     expect(classifyPr(pr({ draft: true, updatedAt: minutesBefore(8 * 24 * 60) }), pass, NOW)).toMatchObject({ stage: "stale", move: "archive", owner: "operator" });
   });
-  it("never calls a pull request ready when GitHub blocks it", () => {
-    expect(classifyPr(pr({ mergeableState: "blocked" }), pass, NOW).stage).toBe("needs-fix");
+  it("never calls a pull request ready when GitHub blocks it, and sends no worker at a rule", () => {
+    expect(classifyPr(pr({ mergeableState: "blocked" }), pass, NOW)).toMatchObject({ stage: "needs-fix", owner: "author", move: "wait" });
+    expect(classifyPr(pr({ mergeableState: "has_hooks" }), pass, NOW).stage).not.toBe("ready");
+  });
+  it("offers an old pull request that is ready for merge, not archive", () => {
+    expect(classifyPr(pr({ updatedAt: minutesBefore(30 * 24 * 60) }), pass, NOW).stage).toBe("ready");
+  });
+  it("never sends Ellis to a fork's branch, the base branch or an odd branch name", () => {
+    expect(classifyPr(pr({ checks: "failing", headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ owner: "author", move: "wait" });
+    expect(classifyPr(pr({ checks: "failing", headRef: "main" }), pass, NOW).move).toBe("wait");
+    expect(classifyPr(pr({ checks: "failing", headRef: "x;rm -rf" }), pass, NOW).move).toBe("wait");
+    expect(classifyPr(pr({ checks: "failing" }), pass, NOW).move).toBe("fix");
   });
 });
 
@@ -68,6 +79,8 @@ describe("placePrs", () => {
     expect(first[0].waitingMinutes).toBe(0);
     expect(placePrs(ledger, [{ pr: pr(), review: pass }], NOW)[0].waitingMinutes).toBe(90);
     expect(placePrs(ledger, [{ pr: pr({ headSha: "def5678" }), review: pass }], NOW)[0].waitingMinutes).toBe(0);
+    placePrs(ledger, [], NOW, undefined, ["acme/storefront"]);
+    expect(Object.keys(ledger.prs)).toEqual(["acme/storefront#12"]);
     placePrs(ledger, [], NOW);
     expect(ledger.prs).toEqual({});
   });
@@ -131,7 +144,8 @@ describe("fix tasks", () => {
     const task = project.tasks.find((t) => t.id === id)!;
     expect(task.persona).toBe("ellis");
     expect(task.sourceId).toBe(fixSourceId(flow));
-    expect(task.acceptance.join(" ")).toContain("Push only to pdf-export, never force");
+    expect(task.acceptance.join(" ")).toContain("git push origin HEAD:refs/heads/pdf-export, never force");
+    expect(() => prepareFixTask(project, { ...flow, headRepo: "someone/fork" }, NOW)).toThrow(/isn't one a worker may push to/);
     const plan = project.plans.find((p) => p.id === task.planId)!;
     expect(plan).toMatchObject({ status: "paused", source: { kind: "pr-flow" } });
     task.status = "running";

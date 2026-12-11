@@ -52,10 +52,16 @@ export function MergeDock() {
 
 /** "(3) arcadia" while pull requests wait on the operator for 4 hours or more. */
 function usePageTitle(view: PrFlowView) {
-  const original = useRef(document.title.replace(/^\(\d+\)\s+/, ""));
+  const count = view.on && view.waiting > 0 && view.rung >= 3 ? view.waiting : 0;
   useEffect(() => {
-    document.title = view.on && view.waiting > 0 && view.rung >= 3 ? `(${view.waiting}) ${original.current}` : original.current;
-  }, [view.on, view.waiting, view.rung]);
+    if (!count) return;
+    const prefix = `(${count}) `;
+    // Prefix whatever the page's title is, and take only our prefix off again.
+    document.title = prefix + document.title.replace(/^\(\d+\)\s+/, "");
+    return () => {
+      if (document.title.startsWith(prefix)) document.title = document.title.slice(prefix.length);
+    };
+  }, [count]);
 }
 
 function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
@@ -156,6 +162,13 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
   const bump = useBump();
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
+  // Merge all is several merges that can't be undone here: the first tap arms it, the second merges.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
@@ -237,8 +250,17 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
         {yours.length > 0 && (
           <section className="stack" aria-label="Waiting on you">
             {ready.length > 1 && (
-              <button type="button" className="btn btn-primary btn-large" disabled={busy !== null} onClick={() => void mergeAll(ready)}>
-                {busy === "all" ? "Merging…" : `Merge all ${ready.length}`}
+              <button
+                type="button"
+                className="btn btn-primary btn-large"
+                disabled={busy !== null}
+                onClick={() => {
+                  if (!armed) return setArmed(true);
+                  setArmed(false);
+                  void mergeAll(ready);
+                }}
+              >
+                {busy === "all" ? "Merging…" : armed ? `Tap again to merge all ${ready.length}` : `Merge all ${ready.length}`}
               </button>
             )}
             <ul className="merge-list">
@@ -355,7 +377,7 @@ function PrRow({ pr, children }: { pr: FlowPr; children?: React.ReactNode }) {
       <div className="stack grow" style={{ gap: 0, minWidth: 0 }}>
         <span className="merge-title">{pr.title}</span>
         <span className="t-small">
-          {pr.repo.split("/")[1]} <ExtLink url={pr.url} /> · {pr.why}
+          {pr.repo.split("/")[1]} <ExtLink url={pr.url} /> at <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code> · {pr.why}
           {pr.waitingMinutes >= 15 && pr.owner === "operator" ? ` Waiting ${formatWait(pr.waitingMinutes)}.` : ""}
         </span>
       </div>

@@ -115,13 +115,15 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     title: string;
     draft?: boolean;
     user?: { login?: string } | null;
-    head?: { sha?: string; ref?: string };
+    head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
     base?: { ref?: string };
     created_at: string;
     updated_at: string;
   }[];
-  return Promise.all(
-    list.map(async (item) => {
+  return mapLimited(
+    list,
+    4,
+    async (item) => {
       const details = await githubPrReader(item.html_url);
       let mergeableState = "unknown";
       try {
@@ -139,12 +141,27 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         draft: !!item.draft,
         headSha: item.head?.sha ?? "",
         headRef: item.head?.ref ?? "",
+        headRepo: item.head?.repo?.full_name?.toLowerCase() ?? null,
         baseRef: item.base?.ref ?? "",
         createdAt: item.created_at,
         updatedAt: item.updated_at,
         checks: details.checks,
         mergeableState
       } satisfies OpenPr;
-    })
+    }
   );
+}
+
+/** Maps with at most `limit` running at once, in order. */
+async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }

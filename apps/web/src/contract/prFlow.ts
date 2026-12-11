@@ -27,6 +27,7 @@ export interface FlowPr {
   draft: boolean;
   headSha: string;
   headRef: string;
+  headRepo: string | null;
   baseRef: string;
   createdAt: string;
   updatedAt: string;

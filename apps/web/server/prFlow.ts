@@ -44,7 +44,9 @@ export interface PrFlowApiLike {
   prFlowLedger(): FlowLedger;
   savePrFlowLedger(ledger: FlowLedger): void;
   prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
-  launchPrFix(slug: string, pr: FlowPr, deps: never): Promise<{ taskId: string; persona: string }>;
+  /** This head already has a fix task in any state. */
+  prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
+  launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
 export interface PrFlowOptions {
@@ -88,6 +90,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const maxReviews = opts.maxReviews ?? 2;
   /** Heads the sweep has already started a review of, so a failing review isn't restarted forever. */
   const autoReviewed = new Set<string>();
+  /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
+  const autoFixed = new Set<string>();
   let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch };
   let inFlight: Promise<PrFlowView> | null = null;
   let seq = 0;
@@ -139,6 +143,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const at = now();
     const repos = await opts.repos();
     const problems: string[] = [];
+    const unread: string[] = [];
     const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
     for (const repo of repos) {
       let open: OpenPr[];
@@ -146,6 +151,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         open = await opts.list(repo);
       } catch (error) {
         problems.push(`${repo}: ${error instanceof Error ? error.message : String(error)}`);
+        unread.push(repo);
         continue;
       }
       const slug = await opts.projectOf(repo).catch(() => null);
@@ -156,7 +162,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
     const ledger = opts.api.prFlowLedger();
-    let prs = placePrs(ledger, found, at, settings);
+    let prs = placePrs(ledger, found, at, settings, unread);
     const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
 
     // Keep review moving: start one per head that needs it, a few at a time.
@@ -171,15 +177,20 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       reviewing += 1;
       opts.onLog?.(`PR flow: started an independent review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
     }
-    if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings);
+    if (reviewing) prs = placePrs(ledger, found.map((f) => ({ ...f, review: toFlowReview(opts.reviews.status(requestFor(f.slug ?? "", f.pr))) })), at, settings, unread);
 
     // Optionally keep fixes moving too: one fix worker per sweep.
     if (opts.autoFix && opts.launch) {
-      const next = prs.find((pr) => pr.stage === "needs-fix" && pr.move === "fix" && slugOf.get(prKey(pr)));
+      // Once per head: a failed, finished or refused fix waits for a new head or the operator's press.
+      const next = prs.find((pr) => {
+        const slug = slugOf.get(prKey(pr));
+        return pr.stage === "needs-fix" && pr.move === "fix" && slug && !autoFixed.has(`${prKey(pr)}@${pr.headSha}`) && !opts.api.prFixTried(slug, pr);
+      });
       if (next) {
         const slug = slugOf.get(prKey(next))!;
+        autoFixed.add(`${prKey(next)}@${next.headSha}`);
         try {
-          const started = await opts.api.launchPrFix(slug, next, opts.launch as never);
+          const started = await opts.api.launchPrFix(slug, next, opts.launch as never, "loop");
           next.fixing = true;
           next.move = "wait";
           record({ move: "fix", by: "sweep", repo: next.repo, number: next.number, headSha: next.headSha, outcome: "done", task: started.taskId });

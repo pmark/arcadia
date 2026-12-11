@@ -157,7 +157,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
-  if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
+  if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({

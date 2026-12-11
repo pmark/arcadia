@@ -39,11 +39,17 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; act: (input: PrA
   const [view, setView] = useState<PrFlowView>(PR_FLOW_OFF);
   useEffect(() => {
     let live = true;
+    let off = false;
     const read = () => {
-      if (document.visibilityState !== "visible") return;
+      // A host that says the flow is off stays off until the page reloads.
+      if (off || document.visibilityState !== "visible") return;
       client.current
         .view()
-        .then((v) => live && setView(v))
+        .then((v) => {
+          if (!live) return;
+          off = !v.on;
+          setView(v);
+        })
         .catch(() => {});
     };
     read();

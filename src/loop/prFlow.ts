@@ -40,6 +40,8 @@ export interface OpenPr {
   draft: boolean;
   headSha: string;
   headRef: string;
+  /** owner/name the head branch lives in; differs from repo for a fork's pull request. */
+  headRepo: string | null;
   baseRef: string;
   createdAt: string;
   updatedAt: string;
@@ -80,10 +82,31 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** Sorts one pull request into its stage. */
 export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
+  const sorted = sortPr(pr, review);
+  // Ready beats stale: a reviewed, green pull request is offered for merge however old it is.
+  if (sorted.stage === "ready") return sorted;
   const idle = now.getTime() - Date.parse(pr.updatedAt);
   if (Number.isFinite(idle) && idle >= settings.staleDays * DAY) {
     return { stage: "stale", owner: "operator", move: "archive", why: `Untouched for ${Math.floor(idle / DAY)} days. Archive it (closed, branch kept) or say what it needs.` };
   }
+  // Ellis fixes only a branch in the same repository that isn't the base: never a fork's, never main.
+  if (sorted.move === "fix" && !fixable(pr)) return { ...sorted, owner: "author", move: "wait", why: `${sorted.why} Its branch is ${pr.headRepo && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase() ? "in a fork" : "not one a worker may push to"}, so its author must fix it.` };
+  return sorted;
+}
+
+/** A branch name a worker may be told to push to: same repository, not the base, plain characters only. */
+export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "baseRef">): boolean {
+  return (
+    !!pr.headRepo &&
+    pr.headRepo.toLowerCase() === pr.repo.toLowerCase() &&
+    pr.headRef !== pr.baseRef &&
+    !["main", "master", "trunk", "develop"].includes(pr.headRef) &&
+    /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(pr.headRef) &&
+    !pr.headRef.includes("..")
+  );
+}
+
+function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
   if (pr.draft) return { stage: "draft", owner: "author", move: "wait", why: "Still a draft." };
   if (pr.mergeableState === "dirty") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It has merge conflicts with its base branch." };
   if (pr.checks === "failing") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "A check is failing." };
@@ -96,11 +119,11 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   if (pr.checks === "pending" || pr.mergeableState === "unknown" || pr.mergeableState === "unstable") {
     return { stage: "checking", owner: "github", move: "wait", why: "Checks are still running." };
   }
-  if (pr.mergeableState === "clean" || (pr.mergeableState === "has_hooks" && pr.checks !== "unknown")) {
+  if (pr.mergeableState === "clean") {
     return { stage: "ready", owner: "operator", move: "merge", why: "Reviewed, green and merges cleanly. Only your merge is missing." };
   }
-  // blocked (a required rule GitHub enforces isn't met) or anything new.
-  return { stage: "needs-fix", owner: "ellis", move: "fix", why: `GitHub won't merge it yet (${pr.mergeableState}).` };
+  // blocked (a required rule such as an approval isn't met), has_hooks, or anything new: no code fix will do.
+  return { stage: "needs-fix", owner: "author", move: "wait", why: `GitHub won't merge it yet (${pr.mergeableState}): a rule on the repository isn't met.` };
 }
 
 /** True when the operator is the one holding this pull request up. */
@@ -147,7 +170,14 @@ export const prKey = (pr: { repo: string; number: number }) => `${pr.repo.toLowe
  * clock restarts when the stage changes or, for "ready", when the head moves
  * (a new head is new work to look at). Closed pull requests leave the ledger.
  */
-export function placePrs(ledger: FlowLedger, open: readonly { pr: OpenPr; review: FlowReview; fixing?: boolean }[], now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS): FlowPr[] {
+export function placePrs(
+  ledger: FlowLedger,
+  open: readonly { pr: OpenPr; review: FlowReview; fixing?: boolean }[],
+  now: Date,
+  settings: FlowSettings = DEFAULT_FLOW_SETTINGS,
+  /** Repositories this sweep couldn't read: their entries stay, so their clocks don't restart. */
+  unread: readonly string[] = []
+): FlowPr[] {
   const seen = new Set<string>();
   const stamp = now.toISOString();
   const placed = open.map(({ pr, review, fixing }) => {
@@ -162,7 +192,8 @@ export function placePrs(ledger: FlowLedger, open: readonly { pr: OpenPr; review
     const waitingMinutes = Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / 60_000));
     return { ...pr, ...sorted, review, since, waitingMinutes, ...(fixing ? { fixing: true } : {}) };
   });
-  for (const key of Object.keys(ledger.prs)) if (!seen.has(key)) delete ledger.prs[key];
+  const keep = new Set(unread.map((repo) => repo.toLowerCase()));
+  for (const key of Object.keys(ledger.prs)) if (!seen.has(key) && !keep.has(key.slice(0, key.lastIndexOf("#")))) delete ledger.prs[key];
   ledger.sweptAt = stamp;
   return placed.sort(byUrgency);
 }
@@ -246,7 +277,7 @@ export function fixTask(pr: FlowPr): { title: string; acceptance: string[] } {
   return {
     title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
     acceptance: [
-      `Work on the pull request's own branch: git fetch origin ${pr.headRef} && git checkout -B ${pr.headRef} FETCH_HEAD. Push only to ${pr.headRef}, never force; open no new pull request.`,
+      `Work on the pull request's own head: git fetch origin pull/${pr.number}/head && git checkout --detach FETCH_HEAD. Push only with git push origin HEAD:refs/heads/${pr.headRef}, never force; open no new pull request.`,
       `Fix why it can't merge: ${pr.why}`,
       `${pr.url} has passing checks and merges cleanly with ${pr.baseRef} (update it from ${pr.baseRef} with a merge commit when it is behind or conflicts).`,
       "Report the pull request link when done; its new head gets a fresh independent review."
@@ -264,6 +295,7 @@ export const fixSourceId = (pr: { repo: string; number: number; headSha: string 
  * Refuses when a worker is already on it. Mutates the project; the caller writes it.
  */
 export function prepareFixTask(project: LoopProject, pr: FlowPr, now: Date): string {
+  if (!fixable(pr)) throw new Error(`#${pr.number}'s branch isn't one a worker may push to (a fork, the base branch, or an unusual name).`);
   const sourceId = fixSourceId(pr);
   const existing = project.tasks.find((task) => task.sourceId === sourceId && !task.withdrawn);
   if (existing) {
@@ -284,6 +316,12 @@ export function prepareFixTask(project: LoopProject, pr: FlowPr, now: Date): str
   plan.updatedAt = now.toISOString();
   const { title, acceptance } = fixTask(pr);
   return addTask(project, { planId: plan.id, title, acceptance, persona: "ellis", sourceId }, now).id;
+}
+
+/** True when this head already has a fix task in any state (the sweep starts at most one per head). */
+export function hasFixTask(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
+  const sourceId = fixSourceId(pr);
+  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn);
 }
 
 /** True when a fix worker is running on (or waiting on the operator for) this head. */

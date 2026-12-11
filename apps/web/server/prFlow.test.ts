@@ -19,6 +19,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
     draft: false,
     headSha: "abc1234",
     headRef: "pdf-export",
+    headRepo: "acme/storefront",
     baseRef: "main",
     createdAt: "2026-12-11T00:00:00Z",
     updatedAt: "2026-12-11T11:00:00Z",
@@ -28,7 +29,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const reviews: ReviewGate = {
@@ -54,8 +55,9 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       ledger = structuredClone(l);
     },
     prFixing: () => false,
-    launchPrFix: async (slug, pr) => {
-      fixes.push(`${slug} ${pr.repo}#${pr.number}`);
+    prFixTried: () => false,
+    launchPrFix: async (slug, pr, _deps, by) => {
+      fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
       return { taskId: "t1", persona: "ellis" };
     }
   };
@@ -82,6 +84,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       }
     },
     launch: opts.launch ? {} : undefined,
+    autoFix: opts.autoFix,
     ping: (p) => {
       pings.push(p);
     },
@@ -118,6 +121,13 @@ describe("PR flow sweep", () => {
     expect(h.started).toHaveLength(1);
   });
 
+  it("with auto-fix on, starts Ellis once per head as the loop, not the operator", async () => {
+    const h = harness({ prs: [open({ checks: "failing" })], launch: true, autoFix: true });
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.fixes).toEqual(["storefront acme/storefront#12 loop"]);
+  });
+
   it("leaves fixes to a press unless auto-fix is on", async () => {
     const h = harness({ prs: [open({ checks: "failing" })], launch: true });
     expect((await h.flow.sweep()).prs[0]).toMatchObject({ stage: "needs-fix", move: "fix" });
@@ -127,7 +137,7 @@ describe("PR flow sweep", () => {
   it("says which repository it couldn't read and keeps going", async () => {
     const h = harness();
     const flow = createPrFlow({
-      api: { prFlowLedger: () => ({ prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null }), savePrFlowLedger: () => {}, prFixing: () => false, launchPrFix: async () => ({ taskId: "", persona: "" }) },
+      api: { prFlowLedger: () => ({ prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null }), savePrFlowLedger: () => {}, prFixing: () => false, prFixTried: () => false, launchPrFix: async () => ({ taskId: "", persona: "" }) },
       list: async () => {
         throw new Error("HTTP 404");
       },

@@ -8,6 +8,7 @@ export function fixturePrs(now = Date.now()): FlowPr[] {
     author: "claudia-atlas",
     draft: false,
     baseRef: "main",
+    headRepo: null as string | null,
     createdAt: minutesAgo(now, 60 * 30),
     checks: "passing" as const,
     mergeableState: "clean"
