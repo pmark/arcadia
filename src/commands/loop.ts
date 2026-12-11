@@ -378,6 +378,8 @@ export function registerLoopCommands(program: Command): void {
               appUrl: loopApi.store.readConfig().appUrl,
               autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
               autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
+              // Keep each checkout's default branch at the latest merged code (operator, 2026-12-11); fast-forward only.
+              pull: process.env.ARCADIA_PR_FLOW_PULL !== "0",
               files: githubPrFiles,
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
@@ -429,7 +431,7 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; files?: typeof githubPrFiles; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; files?: typeof githubPrFiles; extraRepos?: string[] };
   }): Promise<{
     server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;

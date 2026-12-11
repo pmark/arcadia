@@ -39,6 +39,7 @@ import {
   type OpenPr,
   type PrFile
 } from "../../../src/loop/prFlow.ts";
+import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
 import type { ConversationLog } from "./coordinator.ts";
@@ -92,6 +93,11 @@ export interface PrFlowOptions {
   autoMerge?: boolean;
   /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
+  /**
+   * Keeps each registered checkout's default branch at the latest merged code (fast-forward only,
+   * src/loop/syncMain.ts), at the start of every sweep, so after every merge too.
+   */
+  syncCheckouts?: () => Promise<{ slug: string; result: SyncResult }[]>;
   /** After the sweep merges something, how soon to read GitHub again (default a minute). */
   resweepMs?: number;
   /** Merges the sweep may make at once. */
@@ -116,6 +122,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoReviewed = new Set<string>();
   /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
   const autoFixed = new Set<string>();
+  /** Pull problems already noted in a conversation. */
+  const toldPull = new Set<string>();
   /** Heads the sweep has asked GitHub to update from their base. */
   const updated = new Set<string>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
@@ -178,6 +186,26 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const at = now();
     const repos = await opts.repos();
     const problems: string[] = [];
+    if (opts.syncCheckouts) {
+      try {
+        for (const { slug, result } of await opts.syncCheckouts()) {
+          if (result.state === "updated") {
+            record({ move: "pull", by: "arcadia", slug, branch: result.branch, from: result.from, to: result.to, outcome: "done" });
+            opts.onLog?.(`PR flow: ${slug}'s local ${result.branch} moved forward ${result.from.slice(0, 7)} → ${result.to.slice(0, 7)}.`);
+          } else if (result.state === "skipped") {
+            const line = `${slug}: local ${result.branch ?? "default branch"} wasn't updated, because ${result.why}.`;
+            problems.push(line);
+            // Said once in the Project's conversation; the sheet repeats it every sweep until it clears.
+            if (!toldPull.has(line)) {
+              toldPull.add(line);
+              await note(slug, `${line} Arcadia only ever fast-forwards it, so it left it for you.`);
+            }
+          }
+        }
+      } catch (error) {
+        problems.push(`Keeping local branches current failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const unread: string[] = [];
     const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
     for (const repo of repos) {

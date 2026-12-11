@@ -1,0 +1,64 @@
+/**
+ * Keep a local checkout's default branch at the latest merged code.
+ *
+ * Only ever a fast-forward: it never merges, rebases, resets, stashes or
+ * touches a branch other than the default one. When the default branch is
+ * checked out it moves only with a clean working tree; when another branch is
+ * checked out it moves the default branch's ref alone (git refuses unless it
+ * is a fast-forward). Anything else is left as it is and said why, so the
+ * operator can decide.
+ */
+import { execFile } from "node:child_process";
+
+export type SyncResult =
+  | { state: "updated"; branch: string; from: string; to: string }
+  | { state: "current"; branch: string; at: string }
+  | { state: "skipped"; branch: string | null; why: string };
+
+export type GitRunner = (args: string[], cwd: string) => Promise<{ ok: boolean; out: string; err: string }>;
+
+/** Runs git without blocking the host's event loop (a fetch can take seconds). */
+export const runGit: GitRunner = (args, cwd) =>
+  new Promise((resolve) =>
+    execFile("git", args, { cwd, encoding: "utf8", timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (error, stdout, stderr) =>
+      resolve({ ok: !error, out: String(stdout ?? "").trim(), err: String(stderr || error?.message || "").trim() })
+    )
+  );
+
+/** Fast-forwards the checkout's default branch to origin's, when that is safe. */
+export async function syncDefaultBranch(repoPath: string, git: GitRunner = runGit): Promise<SyncResult> {
+  const head = await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repoPath);
+  const branch = head.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : "main";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) || branch.includes("..")) return { state: "skipped", branch: null, why: `origin's default branch (${branch}) isn't a plain name` };
+  const fetched = await git(["fetch", "--quiet", "origin", `refs/heads/${branch}:refs/remotes/origin/${branch}`], repoPath);
+  if (!fetched.ok) return { state: "skipped", branch, why: `git fetch failed: ${lastLine(fetched.err)}` };
+  const local = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath);
+  const remote = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], repoPath);
+  if (!local.ok || !remote.ok) return { state: "skipped", branch, why: `no local ${branch} branch to keep current` };
+  if (local.out === remote.out) return { state: "current", branch, at: local.out };
+  if (!(await git(["merge-base", "--is-ancestor", local.out, remote.out], repoPath)).ok) {
+    return { state: "skipped", branch, why: `local ${branch} has commits that aren't on origin, so it can't simply move forward` };
+  }
+  // A worktree elsewhere with this branch checked out would be left behind its own branch: leave it to its owner.
+  const trees = await git(["worktree", "list", "--porcelain"], repoPath);
+  const top = await git(["rev-parse", "--show-toplevel"], repoPath);
+  const elsewhere = trees.out
+    .split("\n\n")
+    .some((block) => block.includes(`\nbranch refs/heads/${branch}`) && !block.startsWith(`worktree ${top.out}\n`));
+  if (elsewhere) return { state: "skipped", branch, why: `${branch} is checked out in another worktree` };
+  const current = await git(["symbolic-ref", "--quiet", "--short", "HEAD"], repoPath);
+  if (current.ok && current.out === branch) {
+    const dirty = await git(["status", "--porcelain", "--untracked-files=no"], repoPath);
+    if (!dirty.ok) return { state: "skipped", branch, why: `git status failed: ${lastLine(dirty.err)}` };
+    if (dirty.out) return { state: "skipped", branch, why: `${branch} is checked out with uncommitted changes` };
+    const ff = await git(["merge", "--ff-only", "--quiet", `refs/remotes/origin/${branch}`], repoPath);
+    if (!ff.ok) return { state: "skipped", branch, why: `fast-forward failed: ${lastLine(ff.err)}` };
+  } else {
+    // Another branch (or a detached head) is checked out: move only the default branch's ref, compare-and-swap on its old value.
+    const moved = await git(["update-ref", `refs/heads/${branch}`, remote.out, local.out], repoPath);
+    if (!moved.ok) return { state: "skipped", branch, why: `couldn't move ${branch}: ${lastLine(moved.err)}` };
+  }
+  return { state: "updated", branch, from: local.out, to: remote.out };
+}
+
+const lastLine = (text: string) => text.split("\n").filter(Boolean).at(-1) ?? "no output";

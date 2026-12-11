@@ -24,6 +24,7 @@ import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
 import type { ConversationTaskInput } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
@@ -77,6 +78,8 @@ export interface PrFlowDeps {
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
+  /** Fast-forward each registered checkout's default branch every sweep (on unless ARCADIA_PR_FLOW_PULL=0). */
+  pull?: boolean;
   /** Merge ready pull requests without the operator unless consequential (ARCADIA_PR_FLOW_AUTO_MERGE=1). */
   autoMerge?: boolean;
   /** The files a pull request changes (src/loop/github.ts githubPrFiles). */
@@ -196,6 +199,16 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
+          syncCheckouts: opts.prFlow.pull
+            ? async () => {
+                const out: { slug: string; result: SyncResult }[] = [];
+                for (const p of (await source.portfolio()).projects) {
+                  const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
+                  if (repoPath) out.push({ slug: p.slug, result: await syncDefaultBranch(repoPath) });
+                }
+                return out;
+              }
+            : undefined,
           files: opts.prFlow.files,
           log: conversationLog,
           logFile: join(webState, "pr-flow-actions.jsonl"),
@@ -255,7 +268,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", Discord pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

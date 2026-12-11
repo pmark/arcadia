@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
+import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import { createPrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
 
@@ -29,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[] } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -97,6 +98,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     launch: opts.launch ? {} : undefined,
     autoFix: opts.autoFix,
     autoMerge: opts.autoMerge,
+    syncCheckouts: opts.sync ? async () => opts.sync!.map((result) => ({ slug: "storefront", result })) : undefined,
     files: async () => {
       if (opts.files instanceof Error) throw opts.files;
       return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];
@@ -146,6 +148,13 @@ describe("PR flow sweep", () => {
     expect(view.prs[0]).toMatchObject({ owner: "arcadia", move: "wait" });
     await h.flow.sweep();
     expect(h.calls.filter((c) => c.startsWith("update"))).toHaveLength(1);
+  });
+
+  it("keeps local main current on each sweep and says when it couldn't", async () => {
+    const h = harness({ sync: [{ state: "updated", branch: "main", from: "aaaaaaa1", to: "bbbbbbb2" }, { state: "skipped", branch: "main", why: "main is checked out with uncommitted changes" }] });
+    const view = await h.flow.sweep();
+    expect(readFileSync(h.logFile, "utf8")).toContain('"move":"pull"');
+    expect(view.problems).toEqual(["storefront: local main wasn't updated, because main is checked out with uncommitted changes."]);
   });
 
   it("tells GitHub a head waits for a reviewer when the review slots are full, once per head", async () => {
