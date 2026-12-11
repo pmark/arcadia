@@ -1293,3 +1293,250 @@ a.btn-answer {
 .kind-tag {
   white-space: nowrap;
 }
+
+/* ---------- Voice preview (UX-VISION.md; off unless ?voice=1) ---------- */
+main[data-labs] {
+  /* Room for the caption dock, so it never covers the last row. */
+  padding-bottom: calc(var(--size-target-min) * 4);
+}
+.mic[data-state="listening"] {
+  border-color: var(--color-status-working);
+  box-shadow: 0 0 0 2px var(--color-status-working);
+  animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
+}
+.mic[data-state="speaking"] {
+  border-color: var(--color-line-strong);
+}
+.mic[data-state="working"] .glyph {
+  animation: listen-breathe var(--motion-duration-settle) var(--motion-ease-standard) infinite alternate;
+}
+@keyframes listen-breathe {
+  50% {
+    transform: scale(1.04);
+    opacity: 0.85;
+  }
+}
+@media (max-width: 700px) {
+  .mic .t-label {
+    display: none;
+  }
+}
+
+.caption-dock {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  left: 50%;
+  bottom: var(--space-gap-related);
+  transform: translateX(-50%);
+  width: min(calc(var(--space-measure) + var(--space-gap-section)), calc(100vw - var(--space-gap-group)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  background: var(--color-surface-raised);
+  box-shadow: var(--elevation-overlay-shadow);
+  backdrop-filter: blur(var(--blur-chrome));
+}
+.captions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-height: calc(var(--size-target-min) * 3);
+  overflow: auto;
+}
+.caption {
+  display: grid;
+  grid-template-columns: calc(var(--size-target-min) * 1.6) 1fr;
+  gap: var(--space-gap-related);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+  animation: fade-in var(--motion-duration-quick) var(--motion-ease-enter);
+}
+.caption[data-who="arcadia"] {
+  color: var(--color-ink-primary);
+}
+.caption[data-who="you"],
+.caption[data-who="phone"],
+.caption[data-who="screen"] {
+  color: var(--color-ink-secondary);
+}
+.caption[data-interim] {
+  opacity: var(--state-stale);
+}
+.confirm {
+  padding: var(--space-gap-tight) 0;
+  border-top: 1px solid var(--color-line-subtle);
+}
+.command {
+  display: flex;
+  gap: var(--space-gap-related);
+}
+.command .field {
+  flex: 1;
+}
+
+/* Activity: the crew at work, and the latest change landing. */
+.activity {
+  position: relative;
+}
+.activity > summary {
+  list-style: none;
+  gap: var(--space-gap-tight);
+  max-width: min(40vw, calc(var(--space-measure) / 2));
+}
+.activity > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-latest {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--type-small-family);
+  font-weight: normal;
+  animation: arrival var(--motion-duration-arrival) var(--motion-ease-standard);
+}
+@keyframes arrival {
+  0% {
+    opacity: 0;
+    transform: translateY(40%);
+  }
+  6% {
+    opacity: 1;
+    transform: none;
+    filter: brightness(1.25);
+  }
+  100% {
+    filter: none;
+  }
+}
+.activity-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-gap-tight));
+  z-index: var(--elevation-overlay-z);
+  width: min(calc(100vw - var(--space-gap-group)), calc(var(--space-measure) * 0.8));
+  max-height: 60vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  padding: var(--space-inset-control);
+  background: var(--color-surface-raised);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.activity-list ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+@media (max-width: 700px) {
+  .activity-latest {
+    display: none;
+  }
+}
+
+/* Switcher (Ctrl+K). */
+.switcher {
+  position: fixed;
+  z-index: calc(var(--elevation-overlay-z) + 1);
+  left: 50%;
+  top: calc(var(--size-target-min) * 2);
+  transform: translateX(-50%);
+  width: min(calc(var(--space-measure) * 0.9), calc(100vw - var(--space-gap-group)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  padding: var(--space-inset-control);
+  background: var(--color-surface-raised);
+  box-shadow: var(--elevation-overlay-shadow);
+  animation: fade-in var(--motion-duration-quick) var(--motion-ease-enter);
+}
+.switch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 55vh;
+  overflow: auto;
+}
+.switch-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.switch-item[aria-selected="true"] {
+  background: var(--color-surface-sunken);
+  box-shadow: inset 3px 0 0 var(--color-line-focus);
+}
+
+/* Remote: the phone as the big screen's remote. */
+.remote {
+  max-width: var(--space-measure);
+  margin-inline: auto;
+  width: 100%;
+}
+.talk-big {
+  width: 100%;
+  min-height: calc(var(--size-target-min) * 2.5);
+  font-size: var(--type-heading-size);
+  gap: var(--space-gap-group);
+}
+.talk-big .glyph {
+  width: var(--size-glyph-mark);
+  height: var(--size-glyph-mark);
+}
+.talk-big[data-state="listening"] {
+  border-color: var(--color-status-working);
+  box-shadow: 0 0 0 3px var(--color-status-working);
+  animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
+}
+.remote-quick,
+.remote-places {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--size-target-min) * 3.5)), 1fr));
+  gap: var(--space-gap-related);
+}
+.remote-places {
+  grid-template-columns: 1fr;
+}
+.remote-place {
+  width: 100%;
+  justify-content: flex-start;
+}
+.caption.muted {
+  display: block;
+}
+@media (max-width: 700px) {
+  .crumb-remote {
+    display: none;
+  }
+  .caption-dock {
+    bottom: 0;
+    width: 100vw;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+}
+/* On a desk, the dock sits bottom right, over the map, clear of the conversation's composer. */
+@media (min-width: 901px) {
+  .caption-dock {
+    left: auto;
+    right: var(--space-gap-related);
+    transform: none;
+    width: min(calc(var(--space-measure) * 0.75), calc(100vw - var(--space-gap-group)));
+  }
+}
+.remote .spread.panel {
+  padding: var(--space-gap-tight);
+}

@@ -144,6 +144,25 @@ A worker's session is its own Claude Code transcript (`~/.claude/projects/<folde
 
 Resume holds every rail a Launch does (OFF switch, pause, caps, spend guard). It refuses while the worker runs, while a question card waits (answer the card instead), and for a task that never ran. An open failure card is sealed as "Try again" with your words.
 
+## Voice preview (off by default)
+
+The first slice of [the UX vision](../../docs/design/UX-VISION.md): talk to Arcadia, hear it answer, watch activity land, jump anywhere, and use a phone as the big screen's remote. Nothing of it runs until you turn it on for a browser.
+
+| Switch | Where | What it turns on |
+|---|---|---|
+| `?voice=1` (remembered; `?voice=0` turns it off) | the browser | Talk button (Alt+V), read-aloud, captions dock with a typed command line, activity in the chrome, the Ctrl+K / Cmd+K switcher, and `#/remote` |
+| `ARCADIA_OPERATOR_SESSION=1` | the host process | The shared session: the phone and the big screen see each other, follow "Show on the big screen", share captions and re-read at once when either one changes something |
+
+**Things to say** (or type): "what's new", "read the card", "next card", "option two" then "yes", "the recommended one", "go to NumberTrek", "how is PPN", "pause" then "undo", "add task Write release notes" then "yes", "tell Rowan what's blocking billing" then "yes", "repeat", "stop", "help". Anything that isn't a command, said inside a project, is offered to the coordinator and waits for your yes.
+
+**Rules it keeps.** Answering a Card, adding a task and sending words to the coordinator are read back and wait for "yes" (or the Yes button). Pause happens at once and offers undo. Arcadia speaks only in answer to you; a new Card gets one soft sound and a caption. Everything spoken is also written in the captions dock. A Card answered by voice carries the note "Answered by voice".
+
+**Phone as remote.** Open `http://<host>/?voice=1#/remote` on the phone (from the Mac over Tailscale, as in step 7 above, with the host also started with `ARCADIA_OPERATOR_SESSION=1`), and the stage at `/?voice=1` on the laptop or iPad. The phone shows what the big screen is on, a big Talk button, the current Card with its options, and buttons for what is hard to say: picking a project to show on the big screen, stepping through Cards, adding a note.
+
+**Limits.** Speech recognition is the browser's Web Speech API. Some browsers (Chrome among them) send the audio to their vendor's recognition service; Safari on iPhone and Mac supports it too. Arcadia stores only the recognised words, never audio, and listens only after you press Talk, until you stop speaking or press it again. Vibration works on Android, not iOS Safari. The shared session is in memory: a host restart forgets focus and captions (nothing in it is a record).
+
+Try it on fixtures: `pnpm --filter arcadia-web build && ARCADIA_OPERATOR_SESSION=1 ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web serve`, then open `http://127.0.0.1:3031/?voice=1` and, in a second window sized like a phone, `http://127.0.0.1:3031/?voice=1#/remote`.
+
 ## Design system in code
 
 - `scripts/build-tokens.mjs` turns `docs/design/tokens/*.json` into `src/styles/tokens.css` and a typed `src/design/tokens.ts`, and fails on any WCAG AA miss in DESIGN.md §3's allowed pairs (translucent surfaces composited over the canvas; the worst-case sky check is still owed).

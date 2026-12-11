@@ -9,6 +9,8 @@ import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource 
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
+import { SESSION_EVENTS_PATH, SESSION_STATUS_PATH, SESSION_STREAM_PATH, checkSessionInput, type SessionStatus } from "../src/contract/session.ts";
+import type { SessionHub } from "./session.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -23,6 +25,8 @@ export interface OperatorHandlerOptions {
   allowedHosts?: string[];
   /** The live coordinator conversation. Absent (the default), the room uses the plain say verb. */
   coordinator?: CoordinatorChat;
+  /** The shared multi-device session. Absent (the default), the session routes answer that it is off. */
+  session?: SessionHub;
 }
 
 const MAX_SAY = 4000;
@@ -60,6 +64,25 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
         return send(res, 200, status);
+      }
+      if (path === SESSION_STATUS_PATH || path === SESSION_STREAM_PATH || path === SESSION_EVENTS_PATH) {
+        if (req.method === "GET" && path === SESSION_STATUS_PATH) {
+          const status: SessionStatus = { live: !!opts.session };
+          return send(res, 200, status);
+        }
+        if (!opts.session) return send(res, 503, { error: "unavailable", message: "The shared session is off on this host" });
+        if (req.method === "GET" && path === SESSION_STREAM_PATH) {
+          const device = url.searchParams.get("device") ?? "";
+          const role = url.searchParams.get("role");
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(device) || (role !== "stage" && role !== "remote")) throw new OperatorError("invalid", "device and role (stage or remote) are required");
+          return opts.session.stream(req, res, { device, role });
+        }
+        if (req.method === "POST" && path === SESSION_EVENTS_PATH) {
+          const input = checkSessionInput(await readJson(req));
+          if (typeof input === "string") throw new OperatorError("invalid", input);
+          return send(res, 200, opts.session.publish(input));
+        }
+        return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       }
       const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
       if (streamed) {

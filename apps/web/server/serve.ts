@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
-import { coordinatorFromEnv, operatorAppHandler } from "./host.ts";
+import { coordinatorFromEnv, operatorAppHandler, sessionFromEnv } from "./host.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
@@ -66,6 +66,8 @@ export interface Served {
   url: string;
   /** "off", or the runtime named by ARCADIA_COORDINATOR_CHAT. */
   coordinator: string;
+  /** True when ARCADIA_OPERATOR_SESSION=1 turned on the shared phone-and-screen session. */
+  session: boolean;
   /** The coordinator's operator verbs are on (ARCADIA_COORDINATOR_ACTIONS=1). */
   coordinatorActions: boolean;
   /** "off", "read" (sessions only) or "resume" (sessions and launching). */
@@ -94,7 +96,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const source = createLoopSource(opts.api, { conversationsDir, launch, sessions, resume });
   const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir: join(opts.stateDir, "web"), env });
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
-  const server = createServer(operatorAppHandler({ source, coordinator, distDir, allowedHosts: opts.allowedHosts }));
+  const session = sessionFromEnv(env);
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -126,6 +129,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server,
     url: `http://${host}:${port}/`,
     coordinator: coordinator ? (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() : "off",
+    session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
     built: existsSync(join(distDir, "index.html"))

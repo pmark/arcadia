@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { matchProject, normalize, parse, resolveOption } from "./grammar.ts";
+import { cardSentence, confirmSentence, portfolioSummary, projectSentence, routeSentence } from "./sentences.ts";
+import { coalesce, diffActivity, type Snapshot } from "./activity.ts";
+import { createFixtureSource } from "../fixtures/source.ts";
+import type { DecisionCard, LoopPlan, LoopTask, Portfolio } from "../contract/operator.ts";
+
+const projects = [
+  { slug: "ppn", title: "Private Practice Now" },
+  { slug: "numbertrek", title: "NumberTrek" },
+  { slug: "midi-opener", title: "MIDI Opener" },
+  { slug: "arcadia", title: "Arcadia" }
+];
+
+describe("grammar", () => {
+  it("normalizes punctuation, case and please", () => {
+    expect(normalize("  What's NEW, please? ")).toBe("whats new");
+  });
+
+  it.each([
+    ["What's new?", { kind: "summary" }],
+    ["catch me up", { kind: "summary" }],
+    ["read the card", { kind: "read-card" }],
+    ["next card", { kind: "next-card" }],
+    ["option two", { kind: "choose", option: { index: 2 } }],
+    ["option to", { kind: "choose", option: { index: 2 } }],
+    ["choose option 3", { kind: "choose", option: { index: 3 } }],
+    ["pick the first", { kind: "choose", option: { index: 1 } }],
+    ["the recommended one", { kind: "choose", option: { recommended: true } }],
+    ["approve ship it", { kind: "choose", option: { label: "ship it" } }],
+    ["yes", { kind: "confirm" }],
+    ["never mind", { kind: "cancel" }],
+    ["stop", { kind: "stop" }],
+    ["undo", { kind: "undo" }],
+    ["pause", { kind: "pause", slug: null }],
+    ["pause PPN", { kind: "pause", slug: "ppn" }],
+    ["resume private practice now", { kind: "resume", slug: "ppn" }],
+    ["how is NumberTrek", { kind: "project-summary", slug: "numbertrek" }],
+    ["go to midi opener", { kind: "go", target: { kind: "project", slug: "midi-opener" } }],
+    ["Number Trek", { kind: "go", target: { kind: "project", slug: "numbertrek" } }],
+    ["go home", { kind: "go", target: { kind: "portfolio" } }],
+    ["show docs", { kind: "go", target: { kind: "tab", tab: "docs" } }],
+    ["seen", { kind: "seen" }]
+  ])("%s", (said, want) => {
+    expect(parse(said, projects)).toEqual(want);
+  });
+
+  it("keeps the operator's casing for a new task", () => {
+    expect(parse("Add a task: Export invoices as PDF", projects)).toEqual({ kind: "add-task", text: "Export invoices as PDF" });
+  });
+
+  it("sends words to the coordinator verbatim", () => {
+    expect(parse("Ask Rowan why the build failed", projects)).toEqual({ kind: "tell", text: "Ask Rowan why the build failed" });
+  });
+
+  it("does not guess at unknown words", () => {
+    expect(parse("make me a sandwich", projects)).toEqual({ kind: "unknown", text: "make me a sandwich" });
+    expect(parse("pause the moon", projects).kind).toBe("unknown");
+  });
+
+  it("refuses a project name that matches two equally", () => {
+    expect(matchProject("opener", [...projects, { slug: "door", title: "Door Opener" }])).toBeNull();
+  });
+
+  it("resolves option references", () => {
+    const options = [
+      { id: "a", label: "Ship it" },
+      { id: "b", label: "Hold for review" }
+    ];
+    expect(resolveOption({ index: 2 }, options, "a")?.id).toBe("b");
+    expect(resolveOption({ index: 5 }, options, "a")).toBeNull();
+    expect(resolveOption({ recommended: true }, options, "a")?.id).toBe("a");
+    expect(resolveOption({ label: "hold" }, options, null)?.id).toBe("b");
+    expect(resolveOption({ label: "two" }, options, null)?.id).toBe("b");
+  });
+});
+
+const card: DecisionCard = {
+  id: "c1",
+  project: "ppn",
+  taskId: null,
+  kind: "needs-you",
+  questionKey: "q",
+  title: "Which invoice layout",
+  body: "",
+  links: [],
+  options: [
+    { id: "a", label: "Simple", consequence: "One page, totals only" },
+    { id: "b", label: "Detailed", consequence: "Line items and tax" }
+  ],
+  recommended: "b",
+  createdAt: "2026-12-10T00:00:00Z",
+  batchId: null,
+  answer: null
+};
+
+describe("sentences", () => {
+  it("reads a card as question, numbered options, recommendation", () => {
+    expect(cardSentence(card, "Private Practice Now")).toBe(
+      "Private Practice Now. Which invoice layout? Option 1, Simple: One page, totals only. Option 2, Detailed: Line items and tax. Recommended: option 2."
+    );
+    expect(confirmSentence(card, 1)).toBe("Option 2, Detailed. Line items and tax. Say yes to answer, or cancel.");
+  });
+
+  it("reads an informational card with how to clear it", () => {
+    expect(cardSentence({ ...card, kind: "done", title: "PDF export merged", options: [], body: "PR 12 merged. More detail." })).toBe(
+      "PDF export merged. PR 12 merged. Say seen to clear it."
+    );
+  });
+
+  it("reads a route as stop k of n", () => {
+    const plan: LoopPlan = { id: "p", moduleId: null, title: "Billing", outcome: "", status: "approved", proposalId: null, priority: 1, approvedAt: null };
+    const task = (id: string, order: number, status: LoopTask["status"]): LoopTask => ({
+      id, planId: "p", title: `Task ${id}`, acceptance: [], persona: "ellis", status, dependsOn: [], order, attempts: [], openCardId: null
+    });
+    expect(routeSentence(plan, [task("a", 1, "done"), task("b", 2, "running"), task("c", 3, "ready")])).toBe("Billing: stop 2 of 3. Ellis is working on Task b.");
+    expect(routeSentence(plan, [task("a", 1, "done"), task("b", 2, "done")])).toBe("Billing: all 2 stops done.");
+    expect(routeSentence({ ...plan, status: "draft" }, [])).toBe("Billing: a draft, waiting for your approval.");
+  });
+
+  it("summarizes the fixture portfolio, leading with what needs you", async () => {
+    const source = createFixtureSource();
+    const portfolio = await source.portfolio();
+    const open = await source.cards({ open: true });
+    const line = portfolioSummary(portfolio, open);
+    const asking = open.filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
+    expect(line).toMatch(asking ? /^\d+ things? needs? you\. First, in .+: / : /^Nothing needs you\./);
+    expect(line).toMatch(/projects?:/);
+    const project = await source.project("ppn");
+    expect(projectSentence(project, 1)).toMatch(/^Private Practice Now: /);
+  });
+});
+
+describe("activity", () => {
+  const base: Portfolio = {
+    id: "p",
+    title: "P",
+    brand: null,
+    projects: [
+      { slug: "ppn", title: "PPN", brand: null, summary: "", health: "working", openCards: 0, counts: { ready: 2, running: 1, "needs-you": 0, done: 1, failed: 0, skipped: 0 }, paused: false, lastActivityAt: null }
+    ]
+  };
+  const snap = (patch: Partial<Portfolio["projects"][0]>, open: DecisionCard[] = []): Snapshot => ({
+    portfolio: { ...base, projects: [{ ...base.projects[0], ...patch }] },
+    open
+  });
+
+  it("says nothing on the first reading", () => {
+    expect(diffActivity(null, snap({}))).toEqual([]);
+  });
+
+  it("reports a new card, a finished task and a pause in words", () => {
+    const a = snap({});
+    const b = snap({ counts: { ...base.projects[0].counts, done: 2, running: 0 } }, [{ ...card, project: "ppn" }]);
+    const events = diffActivity(a, b);
+    expect(events.map((e) => [e.status, e.text])).toEqual([
+      ["attention", "New card in PPN: Which invoice layout"],
+      ["done", "PPN: a task done"]
+    ]);
+    expect(diffActivity(b, snap({ paused: true })).map((e) => e.text)).toEqual(["Answered in PPN: Which invoice layout", "PPN paused"]);
+  });
+
+  it("coalesces many updates into one sentence", () => {
+    const ev = (text: string, status: "done" | "attention" = "done") => ({ id: text, at: "", status, text, project: null });
+    expect(coalesce([ev("A"), ev("B")])).toBe("A. B.");
+    expect(coalesce([ev("A", "attention"), ev("B"), ev("C")])).toBe("1 new card. 3 updates. Latest: C.");
+  });
+});

@@ -1,0 +1,438 @@
+/**
+ * The voice controller (docs/design/UX-VISION.md §5): push-to-talk or typed
+ * commands in, plain sentences out, spoken when read-back is on and always
+ * captioned. It acts only through the OperatorSource verbs the screen already
+ * uses, so a spoken answer is the same record as a tap.
+ *
+ * Rules it keeps:
+ * - Anything that seals a record (answer a Card, add a task, send words to
+ *   the coordinator) is read back first and waits for "yes" (§3.9).
+ * - Pausing is reversible, so it happens at once and offers "undo".
+ * - Arcadia speaks only in answer to the operator; arrivals get an earcon and
+ *   a caption, never unprompted speech (§3.7).
+ */
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { DecisionCard } from "../contract/operator.ts";
+import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
+import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
+import { go, usePlace, type Place } from "../client/router.ts";
+import { pref, setPref } from "../client/labs.ts";
+import { useSession } from "../client/session.tsx";
+import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
+import { cardSentence, confirmSentence, portfolioSummary, projectSentence } from "./sentences.ts";
+import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
+
+export interface Caption {
+  id: number;
+  who: "you" | "arcadia" | "phone" | "screen";
+  text: string;
+}
+
+export type Pending =
+  | { kind: "answer"; card: DecisionCard; optionIndex: number }
+  | { kind: "add-task"; slug: string; title: string; text: string }
+  | { kind: "tell"; slug: string; title: string; text: string };
+
+export interface VoiceCtx {
+  canListen: boolean;
+  canSpeak: boolean;
+  listening: boolean;
+  interim: string;
+  speaking: boolean;
+  /** A command is running (reading data, sending). */
+  working: boolean;
+  readBack: boolean;
+  setReadBack: (on: boolean) => void;
+  sounds: boolean;
+  setSounds: (on: boolean) => void;
+  captions: Caption[];
+  /** The last sentence for the polite live region. */
+  announcement: string;
+  pending: Pending | null;
+  focusCardId: string | null;
+  setFocusCardId: (id: string | null) => void;
+  toggleListen: () => void;
+  run: (text: string, spoken?: boolean) => Promise<void>;
+  confirm: () => Promise<void>;
+  cancel: () => void;
+  /** Sentence out: caption, live region, and speech when read-back is on. */
+  say: (text: string, tone?: Earcon) => void;
+  /** For the remote's buttons and the switcher. */
+  exec: (command: Command) => Promise<void>;
+}
+
+const Ctx = createContext<VoiceCtx | null>(null);
+
+/** Null when the voice preview is off. */
+export function useVoice(): VoiceCtx | null {
+  return useContext(Ctx);
+}
+
+const asking = (c: DecisionCard) => c.kind === "needs-you" || c.kind === "failed";
+
+export function VoiceProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+  if (!enabled) return <>{children}</>;
+  return <Voice>{children}</Voice>;
+}
+
+function Voice({ children }: { children: ReactNode }) {
+  const { source, refresh: bump } = useSourceWithRefresh();
+  // Every write re-reads here and tells the other devices in the session.
+  const refresh = useCallback(() => {
+    bump();
+    notifyWrote();
+  }, [bump]);
+  const overHttp = useOverHttp();
+  const place = usePlace();
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const session = useSession();
+
+  const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [readBack, setReadBackState] = useState(() => pref("readBack", true));
+  const [sounds, setSoundsState] = useState(() => pref("sounds", true));
+  const [captions, setCaptions] = useState<Caption[]>([]);
+  const [announcement, setAnnouncement] = useState("");
+  const [pending, setPendingState] = useState<Pending | null>(null);
+  const [focusCardId, setFocusCardIdState] = useState<string | null>(null);
+
+  const listener = useRef<Listening | null>(null);
+  const lastSpoken = useRef("");
+  const undo = useRef<{ label: string; run: () => Promise<unknown> } | null>(null);
+  const captionId = useRef(0);
+  // Refs so async command chains always see the latest values.
+  const pendingRef = useRef<Pending | null>(null);
+  const focusRef = useRef<string | null>(null);
+  const placeRef = useRef<Place>(place);
+  placeRef.current = place;
+  const readBackRef = useRef(readBack);
+  readBackRef.current = readBack;
+  const soundsRef = useRef(sounds);
+  soundsRef.current = sounds;
+
+  const setPending = (p: Pending | null) => {
+    pendingRef.current = p;
+    setPendingState(p);
+  };
+  const setFocusCardId = useCallback((id: string | null) => {
+    focusRef.current = id;
+    setFocusCardIdState(id);
+  }, []);
+
+  const addCaption = useCallback((who: Caption["who"], text: string) => {
+    setCaptions((cs) => [...cs.slice(-5), { id: ++captionId.current, who, text }]);
+  }, []);
+
+  const say = useCallback(
+    (text: string, tone?: Earcon) => {
+      lastSpoken.current = text;
+      addCaption("arcadia", text);
+      setAnnouncement(text);
+      session?.publishCaption("said", text);
+      if (tone) earcon(tone, soundsRef.current);
+      if (readBackRef.current) void speak(text, setSpeaking);
+    },
+    [addCaption, session]
+  );
+
+  // Captions from the other devices in the session: the sound-off test holds across devices.
+  useEffect(() => {
+    if (!session) return;
+    return session.onEvent((ev) => {
+      if (ev.kind !== "caption") return;
+      addCaption(ev.role === "remote" ? "phone" : "screen", ev.who === "heard" ? `“${ev.text}”` : ev.text);
+    });
+  }, [session, addCaption]);
+
+  const projects = () => portfolio.data?.projects ?? [];
+  const titleOf = (slug: string) => projects().find((p) => p.slug === slug)?.title ?? slug;
+  const currentSlug = () => (placeRef.current.name === "project" ? placeRef.current.slug : null);
+
+  /** Open questions, this room's first, in the order the screen shows them. */
+  const openCards = async (): Promise<DecisionCard[]> => {
+    const all = (await source.cards({ open: true })).filter(asking);
+    const here = currentSlug();
+    return here ? [...all.filter((c) => c.project === here), ...all.filter((c) => c.project !== here)] : all;
+  };
+
+  const focused = async (): Promise<{ list: DecisionCard[]; index: number }> => {
+    const list = await openCards();
+    const i = list.findIndex((c) => c.id === focusRef.current);
+    return { list, index: i < 0 ? 0 : i };
+  };
+
+  const readCard = (list: DecisionCard[], index: number) => {
+    const card = list[index];
+    setFocusCardId(card.id);
+    const of = list.length > 1 ? `Card ${index + 1} of ${list.length}. ` : "";
+    say(of + cardSentence(card, titleOf(card.project)));
+  };
+
+  const sendToCoordinator = async (slug: string, text: string) => {
+    const live = overHttp ? (await coordinatorStatus()).live : false;
+    if (!live) {
+      await source.say(slug, text);
+      refresh();
+      say(`Sent to ${titleOf(slug)}. The coordinator isn't live on this host, so the message waits in the conversation.`, "done");
+      return;
+    }
+    say("Sent. Waiting for the coordinator.", "heard");
+    let reply = "";
+    for await (const ev of streamTurn(slug, text)) {
+      if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+      if (ev.kind === "error") throw new Error(ev.message);
+    }
+    refresh();
+    const plain = reply.replace(/[#*_`>]/g, "").replace(/\s+/g, " ").trim();
+    const short = plain.length > 600 ? `${plain.slice(0, 600).replace(/\s\S*$/, "")}. The rest is on screen.` : plain;
+    say(short || "The coordinator answered with no text.", "done");
+  };
+
+  const exec = async (cmd: Command): Promise<void> => {
+    switch (cmd.kind) {
+      case "stop":
+        stopSpeaking();
+        listener.current?.stop();
+        return;
+      case "help":
+        return say(HELP_SENTENCE);
+      case "repeat":
+        return say(lastSpoken.current || "I haven't said anything yet.");
+      case "cancel":
+        stopSpeaking();
+        if (pendingRef.current) {
+          setPending(null);
+          return say("Cancelled.");
+        }
+        return say("Nothing to cancel.");
+      case "undo": {
+        const u = undo.current;
+        if (!u) return say("Nothing to undo.", "refused");
+        undo.current = null;
+        await u.run();
+        refresh();
+        return say(`Undone: ${u.label}.`, "done");
+      }
+      case "summary": {
+        const [p, list] = await Promise.all([source.portfolio(), openCards()]);
+        if (list[0]) setFocusCardId(list[0].id);
+        return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
+      }
+      case "project-summary": {
+        const slug = cmd.slug ?? currentSlug();
+        if (!slug) return say("Which project? Say how is, then its name.", "refused");
+        const [p, cards] = await Promise.all([source.project(slug), source.cards({ project: slug, open: true })]);
+        return say(projectSentence(p, cards.filter(asking).length));
+      }
+      case "read-card": {
+        const { list, index } = await focused();
+        if (list.length === 0) return say("Nothing needs you.");
+        return readCard(list, index);
+      }
+      case "next-card":
+      case "previous-card": {
+        const { list, index } = await focused();
+        if (list.length === 0) return say("Nothing needs you.");
+        if (list.length === 1) return say("That's the only card. " + cardSentence(list[0], titleOf(list[0].project)));
+        const step = cmd.kind === "next-card" ? 1 : -1;
+        return readCard(list, (index + step + list.length) % list.length);
+      }
+      case "choose": {
+        const { list, index } = await focused();
+        const card = list[index];
+        if (!card) return say("There's no card to answer.", "refused");
+        const option = resolveOption(cmd.option, card.options, card.recommended);
+        if (!option) {
+          const names = card.options.map((o, i) => `${i + 1}, ${o.label}`).join("; ");
+          return say(`I couldn't match that to an option. The options are ${names}.`, "refused");
+        }
+        setFocusCardId(card.id);
+        const optionIndex = card.options.indexOf(option);
+        setPending({ kind: "answer", card, optionIndex });
+        return say(confirmSentence(card, optionIndex));
+      }
+      case "seen": {
+        const all = (await source.cards({ open: false })).filter((c) => !c.answer && c.options.length === 0);
+        const card = all.find((c) => c.id === focusRef.current) ?? all[0];
+        if (!card) return say("There's nothing to clear.");
+        await source.answerCard(card.id, { optionId: null });
+        refresh();
+        return say(`Cleared: ${card.title}.`, "done");
+      }
+      case "confirm": {
+        const p = pendingRef.current;
+        if (!p) return say("There's nothing waiting for a yes.", "refused");
+        setPending(null);
+        if (p.kind === "answer") {
+          const option = p.card.options[p.optionIndex];
+          await source.answerCard(p.card.id, { optionId: option.id, note: "Answered by voice" });
+          refresh();
+          setFocusCardId(null);
+          const rest = (await openCards()).length;
+          return say(`Answered: ${option.label}.${rest ? ` ${rest === 1 ? "One card is" : `${rest} cards are`} left.` : " Nothing else needs you."}`, "done");
+        }
+        if (p.kind === "add-task") {
+          await source.addTask(p.slug, p.text);
+          refresh();
+          return say(`Added to ${p.title}: ${p.text}.`, "done");
+        }
+        return sendToCoordinator(p.slug, p.text);
+      }
+      case "pause":
+      case "resume": {
+        const slug = cmd.slug ?? currentSlug();
+        if (!slug) return say(`Which project? Say ${cmd.kind}, then its name.`, "refused");
+        const paused = cmd.kind === "pause";
+        await source.setPaused(slug, paused);
+        refresh();
+        const title = titleOf(slug);
+        undo.current = { label: `${paused ? "paused" : "resumed"} ${title}`, run: () => source.setPaused(slug, !paused) };
+        return say(
+          paused ? `Paused ${title}. Running tasks finish; nothing new starts. Say undo to resume.` : `Resumed ${title}. The loop may start its tasks again. Say undo to pause.`,
+          "done"
+        );
+      }
+      case "add-task":
+      case "tell": {
+        const slug = currentSlug();
+        if (!slug) return say(`Open a project first, then say ${cmd.kind === "tell" ? "tell Rowan" : "add task"}.`, "refused");
+        const title = titleOf(slug);
+        setPending({ kind: cmd.kind, slug, title, text: cmd.text });
+        return say(
+          cmd.kind === "add-task" ? `Add a task to ${title}: ${cmd.text}. Say yes to add it, or cancel.` : `Send to the coordinator in ${title}: ${cmd.text}. Say yes to send, or cancel.`
+        );
+      }
+      case "go": {
+        const t = cmd.target;
+        if (t.kind === "portfolio") {
+          go({ name: "portfolio" });
+          const [p, list] = await Promise.all([source.portfolio(), openCards()]);
+          return say(`Portfolio. ${portfolioSummary(p, list)}`);
+        }
+        if (t.kind === "remote") {
+          go({ name: "remote" });
+          return say("Remote.");
+        }
+        if (t.kind === "project") {
+          go({ name: "project", slug: t.slug, tab: "map", sheet: null });
+          const [p, cards] = await Promise.all([source.project(t.slug), source.cards({ project: t.slug, open: true })]);
+          return say(projectSentence(p, cards.filter(asking).length));
+        }
+        const slug = currentSlug();
+        if (!slug) return say("Open a project first.", "refused");
+        if (t.tab === "talk") window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
+        else go({ name: "project", slug, tab: t.tab, sheet: null });
+        return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Map." : t.tab === "docs" ? "Docs." : "Crew.");
+      }
+      case "unknown": {
+        const slug = currentSlug();
+        if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");
+        const title = titleOf(slug);
+        setPending({ kind: "tell", slug, title, text: cmd.text });
+        return say(`That isn't a command. Send it to the coordinator in ${title}? Say yes, or cancel.`, "refused");
+      }
+    }
+  };
+
+  const execGuarded = async (cmd: Command) => {
+    setWorking(true);
+    try {
+      await exec(cmd);
+    } catch (error) {
+      say(`That didn't work: ${error instanceof Error ? error.message : String(error)}`, "refused");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const run = async (text: string, spoken = false) => {
+    const words = text.trim();
+    if (!words) return;
+    addCaption("you", words);
+    session?.publishCaption("heard", words);
+    if (spoken) earcon("heard", soundsRef.current);
+    await execGuarded(parse(words, projects()));
+  };
+
+  const toggleListen = () => {
+    if (listener.current) {
+      listener.current.stop();
+      return;
+    }
+    stopSpeaking();
+    setInterim("");
+    const handle = listenOnce({
+      onText: (t, final) => {
+        if (final) {
+          setInterim("");
+          void run(t, true);
+        } else setInterim(t);
+      },
+      onEnd: () => {
+        listener.current = null;
+        setListening(false);
+        setInterim("");
+      },
+      onError: (message) => say(message, "refused")
+    });
+    if (!handle) {
+      say("Voice input isn't available in this browser. Type a command instead.", "refused");
+      return;
+    }
+    listener.current = handle;
+    setListening(true);
+  };
+
+  // Alt+V (Option+V) toggles listening anywhere; Escape stops talk and listening.
+  const toggleRef = useRef(toggleListen);
+  toggleRef.current = toggleListen;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.code === "KeyV") {
+        e.preventDefault();
+        toggleRef.current();
+      } else if (e.key === "Escape" && (window.speechSynthesis?.speaking || listener.current)) {
+        stopSpeaking();
+        listener.current?.stop();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => () => stopSpeaking(), []);
+
+  const value: VoiceCtx = {
+    canListen: recognitionAvailable(),
+    canSpeak: speechAvailable(),
+    listening,
+    interim,
+    speaking,
+    working,
+    readBack,
+    setReadBack: (on) => {
+      setReadBackState(on);
+      setPref("readBack", on);
+      if (!on) stopSpeaking();
+    },
+    sounds,
+    setSounds: (on) => {
+      setSoundsState(on);
+      setPref("sounds", on);
+    },
+    captions,
+    announcement,
+    pending,
+    focusCardId,
+    setFocusCardId,
+    toggleListen,
+    run,
+    confirm: () => execGuarded({ kind: "confirm" }),
+    cancel: () => void execGuarded({ kind: "cancel" }),
+    say,
+    exec: execGuarded
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

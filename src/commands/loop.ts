@@ -298,7 +298,8 @@ export function registerLoopCommands(program: Command): void {
       loopApi.store.writeConfig(next);
       print(options, next, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
     })());
-  common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT)")
+
+  common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT, the phone-and-screen session ARCADIA_OPERATOR_SESSION=1)")
     .option("--port <port>", "Port", "3031")
     .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
     .action((options: Opts & { port: string; allowHost?: string[] }) => run(async () => {
@@ -316,14 +317,18 @@ export function registerLoopCommands(program: Command): void {
         launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined
       });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
         launching
           ? "Ctrl-C stops it. Launch buttons start workers now; the app watches running workers every 30 seconds. It never ticks the loop, and enables it only when you press the app's Loop switch."
           : "Ctrl-C stops it. It never ticks the loop, and enables it only when you press the app's Loop switch."
       ].join("\n") + "\n");
       await new Promise<void>((resolve) => {
-        const stop = () => served.server.close(() => resolve());
+        // Open event streams (coordinator turns, the shared session) would hold close() forever.
+        const stop = () => {
+          served.server.close(() => resolve());
+          served.server.closeAllConnections?.();
+        };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
       });
@@ -357,13 +362,14 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck };
   }): Promise<{
-    server: { close(cb: () => void): void };
+    server: { close(cb: () => void): void; closeAllConnections?(): void };
     url: string;
     coordinator: string;
     /** The coordinator's operator verbs are on; absent from an older app. */
     coordinatorActions?: boolean;
     /** "off", "read" or "resume"; absent from an older app. */
     sessions?: "off" | "read" | "resume";
+    session?: boolean;
     built: boolean;
   }>;
 }

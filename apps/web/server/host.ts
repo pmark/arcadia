@@ -22,6 +22,7 @@ import type { OperatorSource } from "../src/contract/operator.ts";
 import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectRepos, type PullRequests } from "./coordinatorActions.ts";
 import { join as joinPath } from "node:path";
 

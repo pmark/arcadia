@@ -1,0 +1,121 @@
+/**
+ * Plain sentences for every object the operator hears or reads aloud
+ * (docs/design/UX-VISION.md §3.4 and §8.3): the spoken form, the caption and
+ * the screen reader's summary are the same words. Lead with what needs the
+ * operator, then what is moving, then the rest. Never describe pixels.
+ */
+import type { DecisionCard, LoopPlan, LoopProject, LoopTask, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
+import { STATUS_WORD, planStatus, projectHealth } from "../design/status.ts";
+
+const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n === 0 ? "no" : n} ${n === 1 ? one : many}`;
+}
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function list(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** "Two things need you. First: … Four projects: one working, two waiting." */
+export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[]): string {
+  const asking = open.filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
+  const parts: string[] = [];
+  if (asking.length === 0) parts.push("Nothing needs you.");
+  else {
+    parts.push(`${cap(plural(asking.length, "thing"))} ${asking.length === 1 ? "needs" : "need"} you.`);
+    parts.push(`First, in ${title(asking[0].project)}: ${asking[0].title.replace(/[.!?]+$/, "")}.`);
+  }
+  parts.push(projectsLine(portfolio.projects));
+  const working = portfolio.projects.reduce((n, p) => n + (p.counts.running ?? 0), 0);
+  if (working > 0) parts.push(`${cap(plural(working, "task"))} ${working === 1 ? "is" : "are"} being worked on.`);
+  return parts.join(" ");
+}
+
+function projectsLine(projects: ProjectSummary[]): string {
+  if (projects.length === 0) return "No projects yet.";
+  const by = new Map<string, number>();
+  for (const p of projects) {
+    const word = p.paused ? "paused" : STATUS_WORD[p.health].toLowerCase();
+    by.set(word, (by.get(word) ?? 0) + 1);
+  }
+  const order = ["needs you", "failed", "blocked", "working", "waiting", "idle", "paused", "done", "unknown"];
+  const bits = [...by.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([w, n]) => `${n} ${n > 1 && w === "needs you" ? "need you" : w}`);
+  return `${cap(plural(projects.length, "project"))}: ${list(bits)}.`;
+}
+
+/** A Card read aloud: where, the question, each option by number with its consequence, the recommendation. */
+export function cardSentence(card: DecisionCard, projectTitle?: string): string {
+  const where = projectTitle ? `${projectTitle}. ` : "";
+  const head = `${where}${card.title.replace(/[.?!]?$/, card.options.length ? "?" : ".")}`.replace(/\?\?$/, "?");
+  if (card.answer) {
+    const chosen = card.options.find((o) => o.id === card.answer!.optionId);
+    return `${head} Already answered${chosen ? `: ${chosen.label}` : ""}.`;
+  }
+  if (card.options.length === 0) {
+    const body = card.body ? ` ${firstSentence(card.body)}` : "";
+    return `${head}${body} Say seen to clear it.`;
+  }
+  const options = card.options.map((o, i) => `Option ${i + 1}, ${o.label}: ${o.consequence.replace(/\.?$/, ".")}`);
+  const rec = card.options.findIndex((o) => o.id === card.recommended);
+  const tail = rec >= 0 ? ` Recommended: option ${rec + 1}.` : "";
+  return `${head} ${options.join(" ")}${tail}`;
+}
+
+/** What a chosen option will do, before "yes". */
+export function confirmSentence(card: DecisionCard, optionIndex: number): string {
+  const o = card.options[optionIndex];
+  return `Option ${optionIndex + 1}, ${o.label}. ${o.consequence.replace(/\.?$/, ".")} Say yes to answer, or cancel.`;
+}
+
+function firstSentence(text: string): string {
+  const m = /^[\s\S]*?[.!?](\s|$)/.exec(text.trim());
+  return (m ? m[0] : text).trim();
+}
+
+/** "Billing: stop 3 of 5. Ellis is working on PDF export." */
+export function routeSentence(plan: LoopPlan, tasks: LoopTask[]): string {
+  const mine = tasks.filter((t) => t.planId === plan.id && t.status !== "skipped").sort((a, b) => a.order - b.order);
+  if (plan.status === "draft") return `${plan.title}: a draft, waiting for your approval.`;
+  if (plan.status === "paused") return `${plan.title}: paused.`;
+  if (mine.length === 0) return `${plan.title}: no tasks yet.`;
+  const done = mine.filter((t) => t.status === "done").length;
+  if (done === mine.length) return `${plan.title}: all ${mine.length} stops done.`;
+  const asking = mine.find((t) => t.status === "needs-you");
+  const running = mine.find((t) => t.status === "running");
+  const failed = mine.find((t) => t.status === "failed");
+  const next = mine.find((t) => t.status === "ready");
+  const at = `${plan.title}: stop ${Math.min(done + 1, mine.length)} of ${mine.length}.`;
+  if (asking) return `${at} ${asking.title} needs you.`;
+  if (failed) return `${at} ${failed.title} failed.`;
+  if (running) return `${at} ${PERSONA_NAME(running.persona)} is working on ${running.title}.`;
+  return next ? `${at} ${next.title} is next.` : at;
+}
+
+/** A Project room in words: state, cards, then each live plan's route. */
+export function projectSentence(project: LoopProject, openCards: number): string {
+  const health: Status = projectHealth(project);
+  const state = project.settings.paused ? "paused" : STATUS_WORD[health].toLowerCase();
+  const parts = [`${project.title}: ${state}.`];
+  if (openCards > 0) parts.push(`${cap(plural(openCards, "card"))} ${openCards === 1 ? "needs" : "need"} you.`);
+  const live = project.plans
+    .filter((p) => p.status === "approved")
+    .sort((a, b) => a.priority - b.priority)
+    .slice(0, 2);
+  for (const plan of live) parts.push(routeSentence(plan, project.tasks));
+  const drafts = project.plans.filter((p) => p.status === "draft").length;
+  if (drafts > 0) parts.push(`${cap(plural(drafts, "draft plan"))} ${drafts === 1 ? "waits" : "wait"} for approval.`);
+  if (live.length === 0 && drafts === 0) parts.push("No plans yet.");
+  return parts.join(" ");
+}
+
+/** Status of a plan as a word, for captions next to its glyph. */
+export function planWord(plan: LoopPlan, tasks: LoopTask[]): string {
+  return STATUS_WORD[planStatus(plan.status, tasks.filter((t) => t.planId === plan.id))];
+}
