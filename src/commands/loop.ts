@@ -96,6 +96,14 @@ export function registerLoopCommands(program: Command): void {
       print(options, project, () => [`Registered ${project.slug} at ${project.repoPath}. Memory index: ${project.memoryIndex}.`]);
     })());
 
+  common(loop.command("review-skill <slug> [skill]").description('Show or set the code review every PR must pass before the coordinator merges it: "auto" (the agent\'s code-review skill, else arcadia-code-review), a skill name, or a repo-relative .md procedure'))
+    .action((slug: string, skill: string | undefined, options: Opts) => run(() => {
+      const loopApi = api(options);
+      const settings = skill === undefined ? loopApi.getProject(slug).settings : loopApi.updateSettings(slug, { reviewSkill: skill });
+      const value = settings.reviewSkill ?? "auto";
+      print(options, { slug, reviewSkill: value }, () => [`${slug}: PRs pass the "${value}" review before the coordinator merges them.`]);
+    })());
+
   common(loop.command("add <slug> <line...>").description('Add a task in one line: "[module/][plan:] Title -- criterion; criterion @persona"'))
     .action((slug: string, words: string[], options: Opts) => run(() => {
       const result = api(options).addQuickTask(slug, words.join(" "));

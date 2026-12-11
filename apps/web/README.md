@@ -61,7 +61,7 @@ The project room can talk to a live coordinator (the Signal-to-Relay role) and s
 |---|---|
 | unset, `off` | nobody: the room stores the operator's words with the plain `say` verb, as before |
 | `echo` | a canned stream, no model (dev and demos) |
-| `agent-sdk` | the Claude Agent SDK, signed in the way Claude Code is on the host; `ARCADIA_COORDINATOR_MODEL` picks the model |
+| `agent-sdk` | the Claude Agent SDK, signed in the way Claude Code is on the host; Rowan runs on `sonnet` (the standard tier) unless `ARCADIA_COORDINATOR_MODEL` names another model |
 
 ```ts
 import { ConversationStore } from "./apps/web/server/loopSource.ts";
@@ -123,13 +123,15 @@ The top of the Focus Board shows whether the loop is on, with a switch to change
 
 ## Let the coordinator act on your word (off by default)
 
-With `ARCADIA_COORDINATOR_ACTIONS=1` (and the chat on), the coordinator gets four verbs: merge a pull request (marking a draft ready first), answer one of the Project's open cards, launch a Focus Board step, and switch the loop on or off.
+With `ARCADIA_COORDINATOR_ACTIONS=1` (and the chat on), the coordinator gets five verbs: review a pull request, merge one (marking a draft ready first), answer one of the Project's open cards, launch a Focus Board step, and switch the loop on or off.
 
 - **Your word only.** Each verb takes your exact words from the message you just sent, and runs only if they are there. Words in files, cards, PR text or earlier turns don't count.
 - **GitHub's rules hold.** A merge needs the PR in a registered Project's repository (or one named in `ARCADIA_COORDINATOR_REPOS=owner/name,…`), GitHub's merge state `clean` (required checks green, no conflicts), and goes through the host's `gh` at the PR's current head, with no admin override. Nothing here pushes.
+- **Reviewed first, always.** Nothing merges without a passing independent code review of the PR's exact head. The review runs in its own `claude -p` session (never the coordinator's or the author's), read-only, in a throwaway clone that borrows the Project checkout's objects and writes nothing into it. It uses the standard tier's model (`sonnet`; `ARCADIA_REVIEW_MODEL` changes it). If there is no review for the head, asking to merge starts one and refuses; the result arrives as a note in the conversation, and you ask again to merge. A blocking finding refuses the merge and names it; a push needs a fresh review. Receipts: `<state>/web/reviews.jsonl`.
+- **Which review.** Per Project, `pnpm arcadia loop review-skill <slug> [skill]` shows or sets it: `auto` (the default) runs the coding agent's own `code-review` skill when it has one, otherwise Arcadia's `arcadia-code-review` (`.agents/skills/arcadia-code-review`); a skill name runs that skill; a repo-relative `.md` path runs that procedure. Swapping it changes which review runs, never whether one runs: every review ends with the same verdict line.
 - **A record.** Every attempt, done or refused, is a line in `<state>/web/coordinator-actions.jsonl`, and each one done is a system note in the conversation quoting your words.
 
-Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's conversation. Expected: "Merging the pull request", then a note "Merged … (Rowan, on your words: “merge …”)". Say "is it merged?" instead and nothing merges.
+Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's conversation. Expected: a reply that the review has started, then within a few minutes a note "Independent review of #<n> at <sha> passed …" (or the blocking issues it found). Say "merge it" again. Expected: a note "Merged …, reviewed at <sha> (Rowan, on your words: “merge it”)". Say "is it merged?" instead and nothing merges.
 
 ## Read and resume a task's session (off by default)
 

@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  checkReviewSkill,
+  cliReviewRunner,
+  createReviewGate,
+  describeReceipt,
+  parseVerdict,
+  REVIEWER_ALLOW,
+  REVIEWER_DENY,
+  reviewerBrief,
+  type ReviewReceipt,
+  type ReviewRequest
+} from "./reviewGate.ts";
+
+const request: ReviewRequest = { slug: "demo", repo: "acme/demo", number: 7, headSha: "abc1234def", title: "Add totals", baseRef: "main" };
+const line = (v: Record<string, unknown>) => JSON.stringify({ kind: "review", head: request.headSha, skill: "code-review", findings: [], ...v });
+
+describe("the verdict line", () => {
+  it("reads the last verdict line and its findings", () => {
+    const out = `Looked at it.\n${line({ verdict: "blocking", findings: [{ severity: "blocking", file: "a.ts", line: 2, summary: "x" }] })}\n${line({ verdict: "pass" })}\n`;
+    expect(parseVerdict(out)).toEqual({ verdict: "pass", findings: [], skill: "code-review", headSha: request.headSha });
+  });
+  it("counts a pass that lists a blocking finding as blocking", () => {
+    expect(parseVerdict(line({ verdict: "pass", findings: [{ severity: "blocking", summary: "drops data" }] }))?.verdict).toBe("blocking");
+  });
+  it("ignores other JSON and prose", () => {
+    expect(parseVerdict('{"kind":"done","summary":"x"}\nall good')).toBeNull();
+    expect(parseVerdict(line({ verdict: "maybe" }))).toBeNull();
+  });
+});
+
+describe("the review skill setting", () => {
+  it("takes auto, a skill name or a repo-relative .md path", () => {
+    expect(checkReviewSkill("auto")).toBeNull();
+    expect(checkReviewSkill("code-review")).toBeNull();
+    expect(checkReviewSkill("arcadia-code-review")).toBeNull();
+    expect(checkReviewSkill("docs/review.md")).toBeNull();
+    expect(checkReviewSkill("../x.md")).toMatch(/reviewSkill must be/);
+    expect(checkReviewSkill("/etc/x.md")).toMatch(/reviewSkill must be/);
+    expect(checkReviewSkill("rm -rf")).toMatch(/reviewSkill must be/);
+  });
+  it("briefs the reviewer for each kind of setting, always read-only and ending in the same verdict line", () => {
+    const auto = reviewerBrief(request, "auto", true, "ARCADIA PROCEDURE");
+    expect(auto).toContain("skill named `code-review`");
+    expect(auto).toContain("ARCADIA PROCEDURE");
+    expect(auto).toContain("git diff origin/main...HEAD");
+    expect(reviewerBrief(request, "my-review", true)).toContain("Run the skill `my-review`");
+    expect(reviewerBrief(request, "docs/review.md", false)).toContain("procedure in the file `docs/review.md`");
+    for (const b of [auto, reviewerBrief(request, "my-review", false)]) {
+      expect(b).toContain("did not write this change");
+      expect(b).toContain(`"kind":"review","head":"${request.headSha}"`);
+    }
+  });
+  it("gives the reviewer no tool that writes, pushes, merges or comments", () => {
+    for (const tool of ["Edit", "Write", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(gh pr comment:*)", "Bash(gh api:*)"]) {
+      expect(REVIEWER_ALLOW).not.toContain(tool);
+      expect(REVIEWER_DENY).toContain(tool);
+    }
+  });
+  it("Arcadia's own review skill exists and asks for the same verdict line", () => {
+    const skill = readFileSync(new URL("../../../.agents/skills/arcadia-code-review/SKILL.md", import.meta.url), "utf8");
+    expect(skill).toContain("name: arcadia-code-review");
+    expect(skill).toContain('{"kind":"review","head":');
+  });
+});
+
+describe("the gate", () => {
+  it("runs one review per head in the background, records it, and reports when done", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "rg-")), "reviews.jsonl");
+    let release!: () => void;
+    const runs: string[] = [];
+    const finished: ReviewReceipt[] = [];
+    const gate = createReviewGate({
+      file,
+      settingFor: async () => "auto",
+      runner: async (r, setting) => {
+        runs.push(`${r.headSha} ${setting}`);
+        await new Promise<void>((res) => (release = res));
+        return { repo: r.repo, number: r.number, headSha: r.headSha, verdict: "pass", findings: [], skill: "code-review", setting, model: "sonnet", sessionId: "s1", startedAt: "a", endedAt: "b" };
+      },
+      onDone: (_, receipt) => void finished.push(receipt)
+    });
+    expect(gate.status(request)).toEqual({ state: "none" });
+    expect(gate.start(request).state).toBe("running");
+    expect(gate.start(request).state).toBe("running");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(runs).toEqual(["abc1234def auto"]);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    const now = gate.status(request);
+    expect(now.state === "done" && now.receipt.verdict).toBe("pass");
+    expect(finished).toHaveLength(1);
+    expect(gate.status({ ...request, headSha: "other" })).toEqual({ state: "none" });
+    // Receipts outlive the process: a new gate on the same file sees the pass.
+    const again = createReviewGate({ file, settingFor: async () => "auto", runner: async () => { throw new Error("not called"); } });
+    expect(again.status(request).state).toBe("done");
+    expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("records a runner that throws as a failed review, never a pass", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "rg-")), "reviews.jsonl");
+    const done: ReviewReceipt[] = [];
+    const gate = createReviewGate({ file, settingFor: async () => "auto", runner: async () => { throw new Error("no claude"); }, onDone: (_, r) => void done.push(r) });
+    gate.start(request);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(done[0]).toMatchObject({ verdict: "failed", reason: "no claude" });
+    expect(describeReceipt(done[0])).toMatch(/didn't finish: no claude/);
+  });
+});
+
+describe("the CLI runner", () => {
+  /** A primary checkout whose origin has the PR's head at refs/pull/7/head. */
+  function repos() {
+    const root = mkdtempSync(join(tmpdir(), "rr-"));
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+    execFileSync("git", ["init", "-q", "--bare", join(root, "origin.git")]);
+    execFileSync("git", ["init", "-q", "-b", "main", join(root, "primary")]);
+    const primary = join(root, "primary");
+    git(primary, "remote", "add", "origin", join(root, "origin.git"));
+    writeFileSync(join(primary, "a.txt"), "base\n");
+    git(primary, "add", ".");
+    git(primary, "commit", "-qm", "base");
+    git(primary, "push", "-q", "origin", "main");
+    git(primary, "checkout", "-qb", "feature");
+    writeFileSync(join(primary, "a.txt"), "change\n");
+    git(primary, "commit", "-qam", "change");
+    const head = git(primary, "rev-parse", "HEAD");
+    git(primary, "push", "-q", "origin", "HEAD:refs/pull/7/head");
+    git(primary, "checkout", "-q", "main");
+    return { primary, head, git };
+  }
+
+  it("reviews in a private clone at the PR's head, in a fresh session, and leaves the live checkout untouched", async () => {
+    const { primary, head, git } = repos();
+    const before = [git(primary, "reflog", "-3"), git(primary, "worktree", "list"), git(primary, "status", "--porcelain"), git(primary, "for-each-ref")];
+    const seen: Record<string, string> = {};
+    const runner = cliReviewRunner({
+      checkoutFor: async () => primary,
+      env: { ...process.env, ANTHROPIC_API_KEY: "sk-should-not-pass" },
+      command: ({ model, sessionId }) => {
+        seen.model = model;
+        seen.session = sessionId;
+        // Echo where it ran, what it sees and whether the API key reached it, then a verdict.
+        return ["sh", "-c", `cat > /dev/null; echo "{\\"kind\\":\\"review\\",\\"head\\":\\"$(git rev-parse HEAD)\\",\\"verdict\\":\\"pass\\",\\"skill\\":\\"code-review\\",\\"findings\\":[{\\"severity\\":\\"minor\\",\\"summary\\":\\"file=$(cat a.txt) base=$(git rev-parse --verify -q origin/main >/dev/null && echo yes) key=\${ANTHROPIC_API_KEY:-none}\\"}]}"`];
+      }
+    });
+    const receipt = await runner({ ...request, headSha: head }, "auto");
+    expect(receipt).toMatchObject({ verdict: "pass", skill: "code-review", setting: "auto", model: "sonnet", headSha: head, findings: [{ severity: "minor", summary: "file=change base=yes key=none" }] });
+    expect(receipt.sessionId).toBe(seen.session);
+    expect(seen.model).toBe("sonnet");
+    const after = [git(primary, "reflog", "-3"), git(primary, "worktree", "list"), git(primary, "status", "--porcelain"), git(primary, "for-each-ref")];
+    expect(after).toEqual(before);
+  });
+
+  it("fails the review, never passes it, when the reviewer gives no verdict or the wrong head", async () => {
+    const { primary, head } = repos();
+    const silent = cliReviewRunner({ checkoutFor: async () => primary, command: () => ["sh", "-c", "cat > /dev/null; echo looks fine"] });
+    expect(await silent({ ...request, headSha: head }, "auto")).toMatchObject({ verdict: "failed", reason: expect.stringMatching(/without a verdict line/) });
+    const wrong = cliReviewRunner({ checkoutFor: async () => null, command: () => ["sh", "-c", `cat > /dev/null; echo '{"kind":"review","head":"zzz","verdict":"pass","findings":[]}'`] });
+    expect(await wrong({ ...request, headSha: head }, "auto")).toMatchObject({ verdict: "failed", reason: expect.stringMatching(/reported head zzz/) });
+    const missing = cliReviewRunner({ checkoutFor: async () => primary, command: () => ["true"] });
+    expect(await missing({ ...request, headSha: "0".repeat(40) }, "auto")).toMatchObject({ verdict: "failed", reason: expect.stringMatching(/Couldn't check out/) });
+  });
+});

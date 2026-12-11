@@ -23,11 +23,15 @@ import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
-import { createCoordinatorActions, ghPullRequests, projectRepos, type PullRequests } from "./coordinatorActions.ts";
+import { createCoordinatorActions, ghPullRequests, projectCheckout, projectRepos, type PullRequests } from "./coordinatorActions.ts";
+import { cliReviewRunner, createReviewGate, describeReceipt, type ReviewGate, type ReviewRunner } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 
 /** Turns on the coordinator's operator verbs (merge, answer a card, launch a step, loop switch). Needs the chat on. */
 export const COORDINATOR_ACTIONS_ENV = "ARCADIA_COORDINATOR_ACTIONS";
+
+/** Rowan runs every Project conversation on the standard tier unless the host names a model (operator, 2026-12-11). */
+export const COORDINATOR_DEFAULT_MODEL = "sonnet";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -79,13 +83,17 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
 
 /**
  * The live coordinator, or undefined when the flag is off (the default).
- * ARCADIA_COORDINATOR_CHAT: "agent-sdk" or "echo". ARCADIA_COORDINATOR_MODEL picks the model.
+ * ARCADIA_COORDINATOR_CHAT: "agent-sdk" or "echo". ARCADIA_COORDINATOR_MODEL picks the model,
+ * default sonnet (the standard tier).
  * ARCADIA_COORDINATOR_ACTIONS=1 adds its operator verbs, each gated on the
  * operator's words and logged to <stateDir>/coordinator-actions.jsonl;
  * ARCADIA_COORDINATOR_REPOS (owner/name, comma-separated) adds repositories
  * the merge verb may touch beyond the registered Projects' own.
+ * Merging always needs a passing independent review of the PR's head
+ * (reviewGate.ts), receipts in <stateDir>/reviews.jsonl. The reviewer runs on
+ * ARCADIA_REVIEW_MODEL, default sonnet (the standard tier).
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -93,7 +101,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
     mode === "echo"
       ? createEchoRuntime()
       : mode === "agent-sdk" || mode === "1" || mode === "on" || mode === "true"
-        ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || undefined })
+        ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL })
         : null;
   if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
   const actions =
@@ -102,9 +110,28 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           source: opts.source,
           log: opts.log,
           pulls: opts.pulls ?? ghPullRequests,
+          reviews: reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
           allowedRepos: projectRepos(opts.source, (env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")),
           logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl")
         })
       : undefined;
   return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions });
+}
+
+/** The merge verb's review gate: a fresh reviewer session per head, its result noted in the Project's conversation. */
+function reviewGateFor(opts: { source: OperatorSource; log: ConversationLog; stateDir: string; env: NodeJS.ProcessEnv; reviewRunner?: ReviewRunner }): ReviewGate {
+  let seq = 0;
+  return createReviewGate({
+    file: joinPath(opts.stateDir, "reviews.jsonl"),
+    runner: opts.reviewRunner ?? cliReviewRunner({ checkoutFor: projectCheckout(opts.source), model: opts.env.ARCADIA_REVIEW_MODEL || undefined, env: opts.env }),
+    settingFor: async (slug) => (await opts.source.project(slug)).settings.reviewSkill ?? "auto",
+    onDone: (request, receipt) =>
+      opts.log.append({
+        id: `review-${Date.now().toString(36)}-${(seq += 1).toString(36)}`,
+        project: request.slug,
+        at: new Date().toISOString(),
+        from: { kind: "system" },
+        parts: [{ kind: "text", text: receipt.verdict === "pass" ? `${describeReceipt(receipt)} Say the word to merge it.` : describeReceipt(receipt) }]
+      })
+  });
 }

@@ -58,6 +58,7 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
+import { reviewSkillProblem } from "./types.js";
 
 export interface ProjectSummary {
   slug: string;
@@ -147,6 +148,11 @@ export class LoopApi {
     for (const key of ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "maxRunMinutes"] as const) {
       const value = settings[key];
       if (value !== undefined && (!Number.isInteger(value) || value < 1)) throw new Error(`${key} must be a whole number of at least 1.`);
+    }
+    if (settings.reviewSkill !== undefined) {
+      const problem = reviewSkillProblem(settings.reviewSkill);
+      if (problem) throw new Error(problem);
+      settings = { ...settings, reviewSkill: settings.reviewSkill.trim() };
     }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };

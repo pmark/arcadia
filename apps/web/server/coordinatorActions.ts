@@ -12,13 +12,16 @@
  *
  * Merging goes through GitHub's own rules (no admin override, the head sha
  * pinned, required checks green), only in repositories the host allows, and
- * nothing here pushes, so nothing can force-push.
+ * nothing here pushes, so nothing can force-push. It also needs a passing
+ * independent code review of that exact head (reviewGate.ts): with none, the
+ * verb starts one and refuses until it has passed, operator's word or not.
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
 import { OperatorError, isOpenCard, type ConversationMessage, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
+import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -46,6 +49,8 @@ export interface PullState {
   mergeableState: string;
   headSha: string;
   title: string;
+  /** The base branch it merges into. */
+  baseRef?: string;
 }
 
 /** GitHub, behind an interface so tests need no network. */
@@ -60,6 +65,8 @@ export interface CoordinatorActionsOptions {
   source: OperatorSource;
   log: ConversationLog;
   pulls: PullRequests;
+  /** Independent code review of a PR's exact head; no merge without a pass. */
+  reviews: ReviewGate;
   /** owner/name, lowercased. Pull requests elsewhere are refused. */
   allowedRepos: (slug: string) => Promise<string[]>;
   /** The append-only log, one JSON line per attempt. */
@@ -164,6 +171,16 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         return problems.length ? `${result.done} (Done, but ${problems.join(" and ")}.)` : result.done;
       };
 
+    /** owner/name and number of a PR address in one of this host's Project repositories. */
+    const allowedPull = async (url: unknown): Promise<{ repo: string; number: number }> => {
+      const match = typeof url === "string" ? PR_URL.exec(url.trim()) : null;
+      if (!match || match[1].startsWith(".") || match[2].startsWith(".")) throw new Error("That isn't a GitHub pull request address.");
+      const repo = `${match[1]}/${match[2]}`.toLowerCase();
+      const allowed = await opts.allowedRepos(turn.slug);
+      if (!allowed.includes(repo)) throw new Error(`${repo} isn't one of this host's Project repositories (${allowed.join(", ") || "none known"}).`);
+      return { repo, number: Number(match[3]) };
+    };
+
     const verbs: CoordinatorAction[] = [
       {
         name: "merge_pull_request",
@@ -171,12 +188,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           "Merge a GitHub pull request the operator has just told you to merge. Marks a draft ready first. Refuses unless the required checks are green and the PR merges cleanly; never overrides branch protection. Use only when the operator's latest message asks for this PR to merge.",
         params: { url: { type: "string", description: "The pull request's https://github.com/owner/repo/pull/N address." }, quote: QUOTE },
         run: gated("merge_pull_request", async ({ url }) => {
-          const match = typeof url === "string" ? PR_URL.exec(url.trim()) : null;
-          if (!match || match[1].startsWith(".") || match[2].startsWith(".")) throw new Error("That isn't a GitHub pull request address.");
-          const repo = `${match[1]}/${match[2]}`.toLowerCase();
-          const number = Number(match[3]);
-          const allowed = await opts.allowedRepos(turn.slug);
-          if (!allowed.includes(repo)) throw new Error(`${repo} isn't one of this host's Project repositories (${allowed.join(", ") || "none known"}).`);
+          const { repo, number } = await allowedPull(url);
           let pr = await opts.pulls.read(repo, number);
           if (pr.merged) return { done: `#${number} was already merged.`, noteText: `#${number} in ${repo} was already merged` };
           if (pr.state !== "open") throw new Error(`#${number} is closed.`);
@@ -186,13 +198,33 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             readied = true;
             pr = await settle(opts.pulls, repo, number, opts.settleMs ?? 2000);
           }
+          // No merge without a passing independent review of exactly this head.
+          const unreviewed = reviewBlocks(opts.reviews, { slug: turn.slug, repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef });
+          if (unreviewed) throw new Error(`${unreviewed}${readied ? " It is marked ready for review now." : ""}`);
           if (pr.mergeableState !== "clean") {
             const why = MERGEABLE[pr.mergeableState] ?? `GitHub says it isn't ready to merge (${pr.mergeableState})`;
             throw new Error(`#${number} ${why}.${readied ? " It is marked ready for review now." : ""}`);
           }
           await opts.pulls.merge(repo, number, pr.headSha);
-          const what = `Merged ${repo}#${number} “${pr.title}”${readied ? " (marked ready first)" : ""}`;
+          const what = `Merged ${repo}#${number} “${pr.title}”${readied ? " (marked ready first)" : ""}, reviewed at ${pr.headSha.slice(0, 7)}`;
           return { done: `${what}.`, noteText: what };
+        })
+      },
+      {
+        name: "review_pull_request",
+        description:
+          "Start an independent code review of a GitHub pull request's current head, when the operator's latest message asks for a review. It runs in its own session and takes a few minutes; the result appears in the conversation. Merging also starts one when it is missing.",
+        params: { url: { type: "string", description: "The pull request's https://github.com/owner/repo/pull/N address." }, quote: QUOTE },
+        run: gated("review_pull_request", async ({ url }) => {
+          const { repo, number } = await allowedPull(url);
+          const pr = await opts.pulls.read(repo, number);
+          if (pr.merged || pr.state !== "open") throw new Error(`#${number} is ${pr.merged ? "already merged" : "closed"}.`);
+          const request: ReviewRequest = { slug: turn.slug, repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef };
+          const now = opts.reviews.status(request);
+          if (now.state === "done" && now.receipt.verdict !== "failed") return { done: describeReceipt(now.receipt), noteText: `Looked up the review of #${number} at ${pr.headSha.slice(0, 7)}` };
+          const started = opts.reviews.start(request);
+          const what = `Independent review of ${repo}#${number} at ${pr.headSha.slice(0, 7)} ${started.state === "running" && now.state === "running" ? "is already running" : "started"}`;
+          return { done: `${what}; its result will appear in the conversation.`, noteText: what };
         })
       },
       {
@@ -244,6 +276,21 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
   };
 }
 
+/**
+ * Why this head can't merge yet for want of review, or null when a review of
+ * exactly this head passed. Starts a review when there is none to wait for.
+ */
+export function reviewBlocks(reviews: ReviewGate, request: ReviewRequest): string | null {
+  const now = reviews.status(request);
+  const at = `#${request.number} at ${request.headSha.slice(0, 7)}`;
+  if (now.state === "done" && now.receipt.verdict === "pass") return null;
+  if (now.state === "running") return `${at} is still in its independent code review (started ${now.startedAt}). It merges only after the review passes; ask again when its result appears.`;
+  if (now.state === "done" && now.receipt.verdict === "blocking") return `Not merged: ${describeReceipt(now.receipt)} Fix those and push; the new head gets a fresh review.`;
+  reviews.start(request);
+  const why = now.state === "done" ? `The last review of ${at} didn't finish (${now.receipt.reason ?? "no reason given"}), so another has started` : `${at} hasn't had an independent code review yet, and nothing merges without one. One has started in its own session`;
+  return `${why}; it takes a few minutes and its result will appear here. Ask again to merge once it passes.`;
+}
+
 const MERGEABLE: Record<string, string> = {
   blocked: "is blocked: a required check or review isn't satisfied yet",
   unstable: "has failing or pending checks",
@@ -279,9 +326,9 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
 export const ghPullRequests: PullRequests = {
   async read(repo, number) {
-    const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title}"]);
-    const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string };
-    return { state: j.state, merged: j.merged, draft: j.draft, mergeableState: j.mergeable_state, headSha: j.sha, title: j.title };
+    const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
+    const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
+    return { state: j.state, merged: j.merged, draft: j.draft, mergeableState: j.mergeable_state, headSha: j.sha, title: j.title, baseRef: j.base };
   },
   async markReady(repo, number) {
     await gh(["pr", "ready", String(number), "--repo", repo]);
@@ -329,5 +376,20 @@ export function projectRepos(source: OperatorSource, extra: string[] = []): () =
       })
     );
     return [...new Set([...repos.filter((r): r is string => !!r), ...extra.map((r) => r.trim().toLowerCase()).filter(Boolean)])];
+  };
+}
+
+/** The host checkout of a repository (owner/name), from the registered Projects, or null. */
+export function projectCheckout(source: OperatorSource): (repo: string) => Promise<string | null> {
+  return async (repo) => {
+    for (const p of (await source.portfolio()).projects) {
+      try {
+        const { repoPath } = await source.project(p.slug);
+        if ((await originRepo(repoPath)) === repo) return repoPath;
+      } catch (error) {
+        if (!(error instanceof OperatorError)) throw error;
+      }
+    }
+    return null;
   };
 }
