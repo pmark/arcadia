@@ -6,6 +6,8 @@ import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
+import { openCompanion } from "../client/talk.tsx";
+import { aboutLabel } from "../client/ask.ts";
 
 /** Longer than about one sentence, a card's body is a record: folded behind "Read the full record". */
 const SHORT_BODY = 160;
@@ -19,12 +21,15 @@ const SHORT_BODY = 160;
 export function DecisionCardView({
   card,
   project,
-  compact = false
+  compact = false,
+  ask = true
 }: {
   card: DecisionCard;
   project?: Pick<ProjectSummary, "title" | "brand"> | null;
   people?: Persona[];
   compact?: boolean;
+  /** Show "Ask about this" (opens the companion on this card). Off inside a sheet, which has its own. */
+  ask?: boolean;
 }) {
   const { run, busy, error } = useWrite();
   const [choice, setChoice] = useState<string | null>(card.recommended);
@@ -111,6 +116,15 @@ export function DecisionCardView({
               {!noting && (
                 <button type="button" className="btn btn-quiet" onClick={() => setNoting(true)}>
                   Add note
+                </button>
+              )}
+              {ask && (
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() => openCompanion({ open: true, slug: card.project, about: { kind: "card", id: card.id }, label: aboutLabel({ kind: "card", id: card.id }, { card }) })}
+                >
+                  Ask about this
                 </button>
               )}
             </div>

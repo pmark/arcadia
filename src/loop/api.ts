@@ -33,10 +33,12 @@ import {
   prepareStepTask,
   readBoard,
   readPrs,
+  reviseStep,
   stepBusyReason,
   trackedPrs,
   writeBoard,
   type BoardImportReport,
+  type BoardInstruction,
   type BoardRefreshReport,
   type BoardStep,
   type BoardView,
@@ -488,6 +490,17 @@ export class LoopApi {
       step.doneBy = null;
     }
     board!.updatedAt = at;
+    writeBoard(this.store.stateDir, board!);
+    return step;
+  }
+
+  /** Rewrites a step's words, keeping the earlier wording on the step (board.ts reviseStep). */
+  reviseBoardStep(code: string, input: { title?: string; detail?: string; instructions?: BoardInstruction[]; why: string; by: string }): BoardStep {
+    const board = readBoard(this.store.stateDir);
+    const step = findStep(board, code);
+    const now = this.clock();
+    reviseStep(step, input, now);
+    board!.updatedAt = now.toISOString();
     writeBoard(this.store.stateDir, board!);
     return step;
   }

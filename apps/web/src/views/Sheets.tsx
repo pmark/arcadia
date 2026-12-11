@@ -12,6 +12,8 @@ import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
+import { InlineAsk } from "../components/InlineAsk.tsx";
+import { aboutLabel } from "../client/ask.ts";
 
 const HAND_LAUNCHED = new Set(["board", "pr-flow", "conversation"]);
 
@@ -85,7 +87,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
           <StatusPair status={status} size="sm" />
         </div>
       </div>
-      {open && <DecisionCardView key={open.id} card={open} />}
+      {open && <DecisionCardView key={open.id} card={open} ask={false} />}
       <SessionNow slug={project.slug} task={task} people={people} />
       <section className="stack" aria-label="Acceptance criteria">
         <h3 className="t-label" style={{ margin: 0 }}>
@@ -160,6 +162,16 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
           <span>{plan.title}</span>
         </a>
       )}
+      <InlineAsk
+        key={task.id}
+        slug={project.slug}
+        projectTitle={project.title}
+        registered
+        about={{ kind: "task", id: task.id }}
+        label={aboutLabel({ kind: "task", id: task.id }, { task })}
+        name={people.find((p) => p.id === "rowan")?.name ?? "Rowan"}
+        people={people}
+      />
     </>
   );
 }

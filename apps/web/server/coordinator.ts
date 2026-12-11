@@ -16,6 +16,10 @@ import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordi
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
 import { memoryForTurn } from "./memory.ts";
+import type { TurnInput } from "../src/contract/ask.ts";
+import { pictureRef } from "../src/contract/ask.ts";
+import type { PictureStore } from "./pictures.ts";
+import { readAbout } from "./about.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -45,6 +49,10 @@ export interface CoordinatorTurnInput {
   snapshot?: string[];
   /** What the coordinator knows of the Project (memory.ts): its docs index and state for a fresh session, a changed index for a resumed one. */
   memory?: string[];
+  /** What the operator is asking about ("Ask about this"), read from the records (about.ts). */
+  about?: string[];
+  /** Pictures the operator added this turn, for the model to see. */
+  pictures?: { type: string; data: string; ref: string }[];
 }
 
 export type RuntimeEvent =
@@ -76,6 +84,8 @@ export interface CoordinatorChatOptions {
   now?: () => Date;
   /** How long a report turn may take before it falls back to its plain sentence. */
   reportTimeoutMs?: number;
+  /** Where pictures pasted into the conversation are kept (pictures.ts). Absent, a turn with pictures is refused. */
+  pictures?: PictureStore;
 }
 
 export interface CoordinatorReport {
@@ -90,7 +100,7 @@ export interface CoordinatorReport {
 export interface CoordinatorChat {
   status(): CoordinatorStatus;
   /** Streams one turn as server-sent events. */
-  stream(slug: string, text: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
+  stream(slug: string, input: TurnInput | string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   /**
    * A turn the host starts with no operator message (taskReports.ts): the
    * coordinator tells the operator what happened in its own words, with only
@@ -152,10 +162,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   return {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
 
-    async stream(slug, text, req, res) {
+    async stream(slug, input, req, res) {
+      const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;
       // Validate before the stream opens, so a bad request is a plain JSON error.
       const project = await opts.source.project(slug);
       if (busy.has(slug)) throw new OperatorError("conflict", "The coordinator is still answering. Wait for that reply first.");
+      // The item and pictures are read from the records and the store, never taken from the page's words.
+      const aboutRead = about
+        ? readAbout(about, { slug, project, board: about.kind === "step" ? await opts.source.board().catch(() => null) : null, cards: about.kind === "card" ? await opts.source.cards({ project: slug }) : [] })
+        : undefined;
+      if (keys.length && !opts.pictures) throw new OperatorError("unavailable", "Pictures are off on this host.");
+      const pictures = keys.map((held) => {
+        const kept = opts.pictures!.keep(slug, held);
+        return { key: kept.key, type: kept.type, data: kept.bytes.toString("base64"), ref: pictureRef(kept) };
+      });
       busy.add(slug);
       const abort = new AbortController();
       const onClose = () => {
@@ -171,7 +191,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
         }
-        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
+        const parts: MessagePart[] = [{ kind: "text", text }];
+        if (about) parts.push({ kind: "about", about });
+        for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
+        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts };
         await opts.log.append(said);
 
         res.statusCode = 200;
@@ -181,7 +204,21 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         res.flushHeaders?.();
         emit(res, { kind: "said", message: said });
 
-        const turn = { slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot, memory: memory.lines.length ? memory.lines : undefined };
+        const turn: CoordinatorTurnInput = {
+          slug,
+          projectTitle: project.title,
+          cwd: project.repoPath,
+          text,
+          context,
+          resume,
+          signal: abort.signal,
+          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode }),
+          skin,
+          snapshot,
+          memory: memory.lines.length ? memory.lines : undefined,
+          about: aboutRead?.lines,
+          pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined
+        };
         const { final, failed } = await run(turn, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
@@ -282,6 +319,8 @@ export function describe(message: ConversationMessage, cards: DecisionCard[]): s
       const ref = part.ref;
       lines.push(`${who} pointed to ${ref.kind} ${ref.kind === "doc" ? ref.path : ref.id}.`);
     } else if (part.kind === "link") lines.push(`${who} linked ${part.url}.`);
+    else if (part.kind === "about") lines.push(`${who} was asking about ${part.about.kind === "step" ? `Focus Board step ${part.about.code}` : `${part.about.kind} ${part.about.id}`}.`);
+    else if (part.kind === "picture") lines.push(`${who} added a picture (${pictureRef(part)}).`);
   }
   return lines;
 }
@@ -364,7 +403,8 @@ export function createEchoRuntime(opts: { delayMs?: number } = {}): CoordinatorR
     async *turn(input) {
       yield { kind: "session", id: `echo-${input.slug}` };
       yield { kind: "tool", name: "Read" };
-      const reply = `Echo coordinator for ${input.projectTitle}. You said: "${input.text}". No model is connected in this mode, so nothing was read or changed.`;
+      const seen = [input.about?.length ? `You're asking about this: ${input.about[0]}` : "", input.pictures?.length ? `I got ${input.pictures.length} picture${input.pictures.length === 1 ? "" : "s"} (${input.pictures.map((p) => p.ref).join(", ")}).` : ""].filter(Boolean).join(" ");
+      const reply = `Echo coordinator for ${input.projectTitle}. You said: "${input.text}".${seen ? ` ${seen}` : ""} No model is connected in this mode, so nothing was read or changed.`;
       let sent = "";
       for (const word of reply.split(/(?<= )/)) {
         if (input.signal.aborted) return;

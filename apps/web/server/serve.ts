@@ -19,7 +19,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
-import { coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { askRouterFromEnv, coordinatorFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createPictureStore } from "./pictures.ts";
 import { createTaskReporter } from "./taskReports.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
@@ -176,7 +177,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews });
+  // Pictures pasted into the companion: held in memory, then kept in the workspace asset store when sent.
+  const pictures = opts.assetsDir ? createPictureStore({ assetsDir: opts.assetsDir }) : undefined;
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures });
+  const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
@@ -201,7 +205,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       : undefined;
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

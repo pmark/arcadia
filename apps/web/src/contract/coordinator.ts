@@ -17,6 +17,10 @@ export interface CoordinatorStatus {
   persona: PersonaId | null;
   /** The coordinator may act on the operator's word (merge an approved PR, answer a card, launch a step, switch the loop). */
   actions?: boolean;
+  /** The companion can take pictures (contract/ask.ts PICTURES_PATH). */
+  pictures?: boolean;
+  /** The host can work out which Project a message is about (ASK_ROUTE_PATH). */
+  route?: boolean;
 }
 
 export type CoordinatorEvent =

@@ -259,8 +259,19 @@ export interface BoardStep {
   keepOpen?: boolean;
   /** What the last refresh read about the step's pull requests (its own and its task's). */
   live?: { prs: BoardPrState[]; readAt: string } | null;
+  /** Earlier wordings, newest last, kept when the coordinator rewrote the step. */
+  revisions?: { at: string; by: string; why: string; title: string; detail: string; instructions?: BoardInstruction[] }[];
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
+}
+
+/** New words for a board step (OperatorSource.reviseStep); fields left out stay as they are. */
+export interface StepRevisionInput {
+  title?: string;
+  detail?: string;
+  instructions?: BoardInstruction[];
+  /** Why, in one sentence, kept with the earlier version. */
+  why: string;
 }
 
 export interface BoardProject {
@@ -342,7 +353,22 @@ export type MessagePart =
   | { kind: "card"; cardId: string }
   /** A reference to a record the operator can open. */
   | { kind: "ref"; ref: RecordRef }
-  | { kind: "link"; url: string };
+  | { kind: "link"; url: string }
+  /** What the operator was looking at when they asked ("Ask about this"); see contract/ask.ts. */
+  | { kind: "about"; about: About }
+  /** A picture the operator pasted or uploaded, kept in the workspace asset store (asset:<project>/<key>), never in git. */
+  | { kind: "picture"; project: string; key: string; type: string; alt: string };
+
+/**
+ * The item a message is about. The browser names it; the server reads the
+ * rest (title, steps) from the board, card or task, so the coordinator never
+ * relies on words the page sent.
+ */
+export type About =
+  /** A Focus Board step; `at` is the instruction in focus (0-based), when the step has instructions. */
+  | { kind: "step"; code: string; at?: number }
+  | { kind: "card"; id: string }
+  | { kind: "task"; id: string };
 
 export type RecordRef =
   | { kind: "module"; id: string }
@@ -513,6 +539,12 @@ export interface OperatorSource {
   refreshBoard(): Promise<Board>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
+  /**
+   * Server side only, for the coordinator: rewrites a board step's words
+   * (title, detail, instructions), keeping the earlier version on the step so
+   * it can be put back. Never changes its status, ticks or task.
+   */
+  reviseStep?(code: string, revision: StepRevisionInput): Promise<BoardStep>;
 
   /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
   taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;

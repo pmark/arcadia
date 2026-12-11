@@ -23,6 +23,7 @@ A document cites one by its ref, `asset:<project>/<folder>/<file>`, for example
 | Design mockups and screenshots (Iris, design briefs) | `design/<slug>/` |
 | QA and end-to-end captures | `qa/<topic>/` |
 | Report and investigation evidence | `reports/<report>/` |
+| Pictures pasted into the operator app's companion (kept when sent) | `chat/<yyyy-mm-dd>/` |
 | Anything else | `evidence/` |
 
 ## Commands

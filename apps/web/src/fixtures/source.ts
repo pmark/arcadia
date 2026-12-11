@@ -483,6 +483,19 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null });
       return wait(stepView(step));
     },
+    reviseStep: (code, revision) => {
+      const step = findStep(code);
+      const before = { at: now(), by: "rowan", why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
+      step.revisions = [...(step.revisions ?? []), before].slice(-10);
+      if (revision.title !== undefined) step.title = revision.title;
+      if (revision.detail !== undefined) step.detail = revision.detail;
+      if (revision.instructions !== undefined) {
+        if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions.`);
+        step.instructions = revision.instructions;
+        step.checked = [];
+      }
+      return wait(stepView(step));
+    },
     // In the browser the pictures are inline; over the dev server the handler reads them below.
     artifactUrl: (cardId, file) => (opts.inBrowser ? fixtureArtifactDataUrl(file) : null) ?? artifactPath(cardId, file),
     readArtifact: (cardId, file) => {

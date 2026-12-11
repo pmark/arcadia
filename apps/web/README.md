@@ -118,6 +118,16 @@ Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps
 
 The coordinator lives in a small round button at the bottom-right corner of every page, folded by default so it covers nothing; the merge button sits just to its left. Tap it, press `/`, or say "open messages" (voice preview) to open its panel: the cards waiting on you across Projects, the newest unread line from any other Project's coordinator, the last few messages of the Project you're in (or the one you pick), and the composer. Escape, the fold button or "close messages" folds it again, and focus returns to the button. A message that lands while it is folded raises a count badge and one short peek above the button (announced politely to screen readers); a card waiting anywhere turns its ring amber. The Project page's "Talk to …" button opens the same panel. Seen marks live in the browser (`localStorage`), so a fresh browser starts quiet.
 
+## Ask about this, with screenshots
+
+A Focus Board step's sheet and a task's sheet have **Ask about this**: an ask box opens right there, so the step stays in view. A card's **Ask about this** opens the companion on that card. Either way the message goes to the item's Project coordinator with the item read from the records (server/about.ts): the step's words and the line you're on, the card's question and options, or the task's criteria and last attempt. Voice: "ask about this".
+
+Paste, drop or attach up to four pictures (PNG, JPEG, WebP or GIF, 8 MB each). The host holds each one in memory until you send, then keeps it in the Project's workspace asset store at `asset:<project>/chat/<date>/<hash>.<ext>` (docs/assets.md), never in git. The coordinator sees the pictures themselves (image blocks to the Agent SDK). Pictures need the live coordinator and `loop serve`'s workspace asset store.
+
+In the companion with no Project page open, "any Project (works it out)" is the default. The host reads the message for a step code (PPN-2) or one Project's name; failing that, a no-tools model turn that sees the pictures (`ARCADIA_ROUTE_MODEL`, default haiku) guesses, and only a guess naming a real Project or step counts. When it can't tell, Rowan asks one short question with up to four choices, and the message waits for your pick.
+
+With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking about (`revise_step`, that step only): the earlier wording is kept on the step (`revisions`), its ticks clear when the instructions change, and a note says what changed and why. A later `loop board import` of your board file puts your words back and keeps the history.
+
 ## Keep pull requests moving (PR flow, off by default)
 
 No pull request should sit ready and unmerged. With `ARCADIA_PR_FLOW=1` the app sweeps every open pull request in the registered Projects' repositories (plus `ARCADIA_PR_FLOW_REPOS` and `ARCADIA_COORDINATOR_REPOS`, comma-separated owner/name) every 10 minutes (`ARCADIA_PR_FLOW_MINUTES`) and sorts each into one stage with one move: needs a fix (Ellis), needs review (Sage), in review, checks running, draft, **ready to merge** or **stale** (untouched 7 days: archive). It starts the independent review a head needs on its own, once per head, two at a time, through the same review gate as the coordinator's merge verb.

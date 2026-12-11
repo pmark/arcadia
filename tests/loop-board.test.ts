@@ -226,6 +226,24 @@ describe("launching a board step", () => {
     expect(api.markBoardStep("PPN-1", { done: true }).doneAt).toBe("2026-12-10T12:00:00.000Z");
     expect(api.markBoardStep("PPN-1", { done: false }).doneAt).toBeNull();
   });
+
+  it("rewrites a step's words for the coordinator, keeping the earlier wording", () => {
+    const { api } = setup();
+    api.markBoardStep("PPN-2", { checked: [0] });
+    const before = api.board().steps.find((s) => s.code === "PPN-2")!;
+    const step = api.reviseBoardStep("ppn-2", { why: "The logs aren't switched on yet.", instructions: [{ text: "Wait for the fix" }, { text: "Then look", command: "retention" }], by: "rowan" });
+    expect(step.instructions).toEqual([{ text: "Wait for the fix" }, { text: "Then look", command: "retention" }]);
+    expect(step.checked).toEqual([]);
+    expect(step.revisions).toEqual([{ at: "2026-12-10T12:00:00.000Z", by: "rowan", why: "The logs aren't switched on yet.", title: before.title, detail: before.detail, instructions: before.instructions }]);
+    expect(api.board().steps.find((s) => s.code === "PPN-2")!.revisions).toHaveLength(1);
+    expect(() => api.reviseBoardStep("PPN-1", { why: "x", instructions: [{ text: "a" }], by: "rowan" })).toThrow(/agent's step/);
+    expect(() => api.reviseBoardStep("PPN-2", { why: " ", title: "x", by: "rowan" })).toThrow(/why/);
+    expect(() => api.reviseBoardStep("PPN-2", { why: "x", by: "rowan" })).toThrow(/Nothing to change/);
+    expect(() => api.reviseBoardStep("PPN-2", { why: "x", instructions: [{ text: "a", link: "http://x" }], by: "rowan" })).toThrow(/https/);
+    // A later import of the operator's board file keeps the history.
+    api.importBoard(BOARD);
+    expect(api.board().steps.find((s) => s.code === "PPN-2")!.revisions).toHaveLength(1);
+  });
 });
 
 describe("the CLI worker launcher", () => {

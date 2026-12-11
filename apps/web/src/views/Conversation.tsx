@@ -6,6 +6,7 @@ import { openCompanion, useTalk, useTurn, type Pending } from "../client/talk.ts
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { AboutChip, PictureStrip, picturesOf } from "../components/AskParts.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
@@ -137,7 +138,8 @@ function Message({
   const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
   const at = new Date(message.at);
   const text = message.parts.filter((p) => p.kind === "text");
-  const rest = message.parts.filter((p) => p.kind !== "text");
+  const rest = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture");
+  const pictures = picturesOf(message.parts);
   return (
     <li className="msg" data-from={from.kind}>
       {from.kind === "persona" && (
@@ -153,6 +155,7 @@ function Message({
             ))}
           </div>
         )}
+        <PictureStrip pictures={pictures} />
         {rest.map((part, i) => (
           <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
         ))}
@@ -198,6 +201,8 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
       return (
         <ExtLink url={part.url} className="ref" />
       );
+    case "about":
+      return <AboutChip about={part.about} slug={project.slug} />;
     default:
       return null;
   }

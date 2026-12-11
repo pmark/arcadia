@@ -14,6 +14,9 @@ import type { SessionHub } from "./session.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
 import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
+import { ASK_ROUTE_PATH, MAX_PICTURES, MAX_PICTURE_BYTES, PICTURES_PATH, checkTurnInput } from "../src/contract/ask.ts";
+import type { PictureStore } from "./pictures.ts";
+import type { AskRouter } from "./askRoute.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -34,7 +37,14 @@ export interface OperatorHandlerOptions {
   prFlow?: PrFlow;
   /** Workspace assets (GET /assets/<project>/<key>). Absent, that route answers not found. */
   assets?: AssetReader;
+  /** Pictures pasted into a conversation (pictures.ts). Absent, POST /projects/<slug>/pictures answers that they are off. */
+  pictures?: PictureStore;
+  /** Works out which Project and item a message is about (askRoute.ts). Absent, POST /ask/route answers that it is off. */
+  askRouter?: AskRouter;
 }
+
+/** One picture, base64 in JSON: about 4/3 of its bytes. */
+const MAX_PICTURE_BODY = Math.ceil((MAX_PICTURE_BYTES * 4) / 3) + 1024;
 
 const MAX_SAY = 4000;
 
@@ -70,7 +80,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     try {
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
-        return send(res, 200, status);
+        return send(res, 200, status.live ? { ...status, ...(opts.pictures ? { pictures: true } : {}), ...(opts.askRouter ? { route: true } : {}) } : status);
       }
       if (path === SESSION_STATUS_PATH || path === SESSION_STREAM_PATH || path === SESSION_EVENTS_PATH) {
         if (req.method === "GET" && path === SESSION_STATUS_PATH) {
@@ -101,11 +111,25 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
       if (streamed) {
         if (!opts.coordinator) return send(res, 503, { error: "unavailable", message: "The live coordinator is off on this host" });
+        const input = checkTurnInput(await readJson(req), MAX_SAY);
+        if (typeof input === "string") throw new OperatorError("invalid", input);
+        return await opts.coordinator.stream(decodeURIComponent(streamed[1]), input, req, res);
+      }
+      if (req.method === "POST" && path === PICTURES_PATH) {
+        if (!opts.pictures) return send(res, 503, { error: "unavailable", message: "Pictures are off on this host: it has no workspace asset store." });
+        const body = (await readJson(req, MAX_PICTURE_BODY)) as Record<string, unknown> | null;
+        if (typeof body?.type !== "string" || typeof body?.data !== "string") throw new OperatorError("invalid", "type and data (base64) are required");
+        return send(res, 200, opts.pictures.hold(body.type, Buffer.from(body.data, "base64")));
+      }
+      if (req.method === "POST" && path === ASK_ROUTE_PATH) {
+        if (!opts.askRouter) return send(res, 503, { error: "unavailable", message: "Working out the Project is off on this host." });
         const body = (await readJson(req)) as Record<string, unknown> | null;
-        const text = body?.text;
-        if (typeof text !== "string" || !text.trim()) throw new OperatorError("invalid", "text is required");
+        const text = typeof body?.text === "string" ? body.text : "";
         if (text.length > MAX_SAY) throw new OperatorError("invalid", "text is too long");
-        return await opts.coordinator.stream(decodeURIComponent(streamed[1]), text, req, res);
+        const pictures = Array.isArray(body?.pictures) ? body.pictures.filter((p): p is string => typeof p === "string") : [];
+        if (pictures.length > MAX_PICTURES) throw new OperatorError("invalid", `At most ${MAX_PICTURES} pictures`);
+        if (!text.trim() && pictures.length === 0) throw new OperatorError("invalid", "Say something or add a picture");
+        return send(res, 200, await opts.askRouter.route({ text, pictures }));
       }
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
@@ -191,12 +215,12 @@ function send(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new OperatorError("invalid", "Body too large");
+    if (size > max) throw new OperatorError("invalid", "Body too large");
     chunks.push(chunk);
   }
   if (size === 0) return {};

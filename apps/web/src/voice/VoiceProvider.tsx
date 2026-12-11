@@ -181,7 +181,7 @@ function Voice({ children }: { children: ReactNode }) {
     }
     say("Sent. Waiting for the coordinator.", "heard");
     let reply = "";
-    for await (const ev of streamTurn(slug, text)) {
+    for await (const ev of streamTurn(slug, { text })) {
       if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
       if (ev.kind === "error") throw new Error(ev.message);
     }
@@ -326,6 +326,12 @@ function Voice({ children }: { children: ReactNode }) {
         if (t.tab === "talk") window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
         else go({ name: "project", slug, tab: t.tab, sheet: null });
         return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Map." : t.tab === "docs" ? "Docs." : "Crew.");
+      }
+      case "ask-about": {
+        // An open step or task sheet answers by opening its ask box (InlineAsk); otherwise the companion opens.
+        const handled = !window.dispatchEvent(new CustomEvent("arcadia:ask", { cancelable: true }));
+        if (!handled) openCompanion({ open: true });
+        return say(handled ? "Ask about this step. Type your question, or paste a screenshot." : "Messages open. Type your question.");
       }
       case "companion":
         openCompanion({ open: cmd.open });

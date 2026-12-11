@@ -9,7 +9,7 @@
  * plain say verb.
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ConversationMessage } from "../contract/operator.ts";
+import type { About, ConversationMessage } from "../contract/operator.ts";
 import { streamTurn, useCoordinatorStatus } from "./coordinator.ts";
 import { useOverHttp, useWrite } from "./data.tsx";
 
@@ -27,8 +27,12 @@ export interface Pending {
 interface TalkCtx {
   /** The turn in flight per Project slug. */
   pending: Record<string, Pending | undefined>;
-  /** Sends the words; resolves false when nothing was stored, so the caller can put them back. */
-  send: (slug: string, text: string) => Promise<boolean>;
+  /**
+   * Sends the words, with what they are about and held pictures (ids) when
+   * the host is live; resolves false when nothing was stored, so the caller
+   * can put them back.
+   */
+  send: (slug: string, text: string, extra?: { about?: About; pictures?: string[] }) => Promise<boolean>;
   busy: boolean;
   error: { slug: string; error: Error } | null;
   /** The refetched thread now carries the turn: stop drawing it separately. */
@@ -64,9 +68,10 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const send = useCallback(
-    async (slug: string, t: string): Promise<boolean> => {
+    async (slug: string, t: string, extra: { about?: About; pictures?: string[] } = {}): Promise<boolean> => {
       setFailedSlug(slug);
-      if (!coordinator.live) return !!(await run((s) => s.say(slug, t)));
+      // Without the live coordinator, the item rides along in words; pictures need the live host.
+      if (!coordinator.live) return !!(await run((s) => s.say(slug, extra.about ? `${t}\n\n(${aboutWords(extra.about)})` : t)));
       const abort = new AbortController();
       turns.current.get(slug)?.abort();
       turns.current.set(slug, abort);
@@ -75,7 +80,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       let stored: ConversationMessage | null = null;
       await run(async () => {
         try {
-          for await (const ev of streamTurn(slug, t, abort.signal)) {
+          for await (const ev of streamTurn(slug, { text: t, ...(extra.about ? { about: extra.about } : {}), ...(extra.pictures?.length ? { pictures: extra.pictures } : {}) }, abort.signal)) {
             if (ev.kind === "said") {
               said = true;
               const message = ev.message;
@@ -128,7 +133,21 @@ export function useTurn(slug: string, messages: ConversationMessage[] | undefine
   return turn;
 }
 
-/** Ask the companion to open (optionally on one Project) or fold. Voice and the conversation use this. */
-export function openCompanion(detail: { open: boolean; slug?: string } = { open: true }) {
+function aboutWords(about: About): string {
+  return about.kind === "step" ? `About ${about.code}${about.at !== undefined ? `, step ${about.at + 1}` : ""}` : `About ${about.kind} ${about.id}`;
+}
+
+/** What the companion opens on. */
+export interface CompanionAsk {
+  open: boolean;
+  slug?: string;
+  /** "Ask about this": the companion opens scoped to this item. */
+  about?: About;
+  /** Its chip's words, e.g. "Card: Pick the icon". */
+  label?: string;
+}
+
+/** Ask the companion to open (optionally on one Project, or about one item) or fold. Voice, cards and the conversation use this. */
+export function openCompanion(detail: CompanionAsk = { open: true }) {
   window.dispatchEvent(new CustomEvent("arcadia:companion", { detail }));
 }

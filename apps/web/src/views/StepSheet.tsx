@@ -15,6 +15,8 @@ import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine } from "./Focus.tsx";
 import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
+import { InlineAsk } from "../components/InlineAsk.tsx";
+import { aboutLabel } from "../client/ask.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -93,9 +95,9 @@ export function StepSheet({
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : step.kind === "you" ? (
-            <Instructions key={step.code} step={step} />
+            <Instructions key={step.code} step={step} ask={<StepAsk step={step} board={board} people={people} portfolio={portfolio} />} />
           ) : (
-            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} />
+            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} people={people} portfolio={portfolio} />} />
           )}
         </div>
       </Scope>
@@ -103,9 +105,20 @@ export function StepSheet({
   );
 }
 
+/** "Ask about this" for a step: its Project's coordinator gets the step, the line in focus and any screenshot. */
+function StepAsk({ step, board, people, portfolio }: { step: BoardStep; board: Board; people: Persona[]; portfolio: Portfolio | null }) {
+  const summary = portfolio?.projects.find((p) => p.slug === step.project);
+  const title = summary?.title ?? board.projects.find((p) => p.slug === step.project)?.title ?? step.project;
+  const ticked = new Set(step.checked ?? []);
+  const at = step.kind === "you" ? (step.instructions ?? []).findIndex((_, i) => !ticked.has(i)) : -1;
+  const about = { kind: "step" as const, code: step.code, ...(at >= 0 ? { at } : {}) };
+  const name = people.find((p) => p.id === "rowan")?.name ?? "Rowan";
+  return <InlineAsk key={step.code} slug={step.project} projectTitle={title} registered={!!summary} about={about} label={aboutLabel(about, { step })} name={name} people={people} />;
+}
+
 /* ---------- The operator's own step: the instruction view ---------- */
 
-function Instructions({ step }: { step: BoardStep }) {
+function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
@@ -151,6 +164,8 @@ function Instructions({ step }: { step: BoardStep }) {
           <StatusGlyph status="failed" size="sm" /> {error.message}
         </p>
       )}
+
+      {ask}
 
       <footer className="spread">
         {step.doneAt ? (
@@ -276,7 +291,7 @@ function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
 
 /* ---------- An agent's step ---------- */
 
-function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null }) {
+function AgentStep({ step, board, people, cards, portfolio, ask }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null; ask: React.ReactNode }) {
   const { run, busy, error } = useWrite();
   const project = board.projects.find((p) => p.slug === step.project);
   const task = step.task;
@@ -302,7 +317,7 @@ function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep;
         </div>
       </header>
 
-      {card && <DecisionCardView key={card.id} card={card} project={summary} />}
+      {card && <DecisionCardView key={card.id} card={card} project={summary} ask={false} />}
 
       <section className="stack" aria-label="Done when">
         <h3 className="t-label" style={{ margin: 0 }}>
@@ -357,6 +372,8 @@ function AgentStep({ step, board, people, cards, portfolio }: { step: BoardStep;
           <CopyBlock text={LAUNCH_COMMAND} />
         </section>
       )}
+
+      {ask}
 
       <footer className="spread">
         <span className="row-tight">

@@ -73,6 +73,51 @@ export interface BoardStep {
   keepOpen?: boolean;
   /** What the last refresh read about this step's pull requests (its own and its task's). */
   live?: BoardStepLive | null;
+  /** Earlier wordings, newest last, each kept when the coordinator rewrote the step (reviseStep). */
+  revisions?: BoardStepRevision[];
+}
+
+/** A step's words before a rewrite, and who rewrote them and why. */
+export interface BoardStepRevision {
+  at: string;
+  by: string;
+  why: string;
+  title: string;
+  detail: string;
+  instructions?: BoardInstruction[];
+}
+
+/** The most earlier wordings a step keeps. */
+export const MAX_REVISIONS = 10;
+
+/**
+ * Rewrites a step's words in place, keeping the earlier wording in
+ * `revisions`. Status, ticks, task and pull requests are untouched, except
+ * that ticks past the new end of the instructions are dropped and, when the
+ * instructions change, all ticks clear (they named the old lines).
+ */
+export function reviseStep(step: BoardStep, input: { title?: string; detail?: string; instructions?: BoardInstruction[]; why: string; by: string }, now: Date): BoardStep {
+  const why = input.why.trim();
+  if (!why) throw new Error("Say why the step changes, in one sentence.");
+  if (why.length > 500) throw new Error("Keep the reason under 500 characters.");
+  const title = input.title === undefined ? undefined : text(input.title, `${step.code} title`, 200);
+  const detail = input.detail === undefined ? undefined : input.detail.trim().slice(0, 2000);
+  let instructions: BoardInstruction[] | undefined;
+  if (input.instructions !== undefined) {
+    if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions. Change its title or detail instead.`);
+    instructions = parseInstructions(input.instructions, step.code);
+    if (instructions.length === 0) throw new Error(`${step.code} needs at least one instruction.`);
+  }
+  if (title === undefined && detail === undefined && instructions === undefined) throw new Error("Nothing to change: give a new title, detail or instructions.");
+  const before: BoardStepRevision = { at: now.toISOString(), by: input.by, why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
+  step.revisions = [...(step.revisions ?? []), before].slice(-MAX_REVISIONS);
+  if (title !== undefined) step.title = title;
+  if (detail !== undefined) step.detail = detail;
+  if (instructions !== undefined) {
+    step.instructions = instructions;
+    step.checked = [];
+  }
+  return step;
 }
 
 /** A pull request as a refresh last read it. */
@@ -199,6 +244,26 @@ export function prUrl(ref: string, repo: string | undefined, what: string): stri
   throw new Error(`${what}: "${value}" isn't a pull request. Write #123, owner/repo#123 or its URL.`);
 }
 
+/** A "you" step's instructions: each a string or { text, command?, link? } with an https link. */
+export function parseInstructions(value: unknown, code: string): BoardInstruction[] {
+  if (value !== undefined && value !== null && !Array.isArray(value)) throw new Error(`Step ${code} instructions must be a list.`);
+  const list = Array.isArray(value) ? value : [];
+  if (list.length > MAX_INSTRUCTIONS) throw new Error(`Step ${code} has more than ${MAX_INSTRUCTIONS} instructions.`);
+  return list.map((line, n): BoardInstruction => {
+    if (typeof line === "string") return { text: text(line, `Step ${code} instruction ${n + 1}`) };
+    const entry = (line ?? {}) as Record<string, unknown>;
+    const out: BoardInstruction = { text: text(entry.text, `Step ${code} instruction ${n + 1}`) };
+    const command = optText(entry.command, `Step ${code} instruction ${n + 1} command`, 1000);
+    const link = optText(entry.link, `Step ${code} instruction ${n + 1} link`, 500);
+    if (command) out.command = command;
+    if (link) {
+      if (!/^https:\/\//.test(link)) throw new Error(`Step ${code} links must be https URLs.`);
+      out.link = link;
+    }
+    return out;
+  });
+}
+
 function text(value: unknown, what: string, max = 2000): string {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${what} is required.`);
   if (value.length > max) throw new Error(`${what} is too long.`);
@@ -268,20 +333,7 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     const prs = stepPrs(item.prs, step.title, repoOf.get(project), code);
     if (prs.length > 0) step.prs = prs;
     if (kind === "you") {
-      if (Array.isArray(item.instructions) && item.instructions.length > MAX_INSTRUCTIONS) throw new Error(`Step ${code} has more than ${MAX_INSTRUCTIONS} instructions.`);
-      const instructions = (Array.isArray(item.instructions) ? item.instructions : []).map((line, n): BoardInstruction => {
-        if (typeof line === "string") return { text: text(line, `Step ${code} instruction ${n + 1}`) };
-        const entry = (line ?? {}) as Record<string, unknown>;
-        const out: BoardInstruction = { text: text(entry.text, `Step ${code} instruction ${n + 1}`) };
-        const command = optText(entry.command, `Step ${code} instruction ${n + 1} command`, 1000);
-        const link = optText(entry.link, `Step ${code} instruction ${n + 1} link`, 500);
-        if (command) out.command = command;
-        if (link) {
-          if (!/^https:\/\//.test(link)) throw new Error(`Step ${code} links must be https URLs.`);
-          out.link = link;
-        }
-        return out;
-      });
+      const instructions = parseInstructions(item.instructions, code);
       step.instructions = instructions.length > 0 ? instructions : [{ text: step.detail || step.title }];
     } else {
       const acceptance = strings(item.acceptance, `Step ${code} acceptance`);
@@ -339,6 +391,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     }
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
+    if (old.revisions?.length) kept.revisions = old.revisions;
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
     return kept;
   });
