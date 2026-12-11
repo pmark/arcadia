@@ -14,7 +14,7 @@ import { checkTurnInput } from "../src/contract/ask.ts";
 import { readCoordinatorEvents, type CoordinatorEvent } from "../src/contract/coordinator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, type CoordinatorRuntime, type CoordinatorTurnInput } from "./coordinator.ts";
-import { createCoordinatorActions, parseInstructionLines, type CoordinatorAction } from "./coordinatorActions.ts";
+import { createCoordinatorActions, parseInstructionLines } from "./coordinatorActions.ts";
 import { createAgentSdkClassifier, createAgentSdkRuntime, withAbout } from "./agentSdkRuntime.ts";
 import { createAskRouter, parseGuess, type RouteClassifier } from "./askRoute.ts";
 import { createPictureStore, sniffPicture } from "./pictures.ts";
@@ -254,7 +254,7 @@ describe("revise_step", () => {
     const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "a.jsonl");
     const factory = createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls: {} as never, reviews: {} as never, allowedRepos: async () => [], logFile });
     const verbs = factory({ slug: "ppn", operatorWords: "this step is wrong", stepCode });
-    return { source, notes, logFile, verb: verbs.find((v) => v.name === "revise_step") as CoordinatorAction | undefined };
+    return { source, notes, logFile, verb: verbs.find((v) => v.name === "revise_step") };
   }
 
   it("is offered only for the step being asked about", () => {

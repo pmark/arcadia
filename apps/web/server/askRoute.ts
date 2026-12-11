@@ -53,7 +53,7 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
         const held = pictures.map((id) => opts.held(id)).filter((p): p is Picture => !!p);
         guess = await opts.classify({ text, pictures: held, candidates }).catch(() => null);
       }
-      const step = guess?.code ? steps.find((s) => s.code.toUpperCase() === guess!.code!.toUpperCase()) : undefined;
+      const step = guess?.code ? steps.find((s) => s.code.toUpperCase() === guess.code!.toUpperCase()) : undefined;
       const slug = step?.project ?? (guess?.slug && slugs.has(guess.slug) ? guess.slug : null);
       if (guess?.sure && slug) {
         const title = projects.find((p) => p.slug === slug)?.title ?? slug;

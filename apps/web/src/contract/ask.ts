@@ -86,7 +86,7 @@ export function checkTurnInput(body: unknown, maxText: number): TurnInput | stri
 export function checkAbout(value: unknown): About | string {
   const a = value as Record<string, unknown>;
   if (!a || typeof a !== "object") return "about is invalid";
-  const id = (k: string) => typeof a[k] === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(a[k] as string);
+  const id = (k: string) => typeof a[k] === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(a[k]);
   if (a.kind === "step" && id("code")) {
     if (a.at !== undefined && !(Number.isInteger(a.at) && (a.at as number) >= 0 && (a.at as number) < 100)) return "about.at is invalid";
     return { kind: "step", code: a.code as string, ...(a.at !== undefined ? { at: a.at as number } : {}) };
