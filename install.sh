@@ -311,7 +311,7 @@ seed_board() {
   file="$(mktemp)"
   arcadia loop status --json 2>/dev/null | node_json "JSON.stringify({title:'Focus Board',asOf:null,
     projects:d.projects.map(p=>({slug:p.slug,title:p.title||p.slug,goal:'',stand:[]})),
-    steps:d.projects.map(p=>({code:(p.slug.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20)||'P')+'-1',project:p.slug,group:'Start here',kind:'agent',persona:'mira',
+    steps:d.projects.map(p=>({code:(p.slug.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20)||'P')+'-1',project:p.slug,group:'Start here',kind:'agent',persona:'clara',
       title:'Get to know this project and suggest what to do next',
       detail:'Read the repository and write docs/INDEX.md: what the project is, how it is built and tested, and the three most valuable next steps with why. Arcadia reads this file first on every later task.',
       acceptance:['A pull request adds or updates docs/INDEX.md','It says what the project is and how to build and test it','It lists three next steps, each with why and roughly how big']}))})" >"$file" || true
@@ -361,7 +361,7 @@ setup_tailscale() {
   fi
   host="$("$ts" status --json 2>/dev/null | node_json "(d.Self&&d.Self.DNSName||'').replace(/\.$/,'')" || true)"
   if [ -z "$host" ]; then warn "Tailscale is installed but not signed in. Open Tailscale, sign in, then run this again."; return; fi
-  if ! confirm "Open Arcadia from your phone over Tailscale (only your own devices can reach it)?" Y; then return; fi
+  if ! confirm "Open Arcadia from your phone over Tailscale? (Any device your tailnet lets in can reach it: fine for a personal tailnet, not a shared one.)" Y; then return; fi
   if "$ts" serve --bg --https="$PORT" "http://127.0.0.1:$PORT" >/dev/null 2>&1; then
     APP_URL="https://$host:$PORT"
     set_app_env ARCADIA_ALLOW_HOSTS "$host"

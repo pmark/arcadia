@@ -383,7 +383,7 @@ export function registerLoopCommands(program: Command): void {
         discord: { enabled: onOrOff === "on", channel: options.channel ?? config.discord.channel ?? null }
       };
       loopApi.store.writeConfig(next);
-      print(options, next, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
+      print(options, { ...next, push: notifyView(next) }, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
     })());
 
   const notify = loop.command("notify").description("Phone push for the loop's pings: ntfy or Pushover, beside or instead of Discord (all off by default)");

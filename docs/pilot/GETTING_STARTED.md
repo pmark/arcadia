@@ -10,7 +10,7 @@ This is a pilot. Expect rough edges, and please tell pmark about every one.
 - A **Claude Pro or Max** subscription. Workers run on your Claude plan; Arcadia refuses to run them on a pay-per-use API key, so nothing can surprise you with a bill.
 - A GitHub account, with your projects in GitHub repositories cloned on this Mac.
 - An iPhone for notifications (optional, but it's the fun part).
-- Optional: [Tailscale](https://tailscale.com) (free) to open the app from your phone.
+- Optional: [Tailscale](https://tailscale.com) (free) to open the app from your phone. Use your own personal tailnet: any device your tailnet admits can reach the app.
 
 ## Install: one line
 
@@ -25,7 +25,7 @@ It takes about five minutes and asks a few things on the way:
 1. **Tools.** It installs what is missing (mise, which pins Node; Claude Code; the GitHub CLI) into your home folder. Nothing needs your password, and nothing outside your home folder changes. If Apple's command line tools are missing, a window asks to install them first; then run the line again.
 2. **Sign in.** Your browser opens once for Claude and once for GitHub.
 3. **Your projects.** Drag a project's folder into the Terminal window and press Return; repeat for each project; press Return on an empty line when done.
-4. **Phone access.** If Tailscale is installed and signed in, it offers to make the app reachable from your phone (only your own devices can reach it).
+4. **Phone access.** If Tailscale is installed and signed in, it offers to make the app reachable from your phone. Any device your tailnet admits can reach it, so use a personal tailnet, not a shared one.
 5. **Notifications.** Pick ntfy (recommended), Pushover, or not now. See below.
 6. **Background service.** Arcadia starts now and at every login.
 
@@ -60,7 +60,7 @@ arcadia loop notify test            # send a test ping
 ## Your first ten minutes
 
 1. Open <http://127.0.0.1:3031/>. The **Focus** page already has one step per project: "Get to know this project and suggest what to do next".
-2. Press **Launch** on one. A worker (Mira, the investigator) reads that repository in its own copy and opens a pull request adding `docs/INDEX.md`: what the project is, how to build and test it, and the three most valuable next steps. Arcadia reads that file first on every later task. Nothing lands on your main branch without you.
+2. Press **Launch** on one. A worker (Clara, the technical writer) reads that repository in its own copy and opens a pull request adding `docs/INDEX.md`: what the project is, how to build and test it, and the three most valuable next steps. Arcadia reads that file first on every later task. Nothing lands on your main branch without you.
 3. Meanwhile, choose **Projects**, then the project, and ask the coordinator something only your repository knows: "What does this project do, and what looks unfinished?" It reads your code (read-only) and answers.
 4. When the worker finishes or needs a decision, your phone gets a ping. Open the card in the app and choose.
 5. A pull request that waits on you shows as a floating "to merge" button. Every merge needs an independent code review of exactly that version first; Arcadia starts the review for you. You can also say "merge it" to the coordinator; it acts only on your own words.
@@ -105,10 +105,10 @@ The **Loop** switch in the app stays off unless you turn it on. Off means Arcadi
 ```sh
 arcadia-app stop
 rm ~/Library/LaunchAgents/dev.arcadia.app.plist ~/.local/bin/arcadia ~/.local/bin/arcadia-app
-rm -rf ~/Arcadia ~/.config/arcadia
+rm -rf ~/Arcadia/arcadia ~/.config/arcadia
 ```
 
-Your project repositories are never touched by the uninstall. If you set up Tailscale access, also run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=3031 off`.
+That removes Arcadia itself. Your workspace, `~/Arcadia/workspace`, holds your conversations, cards and loop history: delete it too only if you don't want them (`rm -rf ~/Arcadia/workspace`). Don't delete `~/Arcadia` as a whole if you keep any project in it. Your project repositories are never touched. If you set up Tailscale access, also run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=3031 off`.
 
 ## For pmark: releasing to beta
 
@@ -119,4 +119,4 @@ scripts/pilot/promote-beta.sh --dry-run   # what would go out
 scripts/pilot/promote-beta.sh             # promote main's head (or name a commit)
 ```
 
-It refuses a commit that isn't on `main`, whose checks aren't all green, or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.
+It refuses a commit that isn't on `main`, that has no checks yet, whose checks or commit statuses aren't all passed (pending, failed, cancelled or anything else), or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.

@@ -37,17 +37,21 @@ main() {
   if command -v gh >/dev/null 2>&1; then
     local repo states
     repo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo pmark/arcadia)"
+    # Every check run must have finished as success, skipped or neutral, and there must be some.
     states="$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | .conclusion // "pending"] | unique | join(",")')"
-    case ",$states," in
-      *,failure,*|*,cancelled,*|*,timed_out,*|*,action_required,*|*,pending,*)
-        echo "Refused: ${sha:0:7}'s checks aren't all green ($states). Wait for them, or pick another commit." >&2; exit 3 ;;
-    esac
+    [ -n "$states" ] || { echo "Refused: ${sha:0:7} has no checks yet. Wait for CI to start and finish." >&2; exit 3; }
+    local bad
+    bad="$(printf '%s' "$states" | tr ',' '\n' | grep -vxE 'success|skipped|neutral' | paste -sd, - || true)"
+    [ -z "$bad" ] || { echo "Refused: ${sha:0:7}'s checks aren't all passed ($bad). Wait for them, or pick another commit." >&2; exit 3; }
+    # Commit statuses too (e.g. arcadia/independent-review): none may be pending, failed or errored.
+    bad="$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.state != "success") | "\(.context)=\(.state)"] | join(",")')"
+    [ -z "$bad" ] || { echo "Refused: ${sha:0:7} has commit statuses that haven't passed ($bad)." >&2; exit 3; }
   else
     echo "gh isn't installed, so the checks weren't read. Install gh to promote." >&2; exit 3
   fi
 
   echo "beta: ${beta:+${beta:0:7} -> }${sha:0:7}"
-  git log --oneline --no-decorate "${beta:+$beta..}$sha" | head -20
+  git log -20 --oneline --no-decorate "${beta:+$beta..}$sha"
   if [ "$dry" = 1 ]; then echo "(dry run: nothing pushed)"; exit 0; fi
   git push origin "$sha:refs/heads/beta"
   echo "Promoted. Testers get it the next time their app restarts ('arcadia-app restart')."
