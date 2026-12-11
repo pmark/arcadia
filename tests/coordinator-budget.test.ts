@@ -452,6 +452,24 @@ describe("the registered custodian is measured whatever its title or silence (M4
     expect(view.data.selfRow).toMatchObject({ sessionId: CUSTODIAN, level: "ok" });
   });
 
+  it("shows an untitled custodian the timer measured as a coordinator in the read-only view, never as no live coordinator (#3383)", () => {
+    const root = workspace();
+    const home = claudeHome();
+    writeClaude(home, CUSTODIAN, null, [{ tokens: 330_000 }]);
+    seedCustodian(root, CUSTODIAN, null);
+    expect(check(root, sources(home)).data.coordinators[0]).toMatchObject({ sessionId: CUSTODIAN, role: "rowan", level: "forced", page: "forced" });
+    const view = runCoordinatorBudgetCommand({ workspace: root, session: CUSTODIAN }, { sources: sources(home), env: {} });
+    expect(view.data.selfRow).toMatchObject({ sessionId: CUSTODIAN, role: "rowan", level: "forced", handoffDue: true });
+    expect(view.data.coordinators.map((row) => row.sessionId)).toEqual([CUSTODIAN]);
+    const text = renderCoordinatorBudgetSuccess(view).join("\n");
+    expect(text).toContain("HANDOFF OVERDUE for this session");
+    expect(text).not.toMatch(/No live coordinator/);
+    // With no marker and no title the view says what it did not check, and does not claim no custodian is registered.
+    const empty = renderCoordinatorBudgetSuccess(runCoordinatorBudgetCommand({ workspace: workspace() }, { sources: sources(home), env: {} })).join("\n");
+    expect(empty).toMatch(/does not read the custody registry/);
+    expect(empty).not.toMatch(/or registered custodian was found/);
+  });
+
   it("lists a custodian silent for 3 h and pages it once, at the unmeasured level", () => {
     const root = workspace();
     const home = claudeHome();
