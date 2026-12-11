@@ -134,6 +134,19 @@ export function registerLoopCommands(program: Command): void {
       print(options, card, () => [`Answered ${card.id}.`]);
     })());
 
+  common(loop.command("attach <cardId> <spec>").description("Show pictures on a card: spec is a JSON file { \"artifacts\": [...] } whose files sit beside it (see src/loop/artifacts.ts)"))
+    .action((cardId: string, spec: string, options: Opts) => run(() => {
+      const file = path.resolve(spec);
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { artifacts?: unknown };
+      if (!Array.isArray(parsed.artifacts)) throw new Error(`${spec} needs an "artifacts" list.`);
+      const result = api(options).attachArtifacts(cardId, parsed.artifacts, path.dirname(file));
+      print(options, result, () => [
+        `${result.artifacts.length} added to ${cardId}; it now shows ${result.card.artifacts?.length ?? 0}.`,
+        ...result.problems.map((problem) => `  left out: ${problem}`)
+      ]);
+      if (result.artifacts.length === 0) process.exitCode = 1;
+    })());
+
   common(loop.command("reset <slug> <taskId> <to>").description("Move a stuck, running or failed task back to ready, or skip it (to: ready or skipped)"))
     .action((slug: string, taskId: string, to: string, options: Opts) => run(async () => {
       if (to !== "ready" && to !== "skipped") throw new Error("to must be ready or skipped.");

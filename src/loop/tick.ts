@@ -9,6 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
+import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { buildPersonaBrief } from "./personas.js";
@@ -150,6 +151,17 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   const capReached = task.attempts.length >= totalCap;
   // A hand launch is watched: its first failure goes straight to the operator.
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
+  // Pictures the worker saved go on the card it raises, and only on a new one.
+  const showArtifacts = (cardId: string): void => {
+    if (!outcome.artifacts || outcome.artifacts.length === 0) return;
+    const imported = importArtifacts(store.stateDir, cardId, outcome.artifacts, outcome.artifactsDir ?? null);
+    store.updateCards((file) => {
+      const card = file.cards.find((item) => item.id === cardId);
+      if (!card) return;
+      if (imported.artifacts.length > 0) card.artifacts = imported.artifacts;
+      if (imported.problems.length > 0) card.body = `${card.body}\n(Not shown: ${imported.problems.join("; ")}.)`;
+    });
+  };
   const raiseFailed = (summary: string, recommended: "retry" | "skip") => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
     title: `Failed: ${task.title}`, body: summary, links,
@@ -161,16 +173,22 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     ],
     recommended
   }, at)).card.id;
+  const raiseFailedShowing = (summary: string, recommended: "retry" | "skip"): string => {
+    const id = raiseFailed(summary, recommended);
+    showArtifacts(id);
+    return id;
+  };
 
   const prs = outcome.kind === "done" ? pullRequestLinks(links) : [];
   if (outcome.kind === "done") {
     nextStatus = "done";
-    store.updateCards((file) => raiseCard(file, {
+    const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
       title: prs.length > 0 ? `Ready to merge: ${task.title}` : `Done: ${task.title}`,
       body: prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary,
       links
     }, at));
+    if (done.kind === "raised") showArtifacts(done.card.id);
   } else if (outcome.kind === "needs-you") {
     const raised = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "needs-you", questionKey: outcome.questionKey,
@@ -188,12 +206,13 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     } else {
       nextStatus = "needs-you";
       cardId = raised.card.id;
+      if (raised.kind === "raised") showArtifacts(cardId);
     }
   } else {
     const giveUp = outcome.retryable === false || byOperator || failedSince >= project.settings.maxAttempts || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      cardId = raiseFailed(outcome.summary, outcome.retryable === false ? "skip" : "retry");
+      cardId = raiseFailedShowing(outcome.summary, outcome.retryable === false ? "skip" : "retry");
     } else {
       nextStatus = "ready";
     }
@@ -323,7 +342,7 @@ async function startTask(
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), slug, task.id, task.askedKeys)
   ];
-  const brief = buildPersonaBrief({ project, plan, task, attemptId, history });
+  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {

@@ -16,11 +16,11 @@ async function withServer(fn: (port: number) => Promise<void>) {
 
 /** Raw request, so malformed paths and headers reach the server unaltered. */
 function raw(port: number, opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }) {
-  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers }, (res) => {
       let body = "";
       res.on("data", (c: Buffer) => (body += c.toString()));
-      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
     });
     req.on("error", reject);
     if (opts.body) req.write(opts.body);
@@ -58,6 +58,20 @@ describe("operator handler hardening", () => {
   it("rejects a bad limit", async () => {
     await withServer(async (port) => {
       expect((await raw(port, { path: "/api/v1/projects/ppn/conversation?limit=abc" })).status).toBe(400);
+    });
+  });
+
+  it("serves a card's picture only when the card names it, sandboxed", async () => {
+    await withServer(async (port) => {
+      const ok = await raw(port, { path: "/api/v1/cards/card-ppn-icons/artifacts/harbor.svg" });
+      expect(ok.status).toBe(200);
+      expect(ok.headers["content-type"]).toBe("image/svg+xml");
+      expect(ok.headers["content-security-policy"]).toContain("sandbox");
+      expect(ok.headers["x-content-type-options"]).toBe("nosniff");
+      expect(ok.body).toContain("<svg");
+      expect((await raw(port, { path: "/api/v1/cards/card-ppn-email/artifacts/harbor.svg" })).status).toBe(404);
+      expect((await raw(port, { path: "/api/v1/cards/card-ppn-icons/artifacts/..%2Fcards.json" })).status).toBe(404);
+      expect((await raw(port, { path: "/api/v1/cards/card-ppn-icons/artifacts/harbor.svg", headers: { host: "evil.example" } })).status).toBe(403);
     });
   });
 });

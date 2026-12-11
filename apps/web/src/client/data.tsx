@@ -124,3 +124,8 @@ export function useWrite() {
 export function useOverHttp(): boolean {
   return useCtx().overHttp;
 }
+
+/** The source itself, for synchronous helpers such as a picture's address. */
+export function useSource(): OperatorSource {
+  return useCtx().source;
+}

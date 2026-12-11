@@ -16,7 +16,9 @@ describe("operator routes", () => {
   });
 
   it("covers every OperatorSource verb exactly once", () => {
-    const verbs = Object.keys(createFixtureSource()).sort();
+    // A picture's address and bytes are served outside the JSON route table (handler.ts, ARTIFACT_PATH).
+    const notRoutes = new Set(["artifactUrl", "readArtifact"]);
+    const verbs = Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)).sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
 

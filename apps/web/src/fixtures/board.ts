@@ -39,7 +39,8 @@ const STEPS: Seed[] = [
     group: "Announce the website",
     kind: "agent",
     title: "Finish the favicons PR",
-    detail: "It merges cleanly and is still a draft. The agent reviews it, marks it ready and hands you a one-tap merge."
+    detail: "It merges cleanly and is still a draft. The agent reviews it, marks it ready and hands you a one-tap merge.",
+    taskId: "board-ppn-3"
   },
   {
     code: "PPN-4",

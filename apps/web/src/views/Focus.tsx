@@ -121,11 +121,12 @@ function NextUp({ step, board, brand, people, card }: { step: BoardStep; board: 
             <h2 id="next-up-title" className="t-title">
               {step.title}
             </h2>
-            {step.detail && <p style={{ margin: 0 }}>{step.detail}</p>}
+            {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
+            {step.detail && !card && <p style={{ margin: 0 }}>{step.detail}</p>}
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
               <span className="t-label step-code">{step.code}</span>
               <KindTag step={step} />
-              <span className="t-small">{latestLine(step, board, people)}</span>
+              <span className="t-small">{card ? "Waiting for your answer." : latestLine(step, board, people)}</span>
             </span>
           </div>
         </div>

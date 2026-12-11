@@ -1,5 +1,5 @@
 /** Browser OperatorSource over the host's operator API. */
-import { OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../contract/operator.ts";
+import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -49,6 +49,7 @@ export function createHttpSource(base = ""): OperatorSource {
     doc: (slug, path) => call("doc", { slug }, { path }),
     board: () => call("board"),
     launchStep: (code) => call("launchStep", { code }),
-    markStep: (code, patch) => call("markStep", { code }, {}, patch)
+    markStep: (code, patch) => call("markStep", { code }, {}, patch),
+    artifactUrl: (cardId, file) => `${base}${artifactPath(cardId, file)}`
   };
 }

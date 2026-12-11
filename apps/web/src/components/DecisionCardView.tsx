@@ -5,6 +5,10 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
 import { ExtLink } from "./ExtLink.tsx";
+import { CardEvidence } from "./CardEvidence.tsx";
+
+/** Longer than about one sentence, a card's body is a record: folded behind "Read the full record". */
+const SHORT_BODY = 160;
 
 /**
  * DESIGN.md §6.4: only a Card asks for anything. One question, up to four
@@ -36,6 +40,11 @@ export function DecisionCardView({
   const shown = more ? card.options : recommended && !firstFour.includes(recommended) ? [...card.options.slice(0, 3), recommended] : firstFour;
   const info = card.options.length === 0;
   const qid = `card-q-${card.id}`;
+  const artifacts = card.artifacts ?? [];
+  // DESIGN.md §5: one plain sentence on screen; a worker's longer record waits behind a fold.
+  const recordOnly = artifacts.length > 0 || card.body.length > SHORT_BODY;
+  // A link the evidence already shows isn't repeated in the footer.
+  const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
 
   const body = (
     <article className="panel card stack" data-kind={card.kind} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
@@ -46,7 +55,8 @@ export function DecisionCardView({
           {card.title}
         </h3>
       </div>
-      {card.body && !compact && <p className="t-small" style={{ margin: 0 }}>{card.body}</p>}
+      {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
+      {card.body && !compact && !recordOnly && <p className="t-small" style={{ margin: 0 }}>{card.body}</p>}
 
       {sealed ? (
         <Sealed card={card} />
@@ -84,12 +94,18 @@ export function DecisionCardView({
             )}
           </div>
           )}
+          {card.body && !compact && recordOnly && (
+            <details className="record">
+              <summary className="t-small">Read the full record</summary>
+              <p className="t-small" style={{ margin: 0 }}>{card.body}</p>
+            </details>
+          )}
           {noting && (
             <textarea className="field" rows={2} placeholder="Add a note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
           )}
           <div className="spread">
             <div className="row-tight">
-              {card.links.map((url) => (
+              {card.links.filter((url) => !shownLinks.has(url)).map((url) => (
                 <ExtLink key={url} url={url} className="btn btn-quiet" />
               ))}
               {!noting && (
