@@ -11,7 +11,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OperatorError, type ConversationMessage, type DecisionCard, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
@@ -74,12 +74,31 @@ export interface CoordinatorChatOptions {
   /** Operator verbs (ARCADIA_COORDINATOR_ACTIONS=1). Omit for a read-only coordinator. */
   actions?: ActionsFactory;
   now?: () => Date;
+  /** How long a report turn may take before it falls back to its plain sentence. */
+  reportTimeoutMs?: number;
+}
+
+export interface CoordinatorReport {
+  /** The turn's prompt: what happened, and what to say. */
+  text: string;
+  /** Said as a system note when the coordinator can't answer. */
+  fallback: string;
+  parts?: MessagePart[];
+  verbs?: string[];
 }
 
 export interface CoordinatorChat {
   status(): CoordinatorStatus;
   /** Streams one turn as server-sent events. */
   stream(slug: string, text: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
+  /**
+   * A turn the host starts with no operator message (taskReports.ts): the
+   * coordinator tells the operator what happened in its own words, with only
+   * the `verbs` named (none need the operator's words). Its reply, or the
+   * fallback sentence when it can't answer, goes into the conversation with
+   * `parts` after it. "busy" means a turn is running; try again later.
+   */
+  report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
 }
 
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
@@ -90,6 +109,45 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   let seq = 0;
   /** Messages this chat writes carry the coord- prefix, so a resumed turn can leave out the coordinator's own replies. */
   const id = () => `coord-${now().getTime().toString(36)}-${(seq += 1).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  /** What the coordinator hasn't seen yet, and the Project's memory, for one turn. */
+  const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>) => {
+    const limit = opts.historyLimit ?? 30;
+    const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
+    const resume = sessions.get(slug);
+    const seenId = resume ? sessions.seen(slug) : undefined;
+    // On resume, its own replies are already in its session.
+    const fresh = unseen(thread, seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
+    const context = fresh.flatMap((m) => describe(m, cards));
+    // A card raised before the last reply but answered after it is news too.
+    const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
+    if (seenAt) {
+      const shown = new Set(fresh.flatMap((m) => m.parts.flatMap((p) => (p.kind === "card" ? [p.cardId] : []))));
+      for (const card of cards) {
+        if (card.answer && card.answer.answeredAt >= seenAt && !shown.has(card.id)) context.push(answeredLine(card));
+      }
+    }
+    // The Project's memory: its docs index (and, for a fresh session, where the work stands).
+    const docs = await opts.source.docs(slug).catch(() => null);
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined });
+    return { thread, cards, resume, context, memory };
+  };
+
+  /** Runs one runtime turn, passing each event on. Keeps the session id; a failed turn drops it so the next starts fresh. */
+  const run = async (input: CoordinatorTurnInput, onEvent: (ev: RuntimeEvent) => void = () => undefined): Promise<{ final: string; failed: string | null }> => {
+    let final = "";
+    let failed: string | null = null;
+    for await (const ev of opts.runtime.turn(input)) {
+      if (input.signal.aborted) break;
+      if (ev.kind === "session") sessions.set(input.slug, ev.id);
+      else if (ev.kind === "delta") final += ev.text;
+      else if (ev.kind === "done") final = ev.text || final;
+      else if (ev.kind === "error") failed = ev.message;
+      onEvent(ev);
+    }
+    if (failed) sessions.delete(input.slug);
+    return { final, failed };
+  };
 
   return {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
@@ -105,21 +163,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       };
       res.on("close", onClose);
       try {
-        const limit = opts.historyLimit ?? 30;
-        const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
-        const resume = sessions.get(slug);
-        const seenId = resume ? sessions.seen(slug) : undefined;
-        // On resume, its own replies are already in its session.
-        const fresh = unseen(thread, seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
-        const context = fresh.flatMap((m) => describe(m, cards));
-        // A card raised before the last reply but answered after it is news too.
-        const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
-        if (seenAt) {
-          const shown = new Set(fresh.flatMap((m) => m.parts.flatMap((p) => (p.kind === "card" ? [p.cardId] : []))));
-          for (const card of cards) {
-            if (card.answer && card.answer.answeredAt >= seenAt && !shown.has(card.id)) context.push(answeredLine(card));
-          }
-        }
+        const { thread, cards, resume, context, memory } = await prepare(slug, project);
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
         const skin = isTldrAsk(text) ? ("tldr" as const) : undefined;
         let snapshot: string[] | undefined;
@@ -127,9 +171,6 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
         }
-        // The Project's memory: its docs index (and, for a fresh session, where the work stands).
-        const docs = await opts.source.docs(slug).catch(() => null);
-        const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined });
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };
         await opts.log.append(said);
 
@@ -140,23 +181,15 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         res.flushHeaders?.();
         emit(res, { kind: "said", message: said });
 
-        let final = "";
-        let failed: string | null = null;
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot, memory: memory.lines.length ? memory.lines : undefined })) {
-          if (abort.signal.aborted) break;
-          if (ev.kind === "session") sessions.set(slug, ev.id);
-          else if (ev.kind === "delta") {
-            final += ev.text;
-            emit(res, { kind: "delta", text: ev.text });
-          } else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
-          else if (ev.kind === "done") final = ev.text || final;
-          else if (ev.kind === "error") failed = ev.message;
-        }
+        const turn = { slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text }), skin, snapshot, memory: memory.lines.length ? memory.lines : undefined };
+        const { final, failed } = await run(turn, (ev) => {
+          if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
+          else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
+        });
         if (abort.signal.aborted && !final.trim()) {
           await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }] });
           return;
         }
-        if (failed) sessions.delete(slug); // a failed or lost session starts fresh next time
 
         // A failed turn is a system note, even if some text streamed before the failure.
         const answered = !failed && !!final.trim();
@@ -177,6 +210,40 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       } finally {
         busy.delete(slug);
         res.off("close", onClose);
+      }
+    },
+
+    async report(slug, report) {
+      if (busy.has(slug)) return "busy";
+      busy.add(slug);
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), opts.reportTimeoutMs ?? 120_000);
+      try {
+        const project = await opts.source.project(slug);
+        const { thread, resume, context, memory } = await prepare(slug, project);
+        // Only the verbs that need no operator words (raise_card): a report has no operator message to quote.
+        const verbs = opts.actions?.({ slug, operatorWords: "" }).filter((verb) => report.verbs?.includes(verb.name));
+        let outcome: { final: string; failed: string | null };
+        try {
+          outcome = await run({ slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined });
+        } catch (error) {
+          outcome = { final: "", failed: error instanceof Error ? error.message : String(error) };
+        }
+        const answered = !outcome.failed && !abort.signal.aborted && !!outcome.final.trim();
+        await opts.log.append({
+          id: id(),
+          project: slug,
+          at: now().toISOString(),
+          from: answered ? { kind: "persona", persona } : { kind: "system" },
+          parts: [{ kind: "text", text: answered ? outcome.final.trim() : report.fallback }, ...(report.parts ?? [])]
+        });
+        // It has seen everything up to the report; its own reply is in its session.
+        const last = thread.at(-1);
+        if (answered && last && sessions.get(slug)) sessions.markSeen(slug, last.id, memory.hash);
+        return answered ? "reported" : "fallback";
+      } finally {
+        clearTimeout(timer);
+        busy.delete(slug);
       }
     }
   };

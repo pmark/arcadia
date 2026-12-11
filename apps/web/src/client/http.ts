@@ -57,6 +57,7 @@ export function createHttpSource(base = ""): OperatorSource {
     taskSession: (slug, id, attempt) => call("taskSession", { slug, id }, { attempt }),
     startTask: (slug, input) => call("startTask", { slug }, {}, input),
     stopTask: (slug, id) => call("stopTask", { slug, id }),
+    raiseCard: (slug, input) => call("raiseCard", { slug }, {}, input),
     restartTask: (slug, id) => call("restartTask", { slug, id }),
     resumeTask: (slug, id, message) => call("resumeTask", { slug, id }, {}, { message })
   };

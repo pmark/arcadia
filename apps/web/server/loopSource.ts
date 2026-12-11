@@ -19,6 +19,7 @@ import {
   type CardAnswerInput,
   type ConversationMessage,
   type ConversationTaskInput,
+  type CoordinatorCardInput,
   type DecisionCard,
   type DocEntry,
   type LoopPlan,
@@ -33,6 +34,7 @@ import {
   type PersonaId,
   type Portfolio,
   type ProjectSummary,
+  type RaisedCard,
   type Status,
   type TaskSession,
   type TaskStatus
@@ -54,6 +56,8 @@ export interface LoopApiLike {
   personas(): { id: PersonaId; name: string; role: string; stance: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
+  raiseCoordinatorCard?(slug: string, input: CoordinatorCardInput): { kind: RaisedCard["status"]; card: DecisionCard };
   addQuickTask(slug: string, line: string): { task: LoopTask };
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
@@ -241,6 +245,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const optionId = card.options.length ? input.optionId : null;
         if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
         return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
+      }),
+
+    raiseCard: (slug, input) =>
+      Promise.resolve().then((): RaisedCard => {
+        if (!api.raiseCoordinatorCard) throw new OperatorError("unavailable", "This loop can't raise the coordinator's cards; update the Arcadia checkout.");
+        project(slug);
+        const raised = guard(() => api.raiseCoordinatorCard!(slug, input));
+        return { status: raised.kind, card: raised.card };
       }),
 
     addTask: (slug, oneLine) => Promise.resolve().then(() => guard(() => api.addQuickTask(slug, oneLine).task)),
