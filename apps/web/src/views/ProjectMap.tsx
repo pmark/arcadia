@@ -71,7 +71,8 @@ function ModuleNode({
                 <span className="grow">{pl.title}</span>
                 {pl.status === "draft" && <span className="t-label">Draft</span>}
               </a>
-              {tasks.length > 0 && (
+              {/* A route needs two stops; one task alone is already shown as its row below. */}
+              {tasks.length > 1 && (
                 <div style={{ paddingInline: "var(--space-inset-control)" }}>
                   <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={pl.title} />
                 </div>

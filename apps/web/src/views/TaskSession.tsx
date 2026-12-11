@@ -113,7 +113,7 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
         </a>
         <Insignia persona={task.persona} size="xl" plate people={people} />
         <div className="grow">
-          <span className="t-label">{task.title}</span>
+          <span className="t-label one-line" title={task.title}>{task.title}</span>
           <h2 className="t-title" style={{ margin: 0 }}>
             {who}'s session
           </h2>

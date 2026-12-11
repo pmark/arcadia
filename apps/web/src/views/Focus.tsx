@@ -376,7 +376,7 @@ function AsOf({ board }: { board: Board }) {
   const read = board.refreshedAt;
   const every = board.refresh.everyMinutes;
   return (
-    <div className="stack" style={{ gap: "var(--space-gap-tight)", alignItems: "flex-end" }}>
+    <div className="as-of">
       <span className="row-tight">
         <span className="t-small" role="status" aria-live="polite">
           {busy ? (
