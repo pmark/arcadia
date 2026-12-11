@@ -29,7 +29,7 @@ It takes about five minutes and asks a few things on the way:
 5. **Notifications.** Pick ntfy (recommended), Pushover, or not now. See below.
 6. **Background service.** Arcadia starts now and at every login.
 
-When it finishes, the app opens at <http://127.0.0.1:3031/>.
+When it finishes, the app opens at <http://127.0.0.1:3031/>. Open a new Terminal window before typing `arcadia` or `arcadia-app` yourself: the window you installed from doesn't know where they are yet.
 
 You can run the same line again at any time. It skips what is done and offers what is missing, for example after you install Tailscale.
 

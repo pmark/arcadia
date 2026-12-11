@@ -27,7 +27,7 @@ main() {
 
   case "${1:-status}" in
     serve) serve ;;
-    update) update ;;
+    update) update manual ;;
     restart) service restart ;;
     stop) service stop ;;
     start) service start ;;
@@ -51,10 +51,12 @@ load_env() {
 # Fast-forwards a clean checkout of the channel's branch, then installs and rebuilds what
 # changed. On a failed install or build it returns to the commit it started
 # from, so the service keeps running the last version that worked.
+# ARCADIA_AUTO_UPDATE=0 stops only the update on start; 'arcadia-app update' still works.
 update() {
+  local mode="${1:-auto}"
   load_env
   cd "$repo"
-  if [ "${ARCADIA_AUTO_UPDATE:-1}" = 0 ]; then say "Updates are off (ARCADIA_AUTO_UPDATE=0)."; return 0; fi
+  if [ "$mode" = auto ] && [ "${ARCADIA_AUTO_UPDATE:-1}" = 0 ]; then say "Updates on start are off (ARCADIA_AUTO_UPDATE=0)."; return 0; fi
   local branch channel="${ARCADIA_CHANNEL:-beta}"
   branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
   if [ "$branch" != "$channel" ]; then say "Not updating: the checkout is on '$branch', not the '$channel' channel."; return 0; fi
@@ -68,12 +70,20 @@ update() {
   if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer $channel."; ensure_built; return 0; fi
   if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: $channel can't fast-forward to origin/$channel."; return 0; fi
   say "Updated ${before:0:7} -> ${after:0:7}."
+  # Keep the last good build: a failed build can leave no dist at all.
+  local dist="$repo/apps/web/dist" saved="$repo/apps/web/.dist-last-good"
+  rm -rf "$saved"
+  [ ! -d "$dist" ] || cp -R "$dist" "$saved"
   if ! build_all "$before"; then
     say "The new version didn't build; going back to ${before:0:7}."
     mkdir -p "$(dirname "$bad_file")" && printf '%s\n' "$after" >"$bad_file"
     git reset --quiet --keep "$before" || true
-    build_all "" || say "Rebuilding ${before:0:7} failed too; serving what is there."
+    if ! build_all ""; then
+      say "Rebuilding ${before:0:7} failed too; serving its last good build."
+      if [ -d "$saved" ]; then rm -rf "$dist" && mv "$saved" "$dist"; fi
+    fi
   fi
+  rm -rf "$saved"
 }
 
 # Installs dependencies (when the lockfile changed since $1, or always without $1) and builds the web app.
@@ -93,7 +103,8 @@ serve() {
   update || say "Update step failed; serving the current version."
   load_env
   cd "$repo"
-  export ARCADIA_OPERATOR_APP=1
+  # app.env can turn the app off with ARCADIA_OPERATOR_APP=0; 'loop serve' then refuses.
+  export ARCADIA_OPERATOR_APP="${ARCADIA_OPERATOR_APP:-1}"
   local args=(loop serve --port "${ARCADIA_PORT:-3031}")
   local host
   for host in ${ARCADIA_ALLOW_HOSTS:-}; do args+=(--allow-host "$host"); done

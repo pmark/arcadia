@@ -283,8 +283,9 @@ node_json() { (cd "$REPO" && m exec -- node -e "let s='';process.stdin.on('data'
 
 register_projects() {
   local registered folders=() folder
-  registered="$(arcadia loop status --json 2>/dev/null | node_json "d.projects.map(p=>p.slug).join(' ')" || true)"
-  [ -z "$registered" ] || ok "Already registered: $registered"
+  # slug=folder per line, from the loop's project files.
+  registered="$(cd "$REPO" && m exec -- node -e "const fs=require('fs'),path=require('path');const dir=process.argv[1];let out=[];try{out=fs.readdirSync(dir).filter(f=>f.endsWith('.json')).map(f=>{const p=JSON.parse(fs.readFileSync(path.join(dir,f),'utf8'));return p.slug+'='+p.repoPath})}catch{}process.stdout.write(out.join('\\n'))" "$WORKSPACE/loop/projects" 2>/dev/null || true)"
+  [ -z "$registered" ] || ok "Already registered: $(printf '%s\n' "$registered" | cut -d= -f1 | tr '\n' ' ')"
   if [ -n "${ARCADIA_PROJECTS:-}" ]; then
     local IFS=,
     for folder in $ARCADIA_PROJECTS; do folders+=("$folder"); done
@@ -299,7 +300,9 @@ register_projects() {
     done
   fi
   [ "${#folders[@]}" -gt 0 ] || { [ -n "$registered" ] || warn "No projects yet. Add one later: arcadia loop register <name> <folder> --title \"Name\""; return; }
-  for folder in "${folders[@]}"; do register_one "$folder" "$registered"; done
+  REGISTERED_NOW=""
+  for folder in "${folders[@]}"; do register_one "$folder" "${registered}${REGISTERED_NOW:+
+$REGISTERED_NOW}"; done
   seed_board
 }
 
@@ -311,12 +314,17 @@ seed_board() {
   file="$(mktemp)"
   arcadia loop status --json 2>/dev/null | node_json "JSON.stringify({title:'Focus Board',asOf:null,
     projects:d.projects.map(p=>({slug:p.slug,title:p.title||p.slug,goal:'',stand:[]})),
-    steps:d.projects.map(p=>({code:(p.slug.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20)||'P')+'-1',project:p.slug,group:'Start here',kind:'agent',persona:'clara',
+    steps:d.projects.map((p,i,all)=>({code:(()=>{const c=s=>(s.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20).replace(/-\$/,'')||'P');const base=c(p.slug);return (all.slice(0,i).some(q=>c(q.slug)===base)?base+'-'+(i+1):base)+'-1'})(),project:p.slug,group:'Start here',kind:'agent',persona:'clara',
       title:'Get to know this project and suggest what to do next',
       detail:'Read the repository and write docs/INDEX.md: what the project is, how it is built and tested, and the three most valuable next steps with why. Arcadia reads this file first on every later task.',
       acceptance:['A pull request adds or updates docs/INDEX.md','It says what the project is and how to build and test it','It lists three next steps, each with why and roughly how big']}))})" >"$file" || true
-  if [ -s "$file" ] && grep -q '"steps":\[{' "$file" && arcadia loop board import "$file" >/dev/null 2>&1; then
-    ok "Focus Board started: one first step per project, ready to Launch"
+  local out
+  if [ -s "$file" ] && grep -q '"steps":\[{' "$file"; then
+    if out="$(arcadia loop board import "$file" 2>&1)"; then
+      ok "Focus Board started: one first step per project, ready to Launch"
+    else
+      warn "Couldn't start the Focus Board: $(printf '%s' "$out" | tail -1)"
+    fi
   fi
   rm -f "$file"
 }
@@ -338,8 +346,16 @@ register_one() {
   name="$(basename "$folder")"
   slug="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\{1,\}/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-63)"
   [ -n "$slug" ] || slug="project"
-  case " $registered " in *" $slug "*) ok "$name is already registered as $slug"; return ;; esac
-  if arcadia loop register "$slug" "$folder" --title "$name" >/dev/null; then ok "Registered $name ($slug)"; else warn "Couldn't register $folder"; fi
+  # Same folder already registered: nothing to do. Same name, other folder: take a free name.
+  local existing base="$slug" n=2
+  existing="$(printf '%s\n' "$registered" | awk -v f="$folder" 'index($0, "=") && substr($0, index($0, "=") + 1) == f { print substr($0, 1, index($0, "=") - 1); exit }')"
+  if [ -n "$existing" ]; then ok "$name is already registered as $existing"; return; fi
+  while printf '%s\n' "$registered" | cut -d= -f1 | grep -qx "$slug"; do slug="$base-$n"; n=$((n + 1)); done
+  if arcadia loop register "$slug" "$folder" --title "$name" >/dev/null; then
+    ok "Registered $name ($slug)"
+    REGISTERED_NOW="${REGISTERED_NOW:+$REGISTERED_NOW
+}$slug=$folder"
+  else warn "Couldn't register $folder"; fi
 }
 
 # ---------- 4. phone access (Tailscale) ----------
@@ -441,7 +457,13 @@ set_app_env() { # set_app_env KEY value: replace or add one line in app.env
 }
 
 write_app_env() {
-  if [ -f "$APP_ENV" ] && grep -q '^ARCADIA_OPERATOR_APP=' "$APP_ENV"; then ok "App settings kept: $APP_ENV"; return; fi
+  if [ -f "$APP_ENV" ] && grep -q '^ARCADIA_OPERATOR_APP=' "$APP_ENV"; then
+    # An explicit ARCADIA_PORT on a rerun moves the app; everything else is kept.
+    if [ -n "${ARCADIA_PORT:-}" ] && ! grep -qx "ARCADIA_PORT=$ARCADIA_PORT" "$APP_ENV"; then
+      set_app_env ARCADIA_PORT "$ARCADIA_PORT"; chmod 0600 "$APP_ENV"; ok "App port set to $ARCADIA_PORT"
+    fi
+    ok "App settings kept: $APP_ENV"; return
+  fi
   local hosts=""
   [ ! -f "$APP_ENV" ] || hosts="$(grep '^ARCADIA_ALLOW_HOSTS=' "$APP_ENV" | tail -1 | cut -d= -f2- || true)"
   cat >"$APP_ENV" <<EOF
@@ -478,6 +500,10 @@ EOF
 # Any HTTP answer at all means something listens on the port.
 is_installed_service() { [ -f "$HOME/Library/LaunchAgents/dev.arcadia.app.plist" ] || [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service" ]; }
 
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+# Inside a double-quoted systemd value: escape backslash, quote, and % (specifier).
+systemd_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g'; }
+
 port_busy() { curl -sS -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null; }
 
 install_service() {
@@ -505,6 +531,9 @@ install_service() {
       return
     fi
     mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+    local x_repo x_path x_env x_log
+    x_repo="$(xml_escape "$REPO")"; x_path="$(xml_escape "$path_value")"
+    x_env="$(xml_escape "$APP_ENV")"; x_log="$(xml_escape "$HOME/Library/Logs/arcadia-app.log")"
     cat >"$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -512,18 +541,19 @@ install_service() {
 <dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$REPO/scripts/pilot/arcadia-app.sh</string><string>serve</string></array>
+  <array><string>/bin/bash</string><string>$x_repo/scripts/pilot/arcadia-app.sh</string><string>serve</string></array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>$path_value</string>
-    <key>ARCADIA_REPO</key><string>$REPO</string>
+    <key>PATH</key><string>$x_path</string>
+    <key>ARCADIA_REPO</key><string>$x_repo</string>
+    <key>ARCADIA_APP_ENV</key><string>$x_env</string>
   </dict>
-  <key>WorkingDirectory</key><string>$REPO</string>
+  <key>WorkingDirectory</key><string>$x_repo</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/arcadia-app.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/arcadia-app.log</string>
+  <key>StandardOutPath</key><string>$x_log</string>
+  <key>StandardErrorPath</key><string>$x_log</string>
 </dict>
 </plist>
 EOF
@@ -544,21 +574,22 @@ EOF
       warn "Something else already answers on port $PORT, so the service isn't installed. Stop it, or set ARCADIA_PORT, and run this again."
       return
     fi
-    local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service"
-    mkdir -p "$(dirname "$unit")" "${XDG_STATE_HOME:-$HOME/.local/state}/arcadia"
+    local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service" state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia"
+    mkdir -p "$(dirname "$unit")" "$state_dir"
     cat >"$unit" <<EOF
 [Unit]
 Description=Arcadia operator app
 
 [Service]
-Environment=PATH=$path_value
-Environment=ARCADIA_REPO=$REPO
+Environment="PATH=$(systemd_escape "$path_value")"
+Environment="ARCADIA_REPO=$(systemd_escape "$REPO")"
+Environment="ARCADIA_APP_ENV=$(systemd_escape "$APP_ENV")"
 WorkingDirectory=$REPO
-ExecStart=/bin/bash $REPO/scripts/pilot/arcadia-app.sh serve
+ExecStart=/bin/bash "$(systemd_escape "$REPO")/scripts/pilot/arcadia-app.sh" serve
 Restart=always
 RestartSec=30
-StandardOutput=append:${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/app.log
-StandardError=append:${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/app.log
+StandardOutput=append:$state_dir/app.log
+StandardError=append:$state_dir/app.log
 
 [Install]
 WantedBy=default.target

@@ -68,7 +68,8 @@ export interface PushMessage {
 
 export interface PushBackend {
   name: string;
-  send(message: PushMessage): Promise<void>;
+  /** Resolves "duplicate" when the message was already sent recently and was not sent again. */
+  send(message: PushMessage): Promise<void | "duplicate">;
 }
 
 type Fetch = typeof fetch;
@@ -197,7 +198,7 @@ export function guardedBackends(backends: PushBackend[], stateDir: string, now: 
         writeJsonAtomic(file, log);
         return "send";
       });
-      if (verdict === "duplicate") return;
+      if (verdict === "duplicate") return "duplicate";
       if (verdict === "cap") throw new Error(`${backend.name}: hourly cap of ${PUSH_HOURLY_CAP} reached; this one was not sent.`);
       try {
         await backend.send(message);
@@ -222,8 +223,8 @@ export async function sendToAll(backends: PushBackend[], message: PushMessage): 
   const sent: string[] = [];
   for (const backend of backends) {
     try {
-      await backend.send(message);
-      sent.push(backend.name);
+      const result = await backend.send(message);
+      sent.push(result === "duplicate" ? `${backend.name} (same message sent in the last ${PUSH_DEDUP_MINUTES} minutes, not repeated)` : backend.name);
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
       failures.push(`${backend.name}: ${error instanceof Error ? error.message : String(error)}${cause}`);

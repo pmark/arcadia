@@ -11,7 +11,7 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck, githubOpenPrs, githubPrReader } from "../loop/github.js";
-import { anyDigestOn, digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
+import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, sendToAll } from "../loop/push.js";
 import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
@@ -67,7 +67,8 @@ function prFlowPing(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env): ((p
     }
     const backends = [...push];
     if (wantsDiscord) {
-      const workspace = resolveWorkspace({ env }).workspacePath;
+      // A workspace that won't resolve costs only the Discord ping, never the phone push.
+      const workspace = discordWorkspace(env);
       if (workspace) {
         const channel = prFlowChannel || config.discord.channel || null;
         backends.push({ name: "discord", send: (message) => Promise.resolve(prFlowPinger(workspace, channel)({ ...message, kind: "attention" })) });
@@ -451,8 +452,7 @@ export function registerLoopCommands(program: Command): void {
     .action((options: Opts & { message: string }) => run(async () => {
       const loopApi = api(options);
       const config = loopApi.store.readConfig();
-      let workspace: string | null = null;
-      if (config.discord.enabled) workspace = resolveWorkspace({}).workspacePath;
+      const workspace = config.discord.enabled ? discordWorkspace(process.env) : null;
       const backends = digestBackends(config, { stateDir: loopApi.store.stateDir, workspace });
       if (!backends.length) throw new Error("No notification backend is on. Turn one on: arcadia loop notify ntfy on");
       const base = config.appUrl?.replace(/\/+$/, "");
@@ -480,7 +480,7 @@ export function registerLoopCommands(program: Command): void {
         allowedHosts: options.allowHost,
         launch: launching
           ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
-              notifyOn: () => anyDigestOn(loopApi.store.readConfig()) }
+              notifyOn: () => digestDeliverable(loopApi) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
@@ -527,18 +527,29 @@ function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string
 function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
   return async (batch, cards) => {
     const config = loopApi.store.readConfig();
-    let workspace: string | null = null;
-    if (config.discord.enabled) {
-      try {
-        workspace = resolveWorkspace({}).workspacePath;
-        if (!workspace) throw new Error("no workspace path");
-      } catch (error) {
-        process.stderr.write(`Discord digest is on but no workspace resolved (${(error as Error).message}), so no Discord ping is sent.\n`);
-      }
-    }
+    const workspace = config.discord.enabled ? discordWorkspace(process.env) : null;
     const notify = loopDigestNotifier(config, { stateDir: loopApi.store.stateDir, workspace });
     if (notify) await notify(batch, cards);
   };
+}
+
+/** Whether a digest would reach any backend now; cards stay unbatched otherwise. */
+function digestDeliverable(loopApi: LoopApi): boolean {
+  const config = loopApi.store.readConfig();
+  const workspace = config.discord.enabled ? discordWorkspace(process.env, true) : null;
+  return digestBackends(config, { stateDir: loopApi.store.stateDir, workspace, report: () => undefined }).length > 0;
+}
+
+/** The workspace whose outbox Discord pings go to, or null (said once on stderr unless quiet). */
+function discordWorkspace(env: NodeJS.ProcessEnv, quiet = false): string | null {
+  try {
+    const workspace = resolveWorkspace({ env }).workspacePath;
+    if (!workspace) throw new Error("no workspace path");
+    return workspace;
+  } catch (error) {
+    if (!quiet) process.stderr.write(`Discord is on but no workspace resolved (${(error as Error).message}), so no Discord ping is sent.\n`);
+    return null;
+  }
 }
 
 /** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */

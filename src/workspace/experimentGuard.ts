@@ -127,8 +127,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   ),
   "loop notify test": guarded(
     "Sends a real notification to the operator's phone or Discord through every backend the loop's config switches on.",
-    "Use --state <disposable dir> with no backend on, or exercise sendToAll in a test with a fake backend.",
-    ({ options }) => typeof options.state === "string"
+    "Run it from the live host; in an experiment, exercise sendToAll in a test with a fake backend."
   ),
   "loop run": guarded(
     "Runs loop ticks on a timer, which start coding-agent workers in registered project repositories.",

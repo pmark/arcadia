@@ -167,6 +167,13 @@ describe("review follow-ups", () => {
     expect(sends).toBe(1);
   });
 
+  it("a duplicate held back is reported as not repeated, not as sent", async () => {
+    const backends = guardedBackends([{ name: "ntfy", send: async () => undefined }], tempDir());
+    expect(await sendToAll(backends, { message: "same", link: null, kind: "fyi" })).toEqual(["ntfy"]);
+    const again = await sendToAll(backends, { message: "same", link: null, kind: "fyi" });
+    expect(again[0]).toMatch(/^ntfy \(same message sent in the last 10 minutes, not repeated\)$/);
+  });
+
   it("the app's watch leaves cards unbatched while nothing would send", async () => {
     const api = new LoopApi(tempDir(), {});
     const idle = { start: () => { throw new Error("no"); }, poll: () => ({ kind: "running" }), stop: () => undefined } as unknown as WorkerLauncher;
