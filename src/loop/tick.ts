@@ -247,14 +247,14 @@ function priorOf(task: LoopTask, exceptAttemptId: string): WorkerStartRequest["p
     if (attempt.id === exceptAttemptId || !attempt.workerId) continue;
     // A resumed attempt works in the worktree, and on the branch, of the attempt it continued.
     let owner = attempt;
-    const links = new Set(attempt.links);
     for (let hops = 0; owner.resumedFrom && hops < task.attempts.length; hops += 1) {
       const earlier = task.attempts.find((item) => item.id === owner.resumedFrom);
       if (!earlier) break;
       owner = earlier;
-      for (const link of earlier.links) links.add(link);
     }
-    return { attemptId: owner.id, workerId: attempt.workerId, links: [...links] };
+    // Every link any earlier attempt reported, so a pull request opened two attempts ago isn't forgotten.
+    const links = [...new Set(task.attempts.filter((item) => item.id !== exceptAttemptId).flatMap((item) => item.links))];
+    return { attemptId: owner.id, workerId: attempt.workerId, links };
   }
   return null;
 }

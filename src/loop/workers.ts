@@ -178,8 +178,16 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
   /** The worktree a worker ran in, or null when it is gone or worktrees are off. */
   worktreeOf(workerId: string): string | null {
-    const dir = path.join(this.options.runsDir, workerId, "worktree");
-    return existsSync(dir) ? dir : null;
+    // A resumed worker ran in the worktree of the worker it continued: follow meta.json's "resumes" back to it.
+    let id: string | null = workerId;
+    for (let hops = 0; id && hops < 20; hops += 1) {
+      if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
+      const dir = path.join(this.options.runsDir, id, "worktree");
+      if (existsSync(dir)) return dir;
+      const resumes: unknown = readMeta(path.join(this.options.runsDir, id))?.resumes;
+      id = typeof resumes === "string" ? resumes : null;
+    }
+    return null;
   }
 
   canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {
@@ -389,9 +397,9 @@ function neverStarted(dir: string): boolean {
   }
 }
 
-function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown } | null {
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown } | null {
   try {
-    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown };
+    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown };
   } catch {
     return null;
   }
@@ -415,7 +423,7 @@ export function continuationNote(earlier: { branch: string; commits: number }, l
     `An earlier attempt stopped before finishing. Its ${earlier.commits} commit${earlier.commits === 1 ? "" : "s"} on branch \`${earlier.branch}\` are already in your worktree: build on them, don't redo them.`,
     prs.length > 0
       ? `It opened ${prs.join(", ")}. Push your work to that pull request's branch (\`git push origin HEAD:<its branch>\`) instead of opening another.`
-      : `Before opening a pull request, run \`gh pr list --head ${earlier.branch} --state open\`: if it already has one, push to that branch (\`git push origin HEAD:${earlier.branch}\`) instead of opening another.`
+      : `Before opening a pull request, look for one an earlier attempt opened: \`gh pr list --state open --json headRefName,url --jq '.[] | select(.headRefName | startswith("${earlier.branch.replace(/-[^-/]+$/, "-")}"))'\`. If there is one, push to its branch (\`git push origin HEAD:<its branch>\`) instead of opening another.`
   ].join("\n");
 }
 

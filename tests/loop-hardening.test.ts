@@ -307,9 +307,22 @@ describe("worker launcher", () => {
     const brief = readFileSync(path.join(runs, second.id, "brief.md"), "utf8");
     expect(brief).toContain("Do it");
     expect(brief).toContain("https://github.com/o/r/pull/7");
-    expect(continuationNote({ branch: "loop/x", commits: 2 }, [])).toMatch(/gh pr list --head loop\/x/);
+    expect(continuationNote({ branch: "loop/tsk_1-att_9", commits: 2 }, [])).toContain(`startswith("loop/tsk_1-")`);
     expect(launcher.findByAttempt("att_2")).toMatchObject({ id: second.id });
     expect(launcher.lastActivity({ id: second.id })).toBeInstanceOf(Date);
+  });
+
+  it("finds a resumed worker's worktree through the worker it continued", () => {
+    const runs = tempDir();
+    const launcher = new CliWorkerLauncher({ runsDir: runs, identity: null });
+    mkdirSync(path.join(runs, "wrk_a", "worktree"), { recursive: true });
+    mkdirSync(path.join(runs, "wrk_b"));
+    writeFileSync(path.join(runs, "wrk_b", "meta.json"), JSON.stringify({ resumes: "wrk_a" }));
+    mkdirSync(path.join(runs, "wrk_c"));
+    writeFileSync(path.join(runs, "wrk_c", "meta.json"), JSON.stringify({ resumes: "wrk_b" }));
+    expect(launcher.worktreeOf("wrk_c")).toBe(path.join(runs, "wrk_a", "worktree"));
+    expect(launcher.canResume({ sessionId: "s", workerId: "wrk_c" })).toBeNull();
+    expect(launcher.worktreeOf("wrk_none")).toBeNull();
   });
 
   it("fails a run that never got as far as its process, and can stop it", async () => {

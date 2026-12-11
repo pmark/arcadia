@@ -134,7 +134,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
   if (opts.launch && launchApi) {
-    // Watch hand-launched workers so the board shows their results. Poll only: this never starts work.
+    // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
+    // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.
     const deps = opts.launch;
     let polls = 0;
     let busy = false;
