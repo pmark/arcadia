@@ -1,5 +1,9 @@
 # Design documents
 
+- [DESIGN.md](../../DESIGN.md) — the web app's strict design contract: semantic tokens in the Mission Control site's styling ([light](tokens/base.tokens.json), [dark](tokens/base.dark.tokens.json), [example Project theme](tokens/theme.example.json)), portfolio and Project brand theming, show-don't-tell visual forms and medium-independent interaction principles (proposal, 2026-12-10).
+
+- [Open a task's live session](task-session/README.md) — Iris's design for opening a loop worker's session from the task sheet in the web app, reading it as a conversation and telling the worker something, with mocks (proposal, 2026-12-11; nothing built).
+
 - [Arcadia Design skill](../../.agents/skills/arcadia-design/SKILL.md) — the method for design help and large module designs, with its [record format](../../.agents/skills/arcadia-design/references/record-format.md). Sustained designs live here as `docs/design/<slug>/`. [Revision 8](agent-naming-and-design-help/arcadia-design-revision-8.md) records how it was filled in.
 
 - [Agent insignia and generation prompts](arcadia-agent-insignia-prompts.md) — Astra’s proposed visual language for identities, roles, skills and Behaviors, with reusable prompts and validation limits.

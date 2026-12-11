@@ -1,0 +1,217 @@
+{
+  "$description": "Arcadia dark scheme: overrides only the colour group of base.tokens.json. Applied when the system prefers dark (unless the operator chose Light) or the operator chose Dark.",
+  "color": {
+    "$type": "color",
+    "surface": {
+      "canvas": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0471, 0.0588, 0.1137],
+          "hex": "#0c0f1d"
+        }
+      },
+      "panel": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0471, 0.0431, 0.0588],
+          "hex": "#0c0b0f",
+          "alpha": 0.82
+        }
+      },
+      "raised": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0627, 0.0588, 0.0745],
+          "hex": "#100f13",
+          "alpha": 0.92
+        }
+      },
+      "sunken": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0, 0.0, 0.0],
+          "hex": "#000000",
+          "alpha": 0.25
+        }
+      },
+      "scrim": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0, 0.0, 0.0],
+          "hex": "#000000",
+          "alpha": 0.55
+        }
+      },
+      "bubble": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4863, 0.7529, 1.0],
+          "hex": "#7cc0ff",
+          "alpha": 0.09
+        }
+      }
+    },
+    "ink": {
+      "primary": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9569, 0.9373, 0.9137],
+          "hex": "#f4efe9"
+        }
+      },
+      "secondary": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7882, 0.7529, 0.7176],
+          "hex": "#c9c0b7"
+        }
+      },
+      "muted": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6902, 0.6549, 0.6157],
+          "hex": "#b0a79d"
+        }
+      },
+      "inverse": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.102, 0.0392, 0.0157],
+          "hex": "#1a0a04"
+        }
+      }
+    },
+    "line": {
+      "subtle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9569, 0.9373, 0.9137],
+          "hex": "#f4efe9",
+          "alpha": 0.12
+        }
+      },
+      "strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5804, 0.5412, 0.502],
+          "hex": "#948a80"
+        }
+      },
+      "focus": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4863, 0.7529, 1.0],
+          "hex": "#7cc0ff"
+        }
+      },
+      "bubble": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4863, 0.7529, 1.0],
+          "hex": "#7cc0ff",
+          "alpha": 0.34
+        }
+      }
+    },
+    "status": {
+      "done": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.3098, 0.8157, 0.5412],
+          "hex": "#4fd08a"
+        }
+      },
+      "working": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.4235, 0.7216, 1.0],
+          "hex": "#6cb8ff"
+        }
+      },
+      "waiting": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5804, 0.5412, 0.502],
+          "hex": "#948a80"
+        }
+      },
+      "attention": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 0.6941, 0.2392],
+          "hex": "#ffb13d"
+        }
+      },
+      "blocked": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7176, 0.6118, 1.0],
+          "hex": "#b79cff"
+        }
+      },
+      "failed": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 0.3647, 0.451],
+          "hex": "#ff5d73"
+        }
+      },
+      "idle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5804, 0.5412, 0.502],
+          "hex": "#948a80"
+        }
+      },
+      "unknown": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.6902, 0.6549, 0.6157],
+          "hex": "#b0a79d"
+        }
+      }
+    },
+    "intent": {
+      "primary": {
+        "$value": "{color.brand.accent}"
+      },
+      "danger": {
+        "$value": "{color.status.failed}"
+      },
+      "neutral": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.7882, 0.7529, 0.7176],
+          "hex": "#c9c0b7"
+        }
+      }
+    },
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 0.4157, 0.2],
+          "hex": "#ff6a33"
+        }
+      },
+      "accent-ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.102, 0.0392, 0.0157],
+          "hex": "#1a0a04"
+        }
+      },
+      "accent-text": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 0.4784, 0.2784],
+          "hex": "#ff7a47"
+        }
+      },
+      "tint": {
+        "$value": "{color.surface.panel}",
+        "$description": "No tint in the base theme: surfaces stay neutral so the sky carries the colour."
+      }
+    }
+  }
+}

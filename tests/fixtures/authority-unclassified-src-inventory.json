@@ -111,6 +111,10 @@
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []
     },
+    "src/commands/loop.ts": {
+      "reason": "CLI wrapper over LoopApi; every state change, the spend guard and the caps run in src/loop, which is classified production_policy.",
+      "gateScanPatterns": []
+    },
     "src/commands/memory.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []

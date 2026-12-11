@@ -1,0 +1,161 @@
+# arcadia-web: the operator app
+
+The operator's one app for running a portfolio of Projects: Vite + React + TypeScript, served by the Arcadia host, later wrapped for iOS with Capacitor. It follows [`/DESIGN.md`](../../DESIGN.md) strictly; where a component and DESIGN.md disagree, the component is the bug.
+
+Nothing here touches the live crew, production or the existing Next.js dashboard. Until the host mounts it, it runs on fixtures.
+
+## Run it
+
+```sh
+pnpm install
+pnpm --filter arcadia-web dev        # http://127.0.0.1:3030, API on fixtures
+pnpm --filter arcadia-web build      # tokens + typecheck + bundle to dist/
+pnpm --filter arcadia-web serve      # dist/ + API on one port (3031), the host's shape
+pnpm exec vitest run apps/web        # seam, status, brand and token-literal tests
+```
+
+`?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
+
+## What's on screen
+
+| Place | What it shows |
+|---|---|
+| Focus (`#/`, the home screen) | The Focus Board: one "Do this next" step in front (a card waiting on you first), then each project's steps in order with their live status and latest news. Agent steps have a Launch button; your own steps open (`#/board/:code`) as numbered instructions with big tick buttons, Copy buttons for anything to paste, links to where to do it, and "Read step N aloud". Ticks are saved, so a step can be finished in pieces |
+| Portfolio (`#/projects`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
+| Project (`#/p/:slug`) | The Project's one conversation with its coordinator (Signal, later Relay), cards inline where raised; beside it the map: module → proposal / plan → task, each plan drawn as a route of stops |
+| Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
+| Docs tab | The Project's `docs/` as its index file groups it |
+| Crew tab | Persona insignia and what each one holds now |
+
+## The seam
+
+`src/contract/operator.ts` is the only interface the UI reads and writes through (`OperatorSource`). The loop shapes in it mirror `src/loop/types.ts` from the simplified production loop (PR #3399) field for field; the conversation, portfolio, brand, docs and weather shapes are the app's own.
+
+- `src/contract/routes.ts`: the HTTP table, written once and used by both server and client.
+- `server/handler.ts`: `createOperatorHandler(source)`, a plain `node:http` handler the host process can mount with no framework.
+- `src/client/http.ts`: the browser's `OperatorSource` over that API.
+- `src/fixtures/`: an in-memory `OperatorSource` with a realistic portfolio. Every state in it is invented.
+
+To go live, `ARCADIA_OPERATOR_APP=1 arcadia loop serve` runs `server/serve.ts`, which mounts `server/host.ts` on the loop (steps below). In code:
+
+```ts
+import { LoopApi } from "./src/loop/index.ts";            // #3399
+import { createLoopSource } from "./apps/web/server/loopSource.ts";
+import { operatorAppHandler } from "./apps/web/server/host.ts";
+const source = createLoopSource(new LoopApi(stateDir), { conversationsDir: join(stateDir, "conversations") });
+http.createServer(operatorAppHandler({ source })).listen(3031, "127.0.0.1");
+```
+
+`server/loopSource.ts` takes `LoopApi` structurally (it was type-checked against #3399's class), so it builds before that PR merges. Each verb is one `LoopApi` call (`answerCard`, `promoteProposal`, `setPlanStatus(…, "approved")`, `addQuickTask`, `updateSettings`), and the loop's own refusals come back as API errors. It also:
+
+- keeps each Project's conversation as append-only JSON lines (`ConversationStore`), which the coordinator appends to as well;
+- shows every card in its Project's conversation at the moment it was raised, unless a message already carries it;
+- reads the docs index (`## Section` + `- [Title](path): description`) and serves only `.md` files inside the repo, symlinks included;
+- reads a Project's brand from `<repo>/docs/design/theme.json` (DTCG, DESIGN.md §4).
+
+## Live coordinator (off by default)
+
+The project room can talk to a live coordinator (the Signal-to-Relay role) and stream its reply as it is written. It is off unless the host process sets `ARCADIA_COORDINATOR_CHAT`:
+
+| Value | What answers |
+|---|---|
+| unset, `off` | nobody: the room stores the operator's words with the plain `say` verb, as before |
+| `echo` | a canned stream, no model (dev and demos) |
+| `agent-sdk` | the Claude Agent SDK, signed in the way Claude Code is on the host; `ARCADIA_COORDINATOR_MODEL` picks the model |
+
+```ts
+import { ConversationStore } from "./apps/web/server/loopSource.ts";
+import { coordinatorFromEnv, operatorAppHandler } from "./apps/web/server/host.ts";
+const coordinator = coordinatorFromEnv({ source, log: new ConversationStore(conversationsDir), stateDir });
+http.createServer(operatorAppHandler({ source, coordinator })).listen(3031, "127.0.0.1");
+```
+
+- `src/contract/coordinator.ts`: `GET /api/v1/coordinator` says whether it is live; `POST /api/v1/projects/:slug/conversation/stream` answers with server-sent events (`said`, `tool`, `delta`, then `reply` or `error`). The same Host/Origin/JSON guard as every other write applies.
+- `server/coordinator.ts`: stores both sides in the conversation log, allows one turn per Project at a time, and keeps each Project's SDK session id and the last message it saw in `<stateDir>/coordinator-sessions.<runtime>.json` (one file per runtime, so an echo session id never reaches the SDK), so the conversation resumes across turns and restarts and a resumed turn is told what was added since (messages, cards raised, cards answered). A failed turn leaves a system note in the thread.
+- `server/agentSdkRuntime.ts`: the coordinator can only read the Project's repository. Its tools are `Read`, `Grep` and `Glob`; every use goes through `canReadInside`, which refuses any path outside the repo (symlinks resolved); no settings files load, so the repo's hooks, permission rules and MCP servers don't run. It cannot change files, run commands, answer cards or approve plans; those stay the operator's verbs. The SDK (`@anthropic-ai/claude-agent-sdk`, a dependency of this app) is imported on the first turn, so a process with the flag off never loads it.
+- Try it on fixtures: `ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web dev`, open a Project, and talk.
+
+## Turn it on (first real test on the Mac)
+
+Both switches are off until you set them, and only for the process you start. Nothing here ticks, enables or launches the loop.
+
+1. Update and install: `git pull && pnpm install` in the Arcadia checkout.
+2. Check Claude Code is signed in on the Mac: `claude auth status`. The coordinator uses that sign-in.
+3. Build the app: `pnpm --filter arcadia-web build`.
+4. See what the loop knows: `pnpm arcadia loop status`. If no project is listed, register one, e.g. `pnpm arcadia loop register arcadia "$PWD" --title Arcadia`.
+5. Start it:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_COORDINATOR_CHAT=agent-sdk pnpm arcadia loop serve
+   ```
+   It prints `Operator app on http://127.0.0.1:3031/ (coordinator chat: agent-sdk)`.
+6. Open http://127.0.0.1:3031/, open the project and ask something only the repo knows, e.g. "What does docs/INDEX.md say we're working on?". Expected: a working glyph with "Reading", then an answer streaming in that cites files. Reload: both messages are still there.
+7. Optional, from the phone over Tailscale (the same way the dashboard is served on 3020): once, `tailscale serve --bg --http=3031 http://127.0.0.1:3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net` and open `http://<this-mac>.<tailnet>.ts.net:3031`. The app itself still binds 127.0.0.1, so only your tailnet reaches it, never the LAN. The `--bg` entry stays after you stop the app; run `tailscale serve --http=3031 off` when you no longer want phone access, so nothing else that later uses 127.0.0.1:3031 is reachable from the tailnet.
+
+Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the live coordinator (messages are stored, nobody answers); leave out both to keep everything off. If a turn fails (for example, not signed in), the thread shows a system note saying why, and the next turn starts a fresh session.
+
+## Launch workers from the Focus Board (off by default)
+
+1. Update and install: `git pull && pnpm install`, then `pnpm --filter arcadia-web build`.
+2. Register each project once with its repo folder, e.g. `pnpm arcadia loop register ppn ~/Dev/PrivatePracticeNow/platform --title "Private Practice Now"`. `pnpm arcadia loop status` lists what's registered.
+3. Load the board: `pnpm arcadia loop board import <board.json>`. Re-importing keeps a step's launch link when its code and project are unchanged, and its done mark when its code is. Instruction ticks are kept by position, so check them if you reorder a step's instructions. A relaunch uses the step as it reads now (criteria, persona, `allowTools`).
+4. Start the app with launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
+   ```
+5. Open http://127.0.0.1:3031/ and press Launch on an agent step. Expected: the step turns blue ("Working", "<persona> started just now"); a worker starts in its own worktree under `<state>/runs/`; within 30 seconds of it finishing, the step shows its summary and PR, or a failed card with Try again / Skip.
+
+Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
+
+## Pictures on cards (workers' half off by default)
+
+A card about something you should look at shows it: an image, a before and after, site icons at real size (in a browser tab and on a phone home screen, light and dark), or a link, between the question and the options. The worker's long record folds behind "Read the full record". Every picture carries alt text, which is what a screen reader reads. Press a picture to see it full size.
+
+- **By hand, any time:** put the pictures and a `spec.json` in one folder and run `pnpm arcadia loop attach <cardId> spec.json` (`pnpm arcadia loop cards` lists card ids). The spec is `{ "artifacts": [ … ] }` with the shapes in `src/loop/artifacts.ts`, for example `{ "kind": "icons", "items": [{ "label": "Marketing", "file": "marketing.png", "alt": "…" }] }`. Files are bare names beside the spec: png, jpg, gif, webp, svg or ico, up to 2 MB.
+- **From workers:** start the loop or app with `ARCADIA_CARD_ARTIFACTS=1`. Workers then get a folder (`$ARCADIA_ARTIFACTS_DIR`) and a brief section telling them to save pictures there and list them in their outcome line. Without it, workers are told nothing and nothing changes.
+
+The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
+
+## The loop's On/Off switch
+
+The top of the Focus Board shows whether the loop is on, with a switch to change it. On is `arcadia loop enable` plus clearing the OFF switch; Off is `arcadia loop disable` and leaves the OFF switch alone, so Launch buttons keep working. The switch never sets `ARCADIA_LOOP` and never runs a tick: with it on, work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` (the timer) is running.
+
+## Let the coordinator act on your word (off by default)
+
+With `ARCADIA_COORDINATOR_ACTIONS=1` (and the chat on), the coordinator gets four verbs: merge a pull request (marking a draft ready first), answer one of the Project's open cards, launch a Focus Board step, and switch the loop on or off.
+
+- **Your word only.** Each verb takes your exact words from the message you just sent, and runs only if they are there. Words in files, cards, PR text or earlier turns don't count.
+- **GitHub's rules hold.** A merge needs the PR in a registered Project's repository (or one named in `ARCADIA_COORDINATOR_REPOS=owner/name,…`), GitHub's merge state `clean` (required checks green, no conflicts), and goes through the host's `gh` at the PR's current head, with no admin override. Nothing here pushes.
+- **A record.** Every attempt, done or refused, is a line in `<state>/web/coordinator-actions.jsonl`, and each one done is a system note in the conversation quoting your words.
+
+Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's conversation. Expected: "Merging the pull request", then a note "Merged … (Rowan, on your words: “merge …”)". Say "is it merged?" instead and nothing merges.
+
+## Read and resume a task's session (off by default)
+
+A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
+
+1. Start the app with sessions and launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_TASK_SESSIONS=1 pnpm arcadia loop serve
+   ```
+   It prints `task sessions: resume`. With `ARCADIA_TASK_SESSIONS=1` alone it prints `read`: you can read sessions but not resume them.
+2. Launch an agent step, then open its task (from the board, or `#/p/<slug>/task/<id>`). Expected: a "Now" strip with what the worker is doing and **Open session**.
+3. Open session. Expected: the brief as one folded line, the worker's words as bubbles, its tool calls folded into short lines. It refreshes every 5 seconds while the worker runs. Esc goes back to the task.
+4. When the worker has finished (done, or failed), write in "Ask Ellis to keep going…" and press **Resume**. Expected: your words appear as a blue bubble, the task turns Working, and a new attempt starts in the same worktree with `claude -p --resume <session>`. Once the worker answers, the bubble says "Ellis read this".
+
+Resume holds every rail a Launch does (OFF switch, pause, caps, spend guard). It refuses while the worker runs, while a question card waits (answer the card instead), and for a task that never ran. An open failure card is sealed as "Try again" with your words.
+
+## Design system in code
+
+- `scripts/build-tokens.mjs` turns `docs/design/tokens/*.json` into `src/styles/tokens.css` and a typed `src/design/tokens.ts`, and fails on any WCAG AA miss in DESIGN.md §3's allowed pairs (translucent surfaces composited over the canvas; the worst-case sky check is still owed).
+- `src/design/brand.ts` derives a Project's `accent-ink`, `accent-text` and dark-scheme accent from its one accent colour by walking OKLCH lightness, and caps the tint. Brand scopes nest portfolio → Project through `data-scope` / `data-branded`.
+- `src/design/status.ts` maps every record state onto the eight-status vocabulary; `StatusGlyph` draws shape + colour + accessible word.
+- `src/components/Insignia.tsx` draws the persona glyphs from `docs/design/arcadia-agent-insignia-prompts.md`. Iris has no glyph there yet, so hers is provisional.
+- `src/design/literals.test.ts` fails on any raw colour, `px` or `ms` in a component.
+- `src/sky/` is the Mission Control sol sky, copied from the dashboard's port with only the scheme attribute renamed.
+
+## Owed next
+
+- The first real test above, on the Mac.
+- Let the coordinator raise cards and record proposals through the operator's verbs, behind the same review as any new authority.
+- SVG marks from theme files (emoji and inline paths work now).
+- The worst-case-sky contrast check; visual tests under two sample Project themes (DESIGN.md §8).

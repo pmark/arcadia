@@ -239,7 +239,9 @@ For each change (one Action per session; one mutation owner per candidate):
 6. Merge on green only: independent review of the current head with no unresolved
    blocking finding, all required jobs green on that head, merge state clean
    (Decision 0060 as amended by 0080); `gh pr merge --squash --subject "<title>
-   (#N)"`. A job cancelled with "not acquired by Runner" or with no log is GitHub
+   (#N)"` for a PR no worker record tracks, or `gh pr merge --merge` for a
+   worker-tracked candidate or a PR carrying a settlement commit ("Merge
+   method" in `docs/agent-guidance/pull-requests.md`). A job cancelled with "not acquired by Runner" or with no log is GitHub
    runner capacity: rerun the failed jobs once (`gh api -X POST
    repos/pmark/arcadia/actions/runs/<run>/rerun-failed-jobs`); a failing job is
    fixed, not rerun. When two PRs settle governed files and the second conflicts,

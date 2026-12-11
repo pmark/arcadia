@@ -1,0 +1,281 @@
+/**
+ * The simplified production loop's data model.
+ *
+ * A thin loop that sits beside the frozen engine (src/production/tick.ts) and
+ * shares none of its state. The hierarchy is the operator's v1 shape:
+ *
+ *   Project → Module → Proposal (explore, optionally promote) → Plan → Task
+ *
+ * Tasks carry acceptance criteria and a persona. Only approved Plans feed the
+ * loop. Everything here is plain JSON so the web app can consume it directly.
+ */
+
+export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
+
+export const PERSONA_IDS = ["rowan", "ellis", "mira", "nadia", "iris", "sage", "quinn", "clara", "vida"] as const;
+export type PersonaId = typeof PERSONA_IDS[number];
+
+export type ProposalStatus = "exploring" | "promoted" | "dropped";
+export type PlanStatus = "draft" | "approved" | "paused" | "done";
+export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
+
+export interface LoopModule {
+  id: string;
+  title: string;
+  /** Optional docs path inside the project repo, e.g. docs/modules/billing.md. */
+  doc?: string;
+}
+
+export interface LoopProposal {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  /** Free-form exploration notes. Not executable. */
+  body: string;
+  status: ProposalStatus;
+  /** Set once promoted. */
+  planId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoopPlan {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  /** What "done" means for the whole plan. */
+  outcome: string;
+  status: PlanStatus;
+  /** The proposal this plan was promoted from, if any. */
+  proposalId: string | null;
+  /** Lower runs first among approved plans. */
+  priority: number;
+  /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | null;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskAttempt {
+  id: string;
+  persona: PersonaId;
+  /** The launcher's handle id, used to poll the worker. */
+  workerId: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: WorkerOutcome["kind"] | null;
+  summary: string | null;
+  /** Links the worker produced: PRs, artifacts, logs. */
+  links: string[];
+  /**
+   * Who started it. "operator": a hand launch (the Focus Board's Launch
+   * button or `arcadia loop launch`), whose first failure is put in front of
+   * the operator at once instead of being retried quietly. Absent: the loop.
+   */
+  launchedBy?: "loop" | "operator";
+  /**
+   * The coding agent's own session id (a Claude Code session UUID), so the
+   * operator app can read the worker's transcript and resume it. Absent for
+   * a custom worker command, which keeps no session Arcadia knows about.
+   */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
+}
+
+export interface LoopTask {
+  id: string;
+  planId: string;
+  title: string;
+  /** Observable acceptance criteria. A task with none is never started. */
+  acceptance: string[];
+  persona: PersonaId;
+  status: TaskStatus;
+  /** Task ids in the same plan that must be done first. */
+  dependsOn: string[];
+  /** Position inside its plan; lower runs first. */
+  order: number;
+  attempts: TaskAttempt[];
+  /** The open decision card blocking this task, if any. */
+  openCardId: string | null;
+  /** Question keys this task's workers have asked; their stored answers go into its briefs. */
+  askedKeys?: string[];
+  /**
+   * Pull requests the worker opened that have not merged yet. A done task with
+   * pending merges does not unblock its dependents or close its plan.
+   */
+  pendingMerges?: string[];
+  /**
+   * Extra tool permissions this task's worker gets beyond the launcher's
+   * default allow list, in Claude Code's --allowedTools syntax, e.g.
+   * "Bash(xcodebuild:*)". Set by the operator (a Focus Board step), never by a worker.
+   */
+  allowTools?: string[];
+  /** The Focus Board step this task was launched from, if any. */
+  boardCode?: string | null;
+  /** The governed Action id this task was imported from, if any. */
+  sourceId?: string | null;
+  /**
+   * Set when a re-import found the task's Action left out or removed. A
+   * withdrawn task never runs again; a worker already on it may finish.
+   */
+  withdrawn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoopProjectSettings {
+  /** Max workers this project may have running at once. */
+  maxConcurrent: number;
+  /** Max worker starts per UTC day. */
+  maxStartsPerDay: number;
+  /** Attempts before a task is marked failed. */
+  maxAttempts: number;
+  /** A worker still running after this many minutes is failed (retryable). */
+  maxRunMinutes: number;
+  /** A project-level pause, separate from the global kill switch. */
+  paused: boolean;
+  /** IANA time zone for the daily cap's day boundary. */
+  timeZone: string;
+}
+
+export interface LoopProject {
+  schema: typeof LOOP_SCHEMA;
+  slug: string;
+  title: string;
+  /** Absolute path of the project's repository on the host. */
+  repoPath: string;
+  /** Project memory index, relative to repoPath. */
+  memoryIndex: string;
+  settings: LoopProjectSettings;
+  modules: LoopModule[];
+  proposals: LoopProposal[];
+  plans: LoopPlan[];
+  tasks: LoopTask[];
+  /** ISO dates (YYYY-MM-DD) → worker starts that day. */
+  startsByDay: Record<string, number>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CardKind = "needs-you" | "done" | "failed";
+
+export interface CardOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+/**
+ * Evidence a card shows so the operator can see what it is about, not read
+ * about it (DESIGN.md §5). Files are names inside the card's own artifact
+ * folder (<stateDir>/artifacts/<cardId>/), never paths. Every picture carries
+ * alt text: it is what a screen reader and the voice read-back say.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  /** The same thing before and after a change. alt describes the change. */
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  /** Site or app icons, shown at their real sizes on light and dark and in a browser tab. */
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  /** What the icon is for, e.g. the site's name. Shown on the tab. */
+  label: string;
+  file: string;
+  alt: string;
+}
+
+export interface DecisionCard {
+  id: string;
+  project: string;
+  taskId: string | null;
+  kind: CardKind;
+  /**
+   * A stable key for the question being asked. An answered key is never
+   * asked again: the stored answer is reused.
+   */
+  questionKey: string;
+  title: string;
+  body: string;
+  links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
+  /** Empty for informational done/failed cards. */
+  options: CardOption[];
+  recommended: string | null;
+  createdAt: string;
+  /** Batch this card was delivered in, if delivered. */
+  batchId: string | null;
+  answer: CardAnswer | null;
+}
+
+export interface CardAnswer {
+  optionId: string | null;
+  note: string | null;
+  answeredAt: string;
+  /** Who answered. Only "operator" answers unblock work. */
+  by: "operator";
+}
+
+export interface CardBatch {
+  id: string;
+  createdAt: string;
+  cardIds: string[];
+  /** One short line suitable for a phone notification. */
+  headline: string;
+}
+
+/** What a worker reports back. */
+export type WorkerOutcome = (
+  | { kind: "done"; summary: string; links?: string[] }
+  | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean }
+) & {
+  /** Pictures for the card, by file name inside artifactsDir. Unchecked until the card imports them. */
+  artifacts?: unknown[];
+  /** Set by the launcher: the folder the worker saved its pictures in. */
+  artifactsDir?: string;
+};
+
+export interface WorkerHandle {
+  /** Opaque id the launcher uses to poll. */
+  id: string;
+  /** The agent's session id, when the launcher knows it. */
+  sessionId?: string | null;
+}
+
+export interface WorkerStartRequest {
+  project: LoopProject;
+  plan: LoopPlan;
+  task: LoopTask;
+  attemptId: string;
+  brief: string;
+  /**
+   * Continue an earlier attempt's session instead of starting a fresh one:
+   * the brief is then the operator's message, and the worker runs in that
+   * attempt's worktree. A launcher that can't resume refuses.
+   */
+  resume?: { sessionId: string; workerId: string | null };
+}
+
+/**
+ * Starts fresh workers and reports when they finish. The loop never assumes a
+ * worker is alive: it polls, and a launcher that forgets a handle reports it
+ * as failed.
+ */
+export interface WorkerLauncher {
+  readonly name: string;
+  start(request: WorkerStartRequest): Promise<WorkerHandle>;
+  /** null while still running. */
+  poll(handle: WorkerHandle): Promise<WorkerOutcome | null>;
+  /**
+   * Stops a worker. True once it is stopped or already gone. A launcher
+   * without stop never has a worker failed by the run deadline.
+   */
+  stop?(handle: WorkerHandle): Promise<boolean>;
+  /** Why this session can't be resumed here (its folder is gone, say), or null. Checked before anything changes. */
+  canResume?(resume: NonNullable<WorkerStartRequest["resume"]>): string | null;
+}

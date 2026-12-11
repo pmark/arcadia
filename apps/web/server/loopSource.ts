@@ -1,0 +1,477 @@
+/**
+ * The live OperatorSource: the simplified loop (src/loop, LoopApi) plus a
+ * conversation store and each Project's docs/ index, for the host process to
+ * pass to createOperatorHandler.
+ *
+ * LoopApi is taken structurally (`LoopApiLike`) so this file does not import
+ * src/loop and builds before #3399 merges. The adapter adds no authority:
+ * every write is one LoopApi call, and anything the loop refuses is refused.
+ */
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  OperatorError,
+  artifactPath,
+  type Board,
+  type BoardStep,
+  type Brand,
+  type CardAnswerInput,
+  type ConversationMessage,
+  type DecisionCard,
+  type DocEntry,
+  type LoopPlan,
+  type LoopProject,
+  type LoopProposal,
+  type LoopSettings,
+  type LoopSwitch,
+  loopSwitchLine,
+  type LoopTask,
+  type OperatorSource,
+  type Persona,
+  type PersonaId,
+  type Portfolio,
+  type ProjectSummary,
+  type Status,
+  type TaskSession,
+  type TaskStatus
+} from "../src/contract/operator.ts";
+import { projectHealth } from "../src/design/status.ts";
+import { withCards } from "../src/contract/conversation.ts";
+
+export { withCards };
+
+/** The slice of src/loop/api.ts LoopApi this adapter uses. */
+/** Picture types the app serves (src/loop/artifacts.ts ARTIFACT_TYPES), and their size cap. */
+const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon"]);
+const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
+
+export interface LoopApiLike {
+  status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
+  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
+  getProject(slug: string): LoopProject;
+  personas(): { id: PersonaId; name: string; role: string; stance: string }[];
+  listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  addQuickTask(slug: string, line: string): { task: LoopTask };
+  addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
+  promoteProposal(slug: string, proposalId: string): LoopPlan;
+  setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
+  /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
+  board?(): Omit<Board, "launch">;
+  markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
+  cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  switches?(): { enabled: boolean; killed: boolean; flag: boolean };
+  setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
+  /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
+}
+
+/** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
+export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
+
+/**
+ * Starts one board step's worker (LoopApi.launchBoardStep with the host's
+ * launcher). Present only when the host turned launching on.
+ */
+export type BoardLauncher = (code: string) => Promise<unknown>;
+
+export interface LoopSourceOptions {
+  /** Where project conversations are kept: <dir>/<slug>.jsonl. */
+  conversationsDir: string;
+  portfolio?: { id: string; title: string; brand: Brand | null };
+  /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
+  brandFor?: (project: LoopProject) => Brand | null;
+  now?: () => Date;
+  /** Absent (the default): Launch is refused with the reason below. */
+  launch?: BoardLauncher;
+  /** What the board says when launch is absent. */
+  launchOffReason?: string;
+  /** Serve task sessions (ARCADIA_TASK_SESSIONS=1). Absent or false: they are refused as unavailable. */
+  sessions?: boolean;
+  /** Present only when sessions and launching are both on. */
+  resume?: SessionResumer;
+}
+
+export const SESSIONS_OFF_REASON = "Task sessions are off on this host. Restart the app with ARCADIA_TASK_SESSIONS=1 to turn them on.";
+export const RESUME_OFF_REASON = "Resume needs launching too. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
+
+export const LAUNCH_OFF_REASON = "Launching is off on this host. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
+
+/** Registered role per persona (docs/arcadia-semantics.md), for insignia frames. */
+const REGISTERED_ROLE: Record<PersonaId, string> = {
+  rowan: "lead",
+  ellis: "implementer",
+  mira: "researcher",
+  nadia: "plan-critic",
+  iris: "planner",
+  sage: "code-reviewer",
+  quinn: "qa",
+  clara: "implementer",
+  vida: "researcher"
+};
+
+export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): OperatorSource {
+  const now = opts.now ?? (() => new Date());
+  const conversations = new ConversationStore(opts.conversationsDir);
+  const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
+
+  const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
+  const readBoard = (): Board => {
+    const view = api.board ? guard(() => api.board!()) : { title: "Focus Board", asOf: null, updatedAt: null, projects: [], steps: [], killed: false };
+    return { ...view, launch: launchState };
+  };
+  const stepOf = (code: string): BoardStep => {
+    const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
+    if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
+    return step;
+  };
+
+  return {
+    weather: () =>
+      Promise.resolve().then(() => {
+        const status = api.status();
+        const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
+        const open = api.listCards({ open: true }).filter((c) => c.kind === "needs-you").length;
+        const gate = status.gate;
+        const health: Status = open ? "attention" : failed ? "failed" : gate.state === "on" ? "working" : "idle";
+        const line = open
+          ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.`
+          : gate.state === "killed"
+            ? "The loop is off."
+            : gate.state === "disabled"
+              ? "The loop isn't running."
+              : "Everything is moving.";
+        return { health, line, reasons: [gate.state === "on" ? "Loop on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
+      }),
+
+    portfolio: () =>
+      Promise.resolve().then((): Portfolio => {
+        const cards = api.listCards({ open: true });
+        const projects: ProjectSummary[] = api.listProjects().map((s) => {
+          const p = project(s.slug);
+          const needsYou = cards.some((c) => c.project === s.slug && c.kind === "needs-you");
+          const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
+          const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
+          return {
+            slug: s.slug,
+            title: s.title,
+            brand: brandFor(p),
+            summary: p.settings.paused ? "Paused." : active ? active.outcome : (s.blockedBy ?? "Nothing planned."),
+            health: needsYou ? "attention" : projectHealth(p),
+            openCards: s.openCards,
+            counts: s.counts,
+            paused: p.settings.paused,
+            lastActivityAt: times.at(-1) ?? null
+          };
+        });
+        return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
+      }),
+
+    project: (slug) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        return { ...p, brand: brandFor(p) };
+      }),
+
+    personas: () =>
+      Promise.resolve(
+        api.personas().map(
+          (p): Persona => ({ id: p.id, name: p.name, role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
+        )
+      ),
+
+    conversation: (slug, o) =>
+      Promise.resolve().then(() => {
+        project(slug);
+        let list = withCards(conversations.read(slug), api.listCards({ project: slug }), slug);
+        if (o?.before) {
+          const i = list.findIndex((m) => m.id === o.before);
+          if (i >= 0) list = list.slice(0, i);
+        }
+        return o?.limit ? list.slice(-o.limit) : list;
+      }),
+
+    say: (slug, text) =>
+      Promise.resolve().then(() => {
+        project(slug);
+        const message: ConversationMessage = {
+          id: `msg-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          project: slug,
+          at: now().toISOString(),
+          from: { kind: "operator" },
+          parts: [{ kind: "text", text }]
+        };
+        conversations.append(message);
+        return message;
+      }),
+
+    cards: (o) => Promise.resolve().then(() => api.listCards({ project: o?.project, open: o?.open === true ? true : undefined }).filter((c) => (o?.open === false ? !!c.answer : true))),
+
+    answerCard: (cardId, input: CardAnswerInput) =>
+      Promise.resolve().then(() => {
+        const card = api.listCards().find((c) => c.id === cardId);
+        if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
+        if (card.answer) throw new OperatorError("conflict", "Card already answered");
+        const optionId = card.options.length ? input.optionId : null;
+        if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
+        return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
+      }),
+
+    addTask: (slug, oneLine) => Promise.resolve().then(() => guard(() => api.addQuickTask(slug, oneLine).task)),
+
+    addProposal: (slug, draft) =>
+      Promise.resolve().then(() => guard(() => api.addProposal(slug, { title: draft.title, body: draft.body, module: draft.moduleId }))),
+
+    promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
+
+    approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+
+    setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+    loopSwitch: () =>
+      Promise.resolve().then(() => {
+        if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
+        return switchView(api.switches());
+      }),
+    setLoop: (on) =>
+      Promise.resolve().then(() => {
+        if (!api.setLoopOn) throw new OperatorError("unavailable", OLD_LOOP);
+        return switchView(guard(() => api.setLoopOn!(on)));
+      }),
+
+    board: () => Promise.resolve().then(readBoard),
+
+    launchStep: async (code) => {
+      if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      stepOf(code);
+      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      try {
+        launched = (await opts.launch(code)) as typeof launched;
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      try {
+        return stepOf(code);
+      } catch {
+        // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
+        if (launched?.step) return { ...launched.step, task: null };
+        throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
+      }
+    },
+
+    markStep: (code, patch) =>
+      Promise.resolve().then(() => {
+        if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
+        guard(() => api.markBoardStep!(code, patch));
+        return stepOf(code);
+      }),
+
+    artifactUrl: (cardId, file) => artifactPath(cardId, file),
+    readArtifact: async (cardId, file) => {
+      const found = api.cardArtifactFile?.(cardId, file) ?? null;
+      if (!found || !ARTIFACT_TYPES.has(found.type)) return null;
+      // The loop checked it is a plain file in the card's folder; read it with a cap all the same.
+      const bytes = await readFile(found.path);
+      return bytes.length > MAX_ARTIFACT_BYTES ? null : { bytes, type: found.type };
+    },
+
+    taskSession: (slug, taskId, attemptId) =>
+      Promise.resolve().then((): TaskSession => {
+        if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+        const session = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        // Resume starts a worker, so it also needs the host's launcher.
+        return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
+      }),
+
+    resumeTask: async (slug, taskId, message) => {
+      if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+      if (!opts.resume) throw new OperatorError("unavailable", RESUME_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.resume(slug, taskId, message);
+      } catch (error) {
+        // The loop's refusals (a rail, an open card, a running worker) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
+    },
+
+    docs: (slug) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        const file = safePath(p.repoPath, p.memoryIndex);
+        const markdown = file && existsSync(file) ? readFileSync(file, "utf8") : "";
+        return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
+      }),
+
+    doc: (slug, path) =>
+      Promise.resolve().then(() => {
+        const p = project(slug);
+        const file = safePath(p.repoPath, path);
+        if (!file || !existsSync(file)) throw new OperatorError("not_found", `No doc ${path}`);
+        const markdown = readFileSync(file, "utf8");
+        const title = /^#\s+(.+)$/m.exec(markdown)?.[1]?.trim() ?? path.split("/").at(-1) ?? path;
+        return { path, title, markdown };
+      })
+  };
+}
+
+/** Maps LoopApi's plain Errors onto the API's codes. */
+const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia checkout.";
+
+function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {
+  const state = { enabled: s.enabled, killed: s.killed, flag: s.flag };
+  return { ...state, on: s.enabled && !s.killed, line: loopSwitchLine(state) };
+}
+
+function guard<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof OperatorError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
+    if (/already|running|only|cannot|can't/i.test(message)) throw new OperatorError("conflict", message);
+    throw new OperatorError("invalid", message);
+  }
+}
+
+function firstSentence(text: string): string {
+  return /^[^.!?]+[.!?]/.exec(text)?.[0] ?? text;
+}
+
+function endsTorn(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Append-only JSON lines, one file per Project. The coordinator appends here too. */
+export class ConversationStore {
+  constructor(private readonly dir: string) {}
+
+  private file(slug: string): string {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new OperatorError("invalid", `Invalid project slug ${slug}`);
+    return join(this.dir, `${slug}.jsonl`);
+  }
+
+  read(slug: string): ConversationMessage[] {
+    const file = this.file(slug);
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as ConversationMessage];
+        } catch {
+          return []; // a torn last line from a crash is skipped, not fatal
+        }
+      });
+  }
+
+  append(message: ConversationMessage): void {
+    mkdirSync(this.dir, { recursive: true });
+    const file = this.file(message.project);
+    // A crash can leave a torn last line with no newline; start a fresh line so
+    // this message is not glued onto it (and lost when the torn line is skipped).
+    const lead = endsTorn(file) ? "\n" : "";
+    appendFileSync(file, lead + JSON.stringify(message) + "\n", "utf8");
+  }
+}
+
+/**
+ * Parses a docs index: `## Section` headings group lines of the form
+ * `- [Title](path): description`. Paths are made repo-relative to the index.
+ */
+export function parseIndex(markdown: string, indexPath: string): DocEntry[] {
+  const base = indexPath.split("/").slice(0, -1).join("/");
+  const entries: DocEntry[] = [];
+  let section = "Notes";
+  for (const line of markdown.split("\n")) {
+    const heading = /^#{2,3}\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      section = heading[1]!;
+      continue;
+    }
+    const item = /^\s*[-*]\s+\[([^\]]+)\]\(([^)\s]+)\)\s*(?:[:—–-]\s*(.*))?$/.exec(line);
+    if (!item) continue;
+    const href = item[2].split("#")[0] ?? ""; // a section link opens its document
+    if (!href) continue;
+    if (/^[a-z]+:/i.test(href)) continue;
+    const path = href.startsWith("/") ? href.slice(1) : normalizeRel(base ? `${base}/${href}` : href);
+    entries.push({ path, title: item[1], description: (item[3] ?? "").trim(), section, updatedAt: null });
+  }
+  return entries;
+}
+
+function normalizeRel(p: string): string {
+  const out: string[] = [];
+  for (const seg of p.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") out.pop();
+    else out.push(seg);
+  }
+  return out.join("/");
+}
+
+/** Resolves a repo-relative Markdown path, refusing anything outside the repo. */
+export function safePath(repoPath: string, rel: string): string | null {
+  if (!rel || isAbsolute(rel) || extname(rel).toLowerCase() !== ".md") return null;
+  const root = resolve(repoPath);
+  const full = resolve(root, rel);
+  const inside = (r: string, f: string) => {
+    const d = relative(r, f);
+    return d !== "" && !d.startsWith("..") && !isAbsolute(d);
+  };
+  if (!inside(root, full)) return null;
+  if (existsSync(full)) {
+    // Follow links, then check again, so a symlink can't lead out of the repo.
+    try {
+      if (!inside(realpathSync(root), realpathSync(full))) return null;
+    } catch {
+      return null;
+    }
+  }
+  return full;
+}
+
+/** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
+export function readTheme(repoPath: string): Brand | null {
+  const file = join(repoPath, "docs", "design", "theme.json");
+  if (!existsSync(file)) return null;
+  try {
+    const theme = JSON.parse(readFileSync(file, "utf8")) as {
+      $extensions?: { "com.arcadia.brand"?: { mark?: string; name?: string } };
+      color?: { brand?: { accent?: { $value?: { hex?: string } }; tint?: { $value?: { alpha?: number } } } };
+    };
+    const accent = theme.color?.brand?.accent?.$value?.hex;
+    if (!accent || !/^#[0-9a-f]{6}$/i.test(accent)) return null;
+    const ext = theme.$extensions?.["com.arcadia.brand"];
+    const mark = ext?.mark ?? "";
+    return {
+      name: ext?.name ?? "",
+      accent,
+      tintAlpha: theme.color?.brand?.tint?.$value?.alpha,
+      // An SVG file path isn't inlined yet; a short non-path string is an emoji.
+      mark: mark && !mark.includes(".") && [...mark].length <= 2 ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
+    };
+  } catch {
+    return null;
+  }
+}

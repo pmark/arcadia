@@ -1,0 +1,465 @@
+/**
+ * The loop's typed API. The web app and the CLI both call this; neither
+ * touches the store directly. Every method returns plain JSON-safe data.
+ */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { answerCard as answerCardInFile } from "./cards.js";
+import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
+import {
+  addPlan,
+  addProposal,
+  addQuickTask,
+  addTask,
+  createProject,
+  nextReadyTask,
+  promoteProposal,
+  requireTask,
+  resolveModule,
+  setPlanStatus,
+  settlePlanIfComplete,
+  type NewProjectInput,
+  type NewTaskInput
+} from "./model.js";
+import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard, stepBusyReason, writeBoard, type BoardImportReport, type BoardStep, type BoardView } from "./board.js";
+import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
+import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
+import { LoopStore } from "./store.js";
+import { readTaskSession, type TaskSession } from "./session.js";
+import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import type {
+  CardBatch,
+  DecisionCard,
+  LoopModule,
+  LoopPlan,
+  LoopProject,
+  LoopProjectSettings,
+  LoopProposal,
+  LoopTask,
+  PlanStatus,
+  TaskStatus,
+  WorkerLauncher
+} from "./types.js";
+
+export interface ProjectSummary {
+  slug: string;
+  title: string;
+  counts: Record<TaskStatus, number>;
+  approvedPlans: number;
+  openProposals: number;
+  openCards: number;
+  next: { planId: string; taskId: string; title: string; persona: string } | null;
+  /** Why the loop would not start work here right now, or null if it would. */
+  blockedBy: string | null;
+}
+
+export interface LoopStatus {
+  gate: GateState;
+  projects: ProjectSummary[];
+  openCards: number;
+}
+
+export interface LoopSwitches {
+  /** config.json "enabled" (`arcadia loop enable`). */
+  enabled: boolean;
+  /** The OFF switch file is set (`arcadia loop off`). */
+  killed: boolean;
+  /** ARCADIA_LOOP=1 in this process's environment. */
+  flag: boolean;
+}
+
+export interface CardQuery {
+  project?: string;
+  /** true: unanswered cards with options only. */
+  open?: boolean;
+  limit?: number;
+}
+
+const EMPTY_COUNTS: Record<TaskStatus, number> = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
+
+export class LoopApi {
+  readonly store: LoopStore;
+
+  constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
+    this.store = new LoopStore(stateDir);
+  }
+
+  // ---- reading ----
+
+  status(): LoopStatus {
+    const cards = this.store.readCards().cards;
+    const projects = this.store.listProjectSlugs().map((slug) => this.summarize(this.store.requireProject(slug), cards));
+    return { gate: loopGate(this.store, this.env), projects, openCards: cards.filter(isOpen).length };
+  }
+
+  listProjects(): ProjectSummary[] {
+    return this.status().projects;
+  }
+
+  getProject(slug: string): LoopProject {
+    return this.store.requireProject(slug);
+  }
+
+  personas(): Persona[] {
+    return Object.values(PERSONAS);
+  }
+
+  listCards(query: CardQuery = {}): DecisionCard[] {
+    let cards = this.store.readCards().cards;
+    if (query.project) cards = cards.filter((card) => card.project === query.project);
+    if (query.open) cards = cards.filter(isOpen);
+    cards = [...cards].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return query.limit ? cards.slice(0, query.limit) : cards;
+  }
+
+  listBatches(limit = 20): CardBatch[] {
+    return this.store.readCards().batches.slice(-limit).reverse();
+  }
+
+  // ---- projects ----
+
+  registerProject(input: NewProjectInput): LoopProject {
+    if (this.store.readProject(input.slug)) throw new Error(`Project ${input.slug} is already registered.`);
+    const project = createProject(input, this.clock());
+    this.store.writeProject(project);
+    return project;
+  }
+
+  updateSettings(slug: string, settings: Partial<LoopProjectSettings>): LoopProjectSettings {
+    for (const key of ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "maxRunMinutes"] as const) {
+      const value = settings[key];
+      if (value !== undefined && (!Number.isInteger(value) || value < 1)) throw new Error(`${key} must be a whole number of at least 1.`);
+    }
+    return this.mutate(slug, (project) => {
+      project.settings = { ...project.settings, ...settings };
+      return project.settings;
+    });
+  }
+
+  /** Creates the project's memory index (docs/INDEX.md) if it does not exist. Returns its path. */
+  ensureMemoryIndex(slug: string): { path: string; created: boolean } {
+    const project = this.store.requireProject(slug);
+    const file = path.join(project.repoPath, project.memoryIndex);
+    if (existsSync(file)) return { path: file, created: false };
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, DEFAULT_INDEX(project.title), "utf8");
+    return { path: file, created: true };
+  }
+
+  // ---- hierarchy ----
+
+  addModule(slug: string, title: string): LoopModule {
+    return this.mutate(slug, (project) => {
+      if (project.modules.some((module) => module.title.toLowerCase() === title.trim().toLowerCase())) throw new Error(`Module "${title}" already exists.`);
+      const module = resolveModule(project, title, true);
+      if (!module) throw new Error("A module needs a title.");
+      return module;
+    });
+  }
+
+  addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal {
+    return this.mutate(slug, (project) => addProposal(project, input, this.clock()));
+  }
+
+  dropProposal(slug: string, proposalId: string): LoopProposal {
+    return this.mutate(slug, (project) => {
+      const proposal = project.proposals.find((item) => item.id === proposalId);
+      if (!proposal) throw new Error(`No proposal ${proposalId}.`);
+      proposal.status = "dropped";
+      proposal.updatedAt = this.clock().toISOString();
+      return proposal;
+    });
+  }
+
+  promoteProposal(slug: string, proposalId: string, input: { outcome?: string } = {}): LoopPlan {
+    return this.mutate(slug, (project) => promoteProposal(project, proposalId, input, this.clock()));
+  }
+
+  addPlan(slug: string, input: { title: string; outcome: string; module?: string | null; priority?: number }): LoopPlan {
+    return this.mutate(slug, (project) => addPlan(project, input, this.clock()));
+  }
+
+  /** Approving is the operator's act: only approved plans feed the loop. */
+  setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
+    return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+  }
+
+  /**
+   * Imports a governed plan document (docs/plans/<slug>.md) as a loop draft,
+   * or refreshes one imported before. A relative path is read from the
+   * project's repository. Approval stays the operator's act.
+   */
+  importGovernedPlan(slug: string, file: string, options: { module?: string | null } = {}): ImportReport {
+    const project = this.store.requireProject(slug);
+    const absolute = path.isAbsolute(file) ? file : path.join(project.repoPath, file);
+    return this.mutate(slug, (fresh) => importGovernedPlan(fresh, absolute, options, this.clock()));
+  }
+
+  addTask(slug: string, input: NewTaskInput): LoopTask {
+    return this.mutate(slug, (project) => addTask(project, input, this.clock()));
+  }
+
+  /** The one-line way to add a task. See parseQuickTask for the format. */
+  addQuickTask(slug: string, line: string): { task: LoopTask; plan: LoopPlan; createdPlan: boolean } {
+    return this.mutate(slug, (project) => addQuickTask(project, line, this.clock()));
+  }
+
+  updateTask(slug: string, taskId: string, patch: Partial<Pick<LoopTask, "title" | "acceptance" | "persona" | "dependsOn" | "order">>): LoopTask {
+    return this.mutate(slug, (project) => {
+      const task = requireTask(project, taskId);
+      if (task.status === "running") throw new Error(`Task ${taskId} is running; change it after the worker finishes.`);
+      Object.assign(task, patch);
+      task.updatedAt = this.clock().toISOString();
+      return task;
+    });
+  }
+
+  /**
+   * The operator's way out for a task. A running task's worker is stopped
+   * first through the launcher; if it cannot be stopped the reset is refused,
+   * so a re-queued task never runs beside its old worker. The attempt closes
+   * as cancelled and the task goes back to ready or is set aside.
+   */
+  async resetTask(slug: string, taskId: string, to: "ready" | "skipped", launcher?: Pick<WorkerLauncher, "stop">): Promise<LoopTask> {
+    const current = requireTask(this.store.requireProject(slug), taskId);
+    const workerId = current.attempts.at(-1)?.workerId ?? null;
+    if (current.status === "running" && workerId !== null) {
+      const stopped = launcher?.stop ? await launcher.stop({ id: workerId }) : false;
+      if (!stopped) throw new Error(`Task ${taskId} has a running worker that could not be stopped; stop worker ${workerId} by hand, then reset again.`);
+    }
+    const at = this.clock();
+    return this.mutate(slug, (project) => {
+      const task = requireTask(project, taskId);
+      const attempt = task.attempts.at(-1);
+      if (task.status === "running" && attempt && attempt.endedAt === null) {
+        attempt.endedAt = at.toISOString();
+        attempt.outcome = "failed";
+        attempt.summary = "Cancelled by the operator.";
+      }
+      task.status = to;
+      task.openCardId = null;
+      task.updatedAt = at.toISOString();
+      if (to === "skipped") settlePlanIfComplete(project, task.planId, at);
+      return task;
+    });
+  }
+
+  // ---- cards ----
+
+  /**
+   * Records the operator's answer and moves the task on. A needs-you answer
+   * puts the task back in the queue with the answer in its next brief; a
+   * failed card's "retry" re-queues and "skip" sets the task aside.
+   */
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
+    const at = this.clock();
+    const card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    if (card.taskId && card.kind !== "done") {
+      this.mutate(card.project, (project) => {
+        // Every task waiting on this card moves on, including tasks that asked the same question.
+        for (const task of project.tasks.filter((item) => item.openCardId === card.id)) {
+          task.openCardId = null;
+          task.status = (card.kind === "failed" && card.answer?.optionId === "skip") || task.withdrawn ? "skipped" : "ready";
+          task.updatedAt = at.toISOString();
+          if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
+        }
+      });
+    }
+    return card;
+  }
+
+  /**
+   * Adds pictures to a card by hand. Files are bare names inside sourceDir;
+   * each is checked and copied into the card's own folder. Bad entries are
+   * left out and named in problems.
+   */
+  attachArtifacts(cardId: string, raw: readonly unknown[], sourceDir: string): ImportedArtifacts & { card: DecisionCard } {
+    const existing = this.store.readCards().cards.find((card) => card.id === cardId);
+    if (!existing) throw new Error(`No card ${cardId}.`);
+    const room = MAX_CARD_ARTIFACTS - (existing.artifacts?.length ?? 0);
+    if (room <= 0) throw new Error(`Card ${cardId} already shows ${MAX_CARD_ARTIFACTS} pictures.`);
+    // A name the card already uses is refused, so an attach never changes a picture already shown.
+    const taken = (existing.artifacts ?? []).flatMap(artifactFiles);
+    const imported = importArtifacts(this.store.stateDir, cardId, raw, sourceDir, room, taken);
+    const card = this.store.updateCards((file) => {
+      const target = file.cards.find((item) => item.id === cardId)!;
+      // Re-checked under the write: two attaches at once still stop at the cap.
+      const fits = imported.artifacts.slice(0, Math.max(0, MAX_CARD_ARTIFACTS - (target.artifacts?.length ?? 0)));
+      if (fits.length < imported.artifacts.length) imported.problems.push("no room for more pictures on this card");
+      imported.artifacts = fits;
+      if (fits.length > 0) target.artifacts = [...(target.artifacts ?? []), ...fits];
+      return target;
+    });
+    return { ...imported, card };
+  }
+
+  /** The file behind one of a card's pictures, or null if the card doesn't name it. */
+  cardArtifactFile(cardId: string, name: string): { path: string; type: string } | null {
+    const card = this.store.readCards().cards.find((item) => item.id === cardId);
+    return card ? artifactFileFor(this.store.stateDir, card, name) : null;
+  }
+
+  // ---- switches ----
+
+  /**
+   * The operator's view of the loop's switches: config "enabled", the OFF
+   * file, and whether this process sees ARCADIA_LOOP=1. Reading changes nothing.
+   */
+  switches(): LoopSwitches {
+    return { enabled: this.store.readConfig().enabled, killed: this.store.isKilled(), flag: this.env[LOOP_FLAG_ENV] === "1" };
+  }
+
+  /**
+   * The operator's On/Off for the loop's own ticks. On sets config enabled
+   * and clears the OFF switch; Off sets config disabled and leaves the OFF
+   * switch alone, so hand launches from the Focus Board keep working.
+   * Neither sets ARCADIA_LOOP or runs a tick.
+   */
+  setLoopOn(on: boolean): LoopSwitches {
+    // Config only: a full status read could fail on an unrelated project file after the write.
+    this.store.writeConfig({ ...this.store.readConfig(), enabled: on });
+    if (on && this.store.isKilled()) this.store.unkill();
+    return this.switches();
+  }
+
+  /** The OFF switch. Running workers finish; nothing new starts. */
+  turnOff(reason: string): LoopStatus {
+    this.store.kill(reason, this.clock());
+    return this.status();
+  }
+
+  turnOn(): LoopStatus {
+    this.store.unkill();
+    return this.status();
+  }
+
+  setEnabled(enabled: boolean): LoopStatus {
+    this.store.writeConfig({ ...this.store.readConfig(), enabled });
+    return this.status();
+  }
+
+  tick(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<TickReport> {
+    return runTick({ ...deps, store: this.store, env: this.env, now: this.clock });
+  }
+
+  /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
+  pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
+    return pollWorkers({ ...deps, store: this.store, env: this.env, now: this.clock });
+  }
+
+  /**
+   * The operator's hand launch of one ready task. Needs no loop flag (the
+   * press is the operator's act) but every other rail holds: OFF switch,
+   * pause, caps and spend guard.
+   */
+  launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return launchTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId);
+  }
+
+  // ---- task sessions ----
+
+  /** A task's worker session, read from the agent's own transcript. Read-only. */
+  taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
+    const task = requireTask(this.store.requireProject(slug), taskId);
+    return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+  }
+
+  /**
+   * The operator's Resume: continues the task's latest session with their
+   * message, as a new attempt. Every hand-launch rail holds.
+   */
+  resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
+  }
+
+  // ---- the Focus Board ----
+
+  board(): BoardView {
+    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
+  importBoard(input: unknown): BoardImportReport {
+    const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
+    writeBoard(this.store.stateDir, board);
+    return report;
+  }
+
+  /** The operator ticks instructions off, or marks a step done (or not done). */
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[] }): BoardStep {
+    const board = readBoard(this.store.stateDir);
+    const step = findStep(board, code);
+    const at = this.clock().toISOString();
+    if (patch.checked !== undefined) {
+      if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
+      const count = step.instructions?.length ?? 0;
+      step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+    }
+    if (patch.done !== undefined) step.doneAt = patch.done ? at : null;
+    board!.updatedAt = at;
+    writeBoard(this.store.stateDir, board!);
+    return step;
+  }
+
+  /**
+   * Launches an agent step: on first launch it becomes a task in the
+   * project's paused "Focus Board" plan, then that one task starts now.
+   */
+  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    // One hold of the tick lock covers the read, the checks, the task, the link and the start.
+    return withLaunchLock(full, async () => {
+      const board = readBoard(this.store.stateDir);
+      const step = findStep(board, code);
+      if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
+      const project = this.store.readProject(step.project);
+      if (!project) {
+        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
+        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+      }
+      if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
+      // Refuse before creating anything, so a refused press leaves the board as it was.
+      const refusal = stepBusyReason(project, step) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
+      const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
+      if (step.taskId !== taskId) {
+        // Link the step before starting, so a crash in between still shows the task on the board.
+        board!.updatedAt = this.clock().toISOString();
+        step.taskId = taskId;
+        writeBoard(this.store.stateDir, board!);
+      }
+      const launch = await launchTaskLocked(full, step.project, taskId);
+      return { step, launch };
+    });
+  }
+
+
+  // ---- internals ----
+
+  private mutate<T>(slug: string, change: (project: LoopProject) => T): T {
+    return this.store.updateProject(slug, change, this.clock());
+  }
+
+  private summarize(project: LoopProject, cards: DecisionCard[]): ProjectSummary {
+    const counts = { ...EMPTY_COUNTS };
+    for (const task of project.tasks) counts[task.status] += 1;
+    const next = nextReadyTask(project);
+    const cap = projectCap(project, this.clock());
+    return {
+      slug: project.slug,
+      title: project.title,
+      counts,
+      approvedPlans: project.plans.filter((plan) => plan.status === "approved").length,
+      openProposals: project.proposals.filter((proposal) => proposal.status === "exploring").length,
+      openCards: cards.filter((card) => card.project === project.slug && isOpen(card)).length,
+      next: next ? { planId: next.plan.id, taskId: next.task.id, title: next.task.title, persona: next.task.persona } : null,
+      blockedBy: cap.ok ? (next ? null : "no ready task in an approved plan") : cap.reason
+    };
+  }
+}
+
+function isOpen(card: DecisionCard): boolean {
+  return card.answer === null && card.options.length > 0;
+}

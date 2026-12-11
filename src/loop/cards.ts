@@ -1,0 +1,124 @@
+/**
+ * Decision cards: raised only for needs-you, done and failed. Cards are
+ * batched so the operator gets one short ping per tick, not one per event.
+ * Answers persist by questionKey: a question answered once is never asked
+ * again; the stored answer is fed to the next worker instead.
+ */
+import { newId } from "./model.js";
+import type { CardsFile } from "./store.js";
+import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard } from "./types.js";
+
+export function questionScope(project: string, questionKey: string): string {
+  return `${project}:${questionKey.trim().toLowerCase()}`;
+}
+
+/** The stored answer for a question in this project, if it was ever answered. */
+export function findAnswer(file: CardsFile, project: string, questionKey: string): { card: DecisionCard; answer: CardAnswer } | null {
+  const scope = questionScope(project, questionKey);
+  for (let index = file.cards.length - 1; index >= 0; index -= 1) {
+    const card = file.cards[index];
+    if (card.answer && questionScope(card.project, card.questionKey) === scope) return { card, answer: card.answer };
+  }
+  return null;
+}
+
+/** An unanswered card already open for this question, if any. */
+export function findOpen(file: CardsFile, project: string, questionKey: string): DecisionCard | null {
+  const scope = questionScope(project, questionKey);
+  return file.cards.find((card) => card.answer === null && card.options.length > 0 && questionScope(card.project, card.questionKey) === scope) ?? null;
+}
+
+export interface RaiseCardInput {
+  project: string;
+  taskId: string | null;
+  kind: CardKind;
+  questionKey: string;
+  title: string;
+  body: string;
+  links?: string[];
+  options?: CardOption[];
+  recommended?: string | null;
+}
+
+export type RaiseResult =
+  | { kind: "raised"; card: DecisionCard }
+  | { kind: "reused-open"; card: DecisionCard }
+  | { kind: "already-answered"; card: DecisionCard; answer: CardAnswer };
+
+export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = new Date()): RaiseResult {
+  const options = input.options ?? [];
+  if (input.kind === "needs-you") {
+    if (options.length < 2) throw new Error("A needs-you card needs at least two options.");
+    const answered = findAnswer(file, input.project, input.questionKey);
+    if (answered) return { kind: "already-answered", ...answered };
+    const open = findOpen(file, input.project, input.questionKey);
+    if (open) return { kind: "reused-open", card: open };
+  }
+  const recommended = input.recommended ?? null;
+  if (recommended !== null && !options.some((option) => option.id === recommended)) throw new Error(`Recommended option ${recommended} is not one of the options.`);
+  const card: DecisionCard = {
+    id: newId("card"),
+    project: input.project,
+    taskId: input.taskId,
+    kind: input.kind,
+    questionKey: input.questionKey,
+    title: input.title,
+    body: input.body,
+    links: input.links ?? [],
+    options,
+    recommended,
+    createdAt: now.toISOString(),
+    batchId: null,
+    answer: null
+  };
+  file.cards.push(card);
+  return { kind: "raised", card };
+}
+
+export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null }, now: Date = new Date()): DecisionCard {
+  const card = file.cards.find((item) => item.id === cardId);
+  if (!card) throw new Error(`No card ${cardId}.`);
+  if (card.answer) throw new Error(`Card ${cardId} was already answered at ${card.answer.answeredAt}.`);
+  const optionId = input.optionId ?? null;
+  if (card.options.length > 0) {
+    if (optionId === null) throw new Error(`Card ${cardId} needs an option: ${card.options.map((option) => option.id).join(", ")}.`);
+    if (!card.options.some((option) => option.id === optionId)) throw new Error(`Option ${optionId} is not on card ${cardId}.`);
+  }
+  card.answer = { optionId, note: input.note?.trim() || null, answeredAt: now.toISOString(), by: "operator" };
+  return card;
+}
+
+/** Puts every undelivered card into one batch. Returns null when there is nothing new. */
+export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch | null {
+  const pending = file.cards.filter((card) => card.batchId === null);
+  if (pending.length === 0) return null;
+  const batch: CardBatch = { id: newId("batch"), createdAt: now.toISOString(), cardIds: pending.map((card) => card.id), headline: headline(pending) };
+  for (const card of pending) card.batchId = batch.id;
+  file.batches.push(batch);
+  return batch;
+}
+
+function headline(cards: DecisionCard[]): string {
+  const count = (kind: CardKind) => cards.filter((card) => card.kind === kind).length;
+  const parts: string[] = [];
+  const needs = count("needs-you");
+  const done = count("done");
+  const failed = count("failed");
+  if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);
+  if (failed > 0) parts.push(`${failed} failed`);
+  if (done > 0) parts.push(`${done} done`);
+  return `Arcadia: ${parts.join(", ")}`;
+}
+
+/** Answered needs-you cards for a task, as brief history lines. */
+export function answersForTask(file: CardsFile, project: string, taskId: string, askedKeys: readonly string[] = []): string[] {
+  const asked = new Set(askedKeys.map((key) => questionScope(project, key)));
+  return file.cards
+    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer
+      && (card.taskId === taskId || asked.has(questionScope(card.project, card.questionKey))))
+    .map((card) => {
+      const option = card.options.find((item) => item.id === card.answer?.optionId);
+      const note = card.answer?.note ? ` Note: ${card.answer.note}` : "";
+      return `Operator answered "${card.title}": ${option ? option.label : "no option"}.${note}`;
+    });
+}

@@ -1,0 +1,112 @@
+# The simplified production loop
+
+A thin loop beside the frozen engine (`src/production/tick.ts`). It shares none of that engine's state and is **off by default**.
+
+## Shape
+
+```
+Project → Module → Proposal (explore; optionally promote) → Plan (draft → approved) → Task (acceptance criteria, persona)
+```
+
+Each tick, for every registered project:
+
+1. Poll running workers and record their results on the task.
+2. If the rails allow, start the next ready task from an approved plan (plan priority, then task order, dependencies done) with a fresh worker and a short persona brief.
+3. Batch any new cards into one short digest, at most one per `digestEveryMinutes` (config, default 60).
+
+**Done means merged.** When a worker reports done with GitHub pull request links, the task is done but its PRs are pending. Its dependents and its plan wait until every PR has merged; the tick checks with `gh`. A PR closed without merging raises a Try again / Skip card.
+
+**Personas are routed.** A task that names no persona gets one from its title, or failing that its criteria: investigate → Mira, critique → Nadia, review → Sage, verify → Quinn, design → Iris, write docs → Clara, health → Vida, break down → Rowan, anything else → Ellis.
+
+**Governed plans come in by import.** `arcadia loop import <slug> docs/plans/<plan>.md` brings a governed plan's agent Actions in as a draft loop plan, with their criteria, roles and dependencies. Actions the operator owns, and Actions that depend on them, are left out and listed. Re-importing refreshes tasks that haven't started. Approval stays the operator's act.
+
+Cards are raised only for **needs you**, **done** and **failed**. An answer is stored by its question key, so a worker that asks the same question later gets the stored answer in its brief instead of a new card.
+
+## Rails
+
+| Rail | Where | Default |
+| --- | --- | --- |
+| Flag | `ARCADIA_LOOP=1` **and** `arcadia loop enable` (a Focus Board press needs neither; see below) | off |
+| Kill switch | `arcadia loop off` (an `OFF` file in the state folder). Running workers finish; nothing new starts. | clear |
+| Per-project cap | `maxConcurrent`, `maxStartsPerDay` (the day ends at midnight in `timeZone`), `maxAttempts`, `paused` | 1, 6, 2, false, America/Los_Angeles |
+| Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. `--provider` must name what `--worker` really runs. | on, no bypass |
+| Run deadline | A worker still running after `maxRunMinutes`, or whose shell died without an exit code, is failed (retryable). `arcadia loop reset` frees a task by hand. | 120 min |
+| One tick at a time | `tick.lock` in the state folder; a lock older than 30 minutes is treated as abandoned. | on |
+
+Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
+
+## Timer and Discord digest
+
+Both are off by default.
+
+- **Timer.** `arcadia loop run --every 10` runs a tick every 10 minutes (1 to 1440) until it is stopped with Ctrl-C or SIGTERM. All the rails live in the tick, so the timer does nothing while the loop is off, and it is safe to leave running. Each tick re-reads `config.json`, so `loop enable`, `loop off` and `loop discord` take effect without a restart. A failed tick is logged and the timer keeps going. Two timers never tick at once, because of the tick lock. To run it at login on the Mac, use a LaunchAgent with `ProgramArguments` set to `arcadia loop run --every 10`, `EnvironmentVariables` holding `ARCADIA_LOOP=1`, and `KeepAlive` true. This PR installs nothing.
+- **Discord digest.** `arcadia loop discord on --channel <alias> --app-url http://<host>:<port>` turns it on, and `arcadia loop discord off` turns it off.
+  - Each digest becomes one short ping, such as "Arcadia: 1 needs you, 2 done in ppn.". It carries one link: to the task when there is one, to the project, or to the portfolio.
+  - Decisions are made in the app, never in Discord.
+  - The ping goes through the operator-ping outbox the Discord bot already drains, so the bot's dedup window and hourly cap apply. A digest with anything that needs you is sent as `attention`; any other digest is `fyi`. Two identical headlines within the bot's 10-minute dedup window collapse into one ping.
+  - The ping always goes to the resolved Arcadia workspace's outbox, even when `--state` points at a throwaway loop state, so keep Discord off for experiments.
+  - A ping that cannot be queued (hourly cap, bad channel) is logged; the tick and its digest still stand, and the cards are in the app.
+  - Turning it on in production makes the loop message the operator unattended, which the Constitution treats as messaging: record a messaging Decision first.
+
+## Focus Board (hand launches)
+
+The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).
+
+Pressing **Launch** on an agent step (in the operator app, or `arcadia loop launch <code>`) turns it into a task in the project's **Focus Board** plan and starts that one task now:
+
+- It needs no `ARCADIA_LOOP` flag or `loop enable`: the press is the operator's own act. Every other rail holds: the OFF switch, the project's pause, `maxConcurrent`, the daily cap and the spend guard. A refusal comes back with its reason and changes nothing.
+- The Focus Board plan stays **paused**, so the loop's own ticks never start its tasks. Only a press does.
+- The attempt is marked `launchedBy: "operator"`, so its **first** failure raises a Try again / Skip card at once (loop-started tasks still retry quietly up to `maxAttempts`).
+- A step can carry `allowTools` (Claude Code `--allowedTools` rules, e.g. `Bash(xcodebuild:*)`) that its worker gets on top of the default list.
+
+In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds (poll only, never a start) so results land on the board while the loop is off.
+
+## Workers
+
+The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
+
+Each worker's process carries `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for the agent identity (Claudia Atlas by default; `docs/agent-guidance/git-identity.md`), so its commits never carry the operator's name and it never needs to set them itself.
+
+## Personas
+
+Rowan coordinates; the loop plays Rowan's dispatch role and hands each task to its persona: Ellis (engineer), Mira (investigator), Nadia (critic), Iris (designer), Sage (reviewer), Quinn (verifier), Clara (writer), Vida (health). A persona is a brief template in `src/loop/personas.ts`, not an authority. Read-only personas are told not to push; no persona may merge, deploy or message anyone.
+
+## Project memory
+
+Each project's `docs/INDEX.md` (configurable) indexes its notes. The brief includes it; `LoopApi.ensureMemoryIndex` creates it if missing.
+
+## Using it
+
+```sh
+arcadia loop register ppn ~/Dev/ppn --title "Private Practice Now"
+arcadia loop add ppn "billing/Invoices: Add PDF export -- PDF opens; totals match @ellis"
+arcadia loop import ppn docs/plans/billing-v1.md --module billing
+arcadia loop propose ppn "Patient portal" --module scheduling --body "Let patients book online"
+arcadia loop promote ppn <proposalId>
+arcadia loop plan ppn <planId> approved
+arcadia loop status
+arcadia loop cards
+arcadia loop answer <cardId> <optionId> --note "…"
+ARCADIA_LOOP=1 arcadia loop tick          # e.g. from a timer; does nothing until enabled
+arcadia loop off "going to bed"
+ARCADIA_OPERATOR_APP=1 arcadia loop serve # the operator web app on 127.0.0.1:3031; add ARCADIA_COORDINATOR_CHAT=agent-sdk for the live coordinator
+arcadia loop board import ~/focus-board.json   # load the Focus Board
+arcadia loop board                             # list its steps and status
+arcadia loop launch PPN-1                      # start one agent step now (or press Launch in the app)
+arcadia loop board done PPN-2 [--undo]         # mark a step done by hand
+ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 arcadia loop serve  # the app with working Launch buttons
+```
+
+State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_LOOP_STATE`): `projects/<slug>.json`, `cards.json`, `config.json`, `board.json`, `OFF`, and `runs/<worker>/` (brief, log, exit code, git worktree).
+
+## For the web app
+
+Import `LoopApi` from `src/loop/index.ts`. Every method returns plain JSON-safe types from `src/loop/types.ts`.
+
+## Dry run
+
+```sh
+arcadia loop dry-run --state <dir> [--ticks 8] [--every 30] [--outcome done|failed|needs-you] [--briefs] [--json]
+```
+
+Reports the real switches and the spend guard's verdict, then runs real ticks on a scratch copy of the state with a simulated worker that reports the chosen outcome at the next tick. It prints each pick, its persona and (with `--briefs`) the brief, every skip reason, every notification headline and every card. It starts no worker and never writes the state folder (a symlinked state folder is copied, not shared); the scratch copy is deleted afterwards. A task that is really running is kept running in the simulation, past its deadline too, so the preview can be pessimistic about a worker that has really finished. Only cards the simulation raised are listed. Pending pull requests copied from the state are checked read-only on GitHub, as a real tick does; simulated completions open no pull request, so their dependents start at the next simulated tick. The spend reading runs the same read-only sign-in probes as every launcher.

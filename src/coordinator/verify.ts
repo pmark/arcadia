@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { buildCapsule, capsuleDrift, hashSnapshotFile, readCapsuleFile, type Capsule, type CapsuleSources } from "./capsule.js";
 import { listGenerations, recordVerifyPass } from "./generations.js";
 import { coordinatorPaths } from "./paths.js";
-import { JOURNAL_STALE_MS, cursorChanges, readCoordinatorState, unregisteredWatchers } from "./state.js";
+import { JOURNAL_STALE_MS, cursorChanges, normalizeWatcherCommand, readCoordinatorState, retiredWatchers, unregisteredWatchers } from "./state.js";
 
 export interface VerifyItem { id: number; passed: boolean; required: boolean; detail: string }
 export interface VerifyResult {
@@ -68,11 +68,12 @@ export function verifyGeneration(
   // Fail closed: the successor owes every watcher in the snapshot and every one the predecessor registered since.
   const unarmed = snapshot ? unregisteredWatchers(snapshot, state, input.generation) : [];
   const changedCursors = snapshot ? cursorChanges(snapshot, state, input.generation) : [];
-  const watcherCount = snapshot ? new Set([...snapshot.subscriptions.map((subscription) => subscription.command), ...state.subscriptions.map((subscription) => subscription.command)]).size : 0;
+  const watcherCount = snapshot ? new Set([...snapshot.subscriptions, ...state.subscriptions].map((subscription) => normalizeWatcherCommand(subscription.command))).size : 0;
+  const retired = snapshot ? retiredWatchers(snapshot, state) : [];
   items.push({
     id: 3, required: true, passed: snapshot !== null && unarmed.length === 0,
     detail: snapshot === null ? "no matching snapshot"
-      : unarmed.length === 0 ? `${watcherCount} watcher(s) registered by generation ${input.generation} (a record only: it does not prove the process is running)${changedCursors.length > 0 ? `; cursor changed for ${changedCursors.map((change) => `${change.command} (${change.from} -> ${change.to})`).join(", ")}; state in your first message why no event was missed` : ""}`
+      : unarmed.length === 0 ? `${watcherCount - retired.length} watcher(s) registered by generation ${input.generation}${retired.length > 0 ? `; ${retired.length} retired as spent or stale, not required (${retired.join(", ")})` : ""} (a record only: it does not prove the process is running)${changedCursors.length > 0 ? `; cursor changed for ${changedCursors.map((change) => `${change.command} (${change.from} -> ${change.to})`).join(", ")}; state in your first message why no event was missed` : ""}`
         : `not registered by generation ${input.generation}: ${unarmed.map((watcher) => watcher.late ? `${watcher.command} (registered by the predecessor after the snapshot)` : watcher.command).join(", ")}; run each watcher yourself in the background, then register it with arcadia coordinator subscribe "<command>" --cursor <c> (subscribe --from-snapshot only records it as inherited)`
   });
 

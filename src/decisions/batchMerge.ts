@@ -295,6 +295,8 @@ const PREFIXES: ReadonlyArray<[string, AuthorityBoundary]> = [
   ["src/prompts/", "agent_guidance"],
   ["src/agentroles/", "agent_guidance"],
   ["src/prooftargets/", "ci_and_gates"],
+  // The simplified production loop: it starts workers and enforces the spend guard and caps.
+  ["src/loop/", "production_policy"],
 ];
 const PERMISSION_NAME_RE = /(permission|allow[-_ .]?(list|rules?)|settings(\.local)?\.json)/;
 const DASHBOARD_ROUTE_RE = /^apps\/dashboard\/(?:.*\/)?(?:app\/(?:.*\/)?route|actions)\.(?:ts|tsx|js|jsx|mjs)$/;

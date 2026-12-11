@@ -1,0 +1,496 @@
+/**
+ * The operator app's seam to Arcadia.
+ *
+ * The app reads and writes only through `OperatorSource`. Today a fixture
+ * source backs it; the host process will back it with the simplified loop
+ * (`src/loop/api.ts`, LoopApi) plus a conversation store. The loop shapes
+ * below mirror `src/loop/types.ts` field for field, so the host adapter is a
+ * thin pass-through: when the loop renames a field, rename it here too.
+ *
+ * Rules for this file: plain JSON shapes only (no Date, Map, class or Node
+ * type), so the same values cross HTTP unchanged. Nothing here grants
+ * authority: an answered card is a record of the operator's choice, and the
+ * loop decides what it permits.
+ */
+
+/* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
+
+export type PersonaId = "rowan" | "ellis" | "mira" | "nadia" | "iris" | "sage" | "quinn" | "clara" | "vida";
+
+export interface LoopSettings {
+  maxConcurrent: number;
+  maxStartsPerDay: number;
+  maxAttempts: number;
+  paused: boolean;
+}
+
+export interface LoopModule {
+  id: string;
+  title: string;
+  /** Repo-relative path of the module's doc, if any. */
+  doc?: string;
+}
+
+export type ProposalStatus = "exploring" | "promoted" | "dropped";
+
+export interface LoopProposal {
+  id: string;
+  /** null: not filed under a module yet. */
+  moduleId: string | null;
+  title: string;
+  body: string;
+  status: ProposalStatus;
+  planId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PlanStatus = "draft" | "approved" | "paused" | "done";
+
+export interface LoopPlan {
+  id: string;
+  moduleId: string | null;
+  title: string;
+  outcome: string;
+  status: PlanStatus;
+  proposalId: string | null;
+  priority: number;
+  approvedAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
+
+export interface TaskAttempt {
+  id: string;
+  persona: PersonaId;
+  workerId?: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: "done" | "needs-you" | "failed" | null;
+  summary: string | null;
+  /** URLs the worker produced: PRs, artifacts, logs. */
+  links: string[];
+  launchedBy?: "loop" | "operator";
+  /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
+}
+
+/** One entry of a worker's session (copies src/loop/session.ts). */
+export type SessionEntry =
+  | { kind: "brief"; text: string; at: string | null }
+  | { kind: "said"; text: string; at: string | null }
+  | { kind: "text"; text: string; at: string | null }
+  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
+
+/** A task's worker session, read from the agent's own transcript. */
+export interface TaskSession {
+  project: string;
+  taskId: string;
+  persona: PersonaId;
+  attemptId: string;
+  sessionId: string;
+  running: boolean;
+  /** False when the transcript can't be found on this host. */
+  found: boolean;
+  entries: SessionEntry[];
+  truncated: boolean;
+  /** Why Resume is refused right now, or null when it would start. */
+  resumeRefusal: string | null;
+}
+
+export interface LoopTask {
+  id: string;
+  planId: string;
+  title: string;
+  acceptance: string[];
+  persona: PersonaId;
+  status: TaskStatus;
+  dependsOn: string[];
+  order: number;
+  attempts: TaskAttempt[];
+  openCardId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LoopProject {
+  slug: string;
+  title: string;
+  repoPath: string;
+  /** Repo-relative path of the docs index, normally docs/INDEX.md. */
+  memoryIndex: string;
+  settings: LoopSettings;
+  modules: LoopModule[];
+  proposals: LoopProposal[];
+  plans: LoopPlan[];
+  tasks: LoopTask[];
+}
+
+export type CardKind = "needs-you" | "done" | "failed";
+
+export interface CardOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface CardAnswer {
+  /** null when an informational card is acknowledged without an option. */
+  optionId: string | null;
+  note: string | null;
+  answeredAt: string;
+  by: "operator";
+}
+
+/**
+ * Evidence a card shows, so the operator sees what it is about (mirror
+ * src/loop/types.ts CardArtifact). Files are names the card owns; get a
+ * picture's address with OperatorSource.artifactUrl.
+ */
+export type CardArtifact =
+  | { kind: "image"; file: string; alt: string; caption?: string }
+  | { kind: "compare"; before: string; after: string; alt: string; caption?: string }
+  | { kind: "icons"; items: CardIcon[]; caption?: string }
+  | { kind: "link"; url: string; title: string; caption?: string };
+
+export interface CardIcon {
+  label: string;
+  file: string;
+  alt: string;
+}
+
+export interface DecisionCard {
+  id: string;
+  project: string;
+  taskId: string | null;
+  kind: CardKind;
+  questionKey: string;
+  title: string;
+  body: string;
+  /** URLs; the UI names them (see src/design/links.ts). */
+  links: string[];
+  /** What the card is about, shown above the options. Absent on older cards. */
+  artifacts?: CardArtifact[];
+  /** Empty for informational done/failed cards. */
+  options: CardOption[];
+  recommended: string | null;
+  createdAt: string;
+  batchId: string | null;
+  answer: CardAnswer | null;
+}
+
+export interface CardBatch {
+  id: string;
+  createdAt: string;
+  cardIds: string[];
+  headline: string;
+}
+
+/* ---------- The Focus Board (mirror src/loop/board.ts) ---------- */
+
+/** agent: a worker can do it. agent-mac: it needs the Mac's own tools. you: only the operator can. */
+export type BoardStepKind = "agent" | "agent-mac" | "you";
+
+/** One line of a "you" step's instructions. */
+export interface BoardInstruction {
+  text: string;
+  /** Something to type or paste, shown with a Copy button. */
+  command?: string;
+  /** https URL of where to do it. */
+  link?: string;
+}
+
+export interface BoardTaskState {
+  id: string;
+  status: TaskStatus;
+  persona: PersonaId;
+  /** PR URLs opened and not merged yet. */
+  pendingMerges: string[];
+  openCardId: string | null;
+  attempts: number;
+  last: TaskAttempt | null;
+}
+
+export interface BoardStep {
+  code: string;
+  project: string;
+  group: string;
+  kind: BoardStepKind;
+  title: string;
+  detail: string;
+  minutes?: number;
+  acceptance?: string[];
+  persona?: PersonaId;
+  allowTools?: string[];
+  instructions?: BoardInstruction[];
+  taskId?: string | null;
+  doneAt?: string | null;
+  checked?: number[];
+  /** The launched task, read live from the loop; null until launched. */
+  task: BoardTaskState | null;
+}
+
+export interface BoardProject {
+  slug: string;
+  title: string;
+  goal: string;
+  stand: string[];
+  /** Registered with the loop, so its agent steps can launch. */
+  registered: boolean;
+}
+
+export interface Board {
+  title: string;
+  /** When the board's facts were last read from the repos. */
+  asOf: string | null;
+  updatedAt: string | null;
+  projects: BoardProject[];
+  steps: BoardStep[];
+  /** The loop's OFF switch is set: nothing launches. */
+  killed: boolean;
+  /** Whether this host lets Launch start workers (ARCADIA_BOARD_LAUNCH=1), and why not. */
+  launch: { on: boolean; reason: string | null };
+}
+
+/* ---------- App-owned shapes (not in the loop) ---------- */
+
+/**
+ * A brand layer for a portfolio or Project. DESIGN.md §4: only the accent,
+ * tint, mark and name are themeable. accent-ink / accent-text are derived.
+ */
+export interface Brand {
+  name: string;
+  /** sRGB hex, #rrggbb. */
+  accent: string;
+  /** Alpha 0..0.08 for the panel cast; the hue is the accent's. Omit for none. */
+  tintAlpha?: number;
+  /** A single emoji or an inline SVG path (24x24 viewBox, one colour). */
+  mark: { kind: "emoji"; value: string } | { kind: "path"; d: string };
+}
+
+export interface Portfolio {
+  id: string;
+  title: string;
+  brand: Brand | null;
+  projects: ProjectSummary[];
+}
+
+/** Derived, cheap to list. The app never computes status from raw records. */
+export interface ProjectSummary {
+  slug: string;
+  title: string;
+  brand: Brand | null;
+  /** The one-sentence summary DESIGN.md §5 allows a screen. */
+  summary: string;
+  health: Status;
+  openCards: number;
+  counts: Record<TaskStatus, number>;
+  paused: boolean;
+  lastActivityAt: string | null;
+}
+
+/** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
+export type Status = "done" | "working" | "waiting" | "attention" | "blocked" | "failed" | "idle" | "unknown";
+
+/** One conversation per Project, with its coordinator (Signal, later Relay). */
+export type Speaker = { kind: "operator" } | { kind: "persona"; persona: PersonaId } | { kind: "system" };
+
+export type MessagePart =
+  | { kind: "text"; text: string }
+  /** A Card shown inline at the point it was raised. */
+  | { kind: "card"; cardId: string }
+  /** A reference to a record the operator can open. */
+  | { kind: "ref"; ref: RecordRef }
+  | { kind: "link"; url: string };
+
+export type RecordRef =
+  | { kind: "module"; id: string }
+  | { kind: "proposal"; id: string }
+  | { kind: "plan"; id: string }
+  | { kind: "task"; id: string }
+  | { kind: "doc"; path: string };
+
+export interface ConversationMessage {
+  id: string;
+  project: string;
+  at: string;
+  from: Speaker;
+  parts: MessagePart[];
+}
+
+export interface Persona {
+  id: PersonaId;
+  name: string;
+  /** Registered role: lead, planner, plan-critic, implementer, code-reviewer, qa, researcher. */
+  role: string;
+  /** Plain-language job, e.g. "Investigator". */
+  title: string;
+  /** What the operator should expect from them, one sentence. */
+  purpose: string;
+}
+
+export interface DocEntry {
+  /** Repo-relative path. */
+  path: string;
+  title: string;
+  /** From the index line, one sentence. */
+  description: string;
+  /** Grouping from the index's headings. */
+  section: string;
+  updatedAt: string | null;
+}
+
+export interface DocsIndex {
+  project: string;
+  indexPath: string;
+  entries: DocEntry[];
+}
+
+export interface DocBody {
+  path: string;
+  title: string;
+  markdown: string;
+}
+
+/** System weather for the sky and status line (DESIGN.md §5, "Health overall"). */
+export interface SystemWeather {
+  health: Status;
+  /** One plain sentence. */
+  line: string;
+  reasons: string[];
+  at: string;
+}
+
+/**
+ * The loop's own On/Off (`arcadia loop enable/disable`), as the app shows it.
+ * On means the loop's ticks may start ready tasks; Focus Board launches are
+ * the operator's presses and don't depend on it (the OFF switch does stop them).
+ */
+export interface LoopSwitch {
+  on: boolean;
+  /** config.json "enabled". */
+  enabled: boolean;
+  /** The OFF switch is set: nothing starts, hand launches included. */
+  killed: boolean;
+  /** The app's own process has ARCADIA_LOOP=1. Says nothing about separate tick runners. */
+  flag: boolean;
+  /** One plain sentence on what the state means right now. */
+  line: string;
+}
+
+/** The sentence for a switch state. One place, for the loop adapter and the fixtures. */
+export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
+  if (s.enabled && !s.killed) {
+    return s.flag
+      ? "On. Each loop tick starts ready tasks from approved plans, within the caps."
+      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` is running.";
+  }
+  return s.killed
+    ? "Off. The OFF switch is also set, so Focus Board launches are stopped too. Turning the loop on clears it."
+    : "Off. The loop starts nothing on its own; Focus Board launches still work.";
+}
+
+/* ---------- The source ---------- */
+
+export interface ProposalDraft {
+  moduleId: string | null;
+  title: string;
+  body: string;
+}
+
+export interface CardAnswerInput {
+  /** null acknowledges an informational card that has no options. */
+  optionId: string | null;
+  note?: string;
+}
+
+/**
+ * Everything the app can read or ask for. Each verb maps to one LoopApi call
+ * or to the conversation store; the host adapter must not add authority.
+ */
+export interface OperatorSource {
+  weather(): Promise<SystemWeather>;
+  portfolio(): Promise<Portfolio>;
+  project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
+  personas(): Promise<Persona[]>;
+
+  conversation(slug: string, opts?: { before?: string; limit?: number }): Promise<ConversationMessage[]>;
+  /** Operator speaks in the Project's one conversation. Returns the stored message. */
+  say(slug: string, text: string): Promise<ConversationMessage>;
+
+  cards(opts?: { project?: string; open?: boolean }): Promise<DecisionCard[]>;
+  answerCard(cardId: string, input: CardAnswerInput): Promise<DecisionCard>;
+
+  addTask(slug: string, oneLine: string): Promise<LoopTask>;
+  addProposal(slug: string, draft: ProposalDraft): Promise<LoopProposal>;
+  promoteProposal(slug: string, proposalId: string): Promise<LoopPlan>;
+  approvePlan(slug: string, planId: string): Promise<LoopPlan>;
+  setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+
+  /** The loop's own On/Off. */
+  loopSwitch(): Promise<LoopSwitch>;
+  /** Turns the loop's own ticks on or off. Never sets ARCADIA_LOOP or runs a tick. */
+  setLoop(on: boolean): Promise<LoopSwitch>;
+
+  docs(slug: string): Promise<DocsIndex>;
+  doc(slug: string, path: string): Promise<DocBody>;
+
+  /** The Focus Board, joined with the live tasks. */
+  board(): Promise<Board>;
+  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
+  launchStep(code: string): Promise<BoardStep>;
+  /** Ticks a "you" step's instructions, or marks any step done or not done. */
+  markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
+
+  /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
+  taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
+  /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
+  resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
+  artifactUrl(cardId: string, file: string): string;
+  /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
+  readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+}
+
+/** Every picture file an artifact names (mirror src/loop/artifacts.ts). */
+export function artifactFiles(artifact: CardArtifact): string[] {
+  switch (artifact.kind) {
+    case "image":
+      return [artifact.file];
+    case "compare":
+      return [artifact.before, artifact.after];
+    case "icons":
+      return artifact.items.map((item) => item.file);
+    case "link":
+      return [];
+  }
+}
+
+/** The API path of a card's picture. One place, for the server route and the browser. */
+export const ARTIFACT_PATH = /^\/cards\/([^/]+)\/artifacts\/([^/]+)$/;
+export function artifactPath(cardId: string, file: string): string {
+  return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
+}
+
+/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */
+export function isOpenCard(card: Pick<DecisionCard, "answer" | "options">): boolean {
+  return card.answer === null && card.options.length > 0;
+}
+
+/** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */
+export const OPERATOR_API_PREFIX = "/api/v1" as const;
+
+export class OperatorError extends Error {
+  constructor(
+    readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
+    message: string
+  ) {
+    super(message);
+    this.name = "OperatorError";
+  }
+}

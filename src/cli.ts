@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runSpendCheckCommand } from "./commands/spend.js";
+import { registerLoopCommands } from "./commands/loop.js";
 import { spendExitCode } from "./spend/spendCheck.js";
 import { runProviderUsageCommand } from "./commands/providerUsage.js";
 import { runRunConsumeCommand } from "./commands/runConsume.js";
@@ -754,6 +755,8 @@ export function buildProgram(): Command {
         ...response.data.providers.map((provider) => `  ${provider.id}: ${provider.verdict}${provider.codes.length > 0 ? ` (${provider.codes.join(", ")})` : ""}`),
         ...(response.data.warnings.length > 0 ? [`Warnings: ${response.data.warnings.join(", ")}`] : [])
       ]));
+
+  registerLoopCommands(program);
 
 
   program
