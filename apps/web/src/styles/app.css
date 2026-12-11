@@ -54,6 +54,14 @@ body {
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   -webkit-font-smoothing: antialiased;
+  /* A long word, URL or path breaks rather than pushing past its box. */
+  overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* Text blocks may break a long word anywhere, so an unbroken URL or path can't widen a row or a card. */
+:where(p, li, dd, h1, h2, h3, h4, figcaption, blockquote, code, kbd, samp, .t-title, .t-heading, .t-small, .bubble, .option-label, .option-consequence) {
+  overflow-wrap: anywhere;
 }
 button,
 input,
@@ -67,6 +75,10 @@ a {
 :focus-visible {
   outline: 2px solid var(--color-line-focus);
   outline-offset: 2px;
+}
+/* A heading or region that takes focus by script (to move the reader there) is not a control: no ring. */
+[tabindex="-1"]:focus {
+  outline: none;
 }
 .sr-only {
   position: absolute;
@@ -242,9 +254,21 @@ a {
 }
 .spread {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-gap-related);
+}
+.row-tight {
+  flex-wrap: wrap;
+}
+/* One line, ellipsis: for a label over a heading, where the full words are in the heading or the accessible name. */
+.one-line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Controls ---------- */
@@ -261,6 +285,10 @@ a {
   background: var(--color-surface-raised);
   font-family: var(--type-heading-family);
   font-weight: var(--type-heading-weight);
+  line-height: var(--type-heading-line-height);
+  white-space: nowrap;
+  text-decoration: none;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     transform var(--motion-duration-instant) var(--motion-ease-standard),
@@ -2324,4 +2352,154 @@ main[data-labs] {
 }
 .ask-inline {
   gap: var(--space-gap-related);
+}
+
+/* ---------- Polish for every width (beta pass, 2026-12-11) ---------- */
+/* Work under way: the title wraps on its own line; the status words sit under it, never squeezing it. */
+.work-list .node {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  column-gap: var(--space-gap-related);
+  row-gap: 0;
+  padding-block: var(--space-gap-related);
+}
+.work-list .node > .t-small {
+  grid-column: 3;
+  color: var(--color-ink-secondary);
+}
+.work-list .node > .grow {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+/* A browser's tab strip: one line that scrolls sideways, closed underneath by the strip's own edge. */
+.icon-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid currentColor;
+}
+.icon-tab {
+  flex: none;
+  white-space: nowrap;
+}
+/* Labels and headings settle into one rhythm: a label sits close over what it names. */
+.t-label + .t-title,
+.t-label + .t-heading {
+  margin-top: var(--space-gap-tight);
+}
+/* Text fields grow with what is typed (where the browser can), so a placeholder is never cut off. */
+.composer textarea,
+.companion-composer textarea {
+  field-sizing: content;
+}
+.as-of {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  align-items: flex-end;
+}
+
+@media (max-width: 700px) {
+  /* Phone: less padding inside nested panels, so content keeps its width. */
+  .panel {
+    padding: calc(var(--space-inset-card) - var(--space-gap-tight));
+  }
+  .panel .panel,
+  .panel .card {
+    padding: var(--space-inset-control);
+  }
+  .main {
+    padding-top: var(--space-gap-related);
+  }
+  .stack-group {
+    gap: calc(var(--space-gap-group) - var(--space-gap-related));
+  }
+  /* Sheets take the whole phone, edge to edge, with the sheet's own inset trimmed to fit. */
+  .sheet,
+  .sheet-wide {
+    top: var(--space-gap-related);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    padding: var(--space-inset-card);
+    padding-bottom: max(var(--space-inset-card), env(safe-area-inset-bottom));
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateY(6%);
+      opacity: 0;
+    }
+  }
+  /* The card's recommendation tag sits above the option's words instead of squeezing them. */
+  .option > .row {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .option .recommend {
+    order: -1;
+    flex-basis: 100%;
+  }
+  /* Focus header: title and count on one line, the loop switch and status time on the next. */
+  .focus-header {
+    column-gap: var(--space-gap-related);
+  }
+  .focus-header > .grow {
+    flex: 1 1 8rem;
+  }
+  .focus-header .as-of {
+    flex: 1 1 100%;
+    align-items: stretch;
+  }
+  .focus-header .as-of > .row-tight {
+    justify-content: space-between;
+    flex-wrap: nowrap;
+  }
+  /* Conversation: bubbles use the width; the insignia column stays narrow. */
+  .msg {
+    max-width: 100%;
+  }
+  .msgs {
+    gap: calc(var(--space-gap-group) - var(--space-gap-related));
+  }
+  .bubble {
+    padding: var(--space-gap-related) var(--space-inset-control);
+  }
+  .project-head .t-title {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* When a row of buttons wraps, the main answer keeps the right-hand edge. */
+.spread > .btn-answer,
+.spread > .btn-primary {
+  margin-left: auto;
+}
+@media (max-width: 700px) {
+  /* Needs you: the question shows in full over two lines, not cut after three words. */
+  .step-row.compact .step-line {
+    white-space: normal;
+  }
+  .step-row.compact .step-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: var(--type-small-line-height);
+  }
+}
+
+/* A choice that carries a name (a project to ask) may be long: it wraps inside its button rather than overflow. */
+.ask-choices .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  /* On a phone there is no hover tooltip, so a long label over a heading wraps instead of hiding words. */
+  .one-line {
+    white-space: normal;
+    overflow: visible;
+  }
 }
