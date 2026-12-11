@@ -155,6 +155,40 @@ describe("stalled workers", () => {
     expect(restart.brief).toMatch(/quiet/);
   });
 
+  it("starts a later fresh retry from the branch the resumed attempts worked on", async () => {
+    const { api, launcher, deps, taskId, watch, launch } = setup();
+    await launch();
+    await watch(16);
+    await watch(16);
+    const [card] = api.listCards({ open: true });
+    api.answerCard(card.id, { optionId: "retry" });
+    await api.launchTask("ppn", taskId, deps);
+    const first = api.getProject("ppn").tasks[0].attempts[0];
+    expect(launcher.started[2].prior).toMatchObject({ attemptId: first.id, workerId: "w2" });
+  });
+
+  it("raises a card for a loop-started task whose restart the rails refuse", async () => {
+    const state = tempDir();
+    let now = new Date("2026-12-11T12:00:00Z");
+    const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: tempDir(), settings: { maxStartsPerDay: 1 } });
+    api.setEnabled(true);
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    api.addTask("ppn", { planId: plan.id, title: "T", acceptance: ["works"] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    const launcher = new QuietLauncher(() => now);
+    const deps = { launcher, provider: "claude", spendCheck: clear };
+    await api.pollWorkers(deps);
+    await api.tick(deps);
+    for (let i = 0; i < 16; i += 1) {
+      now = new Date(now.getTime() + 60_000);
+      await api.pollWorkers(deps);
+    }
+    expect(launcher.started).toHaveLength(1);
+    expect(api.getProject("ppn").tasks[0].status).toBe("needs-you");
+    expect(api.listCards({ open: true })[0].body).toMatch(/daily cap/);
+  });
+
   it("raises the card instead of restarting when the OFF switch is set", async () => {
     const { api, launcher, watch, launch } = setup();
     await launch();

@@ -136,7 +136,8 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       // Quiet time counts from the newest of: its last output, its start, and the moment watching resumed after a sleep.
       const quietSince = Math.max(lastSeen?.getTime() ?? 0, Date.parse(attempt.startedAt), watchingSince.getTime());
       const quiet = lastSeen !== null && stallMinutes > 0 ? (now().getTime() - quietSince) / 60_000 : 0;
-      const overdue = minutesSince(attempt.startedAt, now()) > maxRunMinutes;
+      // The backstop counts wall time, so it waits out the first stallMinutes after a sleep like the stall check does.
+      const overdue = minutesSince(attempt.startedAt, now()) > maxRunMinutes && minutesSince(watchingSince.toISOString(), now()) > stallMinutes;
       if (quiet > stallMinutes || overdue) {
         // Stop it first: a retry must never run beside a worker that is still spending.
         let stopped: boolean;
@@ -162,7 +163,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       // The first stall restarts the task once, at once, whoever launched it.
       const restarted = await restartAfterStall(deps, slug, task.id, attempt.id, outcome.summary, now());
       if (restarted.ok) continue;
-      outcome = { kind: "failed", summary: `${outcome.summary} It could not be restarted: ${restarted.reason}`, retryable: true };
+      outcome = { kind: "failed", summary: `${outcome.summary} It could not be restarted: ${restarted.reason}`, retryable: false };
     } else if (stalled) {
       outcome = { kind: "failed", summary: `${outcome.summary} It had already been restarted once after going quiet, so it is yours to look at.`, retryable: false };
     }
@@ -243,7 +244,17 @@ async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, s
 function priorOf(task: LoopTask, exceptAttemptId: string): WorkerStartRequest["prior"] {
   for (let i = task.attempts.length - 1; i >= 0; i -= 1) {
     const attempt = task.attempts[i];
-    if (attempt.id !== exceptAttemptId && attempt.workerId) return { attemptId: attempt.id, workerId: attempt.workerId, links: attempt.links };
+    if (attempt.id === exceptAttemptId || !attempt.workerId) continue;
+    // A resumed attempt works in the worktree, and on the branch, of the attempt it continued.
+    let owner = attempt;
+    const links = new Set(attempt.links);
+    for (let hops = 0; owner.resumedFrom && hops < task.attempts.length; hops += 1) {
+      const earlier = task.attempts.find((item) => item.id === owner.resumedFrom);
+      if (!earlier) break;
+      owner = earlier;
+      for (const link of earlier.links) links.add(link);
+    }
+    return { attemptId: owner.id, workerId: attempt.workerId, links: [...links] };
   }
   return null;
 }

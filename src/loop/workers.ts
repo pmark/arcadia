@@ -271,7 +271,13 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // transcript moves with every message and tool result, headless runs included.
     for (const name of ["meta.json", "pid", "out.log"]) consider(path.join(dir, name));
     const sessionId = readMeta(dir)?.sessionId;
-    if (typeof sessionId === "string") consider(findTranscript(sessionId, claudeConfigDir(this.options.env ?? process.env)));
+    const transcript = typeof sessionId === "string" ? findTranscript(sessionId, claudeConfigDir(this.options.env ?? process.env)) : null;
+    consider(transcript);
+    // A subagent the worker started writes its own transcript under <session id>/ beside the main one.
+    if (transcript) {
+      const sub = path.join(path.dirname(transcript), String(sessionId));
+      for (const file of listFiles(sub, 3)) consider(file);
+    }
     return latest > 0 ? new Date(latest) : null;
   }
 
@@ -316,7 +322,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
 /**
  * Stops a worker's process group: SIGTERM, a grace period, then SIGKILL.
- * True only once the group leader is gone.
+ * True only once the group leader and every process of its group are gone.
  */
 export async function stopProcessGroup(pid: number, graceMs = 5_000): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -330,13 +336,17 @@ export async function stopProcessGroup(pid: number, graceMs = 5_000): Promise<bo
     }
   };
   if (!signal("SIGTERM")) return false;
+  const gone = () => !processAlive(pid) && !groupAlive(pid);
   for (let waited = 0; waited < graceMs; waited += 100) {
-    if (!isAlive(pid)) return true;
+    if (gone()) return true;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!signal("SIGKILL")) return false;
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  return !isAlive(pid);
+  for (let waited = 0; waited < 1_000; waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (gone()) return true;
+  }
+  return false;
 }
 
 function isAlive(pid: number): boolean {
@@ -353,6 +363,22 @@ function groupAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** Files under dir, at most depth folders down; empty when it isn't there. */
+function listFiles(dir: string, depth: number): string[] {
+  if (depth < 0 || !existsSync(dir)) return [];
+  const out: string[] = [];
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...listFiles(full, depth - 1));
+      else if (entry.isFile()) out.push(full);
+    }
+  } catch {
+    // Gone meanwhile.
+  }
+  return out;
 }
 
 function neverStarted(dir: string): boolean {

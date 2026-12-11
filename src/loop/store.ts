@@ -94,9 +94,12 @@ export function withFileLock<T>(file: string, fn: () => T): T {
   if (heldLocks.has(lock)) return fn();
   mkdirSync(path.dirname(file), { recursive: true });
   const deadline = Date.now() + FILE_LOCK_WAIT_MS;
+  const token = `${process.pid} ${Date.now()} ${Math.random().toString(36).slice(2)}`;
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx"));
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, token);
+      closeSync(fd);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -114,7 +117,12 @@ export function withFileLock<T>(file: string, fn: () => T): T {
     return fn();
   } finally {
     heldLocks.delete(lock);
-    rmSync(lock, { force: true });
+    // Only our own: a holder that took too long may have had its lock broken and taken.
+    try {
+      if (readFileSync(lock, "utf8") === token) rmSync(lock, { force: true });
+    } catch {
+      // Already gone.
+    }
   }
 }
 
@@ -249,11 +257,11 @@ export class LoopStore {
   /**
    * One tick at a time. Returns a release function, or null when another tick
    * holds the lock. A lock whose process is gone is broken at once. A lock
-   * whose process is still alive is kept for staleMinutes of wall-clock time,
+   * whose process is still alive is kept for staleMinutes (60) of wall-clock time,
    * so a tick that was mid-way when the host slept isn't joined by a second
    * one the moment it wakes.
    */
-  acquireTickLock(now: Date = new Date(), staleMinutes = 120): (() => void) | null {
+  acquireTickLock(now: Date = new Date(), staleMinutes = 60): (() => void) | null {
     mkdirSync(this.stateDir, { recursive: true });
     const file = path.join(this.stateDir, "tick.lock");
     if (existsSync(file)) {
