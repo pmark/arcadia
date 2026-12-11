@@ -17,9 +17,16 @@ describe("plainRefusal", () => {
   it("a sign-in check that didn't answer says to try once more, and hands out no command", () => {
     const plain = plainRefusal(refusal(report("unknown", [], [{ id: "not_subscription_auth", status: "unknown", reason: "probe_failed" }])));
     expect(plain.retry).toBe(true);
-    expect(plain.text).toContain("sign-in check");
+    expect(plain.text).toContain("whether it is signed in");
     expect(plain.text).toContain("once more");
+    expect(plain.text).toContain("signed in");
     expect(plain.text).not.toContain("arcadia spend check");
+  });
+
+  it("a settings file that won't parse keeps its own cause, not sign-in advice", () => {
+    const plain = plainRefusal(refusal(report("unknown", [], [{ id: "api_key_helper", status: "unknown", reason: "unreadable" }])));
+    expect(plain.text).toContain("settings files doesn't parse");
+    expect(plain.text).not.toContain("signed in");
   });
 
   it("a missing Claude Code binary is not a one-off", () => {

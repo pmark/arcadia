@@ -139,6 +139,11 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
   };
 
   return (turn) => {
+    /** A verb that didn't happen: the host's log keeps the reason (probe ids and codes only, never values), Rowan gets plain words. */
+    const notDone = (verb: string, reason: string): string => {
+      console.warn(`[arcadia] ${turn.slug}: ${verb} not done: ${reason}`);
+      return `Not done. ${plainRefusal(reason).text}`;
+    };
     /** Runs one verb behind the quote gate, logging every attempt. */
     const gated =
       (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[] }>) =>
@@ -161,9 +166,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
-          // The host's log keeps the refusal too (it names probe ids and codes only, never values).
-          console.warn(`[arcadia] ${turn.slug}: ${name} not done: ${reason}`);
-          return `Not done. ${plainRefusal(reason).text}`;
+          return notDone(name, reason);
         }
         // From here the action happened: a log or note failure is reported beside it, never as "not done".
         const problems: string[] = [];
@@ -379,7 +382,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             safeRecord({ ...attempt, outcome: "failed", reason });
-            return `Not done. ${reason}`;
+            return notDone("raise_card", reason);
           }
         }
       },
@@ -423,7 +426,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                 } catch (error) {
                   const reason = error instanceof Error ? error.message : String(error);
                   safeRecord({ ...attempt, outcome: "failed", reason });
-                  return `Not done. ${reason}`;
+                  return notDone("revise_step", reason);
                 }
               }
             } satisfies CoordinatorAction

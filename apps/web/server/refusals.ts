@@ -59,9 +59,10 @@ export function plainRefusal(reason: string): PlainRefusal {
   const probes = (match[4] ?? "").split(",").map((probe) => probe.trim()).filter(Boolean);
   const why = probes.map((probe) => UNKNOWN_PLAIN[probe] ?? `the ${probe.split(":")[0].replace(/_/g, " ")} check couldn't run`).join("; ") || "a check didn't answer";
   const retry = probes.length > 0 && probes.every((probe) => ONE_OFF.test(probe));
+  const signInOnly = probes.every((probe) => probe.startsWith("not_subscription_auth:"));
   return {
     text: retry
-      ? `The spend guard couldn't confirm the work is free of spend: ${why}. This is usually a one-off. Call the same tool once more now, with the same words. If it's refused again, tell the operator in one plain sentence that the Mac's Claude Code sign-in check isn't answering and that opening Claude Code there and checking it's signed in usually fixes it; never hand them a command.`
+      ? `The spend guard couldn't confirm the work is free of spend: ${why}. This is usually a one-off. Call the same tool once more now, with the same words. If it's refused again, tell the operator in one plain sentence what it says then, and ${signInOnly ? "that opening Claude Code on that machine and checking it's signed in usually fixes it" : "the one thing to fix on that machine"}; never hand them a command.`
       : `The spend guard couldn't confirm the work is free of spend: ${why}. Tell the operator that in one plain sentence and the one thing to do on their machine; never hand them a command.`,
     retry
   };
