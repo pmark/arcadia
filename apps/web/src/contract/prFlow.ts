@@ -103,6 +103,12 @@ export const STAGE_WORD: Record<FlowStage, string> = {
   draft: "draft"
 };
 
+/** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
+export function mergeAllWords(count: number, armed = false): string {
+  const which = count === 2 ? "both" : `all ${count}`;
+  return armed ? `Tap again to merge ${which}` : `Merge ${which}`;
+}
+
 export function formatWait(minutes: number): string {
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;

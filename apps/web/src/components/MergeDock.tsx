@@ -15,7 +15,7 @@
  * `#/merge` (the Discord ping's link) opens the sheet over wherever you are.
  */
 import { useEffect, useRef, useState } from "react";
-import { STAGE_WORD, formatWait, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
+import { STAGE_WORD, formatWait, mergeAllWords, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
 import type { Status } from "../contract/operator.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useBump } from "../client/data.tsx";
@@ -260,7 +260,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
                   void mergeAll(ready);
                 }}
               >
-                {busy === "all" ? "Merging…" : armed ? `Tap again to merge all ${ready.length}` : `Merge all ${ready.length}`}
+                {busy === "all" ? "Merging…" : mergeAllWords(ready.length, armed)}
               </button>
             )}
             <ul className="merge-list">
