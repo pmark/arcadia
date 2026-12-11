@@ -16,12 +16,13 @@ The operator's whole message is `TLDR`, `tl;dr`, `tl dr` or `tldr?`, in any
 case, optionally followed by "please". A longer message that mentions TLDR is
 an ordinary turn. In the operator app, `apps/web/server/tldr.ts` detects the
 ask (`isTldrAsk`), adds a state snapshot to the turn, and appends the brief
-below to the coordinator's instructions for that one turn.
+below to the coordinator's instructions for that one turn. A TLDR turn gets no
+operator verbs, even where the host has them on.
 
 ## What the coordinator is given
 
-A snapshot, as plain lines, of the Project since the operator's previous TLDR
-(or the last 24 hours, whichever is later, and never more than a week):
+A snapshot, as plain lines, of the Project since the operator's previous TLDR,
+kept between one day and one week back (the last day when there was none):
 
 - open decision cards with their options and the recommended one;
 - tasks waiting on the operator (`needs-you`) and draft plans awaiting approval;

@@ -72,7 +72,7 @@ export function tldrSnapshot({ project, cards, board, since, now }: TldrInput): 
       continue;
     }
     const options = card.options.map((o) => (o.id === card.recommended ? `${o.label} (recommended)` : o.label)).join(" / ");
-    needs.push(`Open decision card "${card.title}", raised ${card.createdAt}: options ${options}.${links(card.links)}`);
+    needs.push(`Open decision card "${card.title}", raised ${card.createdAt}${card.body.trim() ? `: ${oneLine(card.body, 160)}` : ""}. Options ${options}.${links(card.links)}`);
   }
 
   const cardTasks = new Set(cards.filter((c) => !c.answer && c.options.length > 0).map((c) => c.taskId));

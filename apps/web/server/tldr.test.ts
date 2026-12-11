@@ -82,7 +82,7 @@ const card: DecisionCard = {
   kind: "needs-you",
   questionKey: "q",
   title: "Monthly or annual dues first?",
-  body: "",
+  body: "Dues pay for the shared tools.",
   links: [],
   options: [
     { id: "m", label: "Monthly" },
@@ -111,6 +111,7 @@ describe("the snapshot", () => {
   it("puts decisions, waiting tasks, draft plans and the operator's own steps under waiting", () => {
     const needs = section("Waiting on the operator:");
     expect(needs).toContain("Monthly / Annual (recommended)");
+    expect(needs).toContain("Dues pay for the shared tools.");
     expect(needs).toContain('Task "Task t5"');
     expect(needs).toContain('Plan "Seed swap page"');
     expect(needs).toContain("Restart the app on the Mac");
@@ -147,7 +148,8 @@ describe("a TLDR turn through the coordinator", () => {
     };
     let append: (m: ConversationMessage) => void = () => {};
     const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
-    const coordinator = createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime });
+    const actions = () => [{ name: "merge" } as never];
+    const coordinator = createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime, actions });
     const server = createServer(operatorAppHandler({ source, coordinator, distDir: "/nonexistent-dist" }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     try {
@@ -162,6 +164,8 @@ describe("a TLDR turn through the coordinator", () => {
       server.close();
     }
     expect(seen[0].skin).toBe("tldr");
+    expect(seen[0].actions).toBeUndefined();
+    expect(seen[1].actions).toHaveLength(1);
     expect(seen[0].context.join("\n")).toContain("Waiting on the operator:");
     expect(seen[1].skin).toBeUndefined();
     expect(seen[1].context.join("\n")).not.toContain("TLDR snapshot");
