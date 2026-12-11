@@ -80,8 +80,12 @@ export interface TaskAttempt {
    * a custom worker command, which keeps no session Arcadia knows about.
    */
   sessionId?: string | null;
-  /** The attempt whose session this one continued (the operator's Resume). */
+  /** The attempt whose session this one continued (the operator's Resume, or the restart after a stall). */
   resumedFrom?: string;
+  /** Set on an attempt stopped because its worker went quiet for stallMinutes. */
+  stalled?: boolean;
+  /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
+  afterStall?: boolean;
 }
 
 export interface LoopTask {
@@ -132,7 +136,13 @@ export interface LoopProjectSettings {
   maxStartsPerDay: number;
   /** Attempts before a task is marked failed. */
   maxAttempts: number;
-  /** A worker still running after this many minutes is failed (retryable). */
+  /**
+   * A worker with no output (no transcript or log write) for this many
+   * minutes is stopped. The first stall of an attempt restarts the task once,
+   * continuing the same session when it can; a second goes to the operator.
+   */
+  stallMinutes: number;
+  /** Backstop: a worker still running after this many minutes, output or not, is stopped and failed (retryable). */
   maxRunMinutes: number;
   /** A project-level pause, separate from the global kill switch. */
   paused: boolean;
@@ -277,6 +287,12 @@ export interface WorkerStartRequest {
    * attempt's worktree. A launcher that can't resume refuses.
    */
   resume?: { sessionId: string; workerId: string | null };
+  /**
+   * The task's latest earlier attempt, for a fresh start: a launcher that
+   * keeps worktrees starts from that attempt's branch when it left commits,
+   * so a retry continues the work instead of redoing it.
+   */
+  prior?: { attemptId: string; workerId: string | null; links: string[] } | null;
 }
 
 /**
@@ -296,4 +312,16 @@ export interface WorkerLauncher {
   stop?(handle: WorkerHandle): Promise<boolean>;
   /** Why this session can't be resumed here (its folder is gone, say), or null. Checked before anything changes. */
   canResume?(resume: NonNullable<WorkerStartRequest["resume"]>): string | null;
+  /**
+   * When the worker last visibly did something (wrote to its transcript or
+   * log), or null when unknown. A launcher without it gets no stall check,
+   * only the maxRunMinutes backstop.
+   */
+  lastActivity?(handle: WorkerHandle): Date | null;
+  /**
+   * The worker started for an attempt, found from the launcher's own records.
+   * Lets a later tick adopt a worker whose handle was never saved (the host
+   * stopped between starting it and recording it) instead of starting another.
+   */
+  findByAttempt?(attemptId: string): WorkerHandle | null;
 }

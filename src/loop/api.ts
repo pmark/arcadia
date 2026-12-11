@@ -145,7 +145,7 @@ export class LoopApi {
   }
 
   updateSettings(slug: string, settings: Partial<LoopProjectSettings>): LoopProjectSettings {
-    for (const key of ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "maxRunMinutes"] as const) {
+    for (const key of ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes"] as const) {
       const value = settings[key];
       if (value !== undefined && (!Number.isInteger(value) || value < 1)) throw new Error(`${key} must be a whole number of at least 1.`);
     }

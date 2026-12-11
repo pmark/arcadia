@@ -11,13 +11,18 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
+import { claudeConfigDir, findTranscript } from "./session.js";
+import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+
+/** A run folder with no pid file this long after it was made never started its process. */
+const START_GRACE_MS = 60_000;
 
 /** Finds the last line of output that parses as a worker outcome. */
 export function parseWorkerOutcome(output: string): WorkerOutcome | null {
@@ -209,8 +214,11 @@ export class CliWorkerLauncher implements WorkerLauncher {
     } else if (this.options.worktree !== false) {
       cwd = path.join(dir, "worktree");
       const branch = `loop/${request.task.id}-${request.attemptId}`;
-      const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "-b", branch, cwd, "HEAD"], { encoding: "utf8" });
+      // A retry starts where the earlier attempt stopped, when it left commits, so its work isn't redone.
+      const earlier = request.prior ? priorWork(request.project.repoPath, `loop/${request.task.id}-${request.prior.attemptId}`) : null;
+      const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "-b", branch, cwd, earlier?.branch ?? "HEAD"], { encoding: "utf8" });
       if (result.status !== 0) throw new Error(`git worktree add failed: ${(result.stderr || result.stdout).trim()}`);
+      if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [])}\n`, "utf8");
     }
 
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
@@ -230,15 +238,51 @@ export class CliWorkerLauncher implements WorkerLauncher {
       detached: true,
       stdio: "ignore"
     });
+    // A spawn that fails reports it here, after start returns; with no pid file the next poll fails the attempt.
+    child.on("error", () => {});
     child.unref();
     return { id, sessionId };
   }
 
   async stop(handle: WorkerHandle): Promise<boolean> {
-    const pidFile = path.join(this.options.runsDir, handle.id, "pid");
-    if (!existsSync(pidFile)) return !existsSync(path.join(this.options.runsDir, handle.id));
-    if (existsSync(path.join(this.options.runsDir, handle.id, "exit"))) return true;
-    return stopProcessGroup(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10));
+    const dir = path.join(this.options.runsDir, handle.id);
+    const pidFile = path.join(dir, "pid");
+    // No pid: gone, or a start that never got as far as its process (nothing to stop once the grace is over).
+    if (!existsSync(pidFile)) return !existsSync(dir) || neverStarted(dir);
+    const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+    // The shell may have exited while the agent it ran lives on in its process group.
+    if (existsSync(path.join(dir, "exit")) && !groupAlive(pid)) return true;
+    return stopProcessGroup(pid);
+  }
+
+  lastActivity(handle: WorkerHandle): Date | null {
+    const dir = path.join(this.options.runsDir, handle.id);
+    if (!existsSync(dir)) return null;
+    let latest = 0;
+    const consider = (file: string | null) => {
+      if (!file) return;
+      try {
+        latest = Math.max(latest, statSync(file).mtimeMs);
+      } catch {
+        // Not there (yet).
+      }
+    };
+    // out.log moves only when a custom command writes as it goes; Claude Code's
+    // transcript moves with every message and tool result, headless runs included.
+    for (const name of ["meta.json", "pid", "out.log"]) consider(path.join(dir, name));
+    const sessionId = readMeta(dir)?.sessionId;
+    if (typeof sessionId === "string") consider(findTranscript(sessionId, claudeConfigDir(this.options.env ?? process.env)));
+    return latest > 0 ? new Date(latest) : null;
+  }
+
+  findByAttempt(attemptId: string): WorkerHandle | null {
+    if (!existsSync(this.options.runsDir)) return null;
+    for (const entry of readdirSync(this.options.runsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const meta = readMeta(path.join(this.options.runsDir, entry.name));
+      if (meta?.attempt === attemptId) return { id: entry.name, sessionId: typeof meta.sessionId === "string" ? meta.sessionId : null };
+    }
+    return null;
   }
 
   async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
@@ -248,7 +292,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (!existsSync(exitFile)) {
       // No exit code yet: still running, unless its shell is gone (reboot, kill) without writing one.
       const pidFile = path.join(dir, "pid");
-      if (existsSync(pidFile) && !isAlive(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10))) {
+      if (!existsSync(pidFile)) {
+        if (neverStarted(dir)) return { kind: "failed", summary: `Worker ${handle.id} never started its process.`, retryable: true };
+        return null;
+      }
+      const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+      if (!isAlive(pid)) {
+        // Whatever it started may still be running in its process group: stop that before anything retries.
+        if (groupAlive(pid) && !(await stopProcessGroup(pid))) return null;
         return { kind: "failed", summary: `Worker ${handle.id} stopped without an exit code (killed or the host restarted).`, retryable: true };
       }
       return null;
@@ -290,12 +341,56 @@ export async function stopProcessGroup(pid: number, graceMs = 5_000): Promise<bo
 
 function isAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return true;
+  return processAlive(pid);
+}
+
+/** True while any process of the group this worker shell led is alive. */
+function groupAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    process.kill(pid, 0);
+    process.kill(-pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+function neverStarted(dir: string): boolean {
+  try {
+    return Date.now() - statSync(dir).mtimeMs > START_GRACE_MS;
+  } catch {
+    return true;
+  }
+}
+
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown } | null {
+  try {
+    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+/** An earlier attempt's branch, when it has commits the checkout's HEAD lacks. */
+export function priorWork(repoPath: string, branch: string): { branch: string; commits: number } | null {
+  const exists = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { encoding: "utf8" });
+  if (exists.status !== 0) return null;
+  const count = spawnSync("git", ["-C", repoPath, "rev-list", "--count", `HEAD..refs/heads/${branch}`], { encoding: "utf8" });
+  const commits = Number.parseInt(count.stdout.trim(), 10);
+  return count.status === 0 && commits > 0 ? { branch, commits } : null;
+}
+
+/** What a retry's brief says about the work an earlier attempt left. */
+export function continuationNote(earlier: { branch: string; commits: number }, links: readonly string[]): string {
+  const prs = links.filter((link) => /\/pull\/\d+/.test(link));
+  return [
+    "## Earlier work on this task",
+    "",
+    `An earlier attempt stopped before finishing. Its ${earlier.commits} commit${earlier.commits === 1 ? "" : "s"} on branch \`${earlier.branch}\` are already in your worktree: build on them, don't redo them.`,
+    prs.length > 0
+      ? `It opened ${prs.join(", ")}. Push your work to that pull request's branch (\`git push origin HEAD:<its branch>\`) instead of opening another.`
+      : `Before opening a pull request, run \`gh pr list --head ${earlier.branch} --state open\`: if it already has one, push to that branch (\`git push origin HEAD:${earlier.branch}\`) instead of opening another.`
+  ].join("\n");
 }
 
 function shellQuote(value: string): string {

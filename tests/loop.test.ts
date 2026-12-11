@@ -29,6 +29,7 @@ class FakeLauncher implements WorkerLauncher {
   async stop(handle: WorkerHandle): Promise<boolean> {
     if (!this.stoppable) return false;
     this.stopped.push(handle.id);
+    if (this.results.get(handle.id) === null) this.results.set(handle.id, { kind: "failed", summary: "stopped", retryable: true });
     return true;
   }
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {

@@ -205,7 +205,13 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const why = MERGEABLE[pr.mergeableState] ?? `GitHub says it isn't ready to merge (${pr.mergeableState})`;
             throw new Error(`#${number} ${why}.${readied ? " It is marked ready for review now." : ""}`);
           }
-          await opts.pulls.merge(repo, number, pr.headSha);
+          try {
+            await opts.pulls.merge(repo, number, pr.headSha);
+          } catch (error) {
+            // Safe to repeat: a merge that lost a race to another merge of the same head counts as done.
+            const after = await opts.pulls.read(repo, number).catch(() => null);
+            if (!after?.merged || after.headSha !== pr.headSha) throw error;
+          }
           const what = `Merged ${repo}#${number} “${pr.title}”${readied ? " (marked ready first)" : ""}, reviewed at ${pr.headSha.slice(0, 7)}`;
           return { done: `${what}.`, noteText: what };
         })

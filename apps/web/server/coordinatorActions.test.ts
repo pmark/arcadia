@@ -73,7 +73,7 @@ function setup(words: string, pullOpts: Partial<PullState> = {}, verdicts?: Para
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { source, verb, calls, notes, log, started };
+  return { source, verb, calls, notes, log, started, pulls };
 }
 
 describe("the quote gate", () => {
@@ -117,6 +117,17 @@ describe("merge_pull_request", () => {
     expect(s.notes).toHaveLength(1);
     expect(s.notes[0]).toMatchObject({ from: { kind: "system" }, project: "ppn" });
     expect(JSON.stringify(s.notes[0].parts)).toContain("on your words");
+  });
+
+  it("counts a merge that lost a race to another merge of the same head as done", async () => {
+    const s = setup("merge #1009");
+    const real = s.pulls.merge.bind(s.pulls);
+    s.pulls.merge = async (repo, n, sha) => {
+      await real(repo, n, sha);
+      throw new Error("Pull Request is not mergeable");
+    };
+    const out = await s.verb("merge_pull_request").run({ url: "https://github.com/acme/ppn/pull/1009", quote: "merge #1009" });
+    expect(out).toMatch(/^Merged acme\/ppn#1009/);
   });
 
   it("does nothing without the operator's words, and logs the refusal", async () => {
