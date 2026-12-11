@@ -17,6 +17,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LOOP_SCHEMA, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
+import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
@@ -61,6 +62,8 @@ export interface LoopConfig {
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
   discord: LoopDiscordConfig;
+  /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
+  push: LoopPushConfig;
   /** Base URL of the operator web app, used for digest links, e.g. http://arcadia.local:5173 */
   appUrl: string | null;
 }
@@ -126,10 +129,10 @@ export function withFileLock<T>(file: string, fn: () => T): T {
   }
 }
 
-function writeJsonAtomic(file: string, value: unknown): void {
+export function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode });
   renameSync(temp, file);
 }
 
@@ -237,11 +240,16 @@ export class LoopStore {
 
   readConfig(): LoopConfig {
     const stored = readJson<Partial<LoopConfig>>(this.configFile) ?? {};
-    return { enabled: false, digestEveryMinutes: 60, appUrl: null, ...stored, discord: { enabled: false, channel: null, ...(stored.discord ?? {}) } };
+    return {
+      enabled: false, digestEveryMinutes: 60, appUrl: null, ...stored,
+      discord: { enabled: false, channel: null, ...(stored.discord ?? {}) },
+      push: normalizePushConfig(stored.push)
+    };
   }
 
   writeConfig(config: LoopConfig): void {
-    writeJsonAtomic(this.configFile, config);
+    // Owner-only: it can hold a push token.
+    writeJsonAtomic(this.configFile, config, 0o600);
   }
 
   isKilled(): boolean {

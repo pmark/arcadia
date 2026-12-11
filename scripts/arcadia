@@ -36,7 +36,18 @@ ARCADIA_INVOKED_FROM="${ARCADIA_INVOKED_FROM:-$arcadia_actual_caller}"
 if [ "${1:-}" = work ]; then ARCADIA_INVOKED_FROM="$arcadia_actual_caller"; fi
 export ARCADIA_INVOKED_FROM
 
-arcadia_repository="${ARCADIA_REPO:-$HOME/Dev/MR/Arcadia/arcadia}"
+# ARCADIA_REPO wins. Otherwise, when this file sits in a checkout's scripts/
+# folder (run by its real path, as the installer's wrapper does), that
+# checkout is the repository; the last fallback is the original operator's
+# layout.
+arcadia_self_dir="$(cd "$(dirname "$0")" && pwd -P)"
+if [ -n "${ARCADIA_REPO:-}" ]; then
+  arcadia_repository="$ARCADIA_REPO"
+elif [ -f "$arcadia_self_dir/../package.json" ] && grep -q '"name": "@pmark/arcadia"' "$arcadia_self_dir/../package.json" 2>/dev/null; then
+  arcadia_repository="$(dirname "$arcadia_self_dir")"
+else
+  arcadia_repository="$HOME/Dev/MR/Arcadia/arcadia"
+fi
 
 if [ ! -d "$arcadia_repository" ]; then
   echo "Arcadia repository not found: $arcadia_repository" >&2

@@ -60,6 +60,23 @@ Both are off by default.
   - A ping that cannot be queued (hourly cap, bad channel) is logged; the tick and its digest still stand, and the cards are in the app.
   - Turning it on in production makes the loop message the operator unattended, which the Constitution treats as messaging: record a messaging Decision first.
 
+## Phone push (ntfy, Pushover)
+
+Discord is one way to hear from the loop, not a requirement. The same one-line digest (and the PR flow's pings) can go to a phone, with no server to run. All off by default; any mix can be on.
+
+- **ntfy** (free, open source, no account): `arcadia loop notify ntfy on [--app-url <url>]` picks a private random topic (`--topic` names one, `--new-topic` replaces it, `--server` and `--token` for a self-hosted or protected server). The operator subscribes to the topic in the ntfy app. The topic is the only secret: anyone who knows it can read the pings.
+- **Pushover**: `ARCADIA_PUSHOVER_USER=<key> ARCADIA_PUSHOVER_TOKEN=<app token> arcadia loop notify pushover on` (the environment keeps the keys out of shell history and the process list; `--user`/`--token` also work).
+- `arcadia loop notify` shows what is on (never a token); `arcadia loop notify test` sends one test ping through everything that is on.
+- Each push is one line with a tap-to-open link (to the app when `appUrl` is set); "needs you" is sent above normal (ntfy priority 4 with a bell tag; Pushover normal priority, with everything else sent quiet at -1). The same line to the same backend within 10 minutes is sent once, and each backend sends at most 20 an hour (`<state>/push-log.json`). Settings live in `config.json` under `push`, written owner-only.
+- **Where digests come from.** A tick (`arcadia loop run`) sends them. The operator app sends them too for the workers it watches when started with `ARCADIA_APP_NOTIFY=1` (and launching on), so a phone hears about hand-launched work while the loop is off.
+- **PR flow pings** (`ARCADIA_PR_FLOW_PINGS=1`) go to every push backend that is on. They also go to Discord as before, unless `ARCADIA_PR_FLOW_DISCORD=0` (the pilot installer sets it, since a tester has no Discord bot); with no push backend on, Discord gets them regardless.
+
+- A push backend that is on but misconfigured is left out and logged; the others, and Discord, still send.
+- **Privacy.** ntfy.sh and Pushover are third-party relays: they see each line (project names and headlines) and the link, never code or conversations. Self-host ntfy (`--server`) to keep even that in.
+- **Authority.** As with the Discord digest, switching any of these on for unattended production runs is messaging and needs a messaging Decision first; on a pilot tester's own host, the tester turning it on for themselves is that choice.
+
+The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default. Pilot installs follow the `beta` branch, promoted from `main` by hand with `scripts/pilot/promote-beta.sh`.
+
 ## Focus Board (hand launches)
 
 The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).

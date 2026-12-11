@@ -118,7 +118,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
   ...Object.fromEntries(
-    ["status", "register", "review-skill", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "enable", "disable", "off", "on", "board show", "board import", "board refresh", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+    ["status", "register", "review-skill", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "notify status", "notify ntfy", "notify pushover", "enable", "disable", "off", "on", "board show", "board import", "board refresh", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
   ...Object.fromEntries(
     ["asset add", "asset list", "asset path"].map((verb) => [
@@ -133,6 +133,10 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
     "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
     "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",
     ({ options }) => typeof options.state === "string"
+  ),
+  "loop notify test": guarded(
+    "Sends a real notification to the operator's phone or Discord through every backend the loop's config switches on.",
+    "Run it from the live host; in an experiment, exercise sendToAll in a test with a fake backend."
   ),
   "loop run": guarded(
     "Runs loop ticks on a timer, which start coding-agent workers in registered project repositories.",
