@@ -10,6 +10,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
+import { TaskRow, WorkList } from "../components/TaskRow.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -49,6 +50,8 @@ export function Conversation({ project, people }: { project: FullProject; people
   const byId = new Map((cards.data ?? []).map((c) => [c.id, c]));
   // The newest open question is pinned above the thread; where it was raised, it shows as a chip.
   const pinned = (cards.data ?? []).filter((c) => isOpenCard(c) && c.kind === "needs-you").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
+  const coordinatorName = people.find((p) => p.id === (coordinator.persona ?? "rowan"))?.name ?? "The coordinator";
 
   const send = async () => {
     const t = text.trim();
@@ -92,6 +95,7 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   return (
     <div className="convo">
+      <WorkList project={project} people={people} />
       {pinned && (
         <div id={`pinned-${pinned.id}`} tabIndex={-1}>
           <DecisionCardView key={pinned.id} card={pinned} />
@@ -122,7 +126,7 @@ export function Conversation({ project, people }: { project: FullProject; people
           id={`say-${slug}`}
           rows={1}
           value={text}
-          placeholder={coordinator.live ? "Talk to the coordinator…" : `Talk to ${project.title}…`}
+          placeholder={coordinator.actions ? `Ask ${coordinatorName}, or give it work…` : coordinator.live ? "Talk to the coordinator…" : `Talk to ${project.title}…`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -137,6 +141,9 @@ export function Conversation({ project, people }: { project: FullProject; people
           </svg>
         </button>
       </form>
+      {coordinator.actions && (
+        <p className="t-small on-sky composer-hint">{coordinatorName} starts the work you ask for. Merges, and anything that can't be undone, wait for your word.</p>
+      )}
       {error && <Failed error={error} />}
     </div>
   );
@@ -223,7 +230,7 @@ function Message({
           </div>
         )}
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} />
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -234,7 +241,13 @@ function Message({
   );
 }
 
-function Part({ part, project, cards, pinnedId }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string }) {
+function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
+  // Work started from this conversation is drawn live, where it was started.
+  if (part.kind === "ref" && part.ref.kind === "task") {
+    const id = part.ref.id;
+    const task = project.tasks.find((t) => t.id === id);
+    if (task && project.plans.find((p) => p.id === task.planId)?.source?.kind === "conversation") return <TaskRow slug={project.slug} task={task} people={people} />;
+  }
   switch (part.kind) {
     case "card": {
       const card = cards.get(part.cardId);

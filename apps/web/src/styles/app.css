@@ -1674,3 +1674,42 @@ main[data-labs] {
 .merge-said[data-ok] {
   border-left-color: var(--color-status-done);
 }
+
+/* Work started from the Project conversation (docs/design/project-coordinator). */
+.task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  align-self: stretch;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+}
+.task-row-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.task-row-title {
+  color: inherit;
+  font-weight: 600;
+}
+.task-row-status {
+  align-items: flex-start;
+}
+.task-row-actions {
+  align-self: center;
+  flex-wrap: wrap;
+}
+.work-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.composer-hint {
+  margin: 0;
+}
