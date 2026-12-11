@@ -576,6 +576,10 @@ a {
   background: var(--color-preview-light);
   color: var(--color-preview-light-ink);
 }
+/* The stage keeps its own colours in both schemes, so the focus ring follows its ink to stay visible. */
+.icon-stage :focus-visible {
+  outline-color: currentColor;
+}
 .icon-stage .t-label {
   color: inherit;
 }

@@ -158,14 +158,14 @@ function checkSource(dir: string, name: string): string | null {
 
 /**
  * Reads a checked file without following a link swapped in after the check
- * (O_NOFOLLOW, then fstat on the open handle). Returns its bytes or why not.
+ * (O_NOFOLLOW, then fstat on the open handle; O_NONBLOCK so a pipe swapped in can't hang the open). Returns its bytes or why not.
  */
 function readPlain(dir: string, name: string): Buffer | string {
   const before = checkSource(dir, name);
   if (before) return before;
   let fd: number;
   try {
-    fd = openSync(path.join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(path.join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     return `${name} is not a plain file`;
   }
@@ -236,15 +236,19 @@ export function importArtifacts(stateDir: string, cardId: string, raw: readonly 
       problems.push(bad[1] as string);
       continue;
     }
+    // Exclusive create: never replace a picture already saved; on failure remove only what this entry wrote.
+    const created: string[] = [];
     try {
       if (files.length > 0) mkdirSync(dest, { recursive: true });
       for (const [name, bytes] of read) {
         const target = path.join(dest, name);
-        rmSync(target, { force: true });
         writeFileSync(target, bytes, { flag: "wx" });
+        created.push(target);
       }
     } catch (error) {
-      problems.push(`${files.join(", ")} couldn't be saved: ${(error as Error).message}`);
+      for (const target of created) rmSync(target, { force: true });
+      const exists = (error as NodeJS.ErrnoException).code === "EEXIST";
+      problems.push(exists ? `${files.join(", ")} is already on this card` : `${files.join(", ")} couldn't be saved: ${(error as Error).message}`);
       continue;
     }
     artifacts.push(parsed);

@@ -87,6 +87,18 @@ describe("card artifacts: files", () => {
     expect(readFileSync(path.join(state, "artifacts", "card_1", "ok.svg"), "utf8")).toBe(SVG);
   });
 
+  it("never replaces a picture already saved on the card", () => {
+    const state = tempDir();
+    const first = tempDir();
+    const second = tempDir();
+    writeFileSync(path.join(first, "a.svg"), SVG);
+    writeFileSync(path.join(second, "a.svg"), "<svg/>");
+    importArtifacts(state, "card_1", [{ kind: "image", file: "a.svg", alt: "a" }], first);
+    const again = importArtifacts(state, "card_1", [{ kind: "image", file: "a.svg", alt: "a" }], second);
+    expect(again.problems).toEqual(["a.svg is already on this card"]);
+    expect(readFileSync(path.join(state, "artifacts", "card_1", "a.svg"), "utf8")).toBe(SVG);
+  });
+
   it("refuses a pictures folder that is a link", () => {
     const state = tempDir();
     const real = tempDir();
