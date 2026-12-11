@@ -57,6 +57,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
   const canPicture = !!status.live && !!status.pictures;
   const [text, setText] = useState("");
   const [tray, setTray] = useState<Tray[]>([]);
+  const trayNow = useRef<Tray[]>([]);
+  trayNow.current = tray;
   const [announce, setAnnounce] = useState("");
   const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
   const [routing, setRouting] = useState(false);
@@ -88,7 +90,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
 
   const add = (files: File[]) => {
     if (!canPicture || files.length === 0) return;
-    const room = MAX_PICTURES - tray.length;
+    // Failed pictures don't take a place; a second paste before the next render sees the first (trayNow).
+    const room = MAX_PICTURES - trayNow.current.filter((p) => !p.problem).length;
     if (room <= 0) {
       setAnnounce(`Up to ${MAX_PICTURES} pictures per message.`);
       return;
@@ -99,7 +102,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
       urls.current.add(url);
       const early = pictureProblem(f);
       const label = f.name && f.name !== "image.png" ? f.name : "Pasted picture";
-      setTray((t) => [...t, { key, name: label, url, held: null, problem: early }]);
+      const entry = { key, name: label, url, held: null, problem: early };
+      trayNow.current = [...trayNow.current, entry];
+      setTray((t) => [...t, entry]);
       if (early) {
         setAnnounce(`${label} couldn't be added: ${early}`);
         continue;

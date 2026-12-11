@@ -167,16 +167,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       // Validate before the stream opens, so a bad request is a plain JSON error.
       const project = await opts.source.project(slug);
       if (busy.has(slug)) throw new OperatorError("conflict", "The coordinator is still answering. Wait for that reply first.");
-      // The item and pictures are read from the records and the store, never taken from the page's words.
-      const aboutRead = about
-        ? readAbout(about, { slug, project, board: about.kind === "step" ? await opts.source.board().catch(() => null) : null, cards: about.kind === "card" ? await opts.source.cards({ project: slug }) : [] })
-        : undefined;
-      if (keys.length && !opts.pictures) throw new OperatorError("unavailable", "Pictures are off on this host.");
-      const pictures = keys.map((held) => {
-        const kept = opts.pictures!.keep(slug, held);
-        return { key: kept.key, type: kept.type, data: kept.bytes.toString("base64"), ref: pictureRef(kept) };
-      });
+      // Taken before anything is awaited, so a double send can't start two turns on one session.
       busy.add(slug);
+      let aboutRead: ReturnType<typeof readAbout> | undefined;
+      try {
+        // The item and pictures are read from the records and the store, never taken from the page's words.
+        aboutRead = about
+          ? readAbout(about, { slug, project, board: about.kind === "step" ? await opts.source.board().catch(() => null) : null, cards: about.kind === "card" ? await opts.source.cards({ project: slug }) : [] })
+          : undefined;
+        if (keys.length && !opts.pictures) throw new OperatorError("unavailable", "Pictures are off on this host.");
+        if (keys.some((held) => !opts.pictures!.held(held))) throw new OperatorError("not_found", "A picture has expired or was never added. Add it again.");
+      } catch (error) {
+        busy.delete(slug);
+        throw error;
+      }
       const abort = new AbortController();
       const onClose = () => {
         if (!res.writableFinished) abort.abort();
@@ -191,6 +195,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
         }
+        // Kept in the workspace only now, just before the message that cites them is written.
+        const pictures = keys.map((held) => {
+          const kept = opts.pictures!.keep(slug, held);
+          return { key: kept.key, type: kept.type, data: kept.bytes.toString("base64"), ref: pictureRef(kept) };
+        });
         const parts: MessagePart[] = [{ kind: "text", text }];
         if (about) parts.push({ kind: "about", about });
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });

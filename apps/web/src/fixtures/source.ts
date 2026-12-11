@@ -485,12 +485,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     reviseStep: (code, revision) => {
       const step = findStep(code);
+      if (revision.instructions !== undefined && step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions.`);
+      if (revision.title === undefined && revision.detail === undefined && revision.instructions === undefined) throw new OperatorError("invalid", "Nothing to change.");
       const before = { at: now(), by: "rowan", why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
       step.revisions = [...(step.revisions ?? []), before].slice(-10);
       if (revision.title !== undefined) step.title = revision.title;
       if (revision.detail !== undefined) step.detail = revision.detail;
       if (revision.instructions !== undefined) {
-        if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions.`);
         step.instructions = revision.instructions;
         step.checked = [];
       }

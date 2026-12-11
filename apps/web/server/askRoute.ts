@@ -107,6 +107,8 @@ function question(projects: RouteCandidates["projects"], steps: BoardStep[], pre
   // Steps the operator is in the middle of (some ticks, not done) are the likeliest.
   for (const s of steps.filter((s) => s.kind === "you" && !s.doneAt && (s.checked?.length ?? 0) > 0)) add({ label: `${s.code}: ${s.title}`, slug: s.project, about: stepAbout(s) });
   for (const p of projects) add({ label: p.title, slug: p.slug });
+  // One candidate is no question.
+  if (choices.length === 1) return { kind: "sure", slug: choices[0].slug, ...(choices[0].about ? { about: choices[0].about } : {}), why: `It can only be ${choices[0].label}.` };
   return { kind: "ask", question: choices.some((c) => c.about) ? "Which is this about?" : "Which Project is this about?", choices };
 }
 

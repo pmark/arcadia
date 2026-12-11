@@ -59,7 +59,7 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
       </div>
       {registered ? (
         <>
-          <Exchange slug={slug} since={since} people={people} />
+          <Exchange slug={slug} since={since} onSaid={(at) => setSince((s) => (!s || at < s ? at : s))} people={people} />
           <AskBox slug={slug} about={about} aboutLabel={label} name={name} projectTitle={projectTitle} placeholder="What's wrong? Paste a screenshot if it helps…" field={field} rows={3} />
           <a className="t-small" href={href({ name: "project", slug, tab: "map", sheet: null })} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
             Open the whole conversation in {projectTitle}
@@ -75,9 +75,14 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
 }
 
 /** What was said here since the box opened, and the reply as it streams. */
-function Exchange({ slug, since, people }: { slug: string; since: string | null; people: Persona[] }) {
+function Exchange({ slug, since, onSaid, people }: { slug: string; since: string | null; onSaid: (at: string) => void; people: Persona[] }) {
   const thread = useRead(`conversation:${slug}`, (s) => s.conversation(slug, { limit: 30 }));
   const turn = useTurn(slug, thread.data);
+  // The host's clock decides what was said here: a phone running ahead mustn't hide its own message.
+  const saidAt = turn?.said?.at;
+  useEffect(() => {
+    if (saidAt) onSaid(saidAt);
+  }, [saidAt, onSaid]);
   const shown = (thread.data ?? []).filter((m) => since && m.at >= since && m.id !== turn?.said?.id && m.id !== turn?.reply?.id);
   if (!shown.length && !turn) return null;
   return (

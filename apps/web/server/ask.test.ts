@@ -32,6 +32,7 @@ function capture(): { runtime: CoordinatorRuntime; turns: CoordinatorTurnInput[]
     runtime: {
       async *turn(input) {
         turns.push(input);
+        await new Promise((r) => setTimeout(r, 30));
         yield { kind: "delta", text: "Seen." };
         yield { kind: "done", text: "Seen." };
       }
@@ -127,6 +128,14 @@ describe("asking about an item, over HTTP", () => {
       expect((await stream(base, "ppn", { text: "hm", pictures: ["../../etc/passwd"] })).status).toBe(400);
       expect((await stream(base, "ppn", { text: "hm", about: { kind: "plan", id: "x" } })).status).toBe(400);
       expect((await fetch(`${base}/pictures`, json({ type: "image/png", data: "bm90IGEgcGljdHVyZQ==" }))).status).toBe(400);
+    });
+  });
+
+  it("lets only one turn run per Project, even while the item is being read", async () => {
+    await serve(async (base) => {
+      const body = { text: "hm", about: { kind: "step", code: "PPN-2" } };
+      const [a, b] = await Promise.all([stream(base, "ppn", body), stream(base, "ppn", body)]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
     });
   });
 
