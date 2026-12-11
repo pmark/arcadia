@@ -36,7 +36,8 @@ card asks for it. Only a task's newest result card counts, and only while the
 task is still done. That result waits on the operator while the task's pull
 requests are unmerged (from the task's own record, else the board; when
 neither knows, a "Ready to merge" card waits until they acknowledge it). A merge
-wait names its pull requests and is listed however old it is. Otherwise it counts as done, acknowledged or
+wait names its unmerged pull requests and is listed however old it is; a done
+task with unmerged pull requests is never listed as finished, card or not. Otherwise it counts as done, acknowledged or
 not. Times arrive already written in the operator's time zone, which is the
 host's, since the host is their own machine ("Thu 9:18 PM", with the date when
 older than six days). The snapshot is its own block in the prompt, apart from

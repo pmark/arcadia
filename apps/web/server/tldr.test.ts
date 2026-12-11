@@ -214,6 +214,14 @@ describe("cards about finished work", () => {
     expect(out.split("Finished in the window:")[0]).toContain(url);
   });
 
+  it("never lists a done task with unmerged pull requests as finished, card or not", () => {
+    const url = "https://github.com/example/garden/pull/230";
+    const waiting = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: [url] } : t)) };
+    const out = tldrSnapshot({ project: waiting, cards: [], board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[0]).toContain(`Unmerged: ${url}`);
+    expect(out.split("Finished in the window:")[1]).not.toContain("Task t1");
+  });
+
   it("dates a wait older than six days", () => {
     const text = snap([info({ id: "o2", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T18:00:00Z" })]);
     expect(text).toContain("Fri, Feb 20, 10:00 AM");

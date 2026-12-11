@@ -110,8 +110,10 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
         // A merge wait never ages out of the window.
         if (waitsOnMerge(card)) {
           // Name the pull requests even when this (newest) card carries no link, e.g. after a resumed worker.
-          const prs = [...new Set([...(unmerged(card.taskId) ?? []), ...card.links])];
-          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${oneLine(card.body)}${links(prs)}`);
+          const open = unmerged(card.taskId) ?? [];
+          const other = card.links.filter((u) => !open.includes(u));
+          const named = open.length ? ` Unmerged: ${open.join(", ")}.` : "";
+          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${oneLine(card.body)}${named}${links(other)}`);
           if (card.taskId) told.add(card.taskId);
           continue;
         }
@@ -136,6 +138,9 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
     const last = task.attempts[task.attempts.length - 1];
     if (task.status === "needs-you") {
       needs.push(`Task "${task.title}" (${task.persona}) is waiting on the operator${last?.summary ? `: ${oneLine(last.summary)}` : "."}`);
+    } else if (task.status === "done" && (task.pendingMerges ?? []).length > 0) {
+      // Done but not merged: the operator's merge, however old, never "finished".
+      needs.push(`Waiting on the operator's merge: task "${task.title}". Unmerged: ${task.pendingMerges!.join(", ")}.`);
     } else if (task.status === "done" && last?.endedAt && after(last.endedAt, since)) {
       done.push(`Task "${task.title}" finished ${when(last.endedAt)}${last.summary ? `: ${oneLine(last.summary)}` : "."}${links(last.links)}`);
     } else if (task.status === "failed" && last?.endedAt && after(last.endedAt, since)) {
