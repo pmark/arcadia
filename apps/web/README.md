@@ -117,7 +117,7 @@ The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves 
 
 ## The loop's On/Off switch
 
-The top of the Focus Board shows whether the loop is on, with a switch to change it. On is `arcadia loop enable` plus clearing the OFF switch; Off is `arcadia loop disable` and leaves the OFF switch alone, so Launch buttons keep working. The switch never sets `ARCADIA_LOOP` and never runs a tick: with it on, work starts on its own only where something runs `ARCADIA_LOOP=1 arcadia loop tick`, and the sentence under the switch says when this host doesn't.
+The top of the Focus Board shows whether the loop is on, with a switch to change it. On is `arcadia loop enable` plus clearing the OFF switch; Off is `arcadia loop disable` and leaves the OFF switch alone, so Launch buttons keep working. The switch never sets `ARCADIA_LOOP` and never runs a tick: with it on, work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` (the timer) is running.
 
 ## Let the coordinator act on your word (off by default)
 

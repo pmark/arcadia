@@ -388,7 +388,7 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
   if (s.enabled && !s.killed) {
     return s.flag
       ? "On. Each loop tick starts ready tasks from approved plans, within the caps."
-      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where a timer runs `ARCADIA_LOOP=1 arcadia loop tick`.";
+      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` is running.";
   }
   return s.killed
     ? "Off. The OFF switch is also set, so Focus Board launches are stopped too. Turning the loop on clears it."
