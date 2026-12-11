@@ -294,6 +294,25 @@ describe("starting work from the conversation", () => {
   });
 });
 
+describe("the coordinator's own cards", () => {
+  it("raises a question without a quote, once, and logs it", async () => {
+    const s = setup("");
+    const raise = s.verb("raise_card");
+    const args = { question: "Which email should change first?", why: "Both show the company name.", options: "- Confirmation: Ellis fixes the confirmation email first.\n- Reminder: Ellis fixes the reminder email first.", recommended: "confirmation" };
+    const first = await raise.run(args);
+    expect(first).toMatch(/^Raised card \S+: “Which email should change first\?”/);
+    const card = (await s.source.cards({ project: "ppn", open: true })).find((c) => c.title === args.question)!;
+    expect(card).toMatchObject({ kind: "needs-you", taskId: null, recommended: "o1", options: [{ id: "o1", label: "Confirmation" }, { id: "o2", label: "Reminder" }] });
+    expect(s.notes.at(-1)!.parts).toEqual([{ kind: "text", text: "Rowan asked: Which email should change first?" }, { kind: "card", cardId: card.id }]);
+    expect(await raise.run(args)).toMatch(/^Not raised again: card .+ already asks/);
+    await s.source.answerCard(card.id, { optionId: "o2" });
+    expect(await raise.run(args)).toBe("Not raised: the operator already answered “Which email should change first?” with Reminder. Use that answer.");
+    expect(await raise.run({ ...args, question: "Another?", options: "Just one: nope", recommended: undefined })).toMatch(/^Not done\. A card needs a question and two to four options/);
+    expect(await raise.run({ ...args, question: "Third?", options: "no colon here\nB: b", recommended: undefined })).toMatch(/^Not done\. "no colon here" needs a label/);
+    expect(s.log().filter((l) => l.verb === "raise_card").map((l) => l.outcome)).toEqual(["attempt", "done", "attempt", "done", "attempt", "done", "attempt", "failed", "failed"]);
+  });
+});
+
 describe("the Agent SDK adapter with verbs", () => {
   it("adds only the arcadia server, allows only its verbs, and briefs the coordinator", async () => {
     const s = setup("merge it");

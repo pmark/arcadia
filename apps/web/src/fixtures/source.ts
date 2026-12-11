@@ -11,6 +11,7 @@ import {
   loopSwitchLine,
   type Board,
   type BoardStep,
+  type DecisionCard,
   type Brand,
   type ConversationMessage,
   type LoopProject,
@@ -249,6 +250,34 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         else if (task.status === "needs-you") task.status = "ready";
       }
       return wait(card);
+    },
+    raiseCard: (slug, input) => {
+      get(slug);
+      const question = input.question.trim().replace(/\s+/g, " ");
+      if (!question || input.options.length < 2 || input.options.length > 4) throw new OperatorError("invalid", "A card needs a question and two to four options.");
+      const same = (c: DecisionCard) => c.project === slug && c.taskId === null && c.title.toLowerCase() === question.toLowerCase();
+      const answered = cards.find((c) => same(c) && c.answer);
+      if (answered) return wait({ status: "already-answered" as const, card: answered });
+      const open = cards.find((c) => same(c) && !c.answer);
+      if (open) return wait({ status: "reused-open" as const, card: open });
+      const options = input.options.map((o, i) => ({ id: `o${i + 1}`, label: o.label.trim(), consequence: o.consequence.trim() }));
+      const card: DecisionCard = {
+        id: id("card"),
+        project: slug,
+        taskId: null,
+        kind: "needs-you",
+        questionKey: `coordinator:${question.toLowerCase()}`,
+        title: question,
+        body: input.body.trim(),
+        links: input.links ?? [],
+        options,
+        recommended: input.recommended == null ? null : (options[input.recommended]?.id ?? null),
+        createdAt: now(),
+        batchId: null,
+        answer: null
+      };
+      cards.push(card);
+      return wait({ status: "raised" as const, card });
     },
     addTask: (slug, oneLine) => {
       const p = get(slug);

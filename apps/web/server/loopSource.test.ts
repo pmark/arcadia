@@ -225,6 +225,19 @@ describe("work from the conversation", () => {
     await expect(source.stopTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("raises the coordinator's question through the loop, or says the loop is too old", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const input = { question: "Which first?", body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] };
+    const old = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(old.raiseCard("ppn", input)).rejects.toMatchObject({ code: "unavailable" });
+    const given: unknown[] = [];
+    const card = { id: "card_1", project: "ppn", taskId: null, kind: "needs-you", title: "Which first?" };
+    const source = createLoopSource(Object.assign(loop, { raiseCoordinatorCard: (slug: string, i: unknown) => (given.push([slug, i]), { kind: "raised" as const, card: card as never }) }), { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    expect(await source.raiseCard("ppn", input)).toEqual({ status: "raised", card });
+    expect(given).toEqual([["ppn", input]]);
+    await expect(source.raiseCard("nope", input)).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("restarts through the host, and only when launching is on", async () => {
     const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
     const taskId = loop.projects[0].tasks[0].id;

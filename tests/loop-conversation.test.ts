@@ -118,4 +118,25 @@ describe("work from the Project conversation", () => {
     expect(stopped.status).toBe("skipped");
     await expect(api.stopConversationTask("ppn", task.id, stopper)).rejects.toThrow(/already set aside/);
   });
+
+  it("lets the coordinator ask a question as a card, once", () => {
+    const { api } = setup();
+    const input = {
+      question: "Which email should change first?",
+      body: "Both emails show the company name.",
+      options: [
+        { label: "Confirmation", consequence: "Ellis fixes the confirmation email first." },
+        { label: "Reminder", consequence: "Ellis fixes the reminder email first." }
+      ],
+      recommended: 0
+    };
+    const first = api.raiseCoordinatorCard("ppn", input);
+    expect(first).toMatchObject({ kind: "raised", card: { kind: "needs-you", taskId: null, title: input.question, recommended: "o1", options: [{ id: "o1", label: "Confirmation" }, { id: "o2" }] } });
+    expect(api.raiseCoordinatorCard("ppn", { ...input, question: "Which  email should change FIRST?" })).toMatchObject({ kind: "reused-open", card: { id: first.card.id } });
+    api.answerCard(first.card.id, { optionId: "o2" });
+    expect(api.raiseCoordinatorCard("ppn", input)).toMatchObject({ kind: "already-answered", answer: { optionId: "o2" } });
+    expect(() => api.raiseCoordinatorCard("ppn", { ...input, options: input.options.slice(0, 1) })).toThrow(/two to four/);
+    expect(() => api.raiseCoordinatorCard("ppn", { ...input, question: "Another?", recommended: 5 })).toThrow(/recommended/);
+    expect(() => api.raiseCoordinatorCard("nope", input)).toThrow();
+  });
 });

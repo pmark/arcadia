@@ -5,9 +5,9 @@ import { taskSentence, taskStatusWords } from "./TaskRow.tsx";
 const people = [{ id: "ellis", name: "Ellis" }] as Persona[];
 const NOW = Date.parse("2026-12-11T18:00:00Z");
 const attempt = (over: Partial<LoopTask["attempts"][number]> = {}) =>
-  ({ id: "a1", persona: "ellis", startedAt: "2026-12-11T17:36:00Z", endedAt: null, outcome: null, summary: null, links: [], ...over });
+  ({ id: "a1", persona: "ellis" as const, startedAt: "2026-12-11T17:36:00Z", endedAt: null, outcome: null, summary: null, links: [], ...over });
 const task = (over: Partial<LoopTask>): LoopTask =>
-  ({ id: "t1", planId: "p", title: "Fix the email", acceptance: ["It names the practice"], persona: "ellis", status: "ready", dependsOn: [], order: 1, attempts: [], openCardId: null, ...over });
+  ({ id: "t1", planId: "p", title: "Fix the email", acceptance: ["It names the practice"], persona: "ellis" as const, status: "ready" as const, dependsOn: [], order: 1, attempts: [], openCardId: null, ...over });
 
 describe("task rows in words", () => {
   it("says who and what, and the list keeps the whole status", () => {
