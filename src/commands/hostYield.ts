@@ -1,6 +1,7 @@
 import type { CommandSuccess } from "../cli/response.js";
 import { createSuccess } from "../cli/response.js";
 import { validationError } from "../cli/errors.js";
+import { isParked } from "../parked/parked.js";
 import {
   hostYieldFile,
   isExpired,
@@ -23,6 +24,8 @@ import {
 export interface HostYieldDependencies {
   host?: HostYieldHost;
   file?: string;
+  /** Read for ARCADIA_PARK; defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface HostYieldStatusData {
@@ -76,10 +79,22 @@ export function runHostYieldStatusCommand(dependencies: HostYieldDependencies = 
   return createSuccess({ command: "host-yield.status", data: { file, state: "active", lease, minutesLeft: minutesLeft(lease, now), reverted: [], errors: [] } });
 }
 
+/** Parked (ARCADIA_PARK, src/parked/parked.ts): no new or longer lease; status, resume and the timer's revert still work. */
+function refuseWhenParked(verb: "pause" | "renew", dependencies: HostYieldDependencies): void {
+  let parked: boolean;
+  try {
+    parked = isParked("host-yield", dependencies.env ?? process.env);
+  } catch (error) {
+    throw validationError((error as Error).message);
+  }
+  if (parked) throw validationError(`host-yield is parked (ARCADIA_PARK), so \`arcadia host-yield ${verb}\` refuses. Status and resume still work, and the host timer still reverts any lease.`);
+}
+
 export function runHostYieldPauseCommand(
   options: { reason?: string; ttl?: string; level?: string; owner?: string; includeCli?: boolean; dryRun?: boolean },
   dependencies: HostYieldDependencies = {}
 ): CommandSuccess<HostYieldPauseData> {
+  refuseWhenParked("pause", dependencies);
   const { host, file } = context(dependencies);
   const reason = options.reason?.trim();
   if (!reason) throw validationError("host-yield pause needs --reason \"<why>\", shown to the paused work");
@@ -115,6 +130,7 @@ export function runHostYieldPauseCommand(
 }
 
 export function runHostYieldRenewCommand(options: { ttl?: string; level?: string }, dependencies: HostYieldDependencies = {}): CommandSuccess<HostYieldStatusData> {
+  refuseWhenParked("renew", dependencies);
   const { host, file } = context(dependencies);
   let ttlMinutes: number;
   try {

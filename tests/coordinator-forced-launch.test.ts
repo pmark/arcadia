@@ -236,6 +236,19 @@ describe("the forced line starts the successor once per generation", () => {
     expect(h.pings().map((ping) => ping.message)).toEqual([expect.stringMatching(/^👆👆👆 HANDOFF OVERDUE: rowan g1 custodian/)]);
   });
 
+  it("skips the budget step and the forced launch when generation-handoff is parked (ARCADIA_PARK)", async () => {
+    const h = harness({ tokens: 320_000 });
+    const response = await runProductionLivenessTimerCommand(
+      { workspace: h.ws },
+      { liveness: { readProductionActive: () => false }, momentum: { readRow: async () => closedRow() }, budget: { sources: h.deps().sources, forcedLaunch: h.deps() }, env: { ARCADIA_PARK: "generation-handoff" } }
+    );
+    expect(h.renewCalls).toEqual([]);
+    expect(response.data.forcedLaunch).toBeNull();
+    expect(response.data.coordinatorBudget).toBeNull();
+    expect(response.data.predecessorStop).toBeNull();
+    expect(h.pings()).toEqual([]);
+  });
+
   it("a test process that injects no forced-launch seam never runs the step", async () => {
     const h = harness({ tokens: 320_000 });
     const response = await runProductionLivenessTimerCommand(
