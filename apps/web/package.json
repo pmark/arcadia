@@ -18,7 +18,8 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/public-sans": "^5.3.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
