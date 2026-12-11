@@ -74,6 +74,14 @@ export interface TaskAttempt {
    * the operator at once instead of being retried quietly. Absent: the loop.
    */
   launchedBy?: "loop" | "operator";
+  /**
+   * The coding agent's own session id (a Claude Code session UUID), so the
+   * operator app can read the worker's transcript and resume it. Absent for
+   * a custom worker command, which keeps no session Arcadia knows about.
+   */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
 }
 
 export interface LoopTask {
@@ -235,6 +243,8 @@ export type WorkerOutcome = (
 export interface WorkerHandle {
   /** Opaque id the launcher uses to poll. */
   id: string;
+  /** The agent's session id, when the launcher knows it. */
+  sessionId?: string | null;
 }
 
 export interface WorkerStartRequest {
@@ -243,6 +253,12 @@ export interface WorkerStartRequest {
   task: LoopTask;
   attemptId: string;
   brief: string;
+  /**
+   * Continue an earlier attempt's session instead of starting a fresh one:
+   * the brief is then the operator's message, and the worker runs in that
+   * attempt's worktree. A launcher that can't resume refuses.
+   */
+  resume?: { sessionId: string; workerId: string | null };
 }
 
 /**
@@ -260,4 +276,6 @@ export interface WorkerLauncher {
    * without stop never has a worker failed by the run deadline.
    */
   stop?(handle: WorkerHandle): Promise<boolean>;
+  /** Why this session can't be resumed here (its folder is gone, say), or null. Checked before anything changes. */
+  canResume?(resume: NonNullable<WorkerStartRequest["resume"]>): string | null;
 }

@@ -10,7 +10,7 @@
  * stateless between runs; every fact lives in the store.
  */
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
-import { answersForTask, batchPending, raiseCard } from "./cards.js";
+import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { buildPersonaBrief } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
@@ -235,7 +235,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
-      target.pendingMerges = prs;
+      // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
+      target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
       settlePlanIfComplete(fresh, target.planId, at);
     }
   }, at);
@@ -357,18 +358,15 @@ async function startTask(
     report.skipped = (error as Error).message;
     return null;
   }
-  let workerId: string;
+  let handle: { id: string; sessionId?: string | null };
   try {
-    workerId = (await deps.launcher.start({ project, plan, task, attemptId, brief })).id;
+    handle = await deps.launcher.start({ project, plan, task, attemptId, brief });
   } catch (error) {
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
     report.skipped = launchedBy === "loop" ? "worker failed to start" : `The worker did not start: ${(error as Error).message}`;
     return null;
   }
-  deps.store.updateProject(slug, (fresh) => {
-    const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.find((item) => item.id === attemptId);
-    if (attempt) attempt.workerId = workerId;
-  }, at);
+  recordHandle(deps.store, slug, task.id, attemptId, handle, at);
   return { taskId: task.id, attemptId, persona: task.persona };
 }
 
@@ -468,6 +466,111 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
     release();
   }
   return reports;
+}
+
+/** Puts the worker's handle (and its session id, when known) on its attempt. */
+function recordHandle(store: LoopStore, slug: string, taskId: string, attemptId: string, handle: { id: string; sessionId?: string | null }, at: Date): void {
+  store.updateProject(slug, (fresh) => {
+    const attempt = fresh.tasks.find((item) => item.id === taskId)?.attempts.find((item) => item.id === attemptId);
+    if (!attempt) return;
+    attempt.workerId = handle.id;
+    if (handle.sessionId) attempt.sessionId = handle.sessionId;
+  }, at);
+}
+
+/** Task states the operator can resume from: a worker ran and stopped. */
+const RESUMABLE: ReadonlySet<LoopTask["status"]> = new Set(["done", "failed", "needs-you"]);
+
+/** The latest attempt whose session can be resumed, or null. */
+export function resumableAttempt(task: LoopTask): TaskAttempt | null {
+  for (let i = task.attempts.length - 1; i >= 0; i -= 1) {
+    const attempt = task.attempts[i];
+    if (attempt.sessionId) return attempt;
+  }
+  return null;
+}
+
+/** Why the operator can't resume this task's session right now, or null. */
+export function resumeRefusal(task: LoopTask): string | null {
+  if (task.withdrawn) return `"${task.title}" was withdrawn from its plan.`;
+  if (task.status === "running") return `${task.title} is running; wait for it to finish, then resume.`;
+  if (task.status === "ready") return task.attempts.length ? `"${task.title}" is queued for a fresh worker already.` : `"${task.title}" hasn't run yet; launch it instead.`;
+  if (!RESUMABLE.has(task.status)) return `"${task.title}" is ${task.status}, so there's nothing to resume.`;
+  if (!resumableAttempt(task)) return `"${task.title}" has no saved session to resume.`;
+  return null;
+}
+
+export const RESUME_MESSAGE_MAX = 4000;
+
+/** The prompt a resumed session gets: the operator's words, then the finishing rule again. */
+export function resumeBrief(message: string, attemptId: string): string {
+  return [
+    "The operator read this session and says:",
+    "",
+    message.trim(),
+    "",
+    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line.",
+    `Attempt id: ${attemptId}`
+  ].join("\n");
+}
+
+/**
+ * The operator's Resume: a new attempt that continues the latest attempt's
+ * session with the operator's message. It holds the same rails as a hand
+ * launch (OFF switch, pause, caps, spend guard) and is marked launchedBy
+ * "operator", so a failure comes straight back as a card.
+ */
+export async function resumeTask(deps: TickDeps, slug: string, taskId: string, message: string, lockWaitMs = 5_000): Promise<LaunchResult> {
+  const now = deps.now ?? (() => new Date());
+  const text = message.trim();
+  if (!text) throw new Error("Say something for the worker to pick up.");
+  if (text.length > RESUME_MESSAGE_MAX) throw new Error(`Keep the message under ${RESUME_MESSAGE_MAX} characters.`);
+  return withLaunchLock(deps, async () => {
+    const project = deps.store.requireProject(slug);
+    const task = project.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+    const refused = resumeRefusal(task);
+    if (refused) throw new Error(refused);
+    const from = resumableAttempt(task)!;
+    const at = now();
+    const refusal = launchRefusal(deps, project, at);
+    if (refusal) throw new Error(refusal);
+    // The Card stays the only question: an open question is answered there, and an open
+    // failure card is sealed as "Try again" with the operator's words, so nothing is left asking.
+    const openCard = task.openCardId ? deps.store.readCards().cards.find((card) => card.id === task.openCardId && card.answer === null) ?? null : null;
+    if (openCard && openCard.kind !== "failed") throw new Error(`"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`);
+    if (openCard && !openCard.options.some((option) => option.id === "retry")) throw new Error(`"${task.title}" is waiting on a card; answer it first.`);
+    const unready = deps.launcher.canResume?.({ sessionId: from.sessionId!, workerId: from.workerId }) ?? null;
+    if (unready) throw new Error(unready);
+    const plan = requirePlan(project, task.planId);
+    const attemptId = newId("att");
+    deps.store.updateProject(slug, (fresh) => {
+      const item = fresh.tasks.find((t) => t.id === task.id);
+      if (!item || resumeRefusal(item)) throw new Error(`"${task.title}" changed meanwhile; look again before resuming.`);
+      item.status = "running";
+      item.openCardId = null;
+      item.attempts.push({ id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator", sessionId: from.sessionId, resumedFrom: from.id });
+      item.updatedAt = at.toISOString();
+      // A finished plan is open again while one of its tasks works.
+      const owner = fresh.plans.find((p) => p.id === item.planId);
+      if (owner?.status === "done") {
+        owner.status = "approved";
+        owner.updatedAt = at.toISOString();
+      }
+      const day = localDay(at, fresh.settings.timeZone);
+      fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
+    }, at);
+    if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
+    let handle: { id: string; sessionId?: string | null };
+    try {
+      handle = await deps.launcher.start({ project, plan, task, attemptId, brief: resumeBrief(text, attemptId), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
+    } catch (error) {
+      applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The session did not resume: ${(error as Error).message}`, retryable: true }, at);
+      throw new Error(`The session did not resume: ${(error as Error).message}`, { cause: error });
+    }
+    recordHandle(deps.store, slug, task.id, attemptId, { id: handle.id, sessionId: handle.sessionId ?? from.sessionId }, at);
+    return { taskId: task.id, attemptId, persona: task.persona };
+  }, lockWaitMs);
 }
 
 function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {

@@ -10,6 +10,7 @@
  *   exit         the exit code, written when the process ends
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
@@ -158,20 +159,54 @@ export class CliWorkerLauncher implements WorkerLauncher {
     this.identityEnv = identity ? agentIdentityEnvironment(resolveAgentIdentity(identity.agent, identity.tier)) : {};
   }
 
-  /** The command a task's worker runs. */
-  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">): string[] {
-    return this.options.command ?? defaultWorkerCommand(cleanAllowTools(task.allowTools));
+  /**
+   * The command a task's worker runs. The default command is pinned to a
+   * session id (fresh, or the one it resumes) so its transcript can be read
+   * and resumed; a custom command gets no flags added.
+   */
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }): string[] {
+    if (this.options.command) return this.options.command;
+    const base = defaultWorkerCommand(cleanAllowTools(task.allowTools));
+    if (!session) return base;
+    return [...base, session.resume ? "--resume" : "--session-id", session.id];
+  }
+
+  /** The worktree a worker ran in, or null when it is gone or worktrees are off. */
+  worktreeOf(workerId: string): string | null {
+    const dir = path.join(this.options.runsDir, workerId, "worktree");
+    return existsSync(dir) ? dir : null;
+  }
+
+  canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {
+    if (this.options.command) return "This host runs a custom worker command, which can't resume a session.";
+    if (this.options.worktree !== false && !(resume.workerId && this.worktreeOf(resume.workerId))) return "The earlier worker's folder is gone, so its session can't be resumed.";
+    return null;
   }
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    const resume = request.resume;
+    if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
+    // Resuming runs where the session ran: Claude Code keeps sessions per working folder.
+    let resumeCwd: string | null = null;
+    if (resume && this.options.worktree !== false) {
+      resumeCwd = resume.workerId ? this.worktreeOf(resume.workerId) : null;
+      if (!resumeCwd) throw new Error("The earlier worker's folder is gone, so its session can't be resumed.");
+    }
+    const sessionId = this.options.command ? null : (resume?.sessionId ?? randomUUID());
     const id = newId("wrk");
     const dir = path.join(this.options.runsDir, id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
-    writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId }, null, 2), "utf8");
+    writeFileSync(
+      path.join(dir, "meta.json"),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      "utf8"
+    );
 
     let cwd = request.project.repoPath;
-    if (this.options.worktree !== false) {
+    if (resumeCwd) {
+      cwd = resumeCwd;
+    } else if (this.options.worktree !== false) {
       cwd = path.join(dir, "worktree");
       const branch = `loop/${request.task.id}-${request.attemptId}`;
       const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "-b", branch, cwd, "HEAD"], { encoding: "utf8" });
@@ -179,7 +214,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     }
 
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
-    const quoted = this.commandFor(request.task).map(shellQuote).join(" ");
+    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     const base = this.options.env ?? process.env;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
@@ -196,7 +231,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
       stdio: "ignore"
     });
     child.unref();
-    return { id };
+    return { id, sessionId };
   }
 
   async stop(handle: WorkerHandle): Promise<boolean> {

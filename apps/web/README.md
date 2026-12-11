@@ -115,6 +115,21 @@ A card about something you should look at shows it: an image, a before and after
 
 The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
 
+## Read and resume a task's session (off by default)
+
+A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
+
+1. Start the app with sessions and launching on:
+   ```sh
+   ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_TASK_SESSIONS=1 pnpm arcadia loop serve
+   ```
+   It prints `task sessions: resume`. With `ARCADIA_TASK_SESSIONS=1` alone it prints `read`: you can read sessions but not resume them.
+2. Launch an agent step, then open its task (from the board, or `#/p/<slug>/task/<id>`). Expected: a "Now" strip with what the worker is doing and **Open session**.
+3. Open session. Expected: the brief as one folded line, the worker's words as bubbles, its tool calls folded into short lines. It refreshes every 5 seconds while the worker runs. Esc goes back to the task.
+4. When the worker has finished (done, or failed), write in "Ask Ellis to keep going…" and press **Resume**. Expected: your words appear as a blue bubble, the task turns Working, and a new attempt starts in the same worktree with `claude -p --resume <session>`. Once the worker answers, the bubble says "Ellis read this".
+
+Resume holds every rail a Launch does (OFF switch, pause, caps, spend guard). It refuses while the worker runs, while a question card waits (answer the card instead), and for a task that never ran. An open failure card is sealed as "Try again" with your words.
+
 ## Design system in code
 
 - `scripts/build-tokens.mjs` turns `docs/design/tokens/*.json` into `src/styles/tokens.css` and a typed `src/design/tokens.ts`, and fails on any WCAG AA miss in DESIGN.md §3's allowed pairs (translucent surfaces composited over the canvas; the worst-case sky check is still owed).

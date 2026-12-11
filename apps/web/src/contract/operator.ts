@@ -72,6 +72,35 @@ export interface TaskAttempt {
   summary: string | null;
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
+  launchedBy?: "loop" | "operator";
+  /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
+  sessionId?: string | null;
+  /** The attempt whose session this one continued (the operator's Resume). */
+  resumedFrom?: string;
+}
+
+/** One entry of a worker's session (copies src/loop/session.ts). */
+export type SessionEntry =
+  | { kind: "brief"; text: string; at: string | null }
+  | { kind: "said"; text: string; at: string | null }
+  | { kind: "text"; text: string; at: string | null }
+  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
+
+/** A task's worker session, read from the agent's own transcript. */
+export interface TaskSession {
+  project: string;
+  taskId: string;
+  persona: PersonaId;
+  attemptId: string;
+  sessionId: string;
+  running: boolean;
+  /** False when the transcript can't be found on this host. */
+  found: boolean;
+  entries: SessionEntry[];
+  truncated: boolean;
+  /** Why Resume is refused right now, or null when it would start. */
+  resumeRefusal: string | null;
 }
 
 export interface LoopTask {
@@ -384,6 +413,10 @@ export interface OperatorSource {
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
 
+  /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
+  taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;
+  /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
+  resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */

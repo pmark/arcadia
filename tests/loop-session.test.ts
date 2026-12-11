@@ -1,0 +1,208 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { findTranscript, operatorWords, parseTranscript, toolTarget } from "../src/loop/session.js";
+import { resumeBrief } from "../src/loop/tick.js";
+import { CliWorkerLauncher } from "../src/loop/workers.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-session-"));
+  temporary.push(dir);
+  return dir;
+}
+
+const SESSION = "0f9e6c1a-3b2d-4c5e-8f70-112233445566";
+
+class FakeLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  started: WorkerStartRequest[] = [];
+  results = new Map<string, WorkerOutcome | null>();
+  failStart: string | null = null;
+  refuseResume: string | null = null;
+  canResume(): string | null {
+    return this.refuseResume;
+  }
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    if (this.failStart) throw new Error(this.failStart);
+    this.started.push(request);
+    const id = `w${this.started.length}`;
+    this.results.set(id, null);
+    return { id, sessionId: request.resume?.sessionId ?? SESSION };
+  }
+  async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    return this.results.get(handle.id) ?? null;
+  }
+  finish(index: number, outcome: WorkerOutcome): void {
+    this.results.set(`w${index}`, outcome);
+  }
+}
+
+const clear = () => ({ ok: true as const });
+
+function setup() {
+  const state = tempDir();
+  const api = new LoopApi(state, {}, () => new Date("2026-12-11T12:00:00Z"));
+  api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir() });
+  const { task } = api.addQuickTask("ppn", "Build the intake page -- Page loads");
+  const launcher = new FakeLauncher();
+  const deps = { launcher, provider: "claude", spendCheck: clear };
+  return { api, launcher, deps, taskId: task.id };
+}
+
+function line(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+const TRANSCRIPT = [
+  line({ type: "summary", summary: "x" }),
+  line({ type: "user", timestamp: "t0", message: { role: "user", content: "You are Ellis. Build the intake page." } }),
+  line({ type: "assistant", timestamp: "t1", message: { content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "I'll split the form into steps." }] } }),
+  line({ type: "assistant", timestamp: "t2", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/w/src/IntakePage.tsx" } }] } }),
+  line({ type: "user", timestamp: "t2", message: { content: [{ type: "tool_result", content: "file body" }] } }),
+  line({ type: "assistant", timestamp: "t3", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "pnpm test", description: "Run the tests" } }] } }),
+  line({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "subagent chatter" }] } }),
+  "not json",
+  line({ type: "assistant", timestamp: "t4", message: { content: [{ type: "text", text: 'Opened the PR.\n{"kind":"done","summary":"Page built","links":["https://github.com/o/r/pull/1"]}' }] } }),
+  line({ type: "user", timestamp: "t5", message: { content: resumeBrief("Save on every step.", "att_x") } }),
+  line({ type: "assistant", timestamp: "t6", message: { content: [{ type: "text", text: "Saving on each step now." }] } })
+].join("\n");
+
+describe("session transcript", () => {
+  it("turns a Claude Code transcript into brief, words, folded tools, outcome and the operator's own words", () => {
+    const entries = parseTranscript(TRANSCRIPT);
+    expect(entries.map((e) => e.kind)).toEqual(["brief", "text", "tools", "text", "outcome", "said", "text"]);
+    expect(entries[2]).toEqual({ kind: "tools", at: "t2", steps: [{ tool: "Read", target: "IntakePage.tsx" }, { tool: "Bash", target: "Run the tests" }] });
+    expect(entries[3]).toMatchObject({ kind: "text", text: "Opened the PR." });
+    expect(entries[4]).toMatchObject({ kind: "outcome", outcome: { kind: "done", summary: "Page built" } });
+    expect(entries[5]).toEqual({ kind: "said", text: "Save on every step.", at: "t5" });
+  });
+
+  it("reads only the operator's words back out of a resume prompt", () => {
+    expect(operatorWords(resumeBrief("  Use FormStep.\nThanks  ", "att_1"))).toBe("Use FormStep.\nThanks");
+    expect(operatorWords("anything else")).toBeNull();
+    expect(toolTarget({ command: "a very long command ".repeat(10) })).toHaveLength(80);
+    expect(toolTarget(null)).toBeNull();
+  });
+
+  it("finds a transcript by session id and refuses anything that isn't a UUID", () => {
+    const config = tempDir();
+    mkdirSync(path.join(config, "projects", "-w-run"), { recursive: true });
+    writeFileSync(path.join(config, "projects", "-w-run", `${SESSION}.jsonl`), TRANSCRIPT);
+    expect(findTranscript(SESSION, config)).toContain(`${SESSION}.jsonl`);
+    expect(findTranscript("../../etc/passwd", config)).toBeNull();
+    expect(findTranscript("0f9e6c1a-3b2d-4c5e-8f70-000000000000", config)).toBeNull();
+  });
+});
+
+describe("task session and Resume", () => {
+  it("keeps the worker's session id and reads its session", async () => {
+    const { api, deps, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    const config = tempDir();
+    mkdirSync(path.join(config, "projects", "x"), { recursive: true });
+    writeFileSync(path.join(config, "projects", "x", `${SESSION}.jsonl`), TRANSCRIPT);
+    const session = api.taskSession("ppn", taskId, { configDir: config });
+    expect(session).toMatchObject({ sessionId: SESSION, running: true, found: true, resumeRefusal: expect.stringMatching(/running/) });
+    expect(session.entries.length).toBeGreaterThan(3);
+    expect(api.taskSession("ppn", taskId, { configDir: tempDir() }).found).toBe(false);
+  });
+
+  it("resumes a finished session as a new operator attempt in the same session", async () => {
+    const { api, deps, launcher, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    await expect(api.resumeTask("ppn", taskId, "More", deps)).rejects.toThrow(/running/);
+    launcher.finish(1, { kind: "done", summary: "Built", links: [] });
+    await api.pollWorkers(deps);
+    await expect(api.resumeTask("ppn", taskId, "   ", deps)).rejects.toThrow(/Say something/);
+
+    const result = await api.resumeTask("ppn", taskId, "Save on every step.", deps);
+    const request = launcher.started[1];
+    expect(request.resume).toEqual({ sessionId: SESSION, workerId: "w1" });
+    expect(request.brief).toContain("Save on every step.");
+    const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    const [first, second] = task.attempts;
+    expect(task.status).toBe("running");
+    expect(second).toMatchObject({ id: result.attemptId, workerId: "w2", sessionId: SESSION, resumedFrom: first.id, launchedBy: "operator" });
+
+    launcher.finish(2, { kind: "done", summary: "Saved on each step", links: [] });
+    await api.pollWorkers(deps);
+    expect(api.getProject("ppn").tasks.find((t) => t.id === taskId)!.status).toBe("done");
+  });
+
+  it("seals an open failure card as Try again, and leaves an open question to its card", async () => {
+    const { api, deps, launcher, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    launcher.finish(1, { kind: "failed", summary: "Tests failed", retryable: true });
+    await api.pollWorkers(deps);
+    const failed = api.listCards({ open: true })[0];
+    expect(failed.kind).toBe("failed");
+    await api.resumeTask("ppn", taskId, "The fixture moved; use the new one.", deps);
+    const sealed = api.listCards({}).find((c) => c.id === failed.id)!;
+    expect(sealed.answer).toMatchObject({ optionId: "retry", note: expect.stringContaining("fixture moved") });
+    expect(api.listCards({ open: true })).toHaveLength(0);
+
+    launcher.finish(2, { kind: "needs-you", summary: "Two ways", question: "Which?", questionKey: "which", options: [{ id: "a", label: "A", consequence: "a" }, { id: "b", label: "B", consequence: "b" }] });
+    await api.pollWorkers(deps);
+    await expect(api.resumeTask("ppn", taskId, "Do A", deps)).rejects.toThrow(/waiting on a card/);
+  });
+
+  it("refuses a task that never ran, and records a resume that can't start as a failure", async () => {
+    const { api, deps, launcher, taskId } = setup();
+    await expect(api.resumeTask("ppn", taskId, "Go", deps)).rejects.toThrow(/launch it instead/);
+    await api.launchTask("ppn", taskId, deps);
+    launcher.finish(1, { kind: "done", summary: "Built", links: [] });
+    await api.pollWorkers(deps);
+    launcher.failStart = "folder gone";
+    await expect(api.resumeTask("ppn", taskId, "Again", deps)).rejects.toThrow(/did not resume: folder gone/);
+    const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    expect(task.status).toBe("needs-you");
+    expect(api.listCards({ open: true })[0].kind).toBe("failed");
+  });
+});
+
+describe("Resume keeps the plan and its PRs straight", () => {
+  it("reopens a finished plan, keeps the earlier PR pending, and refuses early when the session can't resume", async () => {
+    const { api, deps, launcher, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    launcher.finish(1, { kind: "done", summary: "Built", links: ["https://github.com/o/r/pull/12"] });
+    await api.pollWorkers(deps);
+    const planId = api.getProject("ppn").tasks.find((t) => t.id === taskId)!.planId;
+
+    launcher.refuseResume = "The earlier worker's folder is gone, so its session can't be resumed.";
+    await expect(api.resumeTask("ppn", taskId, "Fix the review comments", deps)).rejects.toThrow(/folder is gone/);
+    const untouched = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    expect(untouched.attempts).toHaveLength(1);
+    expect(untouched.status).toBe("done");
+
+    launcher.refuseResume = null;
+    await api.resumeTask("ppn", taskId, "Fix the review comments", deps);
+    expect(api.getProject("ppn").plans.find((p) => p.id === planId)!.status).not.toBe("done");
+    launcher.finish(2, { kind: "done", summary: "Pushed the fixes", links: [] });
+    await api.pollWorkers(deps);
+    expect(api.getProject("ppn").tasks.find((t) => t.id === taskId)!.pendingMerges).toEqual(["https://github.com/o/r/pull/12"]);
+  });
+});
+
+describe("CLI launcher sessions", () => {
+  it("pins a fresh session id, and resumes only where the session ran", async () => {
+    const runs = tempDir();
+    const launcher = new CliWorkerLauncher({ runsDir: runs, command: undefined, worktree: false, identity: null, env: { PATH: "" } });
+    const task = { allowTools: [] };
+    expect(launcher.commandFor(task, { id: SESSION, resume: false }).slice(-2)).toEqual(["--session-id", SESSION]);
+    expect(launcher.commandFor(task, { id: SESSION, resume: true }).slice(-2)).toEqual(["--resume", SESSION]);
+    const custom = new CliWorkerLauncher({ runsDir: runs, command: ["sh", "-c", "true"], identity: null });
+    expect(custom.commandFor(task, { id: SESSION, resume: false })).toEqual(["sh", "-c", "true"]);
+    const request = { project: { slug: "p", repoPath: runs }, plan: {}, task: { id: "t", allowTools: [] }, attemptId: "a", brief: "b" } as unknown as WorkerStartRequest;
+    await expect(custom.start({ ...request, resume: { sessionId: SESSION, workerId: "w" } })).rejects.toThrow(/custom worker command/);
+    const withTrees = new CliWorkerLauncher({ runsDir: runs, identity: null });
+    await expect(withTrees.start({ ...request, resume: { sessionId: SESSION, workerId: "gone" } })).rejects.toThrow(/folder is gone/);
+  });
+});

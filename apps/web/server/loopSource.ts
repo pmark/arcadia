@@ -31,6 +31,7 @@ import {
   type Portfolio,
   type ProjectSummary,
   type Status,
+  type TaskSession,
   type TaskStatus
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
@@ -60,7 +61,12 @@ export interface LoopApiLike {
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
+
+/** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
+export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
 
 /**
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
@@ -79,7 +85,14 @@ export interface LoopSourceOptions {
   launch?: BoardLauncher;
   /** What the board says when launch is absent. */
   launchOffReason?: string;
+  /** Serve task sessions (ARCADIA_TASK_SESSIONS=1). Absent or false: they are refused as unavailable. */
+  sessions?: boolean;
+  /** Present only when sessions and launching are both on. */
+  resume?: SessionResumer;
 }
+
+export const SESSIONS_OFF_REASON = "Task sessions are off on this host. Restart the app with ARCADIA_TASK_SESSIONS=1 to turn them on.";
+export const RESUME_OFF_REASON = "Resume needs launching too. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
 
 export const LAUNCH_OFF_REASON = "Launching is off on this host. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
 
@@ -251,6 +264,28 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       // The loop checked it is a plain file in the card's folder; read it with a cap all the same.
       const bytes = await readFile(found.path);
       return bytes.length > MAX_ARTIFACT_BYTES ? null : { bytes, type: found.type };
+    },
+
+    taskSession: (slug, taskId, attemptId) =>
+      Promise.resolve().then((): TaskSession => {
+        if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+        const session = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        // Resume starts a worker, so it also needs the host's launcher.
+        return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
+      }),
+
+    resumeTask: async (slug, taskId, message) => {
+      if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
+      if (!opts.resume) throw new OperatorError("unavailable", RESUME_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.resume(slug, taskId, message);
+      } catch (error) {
+        // The loop's refusals (a rail, an open card, a running worker) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
     },
 
     docs: (slug) =>

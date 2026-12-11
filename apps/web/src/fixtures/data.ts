@@ -48,7 +48,8 @@ function task(planId: string, title: string, persona: PersonaId, status: TaskSta
             endedAt: status === "running" ? null : t(5 - (taskSeq % 5)),
             outcome: status === "running" ? null : status === "failed" ? ("failed" as const) : ("done" as const),
             summary: status === "failed" ? "Tests failed twice on the same assertion." : status === "running" ? "In progress." : "Finished and verified.",
-            links: [`https://github.com/pmark/example/pull/${3400 + taskSeq}`]
+            links: [`https://github.com/pmark/example/pull/${3400 + taskSeq}`],
+            sessionId: `00000000-0000-4000-8000-${String(taskSeq).padStart(12, "0")}`
           }
         ];
   return { id, planId, title, acceptance, persona, status, dependsOn: [], order: taskSeq, attempts, openCardId: null, ...extra };

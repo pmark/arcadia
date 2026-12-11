@@ -14,7 +14,10 @@ import {
   type ConversationMessage,
   type LoopProject,
   type OperatorSource,
+  type LoopTask,
   type ProjectSummary,
+  type SessionEntry,
+  type TaskSession,
   type TaskStatus
 } from "../contract/operator.ts";
 import { projectHealth } from "../design/status.ts";
@@ -87,6 +90,52 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         last.links = ["https://github.com/example/fixture/pull/1"];
       }
     }
+  }
+
+  /** Each task's fixture session: a canned transcript, plus whatever Resume added. */
+  const sessionExtras = new Map<string, SessionEntry[]>();
+
+  /** A resumed fixture worker answers the operator and finishes after FIXTURE_WORK_MS. */
+  function settleResumed(task: LoopTask): void {
+    const last = task.attempts.at(-1);
+    if (task.status !== "running" || !last?.resumedFrom || last.endedAt || Date.now() - Date.parse(last.startedAt) < FIXTURE_WORK_MS) return;
+    task.status = "done";
+    last.endedAt = now();
+    last.outcome = "done";
+    last.summary = "Picked up your note and pushed the change.";
+    sessionExtras.get(task.id)?.push(
+      { kind: "text", text: "Done. I pushed the change to the same pull request.", at: now() },
+      { kind: "outcome", outcome: { kind: "done", summary: last.summary }, at: now() }
+    );
+  }
+
+  function fixtureSession(slug: string, task: LoopTask): TaskSession {
+    settleResumed(task);
+    const attempt = [...task.attempts].reverse().find((a) => a.sessionId);
+    if (!attempt?.sessionId) throw new OperatorError("invalid", `"${task.title}" has no saved session yet.`);
+    const first = task.attempts.find((a) => a.sessionId === attempt.sessionId) ?? attempt;
+    const at = first.startedAt;
+    const entries: SessionEntry[] = [
+      { kind: "brief", text: `You are working on "${task.title}".\n\nDone when:\n${task.acceptance.map((a) => `- ${a}`).join("\n")}`, at },
+      { kind: "text", text: "I'll read how this part of the app works first, then make the smallest change that meets each criterion.", at },
+      { kind: "tools", steps: [{ tool: "Read", target: "README.md" }, { tool: "Grep", target: "intake" }, { tool: "Read", target: "IntakePage.tsx" }], at },
+      { kind: "text", text: "Found it. Making the change now, then running the checks.", at },
+      { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Edit", target: "useIntakeDraft.ts" }, { tool: "Bash", target: "Run the tests" }], at }
+    ];
+    if (first.endedAt) {
+      entries.push({ kind: "text", text: "That's everything the criteria ask for.", at: first.endedAt });
+      if (first.outcome) entries.push({ kind: "outcome", outcome: { kind: first.outcome, summary: first.summary ?? "", links: first.links }, at: first.endedAt });
+    }
+    entries.push(...(sessionExtras.get(task.id) ?? []));
+    const latest = [...task.attempts].reverse().find((a) => a.sessionId === attempt.sessionId) ?? attempt;
+    const running = task.status === "running" && !latest.endedAt;
+    const refusal =
+      task.status === "running" ? `${task.title} is running; wait for it to finish, then resume.`
+      : task.status === "ready" ? `"${task.title}" hasn't run yet; launch it instead.`
+      : task.status === "skipped" ? `"${task.title}" is skipped, so there's nothing to resume.`
+      : task.openCardId && cards.some((c) => c.id === task.openCardId && isOpenCard(c) && c.kind === "needs-you") ? `"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`
+      : null;
+    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal };
   }
 
   function stepView(step: Omit<BoardStep, "task">): BoardStep {
@@ -286,8 +335,31 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         step.taskId = task.id;
       }
       task.status = "running";
-      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [] });
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
       return wait(stepView(step));
+    },
+    taskSession: async (slug, taskId) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      return wait(fixtureSession(slug, task));
+    },
+    resumeTask: async (slug, taskId, message) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      const session = fixtureSession(slug, task);
+      if (session.resumeRefusal) throw new OperatorError("conflict", session.resumeRefusal);
+      const from = task.attempts.find((a) => a.id === session.attemptId)!;
+      if (task.openCardId) {
+        const card = cards.find((c) => c.id === task.openCardId);
+        if (card && !card.answer) card.answer = { optionId: card.options.some((o) => o.id === "retry") ? "retry" : null, note: `Resumed the session: ${message}`, answeredAt: now(), by: "operator" };
+        task.openCardId = null;
+      }
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator", sessionId: session.sessionId, resumedFrom: from.id });
+      const extras = sessionExtras.get(task.id) ?? [];
+      extras.push({ kind: "said", text: message.trim(), at: now() }, { kind: "text", text: "Got it. Picking this up from where I stopped.", at: now() }, { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Bash", target: "Run the tests" }], at: now() });
+      sessionExtras.set(task.id, extras);
+      return wait(task);
     },
     markStep: (code, patch) => {
       const step = findStep(code);

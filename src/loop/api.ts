@@ -26,7 +26,8 @@ import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { readTaskSession, type TaskSession } from "./session.js";
+import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -324,6 +325,22 @@ export class LoopApi {
    */
   launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
     return launchTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId);
+  }
+
+  // ---- task sessions ----
+
+  /** A task's worker session, read from the agent's own transcript. Read-only. */
+  taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
+    const task = requireTask(this.store.requireProject(slug), taskId);
+    return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+  }
+
+  /**
+   * The operator's Resume: continues the task's latest session with their
+   * message, as a new attempt. Every hand-launch rail holds.
+   */
+  resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
   }
 
   // ---- the Focus Board ----

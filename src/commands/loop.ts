@@ -273,7 +273,7 @@ export function registerLoopCommands(program: Command): void {
         launch: launching ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck } : undefined
       });
       process.stdout.write([
-        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`})`,
+        `Operator app on ${served.url} (coordinator chat: ${served.coordinator}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""})`,
         ...(served.built ? [] : ["The app isn't built yet: run `pnpm --filter arcadia-web build`, then reload."]),
         launching
           ? "Ctrl-C stops it. Launch buttons start workers now; the app watches running workers every 30 seconds. It never ticks or enables the loop."
@@ -299,6 +299,8 @@ interface OperatorAppModule {
     server: { close(cb: () => void): void };
     url: string;
     coordinator: string;
+    /** "off", "read" or "resume"; absent from an older app. */
+    sessions?: "off" | "read" | "resume";
     built: boolean;
   }>;
 }
