@@ -1,6 +1,6 @@
 /** Public surface of the simplified production loop. Off by default; see rails.ts. */
 export * from "./types.js";
-export { LoopApi, type CardQuery, type LoopStatus, type ProjectSummary } from "./api.js";
+export { LoopApi, type CardQuery, type LoopStatus, type LoopSwitches, type ProjectSummary } from "./api.js";
 export { LoopStore } from "./store.js";
 export { parseQuickTask, type QuickTask } from "./model.js";
 export { PERSONAS, buildPersonaBrief, type Persona } from "./personas.js";

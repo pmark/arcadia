@@ -11,12 +11,13 @@
  *   #/p/:slug/plan/:id         plan sheet
  *   #/p/:slug/proposal/:id     proposal sheet
  *   #/p/:slug/doc/:path        doc sheet (path URI-encoded)
+ *   #/remote                   the phone's remote for the big screen (voice preview)
  */
 import { useEffect, useState } from "react";
 
 export type Tab = "map" | "docs" | "crew";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | null;
-export type Place = { name: "board"; step: string | null } | { name: "portfolio" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null } | { name: "portfolio" } | { name: "remote" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -25,6 +26,7 @@ export function parse(hash: string): Place {
   } catch {
     return { name: "board", step: null };
   }
+  if (parts[0] === "remote" && parts.length === 1) return { name: "remote" };
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
@@ -43,6 +45,7 @@ export function parse(hash: string): Place {
 export function href(place: Place): string {
   if (place.name === "board") return place.step ? `#/board/${encodeURIComponent(place.step)}` : "#/";
   if (place.name === "portfolio") return "#/projects";
+  if (place.name === "remote") return "#/remote";
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;

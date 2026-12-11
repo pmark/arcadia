@@ -28,6 +28,12 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     if (tab === "docs" || tab === "crew") setPane("map");
   }, [tab]);
+  // The voice preview's "show the conversation" on a phone.
+  useEffect(() => {
+    const on = (e: Event) => setPane((e as CustomEvent<"talk" | "map">).detail === "talk" ? "talk" : "map");
+    window.addEventListener("arcadia:pane", on);
+    return () => window.removeEventListener("arcadia:pane", on);
+  }, []);
 
   if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
   const p = project.data;

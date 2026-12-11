@@ -394,6 +394,35 @@ export interface SystemWeather {
   at: string;
 }
 
+/**
+ * The loop's own On/Off (`arcadia loop enable/disable`), as the app shows it.
+ * On means the loop's ticks may start ready tasks; Focus Board launches are
+ * the operator's presses and don't depend on it (the OFF switch does stop them).
+ */
+export interface LoopSwitch {
+  on: boolean;
+  /** config.json "enabled". */
+  enabled: boolean;
+  /** The OFF switch is set: nothing starts, hand launches included. */
+  killed: boolean;
+  /** The app's own process has ARCADIA_LOOP=1. Says nothing about separate tick runners. */
+  flag: boolean;
+  /** One plain sentence on what the state means right now. */
+  line: string;
+}
+
+/** The sentence for a switch state. One place, for the loop adapter and the fixtures. */
+export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
+  if (s.enabled && !s.killed) {
+    return s.flag
+      ? "On. Each loop tick starts ready tasks from approved plans, within the caps."
+      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` is running.";
+  }
+  return s.killed
+    ? "Off. The OFF switch is also set, so Focus Board launches are stopped too. Turning the loop on clears it."
+    : "Off. The loop starts nothing on its own; Focus Board launches still work.";
+}
+
 /* ---------- The source ---------- */
 
 export interface ProposalDraft {
@@ -430,6 +459,11 @@ export interface OperatorSource {
   promoteProposal(slug: string, proposalId: string): Promise<LoopPlan>;
   approvePlan(slug: string, planId: string): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+
+  /** The loop's own On/Off. */
+  loopSwitch(): Promise<LoopSwitch>;
+  /** Turns the loop's own ticks on or off. Never sets ARCADIA_LOOP or runs a tick. */
+  setLoop(on: boolean): Promise<LoopSwitch>;
 
   docs(slug: string): Promise<DocsIndex>;
   doc(slug: string, path: string): Promise<DocBody>;

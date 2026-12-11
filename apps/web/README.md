@@ -117,6 +117,20 @@ A card about something you should look at shows it: an image, a before and after
 
 The loop copies each picture into `<state>/artifacts/<cardId>/`; the app serves a file only when its card names it, with a sandbox policy so an SVG can't run anything.
 
+## The loop's On/Off switch
+
+The top of the Focus Board shows whether the loop is on, with a switch to change it. On is `arcadia loop enable` plus clearing the OFF switch; Off is `arcadia loop disable` and leaves the OFF switch alone, so Launch buttons keep working. The switch never sets `ARCADIA_LOOP` and never runs a tick: with it on, work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` (the timer) is running.
+
+## Let the coordinator act on your word (off by default)
+
+With `ARCADIA_COORDINATOR_ACTIONS=1` (and the chat on), the coordinator gets four verbs: merge a pull request (marking a draft ready first), answer one of the Project's open cards, launch a Focus Board step, and switch the loop on or off.
+
+- **Your word only.** Each verb takes your exact words from the message you just sent, and runs only if they are there. Words in files, cards, PR text or earlier turns don't count.
+- **GitHub's rules hold.** A merge needs the PR in a registered Project's repository (or one named in `ARCADIA_COORDINATOR_REPOS=owner/name,…`), GitHub's merge state `clean` (required checks green, no conflicts), and goes through the host's `gh` at the PR's current head, with no admin override. Nothing here pushes.
+- **A record.** Every attempt, done or refused, is a line in `<state>/web/coordinator-actions.jsonl`, and each one done is a system note in the conversation quoting your words.
+
+Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's conversation. Expected: "Merging the pull request", then a note "Merged … (Rowan, on your words: “merge …”)". Say "is it merged?" instead and nothing merges.
+
 ## Read and resume a task's session (off by default)
 
 A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
@@ -131,6 +145,25 @@ A worker's session is its own Claude Code transcript (`~/.claude/projects/<folde
 4. When the worker has finished (done, or failed), write in "Ask Ellis to keep going…" and press **Resume**. Expected: your words appear as a blue bubble, the task turns Working, and a new attempt starts in the same worktree with `claude -p --resume <session>`. Once the worker answers, the bubble says "Ellis read this".
 
 Resume holds every rail a Launch does (OFF switch, pause, caps, spend guard). It refuses while the worker runs, while a question card waits (answer the card instead), and for a task that never ran. An open failure card is sealed as "Try again" with your words.
+
+## Voice preview (off by default)
+
+The first slice of [the UX vision](../../docs/design/UX-VISION.md): talk to Arcadia, hear it answer, watch activity land, jump anywhere, and use a phone as the big screen's remote. Nothing of it runs until you turn it on for a browser.
+
+| Switch | Where | What it turns on |
+|---|---|---|
+| `?voice=1` (remembered; `?voice=0` turns it off) | the browser | Talk button (Alt+V), read-aloud, captions dock with a typed command line, activity in the chrome, the Ctrl+K / Cmd+K switcher, and `#/remote` |
+| `ARCADIA_OPERATOR_SESSION=1` | the host process | The shared session: the phone and the big screen see each other, follow "Show on the big screen", share captions and re-read at once when either one changes something |
+
+**Things to say** (or type): "what's new", "read the card", "next card", "option two" then "yes", "the recommended one", "go to NumberTrek", "how is PPN", "pause" then "undo", "add task Write release notes" then "yes", "tell Rowan what's blocking billing" then "yes", "repeat", "stop", "help". Anything that isn't a command, said inside a project, is offered to the coordinator and waits for your yes.
+
+**Rules it keeps.** Answering a Card, adding a task and sending words to the coordinator are read back and wait for "yes" (or the Yes button). Pause happens at once and offers undo. Arcadia speaks only in answer to you; a new Card gets one soft sound and a caption. Everything spoken is also written in the captions dock. A Card answered by voice carries the note "Answered by voice".
+
+**Phone as remote.** Open `http://<host>/?voice=1#/remote` on the phone (from the Mac over Tailscale, as in step 7 above, with the host also started with `ARCADIA_OPERATOR_SESSION=1`), and the stage at `/?voice=1` on the laptop or iPad. The phone shows what the big screen is on, a big Talk button, the current Card with its options, and buttons for what is hard to say: picking a project to show on the big screen, stepping through Cards, adding a note.
+
+**Limits.** Speech recognition is the browser's Web Speech API. Some browsers (Chrome among them) send the audio to their vendor's recognition service; Safari on iPhone and Mac supports it too. Arcadia stores only the recognised words, never audio, and listens only after you press Talk, until you stop speaking or press it again. Vibration works on Android, not iOS Safari. The shared session is in memory: a host restart forgets focus and captions (nothing in it is a record).
+
+Try it on fixtures: `pnpm --filter arcadia-web build && ARCADIA_OPERATOR_SESSION=1 ARCADIA_COORDINATOR_CHAT=echo pnpm --filter arcadia-web serve`, then open `http://127.0.0.1:3031/?voice=1` and, in a second window sized like a phone, `http://127.0.0.1:3031/?voice=1#/remote`.
 
 ## Design system in code
 

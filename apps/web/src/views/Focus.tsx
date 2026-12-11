@@ -14,6 +14,7 @@ import { CopyBlock } from "../components/CopyBlock.tsx";
 import { NeedsYou } from "./Portfolio.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
+import { LoopSwitch } from "../components/LoopSwitch.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -62,11 +63,13 @@ export function Focus({ step }: { step: string | null }) {
         <AsOf board={b} />
       </header>
 
+      <LoopSwitch />
+
       {b.killed && (
         <div className="panel row" role="status">
           <StatusGlyph status="blocked" size="lg" />
           <p className="grow" style={{ margin: 0 }}>
-            The loop's OFF switch is set, so nothing launches. Clear it with the command beside this.
+            The loop's OFF switch is set, so nothing launches. Turning the loop on above clears it, or run the command beside this.
           </p>
           <CopyBlock text="pnpm arcadia loop on" />
         </div>

@@ -1,5 +1,7 @@
 # Design documents
 
+- [Arcadia's UX vision](UX-VISION.md) — why UX is Arcadia's differentiator: the core loop in every modality (sight, voice and screen reader, sound off, touch and haptics), accessibility past the floor for blind and deaf operators, the phone as remote and the big screen as stage in one event-driven session, what that asks of the API, and a staged path (proposal, 2026-12-10).
+
 - [DESIGN.md](../../DESIGN.md) — the web app's strict design contract: semantic tokens in the Mission Control site's styling ([light](tokens/base.tokens.json), [dark](tokens/base.dark.tokens.json), [example Project theme](tokens/theme.example.json)), portfolio and Project brand theming, show-don't-tell visual forms and medium-independent interaction principles (proposal, 2026-12-10).
 
 - [Open a task's live session](task-session/README.md) — Iris's design for opening a loop worker's session from the task sheet in the web app, reading it as a conversation and telling the worker something, with mocks (proposal, 2026-12-11; nothing built).

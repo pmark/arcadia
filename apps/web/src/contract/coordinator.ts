@@ -15,6 +15,8 @@ export interface CoordinatorStatus {
   /** False when the host runs without a coordinator; the room then uses the plain say verb. */
   live: boolean;
   persona: PersonaId | null;
+  /** The coordinator may act on the operator's word (merge an approved PR, answer a card, launch a step, switch the loop). */
+  actions?: boolean;
 }
 
 export type CoordinatorEvent =

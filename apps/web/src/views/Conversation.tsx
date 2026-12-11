@@ -153,7 +153,15 @@ interface Pending {
   reply: ConversationMessage | null;
 }
 
-const TOOL_WORDS: Record<string, string> = { Read: "Reading", Grep: "Searching", Glob: "Looking through files" };
+const TOOL_WORDS: Record<string, string> = {
+  Read: "Reading",
+  Grep: "Searching",
+  Glob: "Looking through files",
+  mcp__arcadia__merge_pull_request: "Merging the pull request",
+  mcp__arcadia__answer_card: "Answering the card",
+  mcp__arcadia__launch_step: "Launching the step",
+  mcp__arcadia__set_loop: "Switching the loop"
+};
 
 /** The coordinator's reply while it is being written: its insignia, the text so far, and what it is doing. */
 function Streaming({ pending, persona, people }: { pending: Pending; persona: PersonaId; people: Persona[] }) {

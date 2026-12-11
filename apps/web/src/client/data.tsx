@@ -108,6 +108,7 @@ export function useWrite() {
       try {
         const value = await fn(source);
         bump();
+        notifyWrote();
         return value;
       } catch (e) {
         setError(e instanceof Error ? e : new Error(String(e)));
@@ -140,4 +141,15 @@ export function useRefreshEvery(ms: number, on: boolean): void {
     }, ms);
     return () => clearInterval(timer);
   }, [ms, on, bump]);
+}
+
+/** The source and a refresh, for controllers (voice) that read fresh data on demand. */
+export function useSourceWithRefresh(): { source: OperatorSource; refresh: () => void } {
+  const { source, bump } = useCtx();
+  return { source, refresh: bump };
+}
+
+/** Tells the shared session (when on) that this device changed something, so the other devices re-read. */
+export function notifyWrote(): void {
+  window.dispatchEvent(new Event("arcadia:wrote"));
 }

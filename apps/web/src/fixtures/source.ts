@@ -8,11 +8,13 @@ import {
   artifactFiles,
   artifactPath,
   isOpenCard,
+  loopSwitchLine,
   type Board,
   type BoardStep,
   type Brand,
   type ConversationMessage,
   type LoopProject,
+  type LoopSwitch,
   type OperatorSource,
   type LoopTask,
   type ProjectSummary,
@@ -58,6 +60,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   let seq = 0;
   const id = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq += 1)}`;
 
+  // The fixtures' loop is off, with no ticking host: the honest default.
+  const loop = { enabled: false, killed: false, flag: false };
+  const switchView = (): LoopSwitch => ({ ...loop, on: loop.enabled && !loop.killed, line: loopSwitchLine(loop) });
   const wait = async <T>(value: T): Promise<T> => {
     if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));
     return clone(value);
@@ -303,6 +308,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const p = get(slug);
       p.settings.paused = paused;
       return wait(p.settings);
+    },
+    loopSwitch: () => wait(switchView()),
+    setLoop: (on) => {
+      loop.enabled = on;
+      if (on) loop.killed = false;
+      return wait(switchView());
     },
     docs: (slug) => {
       const p = get(slug);

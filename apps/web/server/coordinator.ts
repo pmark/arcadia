@@ -4,14 +4,16 @@
  * host passes one only when ARCADIA_COORDINATOR_CHAT is set (see host.ts).
  *
  * The coordinator here can read the Project's repository and talk. It has no
- * write, shell or network tools, and nothing it says changes a record: plans,
- * tasks and cards still change only through the operator's own verbs.
+ * write, shell or network tools. Unless the host turns on its operator verbs
+ * (coordinatorActions.ts), nothing it says changes a record; with them on, a
+ * verb runs only on the operator's own words in the same turn, and is logged.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OperatorError, type ConversationMessage, type DecisionCard, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
+import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -33,6 +35,8 @@ export interface CoordinatorTurnInput {
   /** The runtime's own session id from an earlier turn, to resume. */
   resume?: string;
   signal: AbortSignal;
+  /** Operator verbs for this turn, each gated on the operator's words in `text`. Absent: read-only. */
+  actions?: CoordinatorAction[];
 }
 
 export type RuntimeEvent =
@@ -59,6 +63,8 @@ export interface CoordinatorChatOptions {
   persona?: PersonaId;
   /** How many earlier messages a fresh session sees. */
   historyLimit?: number;
+  /** Operator verbs (ARCADIA_COORDINATOR_ACTIONS=1). Omit for a read-only coordinator. */
+  actions?: ActionsFactory;
   now?: () => Date;
 }
 
@@ -78,7 +84,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   const id = () => `coord-${now().getTime().toString(36)}-${(seq += 1).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
   return {
-    status: () => ({ live: true, persona }),
+    status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
 
     async stream(slug, text, req, res) {
       // Validate before the stream opens, so a bad request is a plain JSON error.
@@ -118,7 +124,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         let final = "";
         let failed: string | null = null;
-        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal })) {
+        for await (const ev of opts.runtime.turn({ slug, projectTitle: project.title, cwd: project.repoPath, text, context, resume, signal: abort.signal, actions: opts.actions?.({ slug, operatorWords: text }) })) {
           if (abort.signal.aborted) break;
           if (ev.kind === "session") sessions.set(slug, ev.id);
           else if (ev.kind === "delta") {
@@ -180,13 +186,13 @@ export function describe(message: ConversationMessage, cards: DecisionCard[]): s
     if (part.kind === "card") {
       const card = cards.find((c) => c.id === part.cardId);
       if (!card) continue;
-      const options = card.options.map((o) => o.label).join(" / ");
+      const options = card.options.map((o) => `${o.label} (option id ${o.id})`).join(" / ");
       const answer = card.answer
         ? `answered: ${card.options.find((o) => o.id === card.answer!.optionId)?.label ?? "acknowledged"}${card.answer.note ? ` (note: ${card.answer.note})` : ""}`
         : options
           ? "still open"
           : "for information";
-      lines.push(`Card raised: "${card.title}"${options ? `, options ${options}` : ""}; ${answer}.`);
+      lines.push(`Card raised: "${card.title}" (card id ${card.id})${options ? `, options ${options}` : ""}; ${answer}.`);
     } else if (part.kind === "ref") {
       const ref = part.ref;
       lines.push(`${who} pointed to ${ref.kind} ${ref.kind === "doc" ? ref.path : ref.id}.`);

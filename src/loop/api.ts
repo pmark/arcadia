@@ -41,7 +41,7 @@ import {
   type PrReader
 } from "./board.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
-import { loopGate, projectCap, type GateState } from "./rails.js";
+import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { readTaskSession, type TaskSession } from "./session.js";
 import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
@@ -75,6 +75,15 @@ export interface LoopStatus {
   gate: GateState;
   projects: ProjectSummary[];
   openCards: number;
+}
+
+export interface LoopSwitches {
+  /** config.json "enabled" (`arcadia loop enable`). */
+  enabled: boolean;
+  /** The OFF switch file is set (`arcadia loop off`). */
+  killed: boolean;
+  /** ARCADIA_LOOP=1 in this process's environment. */
+  flag: boolean;
 }
 
 export interface CardQuery {
@@ -309,6 +318,27 @@ export class LoopApi {
   }
 
   // ---- switches ----
+
+  /**
+   * The operator's view of the loop's switches: config "enabled", the OFF
+   * file, and whether this process sees ARCADIA_LOOP=1. Reading changes nothing.
+   */
+  switches(): LoopSwitches {
+    return { enabled: this.store.readConfig().enabled, killed: this.store.isKilled(), flag: this.env[LOOP_FLAG_ENV] === "1" };
+  }
+
+  /**
+   * The operator's On/Off for the loop's own ticks. On sets config enabled
+   * and clears the OFF switch; Off sets config disabled and leaves the OFF
+   * switch alone, so hand launches from the Focus Board keep working.
+   * Neither sets ARCADIA_LOOP or runs a tick.
+   */
+  setLoopOn(on: boolean): LoopSwitches {
+    // Config only: a full status read could fail on an unrelated project file after the write.
+    this.store.writeConfig({ ...this.store.readConfig(), enabled: on });
+    if (on && this.store.isKilled()) this.store.unkill();
+    return this.switches();
+  }
 
   /** The OFF switch. Running workers finish; nothing new starts. */
   turnOff(reason: string): LoopStatus {

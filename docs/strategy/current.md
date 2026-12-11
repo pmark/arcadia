@@ -529,6 +529,15 @@ These are admitted under the operator's words recorded above: "I'm going to bed.
 - **Both are off by default.** The timer does nothing while the loop is off. The digest sends nothing until `arcadia loop discord on`. Nothing is installed.
 - **#3409 merged** at 9b1c60b, which closes the loop follow-ups admission above.
 
+## Admission (Thu 2026-12-10): the voice preview and the shared phone session (cause #3417)
+
+The operator wrote "I'm going to bed. You can admit any PR through the engine freeze. Just get it done please." (verbatim) at 2026-12-10T06:43:24Z (10:43 PM Pacific on 12-09) in the Arcadia Relay project chat on claude.ai, and at 2026-12-10T18:10:13Z chose "Admit it inside PR 3416" on a decision card in that project's thread. This record carries that answer for PR #3416, citing `Phase-cause: #3417`, and does not widen it.
+
+- **Admitted through the freeze:** PR #3416 only. Its engine paths: `apps/web/**` (the voice preview, the shared session hub `server/session.ts` and its routes, tests, README) and `src/commands/loop.ts` (the session switch in `loop serve`'s start line, and Ctrl-C closing open event streams).
+- **Everything stays off.** The browser side runs only with `?voice=1`, and the shared session only with `ARCADIA_OPERATOR_SESSION=1` on the host. Every write still goes through the operator API's existing verbs. Nothing ticks, enables or launches the loop. Not changed: the phase `freeze-and-prove`, the engine freeze at `a5f041066`, `src/production/**`, and `current.json`.
+- **How it merges.** Under its own gates: an exact-head independent review with no unresolved blocking finding, green required checks, and a clean merge.
+- **When the admission closes:** the PR has merged or been dropped, noted on #3417.
+
 ## How it is enforced
 
 _While the phase is `paused` (from 2026-12-10, above), the freeze check and the night check below are inactive. The table describes how they work when a freezing phase is set again._
