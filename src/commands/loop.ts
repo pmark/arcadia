@@ -11,6 +11,10 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
 import { githubMergeCheck } from "../loop/github.js";
+import { discordDigestNotifier } from "../loop/notify.js";
+import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
+import { runLoopTimer, summarizeTick } from "../loop/timer.js";
+import type { TickDeps } from "../loop/tick.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
@@ -211,8 +215,7 @@ export function registerLoopCommands(program: Command): void {
     .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p with the worker allow list)"))
     .action((options: Opts & { provider: string; worker?: string }) => run(async () => {
       const loopApi = api(options);
-      const launcher = workerLauncher(loopApi, options.worker);
-      const report = await loopApi.tick({ launcher, provider: options.provider, mergeCheck: githubMergeCheck });
+      const report = await loopApi.tick(tickDeps(loopApi, options));
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
@@ -255,6 +258,46 @@ export function registerLoopCommands(program: Command): void {
       ]);
     })());
 
+  common(loop.command("run").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
+    .option("--every <minutes>", "Minutes between ticks", "10")
+    .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against", "claude")
+    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
+    .action((options: Opts & { every: string; provider: string; worker?: string }) => run(async () => {
+      const every = Number(options.every);
+      if (!Number.isFinite(every) || every < 1 || every > 1440) throw new Error("--every must be a number of minutes from 1 to 1440.");
+      const loopApi = api(options);
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      process.stdout.write(`Loop timer: a tick every ${every} minutes. ${summarizeTick({ gate: loopApi.status().gate.state, reason: null, projects: [], batch: null })}\n`);
+      // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
+      await runLoopTimer({
+        intervalMinutes: every,
+        tick: () => loopApi.tick(tickDeps(loopApi, options)),
+        log: (line) => process.stdout.write(`${line}\n`),
+        signal: controller.signal
+      });
+    })());
+
+  common(loop.command("discord <onOrOff>").description("Send each digest as one short Discord ping with one link (off by default)")
+    .option("--channel <alias>", "A channel alias from the bot's DISCORD_PING_CHANNELS")
+    .option("--app-url <url>", "Base URL of the operator web app, for the digest's link"))
+    .action((onOrOff: string, options: Opts & { channel?: string; appUrl?: string }) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      if (options.appUrl !== undefined && (!/^https?:\/\/\S+$/.test(options.appUrl) || /[?#]/.test(options.appUrl))) throw new Error("--app-url must be a plain http(s) URL with no query or fragment.");
+      if (options.channel !== undefined) options.channel = options.channel.toLowerCase();
+      if (options.channel !== undefined && !OPERATOR_PING_CHANNEL_PATTERN.test(options.channel)) throw new Error("--channel must be a channel alias (letters, digits, - or _) or a channel id.");
+      const loopApi = api(options);
+      const config = loopApi.store.readConfig();
+      const next = {
+        ...config,
+        appUrl: options.appUrl ?? config.appUrl,
+        discord: { enabled: onOrOff === "on", channel: options.channel ?? config.discord.channel ?? null }
+      };
+      loopApi.store.writeConfig(next);
+      print(options, next, () => [`Discord digest is ${onOrOff}${next.discord.channel ? ` (channel ${next.discord.channel})` : ""}.${next.appUrl ? ` Links open ${next.appUrl}.` : " Set --app-url so links open the app."}`]);
+    })());
   common(loop.command("serve").description("Serve the operator web app on the loop (off unless ARCADIA_OPERATOR_APP=1; the coordinator chat also needs ARCADIA_COORDINATOR_CHAT)")
     .option("--port <port>", "Port", "3031")
     .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
@@ -285,6 +328,24 @@ export function registerLoopCommands(program: Command): void {
         process.once("SIGTERM", stop);
       });
     })());
+}
+
+/** What every tick needs: a fresh worker launcher, the merge check, and the Discord digest when it is on. */
+function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string }): Omit<TickDeps, "store" | "env" | "now"> {
+  const launcher = workerLauncher(loopApi, options.worker);
+  const config = loopApi.store.readConfig();
+  let notify: TickDeps["notify"];
+  if (config.discord.enabled) {
+    try {
+      const workspace = resolveWorkspace({}).workspacePath;
+      if (!workspace) throw new Error("no workspace path");
+      notify = discordDigestNotifier(workspace, config.discord, config.appUrl);
+    } catch (error) {
+      // Workers and merge checks still run; only the ping is skipped.
+      process.stderr.write(`Discord digest is on but no workspace resolved (${(error as Error).message}), so this tick sends no ping.\n`);
+    }
+  }
+  return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify };
 }
 
 /** The slice of apps/web/server/serve.ts this command uses; kept structural so the root build doesn't compile apps/web. */

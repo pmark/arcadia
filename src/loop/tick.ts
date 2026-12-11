@@ -96,7 +96,12 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   if (batch && deps.notify) {
     const delivered = batch;
     const cards = deps.store.readCards().cards.filter((card) => delivered.cardIds.includes(card.id));
-    await deps.notify(delivered, cards);
+    try {
+      await deps.notify(delivered, cards);
+    } catch (error) {
+      // The batch is already committed; a failed ping must not fail the tick.
+      process.stderr.write(`Digest notification failed: ${(error as Error).message}\n`);
+    }
   }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }

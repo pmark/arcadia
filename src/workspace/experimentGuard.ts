@@ -118,12 +118,16 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
   ...Object.fromEntries(
-    ["status", "register", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "enable", "disable", "off", "on", "board show", "board import", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+    ["status", "register", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "enable", "disable", "off", "on", "board show", "board import", "board done"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
   "loop dry-run": guarded(
     "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
     "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",
     ({ options }) => typeof options.state === "string"
+  ),
+  "loop run": guarded(
+    "Runs loop ticks on a timer, which start coding-agent workers in registered project repositories.",
+    "Run the loop from the live host, or exercise runLoopTimer in a test."
   ),
   "loop serve": guarded(
     "Serves the operator app over the loop's state; with ARCADIA_COORDINATOR_CHAT set, its coordinator runs Claude Code (model usage) in registered project repositories.",
