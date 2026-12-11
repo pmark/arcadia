@@ -16,9 +16,9 @@ The mocks are the real app on fixtures (invented data), with a throwaway compone
 
 | | |
 |---|---|
-| ![The room while work runs](1-room-working.jpg) | ![The room when work ends](2-work-finished.jpg) |
+| The room while work runs (`asset:arcadia/design/project-coordinator/1-room-working.jpg`) | The room when work ends (`asset:arcadia/design/project-coordinator/2-work-finished.jpg`) |
 | **1. You ask, Rowan starts.** "Can you fix it?" Rowan answers in one or two sentences, names who is doing it and what "done" means, and the task appears under its reply as a live row: worker insignia, title, status in words ("Ellis is working · 23 min"), the first acceptance line, and **Open session** (#3422). The **Work** list at the top holds whatever this conversation started that isn't settled. The header chip says what Rowan knows. | **2. Work ends.** The row updates in place. When something is yours to decide, Rowan raises a card and it pins at the top as cards do today ("Merge the confirmation email fix?"). The Work list now reads "yours to merge" and "couldn't finish". |
-| ![A failed task, in the conversation](3-finished-detail.jpg) | ![Phone](4-phone.jpg) |
+| A failed task, in the conversation (`asset:arcadia/design/project-coordinator/3-finished-detail.jpg`) | Phone (`asset:arcadia/design/project-coordinator/4-phone.jpg`) |
 | **3. Rowan reports, in order.** One sentence per finished task. A failure carries its own way forward: **Try again** or **Ask Nadia** (or Mira, for causes), and Rowan says what it would do next. It waits for your word. | **4. Phone.** The same room in the Talk pane. The memory chip shrinks to its glyphs; the task row's button drops below its text. |
 
 ## What Rowan does, and what it may not
