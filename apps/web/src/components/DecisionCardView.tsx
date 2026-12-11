@@ -42,7 +42,7 @@ export function DecisionCardView({
   const qid = `card-q-${card.id}`;
   const artifacts = card.artifacts ?? [];
   // DESIGN.md §5: one plain sentence on screen; a worker's longer record waits behind a fold.
-  const recordOnly = artifacts.length > 0 || card.body.length > SHORT_BODY;
+  const recordOnly = !sealed && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
 

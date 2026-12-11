@@ -8,7 +8,7 @@
  * <stateDir>/artifacts/<cardId>/, which only the loop writes. The app serves
  * a file only when the card names it, so no request ever carries a path.
  */
-import { copyFileSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { CardArtifact, CardIcon } from "./types.js";
 
@@ -156,6 +156,38 @@ function checkSource(dir: string, name: string): string | null {
   return null;
 }
 
+/**
+ * Reads a checked file without following a link swapped in after the check
+ * (O_NOFOLLOW, then fstat on the open handle). Returns its bytes or why not.
+ */
+function readPlain(dir: string, name: string): Buffer | string {
+  const before = checkSource(dir, name);
+  if (before) return before;
+  let fd: number;
+  try {
+    fd = openSync(path.join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return `${name} is not a plain file`;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return `${name} is not a plain file`;
+    if (stat.size > MAX_ARTIFACT_BYTES) return `${name} is over ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB`;
+    const bytes = Buffer.alloc(stat.size);
+    let read = 0;
+    while (read < stat.size) {
+      const n = readSync(fd, bytes, read, stat.size - read, read);
+      if (n === 0) break;
+      read += n;
+    }
+    return bytes.subarray(0, read);
+  } catch {
+    return `${name} can't be read`;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export interface ImportedArtifacts {
   artifacts: CardArtifact[];
   /** One plain line per artifact left out, and why. */
@@ -167,7 +199,7 @@ export interface ImportedArtifacts {
  * ones into the card's folder. Never throws for a bad artifact: it is left
  * out and named in problems, so a worker's slip never loses its card.
  */
-export function importArtifacts(stateDir: string, cardId: string, raw: readonly unknown[], sourceDir: string | null, room = MAX_CARD_ARTIFACTS): ImportedArtifacts {
+export function importArtifacts(stateDir: string, cardId: string, raw: readonly unknown[], sourceDir: string | null, room = MAX_CARD_ARTIFACTS, taken: readonly string[] = []): ImportedArtifacts {
   const artifacts: CardArtifact[] = [];
   const problems: string[] = [];
   const dest = cardArtifactDir(stateDir, cardId);
@@ -180,7 +212,7 @@ export function importArtifacts(stateDir: string, cardId: string, raw: readonly 
   }
   for (const entry of raw) {
     if (artifacts.length >= room) {
-      problems.push(`more than ${MAX_CARD_ARTIFACTS} pictures; the rest were left out`);
+      problems.push(`no room for more pictures on this card (at most ${MAX_CARD_ARTIFACTS}); the rest were left out`);
       break;
     }
     const parsed = parseArtifact(entry);
@@ -193,13 +225,28 @@ export function importArtifacts(stateDir: string, cardId: string, raw: readonly 
       problems.push(sourceDir === null ? "pictures were named but no folder was given" : "the pictures folder is missing or is a link");
       continue;
     }
-    const bad = files.map((name) => checkSource(sourceDir!, name)).find((reason) => reason !== null);
-    if (bad) {
-      problems.push(bad);
+    const clash = files.find((name) => taken.includes(name));
+    if (clash) {
+      problems.push(`${clash} is already on this card`);
       continue;
     }
-    if (files.length > 0) mkdirSync(dest, { recursive: true });
-    for (const name of files) copyFileSync(path.join(sourceDir!, name), path.join(dest, name));
+    const read = files.map((name) => [name, readPlain(sourceDir!, name)] as const);
+    const bad = read.find(([, result]) => typeof result === "string");
+    if (bad) {
+      problems.push(bad[1] as string);
+      continue;
+    }
+    try {
+      if (files.length > 0) mkdirSync(dest, { recursive: true });
+      for (const [name, bytes] of read) {
+        const target = path.join(dest, name);
+        rmSync(target, { force: true });
+        writeFileSync(target, bytes, { flag: "wx" });
+      }
+    } catch (error) {
+      problems.push(`${files.join(", ")} couldn't be saved: ${(error as Error).message}`);
+      continue;
+    }
     artifacts.push(parsed);
   }
   return { artifacts, problems };

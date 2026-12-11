@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile } from "./cards.js";
-import { artifactFileFor, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
+import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
   addProposal,
@@ -269,10 +269,16 @@ export class LoopApi {
     if (!existing) throw new Error(`No card ${cardId}.`);
     const room = MAX_CARD_ARTIFACTS - (existing.artifacts?.length ?? 0);
     if (room <= 0) throw new Error(`Card ${cardId} already shows ${MAX_CARD_ARTIFACTS} pictures.`);
-    const imported = importArtifacts(this.store.stateDir, cardId, raw, sourceDir, room);
+    // A name the card already uses is refused, so an attach never changes a picture already shown.
+    const taken = (existing.artifacts ?? []).flatMap(artifactFiles);
+    const imported = importArtifacts(this.store.stateDir, cardId, raw, sourceDir, room, taken);
     const card = this.store.updateCards((file) => {
       const target = file.cards.find((item) => item.id === cardId)!;
-      if (imported.artifacts.length > 0) target.artifacts = [...(target.artifacts ?? []), ...imported.artifacts];
+      // Re-checked under the write: two attaches at once still stop at the cap.
+      const fits = imported.artifacts.slice(0, Math.max(0, MAX_CARD_ARTIFACTS - (target.artifacts?.length ?? 0)));
+      if (fits.length < imported.artifacts.length) imported.problems.push("no room for more pictures on this card");
+      imported.artifacts = fits;
+      if (fits.length > 0) target.artifacts = [...(target.artifacts ?? []), ...fits];
       return target;
     });
     return { ...imported, card };

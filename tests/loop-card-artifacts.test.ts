@@ -136,6 +136,7 @@ describe("card artifacts: on the loop", () => {
     const result = api.attachArtifacts(card.id, [{ kind: "image", file: "home.png", alt: "The home page" }], folder);
     expect(result.problems).toEqual([]);
     expect(api.listCards({ open: true })[0].artifacts).toEqual([{ kind: "image", file: "home.png", alt: "The home page" }]);
+    expect(api.attachArtifacts(card.id, [{ kind: "image", file: "home.png", alt: "Again" }], folder).problems).toEqual(["home.png is already on this card"]);
     expect(() => api.attachArtifacts("card_nope", [], folder)).toThrow(/No card/);
   });
 

@@ -43,8 +43,16 @@ export function CardEvidence({ cardId, artifacts }: { cardId: string; artifacts:
             return <Icons key={i} items={artifact.items} caption={artifact.caption} url={url} onOpen={setOpen} />;
           case "link": {
             const href = safeHref(artifact.url);
+            if (!href) {
+              return (
+                <div key={i} className="evidence-link">
+                  <span className="option-label">{artifact.title}</span>
+                  {artifact.caption && <span className="t-small">{artifact.caption}</span>}
+                </div>
+              );
+            }
             return (
-              <a key={i} className="evidence-link" href={href ?? undefined} target="_blank" rel="noreferrer">
+              <a key={i} className="evidence-link" href={href} target="_blank" rel="noreferrer">
                 <span className="option-label">{artifact.title}</span>
                 {artifact.caption && <span className="t-small">{artifact.caption}</span>}
               </a>
@@ -84,10 +92,11 @@ function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: s
                 </span>
               ))}
             </div>
-            <ul className="icon-tiles" aria-label={side === "light" ? "Icons on a light screen" : "Icons on a dark screen"}>
+            {/* Screen readers and the keyboard get one set of icons; the dark copy is for eyes only. */}
+            <ul className="icon-tiles" aria-label="The icons" aria-hidden={side === "dark" ? true : undefined}>
               {items.map((item) => (
                 <li key={item.file} className="icon-tile">
-                  <button type="button" className="icon-open" onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} Open full size.`}>
+                  <button type="button" className="icon-open" tabIndex={side === "dark" ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} Open full size.`}>
                     <img className="icon-at-tile" src={url(item.file)} alt="" />
                   </button>
                   <img className="icon-at-toolbar" src={url(item.file)} alt="" aria-hidden="true" />

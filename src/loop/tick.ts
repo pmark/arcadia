@@ -154,7 +154,13 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   // Pictures the worker saved go on the card it raises, and only on a new one.
   const showArtifacts = (cardId: string): void => {
     if (!outcome.artifacts || outcome.artifacts.length === 0) return;
-    const imported = importArtifacts(store.stateDir, cardId, outcome.artifacts, outcome.artifactsDir ?? null);
+    let imported: ReturnType<typeof importArtifacts>;
+    try {
+      imported = importArtifacts(store.stateDir, cardId, outcome.artifacts, outcome.artifactsDir ?? null);
+    } catch (error) {
+      // Pictures never cost the card: it stands, and says what went wrong.
+      imported = { artifacts: [], problems: [`pictures couldn't be saved: ${(error as Error).message}`] };
+    }
     store.updateCards((file) => {
       const card = file.cards.find((item) => item.id === cardId);
       if (!card) return;
