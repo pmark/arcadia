@@ -51,7 +51,7 @@ export interface LoopPlan {
   /** Lower runs first among approved plans. */
   priority: number;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
-  source?: { kind: "governed-plan"; path: string; slug: string } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -68,6 +68,12 @@ export interface TaskAttempt {
   summary: string | null;
   /** Links the worker produced: PRs, artifacts, logs. */
   links: string[];
+  /**
+   * Who started it. "operator": a hand launch (the Focus Board's Launch
+   * button or `arcadia loop launch`), whose first failure is put in front of
+   * the operator at once instead of being retried quietly. Absent: the loop.
+   */
+  launchedBy?: "loop" | "operator";
 }
 
 export interface LoopTask {
@@ -92,6 +98,14 @@ export interface LoopTask {
    * pending merges does not unblock its dependents or close its plan.
    */
   pendingMerges?: string[];
+  /**
+   * Extra tool permissions this task's worker gets beyond the launcher's
+   * default allow list, in Claude Code's --allowedTools syntax, e.g.
+   * "Bash(xcodebuild:*)". Set by the operator (a Focus Board step), never by a worker.
+   */
+  allowTools?: string[];
+  /** The Focus Board step this task was launched from, if any. */
+  boardCode?: string | null;
   /** The governed Action id this task was imported from, if any. */
   sourceId?: string | null;
   /**

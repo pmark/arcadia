@@ -143,6 +143,72 @@ export interface CardBatch {
   headline: string;
 }
 
+/* ---------- The Focus Board (mirror src/loop/board.ts) ---------- */
+
+/** agent: a worker can do it. agent-mac: it needs the Mac's own tools. you: only the operator can. */
+export type BoardStepKind = "agent" | "agent-mac" | "you";
+
+/** One line of a "you" step's instructions. */
+export interface BoardInstruction {
+  text: string;
+  /** Something to type or paste, shown with a Copy button. */
+  command?: string;
+  /** https URL of where to do it. */
+  link?: string;
+}
+
+export interface BoardTaskState {
+  id: string;
+  status: TaskStatus;
+  persona: PersonaId;
+  /** PR URLs opened and not merged yet. */
+  pendingMerges: string[];
+  openCardId: string | null;
+  attempts: number;
+  last: TaskAttempt | null;
+}
+
+export interface BoardStep {
+  code: string;
+  project: string;
+  group: string;
+  kind: BoardStepKind;
+  title: string;
+  detail: string;
+  minutes?: number;
+  acceptance?: string[];
+  persona?: PersonaId;
+  allowTools?: string[];
+  instructions?: BoardInstruction[];
+  taskId?: string | null;
+  doneAt?: string | null;
+  checked?: number[];
+  /** The launched task, read live from the loop; null until launched. */
+  task: BoardTaskState | null;
+}
+
+export interface BoardProject {
+  slug: string;
+  title: string;
+  goal: string;
+  stand: string[];
+  /** Registered with the loop, so its agent steps can launch. */
+  registered: boolean;
+}
+
+export interface Board {
+  title: string;
+  /** When the board's facts were last read from the repos. */
+  asOf: string | null;
+  updatedAt: string | null;
+  projects: BoardProject[];
+  steps: BoardStep[];
+  /** The loop's OFF switch is set: nothing launches. */
+  killed: boolean;
+  /** Whether this host lets Launch start workers (ARCADIA_BOARD_LAUNCH=1), and why not. */
+  launch: { on: boolean; reason: string | null };
+}
+
 /* ---------- App-owned shapes (not in the loop) ---------- */
 
 /**
@@ -291,6 +357,13 @@ export interface OperatorSource {
 
   docs(slug: string): Promise<DocsIndex>;
   doc(slug: string, path: string): Promise<DocBody>;
+
+  /** The Focus Board, joined with the live tasks. */
+  board(): Promise<Board>;
+  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
+  launchStep(code: string): Promise<BoardStep>;
+  /** Ticks a "you" step's instructions, or marks any step done or not done. */
+  markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
 }
 
 /** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */

@@ -12,6 +12,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { newId } from "./model.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -53,24 +54,110 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
   return null;
 }
 
+/**
+ * What a default worker may do without asking. Print mode can't ask, so
+ * anything outside this list is refused, not prompted. It covers the job the
+ * brief gives: edit files in its own worktree, run the project's checks,
+ * commit, push its branch and open one pull request.
+ */
+export const DEFAULT_WORKER_ALLOW = [
+  "Read",
+  "Edit",
+  "Write",
+  "Glob",
+  "Grep",
+  "Bash(git:*)",
+  "Bash(gh pr create:*)",
+  "Bash(gh pr view:*)",
+  "Bash(gh pr list:*)",
+  "Bash(gh pr checks:*)",
+  "Bash(pnpm:*)",
+  "Bash(npm:*)",
+  "Bash(npx:*)",
+  "Bash(node:*)",
+  "Bash(ls:*)",
+  "Bash(cat:*)",
+  "Bash(head:*)",
+  "Bash(tail:*)",
+  "Bash(wc:*)",
+  "Bash(rg:*)",
+  "Bash(find:*)",
+  "Bash(mkdir:*)"
+];
+
+/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
+export const DEFAULT_WORKER_DENY = [
+  "Bash(gh pr merge:*)",
+  "Bash(git push --force:*)",
+  "Bash(git push -f:*)",
+  "Bash(git push --force-with-lease:*)",
+  // The same flags later in the command (Claude Code versions with mid-pattern wildcards), and +refspec force pushes.
+  "Bash(git push * --force*)",
+  "Bash(git push * -f*)",
+  "Bash(git push * +*)",
+  // -f run together with -u, the usual pairing (a wider "-*f*" would also catch ordinary branch names).
+  "Bash(git push -uf*)",
+  "Bash(git push -fu*)",
+  "Bash(git push * -uf*)",
+  "Bash(git push * -fu*)",
+  "Bash(git config:*)",
+  "Bash(git reset --hard:*)"
+];
+
+/** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */
+export function defaultWorkerCommand(extraAllow: readonly string[] = []): string[] {
+  return [
+    "claude",
+    "-p",
+    "--output-format",
+    "text",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
+    "--disallowedTools",
+    DEFAULT_WORKER_DENY.join(",")
+  ];
+}
+
+/** A task's extra permissions, refusing anything that isn't a plain tool rule. */
+export function cleanAllowTools(rules: readonly string[] | undefined): string[] {
+  return (rules ?? []).map((rule) => rule.trim()).filter((rule) => /^[A-Za-z]+(\([^(),]{1,200}\))?$/.test(rule));
+}
+
 export interface CliLauncherOptions {
   runsDir: string;
   /**
-   * The agent command; the brief arrives on stdin. Default: Claude Code in
-   * print mode. The host chooses permission flags; the loop adds none.
+   * The agent command; the brief arrives on stdin. Default:
+   * defaultWorkerCommand(), Claude Code in print mode with a fixed allow list
+   * plus the task's allowTools. A custom command gets no flags added.
    */
   command?: string[];
   /** Create a git worktree per worker (default true). */
   worktree?: boolean;
   env?: NodeJS.ProcessEnv;
+  /**
+   * The Git author and committer the worker commits as, set on its process
+   * tree (docs/agent-guidance/git-identity.md), so its commits never carry the
+   * operator's name. Default: the claude builder identity at the heavy tier.
+   * null sets nothing.
+   */
+  identity?: { agent: string; tier: string } | null;
 }
 
 export class CliWorkerLauncher implements WorkerLauncher {
   readonly name = "cli";
-  private readonly command: string[];
+  private readonly identityEnv: Record<string, string>;
 
   constructor(private readonly options: CliLauncherOptions) {
-    this.command = options.command ?? ["claude", "-p", "--output-format", "text"];
+    const identity = options.identity === undefined ? { agent: "claude", tier: "heavy" } : options.identity;
+    // Resolved up front: an unknown identity refuses the launcher instead of falling back to the operator's.
+    this.identityEnv = identity ? agentIdentityEnvironment(resolveAgentIdentity(identity.agent, identity.tier)) : {};
+  }
+
+  /** The command a task's worker runs. */
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">): string[] {
+    return this.options.command ?? defaultWorkerCommand(cleanAllowTools(task.allowTools));
   }
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
@@ -89,11 +176,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     }
 
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
-    const quoted = this.command.map(shellQuote).join(" ");
+    const quoted = this.commandFor(request.task).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
-    const child = spawn("env", [...billingUnsetArgs(this.options.env ?? process.env), "sh", "-c", script], {
+    const env = { ...(this.options.env ?? process.env), ...this.identityEnv };
+    const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
-      env: this.options.env ?? process.env,
+      env,
       detached: true,
       stdio: "ignore"
     });

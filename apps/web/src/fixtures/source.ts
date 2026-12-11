@@ -6,6 +6,8 @@
 import {
   OperatorError,
   isOpenCard,
+  type Board,
+  type BoardStep,
   type Brand,
   type ConversationMessage,
   type LoopProject,
@@ -26,6 +28,10 @@ import {
   fixtureDocs,
   fixtureProjects
 } from "./data.ts";
+import { fixtureBoard } from "./board.ts";
+
+/** A fixture worker finishes this long after its launch, so the board can be seen moving. */
+const FIXTURE_WORK_MS = 8_000;
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -61,6 +67,38 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   };
   const brand = (slug: string): Brand | null => BRANDS[slug] ?? null;
   opts.exposeLog?.((message) => void convo(message.project).push(message));
+  const board = fixtureBoard();
+
+  /** The fixture's stand-in for a worker: running until FIXTURE_WORK_MS has passed, then done with a PR. */
+  function settleWorkers(): void {
+    for (const p of projects.values()) {
+      for (const task of p.tasks) {
+        const last = task.attempts.at(-1);
+        if (task.status !== "running" || !last || last.endedAt || Date.now() - Date.parse(last.startedAt) < FIXTURE_WORK_MS) continue;
+        task.status = "done";
+        last.endedAt = now();
+        last.outcome = "done";
+        last.summary = "Done in the fixture: a pretend PR is open for you to read.";
+        last.links = ["https://github.com/example/fixture/pull/1"];
+      }
+    }
+  }
+
+  function stepView(step: Omit<BoardStep, "task">): BoardStep {
+    const task = step.taskId ? projects.get(step.project)?.tasks.find((t) => t.id === step.taskId) : undefined;
+    return {
+      ...step,
+      task: task
+        ? { id: task.id, status: task.status, persona: task.persona, pendingMerges: [], openCardId: task.openCardId, attempts: task.attempts.length, last: task.attempts.at(-1) ?? null }
+        : null
+    };
+  }
+
+  function findStep(code: string) {
+    const step = board.steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
+    if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
+    return step;
+  }
 
   function summary(p: LoopProject): ProjectSummary {
     const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 } as Record<TaskStatus, number>;
@@ -210,6 +248,51 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const body = fixtureDoc(slug, path);
       if (!body) throw new OperatorError("not_found", `No doc ${path}`);
       return wait(body);
+    },
+    board: () => {
+      settleWorkers();
+      const view: Board = { ...board, updatedAt: board.asOf, steps: board.steps.map(stepView), killed: false, launch: { on: true, reason: null } };
+      return wait(view);
+    },
+    launchStep: (code) => {
+      settleWorkers();
+      const step = findStep(code);
+      if (step.kind === "you") throw new OperatorError("invalid", `${step.code} is yours to do; only agent steps launch.`);
+      if (step.doneAt) throw new OperatorError("conflict", `${step.code} is marked done.`);
+      const p = get(step.project);
+      let task = step.taskId ? p.tasks.find((t) => t.id === step.taskId) : undefined;
+      if (task && task.status !== "ready" && task.status !== "skipped" && task.status !== "failed") {
+        throw new OperatorError("conflict", `${step.code} is ${task.status === "running" ? "already running" : task.status === "done" ? "already done" : "waiting on your card"}.`);
+      }
+      if (!task) {
+        task = {
+          id: id("board-t"),
+          planId: "board",
+          title: `${step.code}: ${step.title}`,
+          acceptance: step.acceptance ?? [step.detail],
+          persona: step.persona ?? "ellis",
+          status: "ready",
+          dependsOn: [],
+          order: 1,
+          attempts: [],
+          openCardId: null
+        };
+        p.tasks.push(task);
+        step.taskId = task.id;
+      }
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [] });
+      return wait(stepView(step));
+    },
+    markStep: (code, patch) => {
+      const step = findStep(code);
+      if (patch.checked !== undefined) {
+        if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
+        const count = step.instructions?.length ?? 0;
+        step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
+      }
+      if (patch.done !== undefined) step.doneAt = patch.done ? now() : null;
+      return wait(stepView(step));
     }
   };
 }

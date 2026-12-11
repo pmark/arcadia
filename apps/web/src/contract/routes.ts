@@ -93,6 +93,28 @@ export const ROUTES = {
       return s.setPaused(p(pr, "slug"), paused);
     }
   },
+  board: { method: "GET", path: "/board", call: (s) => s.board() },
+  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
+  markStep: {
+    method: "POST",
+    path: "/board/:code/mark",
+    call: (s, pr, _q, b) => {
+      const body = (b ?? {}) as Record<string, unknown>;
+      const patch: { done?: boolean; checked?: number[] } = {};
+      if (body.done !== undefined) {
+        if (typeof body.done !== "boolean") throw new OperatorError("invalid", "done must be true or false");
+        patch.done = body.done;
+      }
+      if (body.checked !== undefined) {
+        if (!Array.isArray(body.checked) || body.checked.length > 100 || !body.checked.every((n) => Number.isInteger(n) && n >= 0 && n < 100)) {
+          throw new OperatorError("invalid", "checked must be a list of step numbers");
+        }
+        patch.checked = body.checked as number[];
+      }
+      if (patch.done === undefined && patch.checked === undefined) throw new OperatorError("invalid", "Nothing to change");
+      return s.markStep(p(pr, "code"), patch);
+    }
+  },
   docs: { method: "GET", path: "/projects/:slug/docs", call: (s, pr) => s.docs(p(pr, "slug")) },
   doc: {
     method: "GET",

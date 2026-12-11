@@ -11,6 +11,8 @@ import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, 
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   OperatorError,
+  type Board,
+  type BoardStep,
   type Brand,
   type CardAnswerInput,
   type ConversationMessage,
@@ -47,7 +49,16 @@ export interface LoopApiLike {
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
+  /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
+  board?(): Omit<Board, "launch">;
+  markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
 }
+
+/**
+ * Starts one board step's worker (LoopApi.launchBoardStep with the host's
+ * launcher). Present only when the host turned launching on.
+ */
+export type BoardLauncher = (code: string) => Promise<unknown>;
 
 export interface LoopSourceOptions {
   /** Where project conversations are kept: <dir>/<slug>.jsonl. */
@@ -56,7 +67,13 @@ export interface LoopSourceOptions {
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
   now?: () => Date;
+  /** Absent (the default): Launch is refused with the reason below. */
+  launch?: BoardLauncher;
+  /** What the board says when launch is absent. */
+  launchOffReason?: string;
 }
+
+export const LAUNCH_OFF_REASON = "Launching is off on this host. Restart the app with ARCADIA_BOARD_LAUNCH=1 to turn it on.";
 
 /** Registered role per persona (docs/arcadia-semantics.md), for insignia frames. */
 const REGISTERED_ROLE: Record<PersonaId, string> = {
@@ -77,6 +94,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
+  const readBoard = (): Board => {
+    const view = api.board ? guard(() => api.board!()) : { title: "Focus Board", asOf: null, updatedAt: null, projects: [], steps: [], killed: false };
+    return { ...view, launch: launchState };
+  };
+  const stepOf = (code: string): BoardStep => {
+    const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
+    if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
+    return step;
+  };
 
   return {
     weather: () =>
@@ -179,6 +206,35 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+
+    board: () => Promise.resolve().then(readBoard),
+
+    launchStep: async (code) => {
+      if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      stepOf(code);
+      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      try {
+        launched = (await opts.launch(code)) as typeof launched;
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      try {
+        return stepOf(code);
+      } catch {
+        // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
+        if (launched?.step) return { ...launched.step, task: null };
+        throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
+      }
+    },
+
+    markStep: (code, patch) =>
+      Promise.resolve().then(() => {
+        if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
+        guard(() => api.markBoardStep!(code, patch));
+        return stepOf(code);
+      }),
 
     docs: (slug) =>
       Promise.resolve().then(() => {

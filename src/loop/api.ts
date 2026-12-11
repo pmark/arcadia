@@ -21,10 +21,11 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { boardView, findStep, mergeBoard, parseBoard, prepareStepTask, readBoard, stepBusyReason, writeBoard, type BoardImportReport, type BoardStep, type BoardView } from "./board.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { runTick, type TickDeps, type TickReport } from "./tick.js";
+import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -278,6 +279,83 @@ export class LoopApi {
   tick(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<TickReport> {
     return runTick({ ...deps, store: this.store, env: this.env, now: this.clock });
   }
+
+  /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
+  pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
+    return pollWorkers({ ...deps, store: this.store, env: this.env, now: this.clock });
+  }
+
+  /**
+   * The operator's hand launch of one ready task. Needs no loop flag (the
+   * press is the operator's act) but every other rail holds: OFF switch,
+   * pause, caps and spend guard.
+   */
+  launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    return launchTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId);
+  }
+
+  // ---- the Focus Board ----
+
+  board(): BoardView {
+    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
+  importBoard(input: unknown): BoardImportReport {
+    const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
+    writeBoard(this.store.stateDir, board);
+    return report;
+  }
+
+  /** The operator ticks instructions off, or marks a step done (or not done). */
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[] }): BoardStep {
+    const board = readBoard(this.store.stateDir);
+    const step = findStep(board, code);
+    const at = this.clock().toISOString();
+    if (patch.checked !== undefined) {
+      if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
+      const count = step.instructions?.length ?? 0;
+      step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+    }
+    if (patch.done !== undefined) step.doneAt = patch.done ? at : null;
+    board!.updatedAt = at;
+    writeBoard(this.store.stateDir, board!);
+    return step;
+  }
+
+  /**
+   * Launches an agent step: on first launch it becomes a task in the
+   * project's paused "Focus Board" plan, then that one task starts now.
+   */
+  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    // One hold of the tick lock covers the read, the checks, the task, the link and the start.
+    return withLaunchLock(full, async () => {
+      const board = readBoard(this.store.stateDir);
+      const step = findStep(board, code);
+      if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
+      const project = this.store.readProject(step.project);
+      if (!project) {
+        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
+        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+      }
+      if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
+      // Refuse before creating anything, so a refused press leaves the board as it was.
+      const refusal = stepBusyReason(project, step) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
+      const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
+      if (step.taskId !== taskId) {
+        // Link the step before starting, so a crash in between still shows the task on the board.
+        board!.updatedAt = this.clock().toISOString();
+        step.taskId = taskId;
+        writeBoard(this.store.stateDir, board!);
+      }
+      const launch = await launchTaskLocked(full, step.project, taskId);
+      return { step, launch };
+    });
+  }
+
 
   // ---- internals ----
 
