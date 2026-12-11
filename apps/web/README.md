@@ -89,7 +89,7 @@ Both switches are off until you set them, and only for the process you start. No
    ```
    It prints `Operator app on http://127.0.0.1:3031/ (coordinator chat: agent-sdk)`.
 6. Open http://127.0.0.1:3031/, open the project and ask something only the repo knows, e.g. "What does docs/INDEX.md say we're working on?". Expected: a working glyph with "Reading", then an answer streaming in that cites files. Reload: both messages are still there.
-7. Optional, from the phone over Tailscale: in a second terminal `tailscale serve 3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net`.
+7. Optional, from the phone over Tailscale (the same way the dashboard is served on 3020): once, `tailscale serve --bg --http=3031 http://127.0.0.1:3031`, then restart step 5 with `--allow-host <this-mac>.<tailnet>.ts.net` and open `http://<this-mac>.<tailnet>.ts.net:3031`. The app itself still binds 127.0.0.1, so only your tailnet reaches it, never the LAN. The `--bg` entry stays after you stop the app; run `tailscale serve --http=3031 off` when you no longer want phone access, so nothing else that later uses 127.0.0.1:3031 is reachable from the tailnet.
 
 Ctrl-C stops it. Leave out `ARCADIA_COORDINATOR_CHAT` to get the app without the live coordinator (messages are stored, nobody answers); leave out both to keep everything off. If a turn fails (for example, not signed in), the thread shows a system note saying why, and the next turn starts a fresh session.
 
