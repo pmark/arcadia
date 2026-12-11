@@ -71,19 +71,27 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
   /** What the board knows of each launched task's unmerged pull requests; the surest sign a merge still waits. */
   const pending = new Map((board?.steps ?? []).flatMap((st) => (st.task ? [[st.task.id, st.task.pendingMerges ?? []] as const] : [])));
 
-  // A task's result waits on a merge while its pull requests are unmerged (board first, then the task's own record);
-  // with neither, a "Ready to merge" card waits until the operator acknowledges it. Decided by the task, not the card's title.
+  // The unmerged pull requests behind a task's result. The task's own record comes first, since it tells "none left"
+  // ([]) apart from "never recorded" (absent; older records), which the board folds into []. The board only speaks for
+  // a task this Project's list doesn't hold. Undefined: unknown.
+  const unmerged = (taskId: string | null): string[] | undefined => {
+    if (!taskId) return undefined;
+    const task = project.tasks.find((t) => t.id === taskId);
+    return task ? task.pendingMerges : pending.get(taskId);
+  };
+  // A result waits on a merge while its pull requests are unmerged; when that is unknown, a "Ready to merge" card waits
+  // until the operator acknowledges it. Decided by the task where it can be, not by the card's title.
   const waitsOnMerge = (card: DecisionCard) => {
-    const prs = (card.taskId ? pending.get(card.taskId) : undefined) ?? (card.taskId ? project.tasks.find((t) => t.id === card.taskId)?.pendingMerges : undefined);
+    const prs = unmerged(card.taskId);
     return prs ? prs.length > 0 : card.title.startsWith("Ready to merge") && !card.answer;
   };
 
   // A retried task raises a new result card ("Done:" or "Ready to merge:") each time; only the newest speaks for it.
-  const newestReady = new Map<string, string>();
+  const newestReady = new Map<string, { id: string; at: string }>();
   for (const c of cards) {
     if (c.taskId && c.options.length === 0 && c.kind === "done") {
-      const prev = cards.find((p) => p.id === newestReady.get(c.taskId!));
-      if (!prev || c.createdAt > prev.createdAt) newestReady.set(c.taskId, c.id);
+      const prev = newestReady.get(c.taskId);
+      if (!prev || c.createdAt > prev.at) newestReady.set(c.taskId, { id: c.id, at: c.createdAt });
     }
   }
   const taskStatus = new Map(project.tasks.map((t) => [t.id, t.status]));
@@ -96,12 +104,14 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
       // Informational cards: a finished or failed result, not a question. Acknowledging one doesn't make it not have happened.
       const gist = `${oneLine(card.body)}${links(card.links)}`;
       if (card.kind === "done") {
-        if (card.taskId && newestReady.get(card.taskId) !== card.id) continue;
+        if (card.taskId && newestReady.get(card.taskId)?.id !== card.id) continue;
         // The task moved on since (resumed, failed, closed unmerged): its own line or a newer card tells it.
         if (card.taskId && taskStatus.has(card.taskId) && taskStatus.get(card.taskId) !== "done") continue;
         // A merge wait never ages out of the window.
         if (waitsOnMerge(card)) {
-          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${gist}`);
+          // Name the pull requests even when this (newest) card carries no link, e.g. after a resumed worker.
+          const prs = [...new Set([...(unmerged(card.taskId) ?? []), ...card.links])];
+          needs.push(`Waiting on the operator's merge: "${card.title}" (${when(card.createdAt)}): ${oneLine(card.body)}${links(prs)}`);
           if (card.taskId) told.add(card.taskId);
           continue;
         }

@@ -34,9 +34,9 @@ Each task appears once: when a card tells it, the task's own line is left out,
 except that a task waiting on the operator is listed unless an open decision
 card asks for it. Only a task's newest result card counts, and only while the
 task is still done. That result waits on the operator while the task's pull
-requests are unmerged (from the board, else the task's own record; with
-neither, a "Ready to merge" card waits until they acknowledge it), and a merge
-wait is listed however old it is. Otherwise it counts as done, acknowledged or
+requests are unmerged (from the task's own record, else the board; when
+neither knows, a "Ready to merge" card waits until they acknowledge it). A merge
+wait names its pull requests and is listed however old it is. Otherwise it counts as done, acknowledged or
 not. Times arrive already written in the operator's time zone, which is the
 host's, since the host is their own machine ("Thu 9:18 PM", with the date when
 older than six days). The snapshot is its own block in the prompt, apart from

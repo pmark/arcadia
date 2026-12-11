@@ -201,6 +201,19 @@ describe("cards about finished work", () => {
     expect(text.split("Failed or stuck:")[1]).toContain("Import timed out twice");
   });
 
+  it("keeps an older task record's unacknowledged merge wait, even where the board says none", () => {
+    const board0 = { steps: [{ code: "GC-1", project: "garden", kind: "agent", title: "x", detail: "", task: { id: "t1", pendingMerges: [] } }], killed: false } as unknown as Board;
+    const out = tldrSnapshot({ project, cards: [info({ id: "a", taskId: "t1", title: "Ready to merge: legacy" })], board: board0, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[0]).toContain("Ready to merge: legacy");
+  });
+
+  it("names the waiting pull request when the newest card has no link", () => {
+    const url = "https://github.com/example/garden/pull/218";
+    const resumed = { ...project, tasks: project.tasks.map((t) => (t.id === "t1" ? { ...t, pendingMerges: [url] } : t)) };
+    const out = tldrSnapshot({ project: resumed, cards: [info({ id: "b", taskId: "t1", title: "Done: resumed", links: [] })], board: null, since, now: NOW }).join("\n");
+    expect(out.split("Finished in the window:")[0]).toContain(url);
+  });
+
   it("dates a wait older than six days", () => {
     const text = snap([info({ id: "o2", taskId: "t9", title: "Ready to merge: Old page", createdAt: "2026-02-20T18:00:00Z" })]);
     expect(text).toContain("Fri, Feb 20, 10:00 AM");
