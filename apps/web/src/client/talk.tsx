@@ -1,0 +1,134 @@
+/**
+ * Talking to a Project's coordinator, shared by the Project's conversation
+ * and the floating companion (components/Companion.tsx). The turn in flight
+ * lives here, above both, so a message sent from the companion streams into
+ * the conversation too, and a turn survives the companion folding away.
+ *
+ * When the host runs the live coordinator, the operator's words go to it and
+ * its reply streams in as it is written; otherwise they are stored with the
+ * plain say verb.
+ */
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ConversationMessage } from "../contract/operator.ts";
+import { streamTurn, useCoordinatorStatus } from "./coordinator.ts";
+import { useOverHttp, useWrite } from "./data.tsx";
+
+export interface Pending {
+  /** The operator's stored message, once the host confirms it. */
+  said: ConversationMessage | null;
+  /** The coordinator's reply so far. */
+  text: string;
+  /** A tool the coordinator is using right now, e.g. Read. */
+  tool: string | null;
+  /** The stored reply, held until the refetched thread carries it. */
+  reply: ConversationMessage | null;
+}
+
+interface TalkCtx {
+  /** The turn in flight per Project slug. */
+  pending: Record<string, Pending | undefined>;
+  /** Sends the words; resolves false when nothing was stored, so the caller can put them back. */
+  send: (slug: string, text: string) => Promise<boolean>;
+  busy: boolean;
+  error: { slug: string; error: Error } | null;
+  /** The refetched thread now carries the turn: stop drawing it separately. */
+  settle: (slug: string) => void;
+}
+
+const Ctx = createContext<TalkCtx | null>(null);
+
+export function TalkProvider({ children }: { children: ReactNode }) {
+  const { run, busy, error } = useWrite();
+  const coordinator = useCoordinatorStatus(useOverHttp());
+  const [pending, setPending] = useState<Record<string, Pending | undefined>>({});
+  const [failedSlug, setFailedSlug] = useState<string | null>(null);
+  const turns = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const open = turns.current;
+    return () => open.forEach((t) => t.abort());
+  }, []);
+
+  const patch = useCallback((slug: string, fn: (p: Pending) => Pending) => {
+    setPending((all) => {
+      const p = all[slug];
+      return p ? { ...all, [slug]: fn(p) } : all;
+    });
+  }, []);
+  const settle = useCallback((slug: string) => {
+    setPending((all) => {
+      if (!all[slug]) return all;
+      const next = { ...all };
+      delete next[slug];
+      return next;
+    });
+  }, []);
+
+  const send = useCallback(
+    async (slug: string, t: string): Promise<boolean> => {
+      setFailedSlug(slug);
+      if (!coordinator.live) return !!(await run((s) => s.say(slug, t)));
+      const abort = new AbortController();
+      turns.current.get(slug)?.abort();
+      turns.current.set(slug, abort);
+      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null } }));
+      let said = false;
+      let stored: ConversationMessage | null = null;
+      await run(async () => {
+        try {
+          for await (const ev of streamTurn(slug, t, abort.signal)) {
+            if (ev.kind === "said") {
+              said = true;
+              const message = ev.message;
+              patch(slug, (p) => ({ ...p, said: message }));
+            } else if (ev.kind === "delta") patch(slug, (p) => ({ ...p, text: p.text + ev.text, tool: null }));
+            else if (ev.kind === "tool") patch(slug, (p) => ({ ...p, tool: ev.name }));
+            else if (ev.kind === "reply" || (ev.kind === "error" && ev.reply)) {
+              stored = ev.kind === "reply" ? ev.message : ev.reply!;
+              const message = stored;
+              patch(slug, (p) => ({ ...p, reply: message, tool: null }));
+            }
+            if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
+          }
+        } catch (e) {
+          if (abort.signal.aborted) return false;
+          throw e;
+        }
+        return true;
+      });
+      if (turns.current.get(slug) === abort) turns.current.delete(slug);
+      // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
+      if (!stored) settle(slug);
+      return said;
+    },
+    [coordinator.live, run, patch, settle]
+  );
+
+  return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle }}>{children}</Ctx.Provider>;
+}
+
+export function useTalk(): TalkCtx {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("useTalk outside TalkProvider");
+  return ctx;
+}
+
+/**
+ * The turn for one Project, cleared once the refetched thread carries its
+ * reply. Every view that draws the thread calls this, so whichever is on
+ * screen settles it.
+ */
+export function useTurn(slug: string, messages: ConversationMessage[] | undefined): Pending | undefined {
+  const { pending, settle } = useTalk();
+  const turn = pending[slug];
+  const replyId = turn?.reply?.id;
+  const arrived = !!replyId && !!messages?.some((m) => m.id === replyId);
+  useEffect(() => {
+    if (arrived) settle(slug);
+  }, [arrived, settle, slug]);
+  return turn;
+}
+
+/** Ask the companion to open (optionally on one Project) or fold. Voice and the conversation use this. */
+export function openCompanion(detail: { open: boolean; slug?: string } = { open: true }) {
+  window.dispatchEvent(new CustomEvent("arcadia:companion", { detail }));
+}

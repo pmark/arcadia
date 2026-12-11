@@ -32,6 +32,8 @@ export type Command =
   | { kind: "add-task"; text: string }
   | { kind: "tell"; text: string }
   | { kind: "go"; target: Target }
+  /** Open or fold the floating companion (components/Companion.tsx). */
+  | { kind: "companion"; open: boolean }
   | { kind: "unknown"; text: string };
 
 export interface ProjectName {
@@ -150,6 +152,9 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     return { kind: "add-task", text: (m?.[1] ?? task[1]).trim() };
   }
 
+  if (/^(?:close|hide|fold|dismiss) (?:the )?(?:messages|companion)$/.test(t)) return { kind: "companion", open: false };
+  if (/^(?:(?:open|show|show me|bring up) )?(?:the )?(?:messages|companion|my messages)$/.test(t)) return { kind: "companion", open: true };
+
   if (/^(?:tell|ask|message|say to)\s+(?:rowan|signal|relay|the coordinator|coordinator)\b/.test(t)) return { kind: "tell", text: raw };
 
   const nav = NAV.exec(t);
@@ -186,4 +191,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. Tell Rowan, then your message. Stop.";
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. Tell Rowan, then your message. Open messages, or close messages. Stop.";

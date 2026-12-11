@@ -111,6 +111,10 @@ To keep each step's pull requests fresh (and mark a step done when its pull requ
 
 Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
+## Talk from the corner (the companion)
+
+The coordinator lives in a small round button at the bottom-right corner of every page, folded by default so it covers nothing; the merge button sits just to its left. Tap it, press `/`, or say "open messages" (voice preview) to open its panel: the cards waiting on you across Projects, the newest unread line from any other Project's coordinator, the last few messages of the Project you're in (or the one you pick), and the composer. Escape, the fold button or "close messages" folds it again, and focus returns to the button. A message that lands while it is folded raises a count badge and one short peek above the button (announced politely to screen readers); a card waiting anywhere turns its ring amber. The Project page's "Talk to …" button opens the same panel. Seen marks live in the browser (`localStorage`), so a fresh browser starts quiet.
+
 ## Keep pull requests moving (PR flow, off by default)
 
 No pull request should sit ready and unmerged. With `ARCADIA_PR_FLOW=1` the app sweeps every open pull request in the registered Projects' repositories (plus `ARCADIA_PR_FLOW_REPOS` and `ARCADIA_COORDINATOR_REPOS`, comma-separated owner/name) every 10 minutes (`ARCADIA_PR_FLOW_MINUTES`) and sorts each into one stage with one move: needs a fix (Ellis), needs review (Sage), in review, checks running, draft, **ready to merge** or **stale** (untouched 7 days: archive). It starts the independent review a head needs on its own, once per head, two at a time, through the same review gate as the coordinator's merge verb.
