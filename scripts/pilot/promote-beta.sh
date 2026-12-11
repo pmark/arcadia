@@ -35,16 +35,40 @@ main() {
   fi
 
   if command -v gh >/dev/null 2>&1; then
-    local repo states
+    local repo runs page=1 chunk
     repo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo pmark/arcadia)"
-    # Every check run must have finished as success, skipped or neutral, and there must be some.
-    states="$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | .conclusion // "pending"] | unique | join(",")')"
-    [ -n "$states" ] || { echo "Refused: ${sha:0:7} has no checks yet. Wait for CI to start and finish." >&2; exit 3; }
+    # name=conclusion for every check run, every page.
+    runs=""
+    while :; do
+      chunk="$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100&page=$page" --jq '.check_runs[] | "\(.name)=\(.conclusion // "pending")"')"
+      [ -n "$chunk" ] || break
+      runs="${runs:+$runs
+}$chunk"
+      [ "$(printf '%s\n' "$chunk" | wc -l)" -ge 100 ] || break
+      page=$((page + 1))
+    done
+    # CI's required checks (ci.yml) must each have run; override with ARCADIA_REQUIRED_CHECKS.
+    local required="${ARCADIA_REQUIRED_CHECKS:-lint unit-1 unit-2 unit-3 unit-4 dashboard e2e}" name missing=""
+    for name in $required; do
+      printf '%s\n' "$runs" | grep -q "^$name=" || missing="${missing:+$missing,}$name"
+    done
+    [ -z "$missing" ] || { echo "Refused: ${sha:0:7} has no result yet for required checks ($missing). Wait for CI to finish." >&2; exit 3; }
+    # Every check run must have finished as success, skipped or neutral (skipped and neutral are how
+    # GitHub marks a job that didn't need to run); pending, failure, cancelled, timed_out,
+    # action_required, stale and startup_failure all refuse.
     local bad
-    bad="$(printf '%s' "$states" | tr ',' '\n' | grep -vxE 'success|skipped|neutral' | paste -sd, - || true)"
+    bad="$(printf '%s\n' "$runs" | grep -vE '=(success|skipped|neutral)$' | sort -u | paste -sd, - || true)"
     [ -z "$bad" ] || { echo "Refused: ${sha:0:7}'s checks aren't all passed ($bad). Wait for them, or pick another commit." >&2; exit 3; }
-    # Commit statuses too (e.g. arcadia/independent-review): none may be pending, failed or errored.
-    bad="$(gh api "repos/$repo/commits/$sha/status" --jq '[.statuses[] | select(.state != "success") | "\(.context)=\(.state)"] | join(",")')"
+    # Commit statuses too (e.g. arcadia/independent-review), every page: none may be pending, failed or errored.
+    page=1; bad=""
+    while :; do
+      chunk="$(gh api "repos/$repo/commits/$sha/status?per_page=100&page=$page" --jq '.statuses[] | "\(.context)=\(.state)"')"
+      [ -n "$chunk" ] || break
+      bad="${bad:+$bad,}$(printf '%s\n' "$chunk" | grep -v '=success$' | paste -sd, - || true)"
+      bad="${bad%,}"
+      [ "$(printf '%s\n' "$chunk" | wc -l)" -ge 100 ] || break
+      page=$((page + 1))
+    done
     [ -z "$bad" ] || { echo "Refused: ${sha:0:7} has commit statuses that haven't passed ($bad)." >&2; exit 3; }
   else
     echo "gh isn't installed, so the checks weren't read. Install gh to promote." >&2; exit 3

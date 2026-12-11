@@ -119,4 +119,4 @@ scripts/pilot/promote-beta.sh --dry-run   # what would go out
 scripts/pilot/promote-beta.sh             # promote main's head (or name a commit)
 ```
 
-It refuses a commit that isn't on `main`, that has no checks yet, whose checks or commit statuses aren't all passed (pending, failed, cancelled or anything else), or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.
+It refuses a commit that isn't on `main`, that is missing a result for any of CI's required checks (lint, unit-1 to unit-4, dashboard, e2e), whose check runs aren't all success, skipped or neutral (skipped and neutral are jobs GitHub didn't need to run; pending, failed, cancelled and anything else refuse), whose commit statuses aren't all success, or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.
