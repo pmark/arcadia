@@ -190,8 +190,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       if (pr.review.state !== "pass" || pr.mergeableState !== "blocked" || !slug || republished.has(once)) continue;
       republished.add(once);
       void opts.reviews.republish(requestFor(slug, pr)).then(
-        (sent) => sent && opts.onLog?.(`PR flow: republished the passing review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`),
-        () => {}
+        (sent) => {
+          if (sent) opts.onLog?.(`PR flow: republished the passing review of ${pr.repo}#${pr.number} at ${pr.headSha.slice(0, 7)}.`);
+          // Not sent (GitHub refused, or statuses are off): a later sweep tries again.
+          else republished.delete(once);
+        },
+        () => republished.delete(once)
       );
     }
 

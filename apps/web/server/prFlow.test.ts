@@ -29,7 +29,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -48,7 +48,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     republish: async (r) => {
       republished.push(`${r.repo}#${r.number}@${r.headSha}`);
       if (opts.afterRepublish) pull.mergeableState = opts.afterRepublish;
-      return true;
+      return opts.republishSends ?? true;
     }
   };
   const calls: string[] = [];
@@ -200,6 +200,14 @@ describe("PR flow presses", () => {
     await h.flow.sweep();
     await h.flow.sweep();
     expect(h.republished).toEqual(["acme/storefront#12@abc1234"]);
+  });
+
+  it("tries the republish again on a later sweep when it wasn't sent", async () => {
+    const h = harness({ prs: [open({ mergeableState: "blocked" })], republishSends: false });
+    await h.flow.sweep();
+    await new Promise((r) => setTimeout(r, 0));
+    await h.flow.sweep();
+    expect(h.republished).toEqual(["acme/storefront#12@abc1234", "acme/storefront#12@abc1234"]);
   });
 
   it("refuses when GitHub won't merge it cleanly", async () => {
