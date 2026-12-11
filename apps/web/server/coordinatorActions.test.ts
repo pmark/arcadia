@@ -56,6 +56,8 @@ describe("the quote gate", () => {
   it("matches whole words only", () => {
     expect(checkQuote("on", "What is the condition?")).toMatch(/aren't in/);
     expect(checkQuote("on", "turn it on")).toBeNull();
+    expect(checkQuote("on", "Le ne\u0301on est allumé")).toMatch(/aren't in/);
+    expect(checkQuote("on", "o\u0301 on")).toBeNull();
     expect(checkQuote("merge #1009", "ok, merge #1009.")).toBeNull();
   });
 });

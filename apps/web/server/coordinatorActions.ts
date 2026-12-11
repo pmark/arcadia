@@ -82,6 +82,7 @@ export const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-
 /** Lowercase, straight quotes, single spaces: how quotes and words are compared. */
 export function normalizeWords(text: string): string {
   return text
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
@@ -96,7 +97,7 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
   if (q.length < 2) return "The quote is too short to stand for the operator's word.";
   // Whole words only: "on" must not match inside "condition".
   const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
+  if (!new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
   return null;
 }
 
