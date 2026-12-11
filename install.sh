@@ -38,7 +38,7 @@ main() {
   BIN="$HOME/.local/bin"
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/arcadia"
   APP_ENV="$CONFIG_DIR/app.env"
-  PORT="${ARCADIA_PORT:-$(grep -s '^ARCADIA_PORT=' "$APP_ENV" | tail -1 | cut -d= -f2-)}"
+  PORT="${ARCADIA_PORT:-$({ grep -s '^ARCADIA_PORT=' "$APP_ENV" || true; } | tail -1 | cut -d= -f2-)}"
   PORT="${PORT:-3031}"
   OS="$(uname -s)"
   YES="${ARCADIA_YES:-0}"
