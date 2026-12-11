@@ -110,6 +110,8 @@ export interface PrFlowOptions {
 
 export interface PrFlow {
   view(): PrFlowView;
+  /** A sweep is running. */
+  busy(): boolean;
   sweep(): Promise<PrFlowView>;
   act(input: PrActInput): Promise<PrActResult>;
 }
@@ -487,7 +489,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     return refuse("Unknown move.");
   }
 
-  return { view: () => current, sweep, act };
+  return { view: () => current, busy: () => inFlight !== null, sweep, act };
 }
 
 function toFlowReview(status: ReviewStatus): FlowReview {

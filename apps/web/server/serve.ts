@@ -25,6 +25,7 @@ import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
+import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import type { ConversationTaskInput } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
@@ -185,6 +186,18 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
   if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
+  // Restart to run newly pulled code, only under the supervising `loop serve` (ARCADIA_APP_SELF_RESTART=1).
+  let closeForRestart: () => void = () => process.exit(RESTART_EXIT_CODE);
+  let flowBusy = () => false;
+  const selfRestart =
+    opts.prFlow?.pull && env[SUPERVISED_ENV] === "1"
+      ? createSelfRestart({
+          root: fileURLToPath(new URL("../../../", import.meta.url)),
+          busy: () => (reviews?.active?.() ?? 0) > 0 || flowBusy(),
+          exit: () => closeForRestart(),
+          log
+        })
+      : undefined;
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -204,7 +217,16 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                 const out: { slug: string; result: SyncResult }[] = [];
                 for (const p of (await source.portfolio()).projects) {
                   const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
-                  if (repoPath) out.push({ slug: p.slug, result: await syncDefaultBranch(repoPath) });
+                  if (!repoPath) continue;
+                  const result = await syncDefaultBranch(repoPath);
+                  out.push({ slug: p.slug, result });
+                  if (result.state === "updated") void selfRestart?.moved(repoPath, result.from, result.to).catch(() => {});
+                }
+                // The app's own checkout is kept current too when it restarts itself, registered or not.
+                if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
+                  const result = await syncDefaultBranch(selfRestart.root);
+                  out.push({ slug: "arcadia-app", result });
+                  if (result.state === "updated") void selfRestart.moved(selfRestart.root, result.from, result.to).catch(() => {});
                 }
                 return out;
               }
@@ -215,6 +237,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           onLog: log
         })
       : undefined;
+  if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
   const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow }));
@@ -223,6 +246,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  closeForRestart = () => {
+    server.close();
+    // Open event streams keep close() waiting; the supervisor starts the new app either way.
+    setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500).unref();
+  };
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.

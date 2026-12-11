@@ -90,6 +90,8 @@ export interface ReviewGate {
    * ready while it waits. Optional, so older fakes and gates still fit.
    */
   queued?(request: ReviewRequest, why: string): Promise<void>;
+  /** Reviews running now (a restart waits for none). */
+  active?(): number;
 }
 
 /**
@@ -233,6 +235,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       const { state, description } = statusOf(receipt);
       return send(request, state, description);
     },
+    active: () => running.size,
     async queued(request, why) {
       if (status(request).state !== "none") return;
       await send(request, "pending", "Waiting for an independent code review.", { phase: "queued", why });

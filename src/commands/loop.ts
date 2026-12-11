@@ -34,6 +34,28 @@ export const PR_FLOW_ENV = "ARCADIA_PR_FLOW";
 export const PR_FLOW_PINGS_ENV = "ARCADIA_PR_FLOW_PINGS";
 /** Starts Ellis on a pull request that can't merge without waiting for a press. Off unless set to 1 (needs launching on). */
 export const PR_FLOW_AUTO_FIX_ENV = "ARCADIA_PR_FLOW_AUTO_FIX";
+
+/** The exit code the app uses to ask for a restart (apps/web/server/selfRestart.ts RESTART_EXIT_CODE). */
+const APP_RESTART_EXIT_CODE = 75;
+
+/** Runs `loop serve` as a child with the same command and environment, starting it again each time it asks to. */
+async function superviseServe(): Promise<never> {
+  const { spawn } = await import("node:child_process");
+  let current: { kill(signal: NodeJS.Signals): boolean } | null = null;
+  // Ctrl-C reaches the child too (same process group); the supervisor waits for it and exits with its code.
+  process.on("SIGINT", () => {});
+  // A SIGTERM aimed at the supervisor alone is passed on, so the app never outlives it.
+  process.on("SIGTERM", () => void current?.kill("SIGTERM"));
+  for (;;) {
+    const code = await new Promise<number>((resolve) => {
+      const child = (current = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, ARCADIA_SERVE_SUPERVISED: "1" } }));
+      child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 128 : 1)));
+      child.on("error", () => resolve(1));
+    });
+    if (code !== APP_RESTART_EXIT_CODE) process.exit(code);
+    process.stdout.write(`${new Date().toISOString()} Starting the operator app again on the newly pulled code.\n`);
+  }
+}
 /** Arcadia merges ready pull requests itself, all but consequential ones (operator, 2026-12-11). */
 export const PR_FLOW_AUTO_MERGE_ENV = "ARCADIA_PR_FLOW_AUTO_MERGE";
 
@@ -357,6 +379,12 @@ export function registerLoopCommands(program: Command): void {
     .option("--allow-host <name...>", "Extra Host names to answer, e.g. this Mac's tailnet name (loopback only by default)"))
     .action((options: Opts & { port: string; allowHost?: string[] }) => run(async () => {
       if (process.env.ARCADIA_OPERATOR_APP !== "1") throw new Error("The operator app is off. Set ARCADIA_OPERATOR_APP=1 to serve it.");
+      // ARCADIA_APP_SELF_RESTART=1: this process only supervises; the app runs as its child and is started again
+      // whenever it exits asking to run newly pulled code (operator, 2026-12-11: "Restart itself when idle").
+      if (process.env.ARCADIA_APP_SELF_RESTART === "1" && process.env.ARCADIA_SERVE_SUPERVISED !== "1") {
+        await superviseServe();
+        return;
+      }
       const port = Number(options.port);
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid --port ${options.port}`);
       const loopApi = api(options);
