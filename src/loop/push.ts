@@ -159,6 +159,7 @@ export function pushBackends(config: LoopPushConfig, fetchImpl: Fetch = fetch): 
 }
 
 interface PushLog {
+  /** message is the line and its link: the same line about another task isn't a duplicate. */
   sent: { backend: string; message: string; at: string }[];
 }
 
@@ -183,15 +184,16 @@ export function guardedBackends(backends: PushBackend[], stateDir: string, now: 
     name: backend.name,
     async send(message) {
       const at = now().toISOString();
+      const key = `${message.message}\n${message.link ?? ""}`;
       const verdict = withFileLock(file, (): "send" | "duplicate" | "cap" => {
         const hourAgo = Date.parse(at) - 60 * 60_000;
         const log = read();
         log.sent = log.sent.filter((entry) => Date.parse(entry.at) > hourAgo);
         const mine = log.sent.filter((entry) => entry.backend === backend.name);
         const dedupSince = Date.parse(at) - PUSH_DEDUP_MINUTES * 60_000;
-        if (mine.some((entry) => entry.message === message.message && Date.parse(entry.at) > dedupSince)) return "duplicate";
+        if (mine.some((entry) => entry.message === key && Date.parse(entry.at) > dedupSince)) return "duplicate";
         if (mine.length >= PUSH_HOURLY_CAP) return "cap";
-        log.sent.push({ backend: backend.name, message: message.message, at });
+        log.sent.push({ backend: backend.name, message: key, at });
         writeJsonAtomic(file, log);
         return "send";
       });
@@ -202,7 +204,7 @@ export function guardedBackends(backends: PushBackend[], stateDir: string, now: 
       } catch (error) {
         withFileLock(file, () => {
           const log = read();
-          log.sent = log.sent.filter((entry) => !(entry.backend === backend.name && entry.at === at && entry.message === message.message));
+          log.sent = log.sent.filter((entry) => !(entry.backend === backend.name && entry.at === at && entry.message === key));
           writeJsonAtomic(file, log);
         });
         throw error;

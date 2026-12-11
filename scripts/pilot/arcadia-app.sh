@@ -120,7 +120,7 @@ service() {
 status() {
   load_env
   local port="${ARCADIA_PORT:-3031}"
-  if curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$port/"; then
+  if curl -sS -o /dev/null --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null; then
     echo "Arcadia is running: http://127.0.0.1:$port/"
     local host
     for host in ${ARCADIA_ALLOW_HOSTS:-}; do echo "On your phone: https://$host:$port/"; done

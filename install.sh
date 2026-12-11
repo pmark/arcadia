@@ -42,6 +42,7 @@ main() {
   PORT="${PORT:-3031}"
   OS="$(uname -s)"
   YES="${ARCADIA_YES:-0}"
+  EXISTING_WORKSPACE=0
   APP_URL=""
 
   title "Arcadia installer"
@@ -190,7 +191,7 @@ exec \"$REPO/scripts/arcadia\" \"\$@\"
 "
   write_file "$BIN/arcadia-app" "#!/bin/sh
 # Installed by Arcadia's install.sh.
-export ARCADIA_REPO=\"\${ARCADIA_REPO:-$REPO}\"
+export ARCADIA_REPO=\"$REPO\"
 export PATH=\"$BIN:\$PATH\"
 exec bash \"$REPO/scripts/pilot/arcadia-app.sh\" \"\$@\"
 "
@@ -267,7 +268,7 @@ ensure_workspace() {
   current="$(printf '%s' "$json" | node_json 'd.data && d.data.defaultWorkspace || ""')" || die "Couldn't read Arcadia's user config."
   if [ -n "$current" ]; then
     [ -d "$current" ] || die "Your default workspace $current is missing (an unmounted drive?). The installer won't replace it; fix that and run this again."
-    ok "Workspace: $current (already set up)"; WORKSPACE="$current"; return
+    ok "Workspace: $current (already set up)"; WORKSPACE="$current"; EXISTING_WORKSPACE=1; return
   fi
   if [ ! -f "$WORKSPACE/config/arcadia.json" ]; then
     arcadia init "$WORKSPACE" >/dev/null || die "Couldn't create the workspace at $WORKSPACE."
@@ -377,7 +378,9 @@ setup_notifications() {
   current="$(arcadia loop notify status --json 2>/dev/null | node_json "[d.ntfy.enabled&&'ntfy',d.pushover.enabled&&'pushover',d.discord.enabled&&'discord'].filter(Boolean).join(', ')" || true)"
   if [ -n "$current" ] && [ -z "$choice" ]; then
     ok "Notifications on: $current"
-    if [ -n "$APP_URL" ]; then arcadia loop notify ntfy "$(on_or_off ntfy)" --app-url "$APP_URL" >/dev/null 2>&1 || true; fi
+    local have_url
+    have_url="$(arcadia loop notify status --json 2>/dev/null | node_json 'd.appUrl||""' || true)"
+    if [ -n "$APP_URL" ] && [ -z "$have_url" ]; then arcadia loop notify ntfy "$(on_or_off ntfy)" --app-url "$APP_URL" >/dev/null 2>&1 || true; fi
     return
   fi
   if [ -z "$choice" ]; then
@@ -396,7 +399,7 @@ setup_notifications() {
     ntfy)
       arcadia loop notify ntfy on ${url_args[@]+"${url_args[@]}"} >/dev/null || { warn "Couldn't turn on ntfy."; return; }
       local topic
-      topic="$(arcadia loop notify status --json | node_json 'd.ntfy.topic')"
+      topic="$(arcadia loop notify status --json | node_json 'd.ntfy.topic')" || die "Couldn't read the ntfy topic back."
       ok "ntfy is on. Your private topic: $BOLD$topic$OFF"
       if command -v pbcopy >/dev/null 2>&1; then printf '%s' "$topic" | pbcopy; note "It's on your clipboard, and on your iPhone's too if Handoff is on."; fi
       note "On your iPhone: install 'ntfy' from the App Store, open it, tap +, paste the topic, Subscribe."
@@ -468,10 +471,21 @@ EOF
   ok "App settings: $APP_ENV"
 }
 
-port_busy() { curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null; }
+# Any HTTP answer at all means something listens on the port.
+is_installed_service() { [ -f "$HOME/Library/LaunchAgents/dev.arcadia.app.plist" ] || [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service" ]; }
+
+port_busy() { curl -sS -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null; }
 
 install_service() {
   if [ "${ARCADIA_NO_SERVICE:-0}" = 1 ]; then note "No background service (ARCADIA_NO_SERVICE=1). Start it by hand: arcadia-app serve"; return; fi
+  # A workspace that was here before the installer may be someone's live one: a
+  # background app on it would send pings and act unattended. Ask; never by default.
+  if [ "$EXISTING_WORKSPACE" = 1 ] && ! is_installed_service; then
+    if ! interactive || ! confirm "This Mac already had an Arcadia workspace ($WORKSPACE). Run a background app on it too?" N; then
+      note "No background service for an existing workspace. Start it by hand when you want it: arcadia-app serve"
+      return
+    fi
+  fi
   # Where this shell finds mise, Claude Code and gh comes first, so the service finds the same ones.
   local path_value="$BIN" tool dir
   for tool in "$(mise_bin)" "$(command -v claude 2>/dev/null || true)" "$(command -v gh 2>/dev/null || true)"; do
@@ -522,6 +536,10 @@ EOF
     done
     ok "Runs at login (launchd: $label)"
   elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    if port_busy && ! systemctl --user is-active --quiet arcadia-app.service; then
+      warn "Something else already answers on port $PORT, so the service isn't installed. Stop it, or set ARCADIA_PORT, and run this again."
+      return
+    fi
     local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/arcadia-app.service"
     mkdir -p "$(dirname "$unit")" "${XDG_STATE_HOME:-$HOME/.local/state}/arcadia"
     cat >"$unit" <<EOF
@@ -541,7 +559,7 @@ StandardError=append:${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/app.log
 [Install]
 WantedBy=default.target
 EOF
-    systemctl --user daemon-reload && systemctl --user enable --now arcadia-app.service >/dev/null 2>&1 \
+    systemctl --user daemon-reload && systemctl --user enable arcadia-app.service >/dev/null 2>&1 && systemctl --user restart arcadia-app.service \
       && ok "Runs at login (systemd user service arcadia-app)" || warn "systemd refused the service. Start it by hand: arcadia-app serve"
   else
     note "No service manager found. Start the app by hand: arcadia-app serve"

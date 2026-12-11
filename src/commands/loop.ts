@@ -456,7 +456,9 @@ export function registerLoopCommands(program: Command): void {
       const backends = digestBackends(config, { stateDir: loopApi.store.stateDir, workspace });
       if (!backends.length) throw new Error("No notification backend is on. Turn one on: arcadia loop notify ntfy on");
       const base = config.appUrl?.replace(/\/+$/, "");
-      const sent = await sendToAll(backends, { message: options.message, link: base ? `${base}/#/` : null, kind: "attention" });
+      // The time keeps a second test inside the duplicate window from being dropped.
+      const stamp = new Date().toTimeString().slice(0, 8);
+      const sent = await sendToAll(backends, { message: `${options.message} (${stamp})`, link: base ? `${base}/#/` : null, kind: "attention" });
       print(options, { sent }, () => [`Sent through ${sent.join(", ")}.`]);
     })());
 
