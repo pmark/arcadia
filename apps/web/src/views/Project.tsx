@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
-import { useRead, useWrite } from "../client/data.tsx";
+import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
+import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { Insignia } from "../components/Insignia.tsx";
+import { DocGlyph } from "./Conversation.tsx";
 import { href, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
@@ -49,6 +52,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           <h1 className="t-title">{p.title}</h1>
           <StatusPair status={health} size="sm" word={p.settings.paused ? "Paused" : undefined} />
         </div>
+        <MemoryChip slug={slug} people={crew} />
         <button
           type="button"
           className="btn"
@@ -91,6 +95,36 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
 
       {sheet && <RecordSheet project={p} people={crew} sheet={sheet} />}
     </div>
+  );
+}
+
+/**
+ * What the coordinator knows: the Project's docs index, which a fresh
+ * coordinator session is given (server/memory.ts). Shown only when a live
+ * coordinator answers here, so the claim is true. Opens the Docs tab.
+ */
+function MemoryChip({ slug, people }: { slug: string; people: Persona[] }) {
+  const coordinator = useCoordinatorStatus(useOverHttp());
+  const docs = useRead(`docs:${slug}`, (s) => s.docs(slug));
+  if (!coordinator.live || !docs.data) return null;
+  const persona = coordinator.persona ?? "rowan";
+  const name = people.find((p) => p.id === persona)?.name ?? "The coordinator";
+  const n = docs.data.entries.length;
+  const sentence = n === 0 ? `${name} has no notes yet: ${docs.data.indexPath} is empty or missing` : `${name} knows ${n} ${n === 1 ? "note" : "notes"} from ${docs.data.indexPath}`;
+  return (
+    <a className="ref memory-chip" href={href({ name: "project", slug, tab: "docs", sheet: null })} aria-label={`${sentence}. Open the docs.`} title="What the coordinator knows about this project">
+      <Insignia persona={persona} size="md" people={people} />
+      <span className="memory-words" aria-hidden="true">
+        {n === 0 ? (
+          <>{name} has no notes yet</>
+        ) : (
+          <>
+            {name} knows <strong>{n} {n === 1 ? "note" : "notes"}</strong> from {docs.data.indexPath}
+          </>
+        )}
+      </span>
+      <DocGlyph />
+    </a>
   );
 }
 

@@ -1062,6 +1062,10 @@ a {
   .wordmark {
     display: none;
   }
+  /* The memory chip keeps its glyphs; its words stay in the accessible name. */
+  .memory-chip .memory-words {
+    display: none;
+  }
 }
 
 /* Phone: one pane of the Project room at a time. */
