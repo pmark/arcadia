@@ -89,6 +89,9 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       },
       close: async (repo, n) => {
         calls.push(`close ${repo}#${n}`);
+      },
+      updateBranch: async (repo, n, sha) => {
+        calls.push(`update ${repo}#${n}@${sha}`);
       }
     },
     launch: opts.launch ? {} : undefined,
@@ -99,6 +102,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];
     },
     settleMs: 1,
+    resweepMs: 60 * 60_000,
     ping: (p) => {
       pings.push(p);
     },
@@ -133,6 +137,15 @@ describe("PR flow sweep", () => {
     expect(view.prs[0].stage).toBe("reviewing");
     await h.flow.sweep();
     expect(h.started).toHaveLength(1);
+  });
+
+  it("brings a branch that is only behind up to date itself, once per head, never a fork's", async () => {
+    const h = harness({ prs: [open({ mergeableState: "behind" }), open({ number: 13, mergeableState: "behind", headRepo: "someone/storefront" })] });
+    const view = await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("update"))).toEqual(["update acme/storefront#12@abc1234"]);
+    expect(view.prs[0]).toMatchObject({ owner: "arcadia", move: "wait" });
+    await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("update"))).toHaveLength(1);
   });
 
   it("tells GitHub a head waits for a reviewer when the review slots are full, once per head", async () => {

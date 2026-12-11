@@ -26,6 +26,7 @@ import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
   escalate,
+  fixable,
   operatorMergeReason,
   placePrs,
   prKey,
@@ -63,7 +64,11 @@ export interface PrFlowOptions {
   /** The registered Project whose checkout is this repository, or null. */
   projectOf: (repo: string) => Promise<string | null>;
   reviews: ReviewGate;
-  pulls: PullRequests & { close(repo: string, number: number): Promise<void> };
+  pulls: PullRequests & {
+    close(repo: string, number: number): Promise<void>;
+    /** Merges the base into the head on GitHub (no conflicts), pinned to the head seen; absent means a fix worker does it. */
+    updateBranch?(repo: string, number: number, headSha: string): Promise<void>;
+  };
   /** Launch deps (ARCADIA_BOARD_LAUNCH=1); without them Fix is off. */
   launch?: unknown;
   /** Sends one escalation ping (Discord); absent means no pings. */
@@ -87,6 +92,8 @@ export interface PrFlowOptions {
   autoMerge?: boolean;
   /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
+  /** After the sweep merges something, how soon to read GitHub again (default a minute). */
+  resweepMs?: number;
   /** Merges the sweep may make at once. */
   maxAutoMerges?: number;
   /** How long to wait for GitHub to settle after republishing a review status (tests shorten it). */
@@ -109,6 +116,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoReviewed = new Set<string>();
   /** Heads the sweep has already tried to fix, so a failing or unfixable one isn't retried every sweep. */
   const autoFixed = new Set<string>();
+  /** Heads the sweep has asked GitHub to update from their base. */
+  const updated = new Set<string>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
   const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
@@ -230,6 +239,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       );
     }
 
+    let resweepSoon = false;
     // Who merges: Arcadia merges a ready pull request itself unless the merge is consequential.
     if (opts.autoMerge) {
       for (const pr of prs) {
@@ -252,6 +262,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         else Object.assign(pr, { owner: "arcadia", move: "merge", why: "Reviewed, green, merges cleanly and nothing in it is consequential. Arcadia merges it." });
       }
       let merges = 0;
+
       for (const pr of [...prs]) {
         if (pr.owner !== "arcadia" || merges >= (opts.maxAutoMerges ?? 3)) continue;
         const slug = slugOf.get(prKey(pr));
@@ -261,6 +272,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha).catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
         if (outcome.ok) {
           prs = prs.filter((p) => p !== pr);
+          resweepSoon = true;
           record({ move: "merge", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
           await note(slug, `${outcome.line} (Arcadia merged it: reviewed, green and nothing in it needed your call.)`);
           opts.onLog?.(`PR flow: ${outcome.line} (automatic)`);
@@ -272,6 +284,27 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           pr.why = `Arcadia's merge didn't go through: ${outcome.line}`;
           // Three failures on one head: hand it to the operator rather than retry quietly forever.
           if (failed >= 3) Object.assign(pr, { owner: "operator", move: "merge" });
+        }
+      }
+    }
+
+    // A merge moves the base under every other pull request: read GitHub again once it has recomputed, rather than show them ready for ten minutes.
+    if (resweepSoon) setTimeout(() => void sweep().catch(() => {}), opts.resweepMs ?? 60_000).unref?.();
+
+    // A branch that is only behind its base needs no worker: GitHub merges the base in, and the new head gets its own review.
+    if (opts.pulls.updateBranch) {
+      for (const pr of prs) {
+        const once = `${prKey(pr)}@${pr.headSha}`;
+        if (pr.mergeableState !== "behind" || pr.draft || !fixable(pr) || updated.has(once)) continue;
+        updated.add(once);
+        try {
+          await opts.pulls.updateBranch(pr.repo, pr.number, pr.headSha);
+          Object.assign(pr, { owner: "arcadia", move: "wait", why: `It was behind ${pr.baseRef}; Arcadia merged ${pr.baseRef} into it. Its new head gets a fresh review.` });
+          record({ move: "update-branch", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+          opts.onLog?.(`PR flow: updated ${pr.repo}#${pr.number} from ${pr.baseRef}.`);
+        } catch (error) {
+          // A conflict GitHub can't merge on its own goes to a fix worker, like any other.
+          opts.onLog?.(`PR flow: couldn't update ${pr.repo}#${pr.number} from ${pr.baseRef}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     }
