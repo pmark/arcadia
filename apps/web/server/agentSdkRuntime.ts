@@ -22,6 +22,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 import type { CoordinatorAction } from "./coordinatorActions.ts";
 import { TLDR_BRIEF } from "./tldr.ts";
+import { tmpdir } from "node:os";
+import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -84,7 +86,15 @@ interface SdkMessage {
   error?: string;
 }
 
-type QueryFn = (params: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<SdkMessage>;
+/** A user message in the SDK's streaming input form, used when a turn carries pictures. */
+export interface SdkUserMessage {
+  type: "user";
+  message: { role: "user"; content: ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: string; data: string } })[] };
+  parent_tool_use_id: null;
+  session_id: string;
+}
+
+type QueryFn = (params: { prompt: string | AsyncIterable<SdkUserMessage>; options: Record<string, unknown> }) => AsyncIterable<SdkMessage>;
 
 /** Builds the in-process MCP server for a turn's verbs. */
 type McpBuilder = (actions: CoordinatorAction[]) => Promise<unknown>;
@@ -170,11 +180,11 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         mcpServers,
         strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
-        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step")) },
         ...(opts.model ? { model: opts.model } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
-      const said = withContext(input.context, input.text, !!input.resume);
+      const said = withContext(input.context, withAbout(input.about, input.pictures?.map((p) => p.ref), input.text), !!input.resume);
       // The TLDR snapshot is live state for this turn, not conversation history, so it gets its own block.
       const withSnapshot = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
       // The Project's memory comes first, so everything after it reads in its light.
@@ -183,8 +193,12 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
       let text = "";
       let blockHadText = false;
       let apiError: string | undefined;
+      // Pictures go in as image blocks, which only the streaming input form carries. The input stays open
+      // until the turn's result, so the SDK's permission and tool callbacks keep their channel.
+      const ended = deferred();
+      const sent: string | AsyncIterable<SdkUserMessage> = input.pictures?.length ? pictureInput(prompt, input.pictures, ended.promise) : prompt;
       try {
-        for await (const msg of query({ prompt, options })) {
+        for await (const msg of query({ prompt: sent, options })) {
           if (msg.session_id && msg.type === "system" && msg.subtype === "init") yield { kind: "session", id: msg.session_id };
           if (msg.type === "stream_event" && msg.event && !msg.parent_tool_use_id) {
             const ev = msg.event;
@@ -202,6 +216,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
           }
           if (msg.type === "assistant" && msg.error && !msg.parent_tool_use_id) apiError = msg.error;
           if (msg.type === "result") {
+            ended.resolve();
             if (msg.subtype === "success" && (msg.is_error || apiError)) {
               yield { kind: "error", message: [apiError, msg.result].filter(Boolean).join(": ") || "the turn failed" };
             } else if (msg.subtype === "success") {
@@ -219,6 +234,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         yield { kind: "error", message: error instanceof Error ? error.message : String(error) };
         return;
       } finally {
+        ended.resolve();
         input.signal.removeEventListener("abort", onAbort);
       }
       yield { kind: "done", text };
@@ -226,7 +242,79 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
   };
 }
 
-export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr"): string {
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** One user message with the pictures first and the words after, held open until `until` settles. */
+export async function* pictureInput(text: string, pictures: { type: string; data: string }[], until: Promise<void>): AsyncGenerator<SdkUserMessage> {
+  yield {
+    type: "user",
+    message: { role: "user", content: [...pictures.map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type, data: p.data } })), { type: "text" as const, text }] },
+    parent_tool_use_id: null,
+    session_id: ""
+  };
+  await until;
+}
+
+/** The item the operator is pointing at, and their pictures, before their words. */
+export function withAbout(about: string[] | undefined, pictureRefs: string[] | undefined, text: string): string {
+  const head: string[] = [];
+  if (about?.length) head.push("What the operator is looking at (read from the records just now):", ...about);
+  if (pictureRefs?.length) head.push(`They added ${pictureRefs.length === 1 ? "a picture, shown above" : `${pictureRefs.length} pictures, shown above in order`} (${pictureRefs.join(", ")}). Look at ${pictureRefs.length === 1 ? "it" : "them"} closely: they are usually a screenshot of what they see.`);
+  if (!head.length) return text;
+  return `${head.join("\n")}\n\nTheir words:\n${text}`;
+}
+
+/**
+ * The ask router's classifier on the Agent SDK: one model turn with no tools
+ * at all, in an empty folder, that sees the pictures and answers JSON. Any
+ * failure is null, and the router asks the operator instead.
+ */
+export function createAgentSdkClassifier(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): RouteClassifier {
+  return async ({ text, pictures, candidates }) => {
+    const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), opts.timeoutMs ?? 45_000);
+    const ended = deferred();
+    const prompt = classifierPrompt(text, candidates, pictures.length);
+    const input = pictures.length ? pictureInput(prompt, pictures.map((p) => ({ type: p.type, data: p.bytes.toString("base64") })), ended.promise) : prompt;
+    let reply = "";
+    try {
+      for await (const msg of query({
+        prompt: input,
+        options: {
+          cwd: tmpdir(),
+          abortController,
+          tools: [],
+          disallowedTools: [...READ_ONLY_TOOLS, ...NEVER],
+          canUseTool: async () => ({ behavior: "deny", message: "No tools here." }),
+          settingSources: [],
+          mcpServers: {},
+          strictMcpConfig: true,
+          maxTurns: 1,
+          systemPrompt: "You sort an operator's message to the right Project. Reply with one JSON object only.",
+          ...(opts.model ? { model: opts.model } : {})
+        }
+      })) {
+        if (msg.type === "result") {
+          ended.resolve();
+          if (msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
+        }
+      }
+    } catch {
+      return null;
+    } finally {
+      ended.resolve();
+      clearTimeout(timer);
+    }
+    return parseGuess(reply);
+  };
+}
+
+export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr", canRevise = false): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
@@ -244,6 +332,11 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
   } else {
     lines.push("You cannot approve plans, answer cards, merge or start work.");
   }
+  lines.push(
+    "When the operator reports a problem (often with a screenshot, often about a step they are following), solve it like a good engineer: say what the screenshot shows, find the cause (read the Project's config and code; name the file and line), say it in one plain sentence, then move it forward. Distinguish a wrong step (the instructions can't work as written) from a real fault in the Project."
+  );
+  if (canAct) lines.push("Then act: start a task for the fix in the Project (persona and observable acceptance), and if the step's words are wrong, fix them too. Say both in a line each.");
+  if (canRevise) lines.push("This turn you may rewrite the step they are asking about with revise_step: keep it short, one action per line, the real place to click or the real text to copy. Rewrite it when its words are wrong, missing a precondition, or depend on a fix: then say what to wait for.");
   lines.push("If the operator asks for a change you can't make, say what you would propose and that they can add it as a task or proposal in the app; don't claim you did it.");
   if (skin === "tldr") lines.push("", TLDR_BRIEF);
   return lines.join("\n");

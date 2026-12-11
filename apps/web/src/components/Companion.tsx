@@ -19,7 +19,10 @@ import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio }
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { href, usePlace } from "../client/router.ts";
-import { useTalk, useTurn } from "../client/talk.tsx";
+import { useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
+import type { About } from "../contract/operator.ts";
+import { AskBox } from "./AskBox.tsx";
+import { PictureStrip, picturesOf } from "./AskParts.tsx";
 import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { Failed } from "./Reading.tsx";
 import { Insignia } from "./Insignia.tsx";
@@ -102,6 +105,10 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
 
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<string | null>(() => here ?? loadLast());
+  // "Work it out": with no Project or item in view, the host reads the message for its Project (askRoute.ts).
+  const [auto, setAuto] = useState(() => !here);
+  // "Ask about this": the item the companion was opened on, until the operator takes it off.
+  const [about, setAbout] = useState<{ about: About; label: string } | null>(null);
   const [seen, setSeen] = useState<Seen>(loadSeen);
   const fab = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -109,7 +116,10 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
 
   // Where the operator is, the companion talks to that Project.
   useEffect(() => {
-    if (here) setTarget(here);
+    if (here) {
+      setTarget(here);
+      setAuto(false);
+    }
   }, [here]);
   const slug = target && slugs.includes(target) ? target : (here ?? slugs[0] ?? null);
   useEffect(() => {
@@ -166,7 +176,10 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   }, [peek]);
 
   const show = useCallback((on: boolean, to?: string) => {
-    if (to) setTarget(to);
+    if (to) {
+      setTarget(to);
+      setAuto(false);
+    }
     setPeek(null);
     setOpen(on);
   }, []);
@@ -180,9 +193,12 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   // Others ask: the conversation's Reply button, voice.
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ open: boolean; slug?: string }>).detail;
+      const d = (e as CustomEvent<CompanionAsk>).detail;
       if (d?.open === false) fold();
-      else show(true, d?.slug);
+      else {
+        setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
+        show(true, d?.slug);
+      }
     };
     window.addEventListener("arcadia:companion", on);
     return () => window.removeEventListener("arcadia:companion", on);
@@ -242,7 +258,19 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
           slug={slug}
           slugs={slugs}
           titleOf={titleOf}
-          onTarget={setTarget}
+          onTarget={(to) => {
+            setAbout(null);
+            if (to === null) setAuto(true);
+            else {
+              setAuto(false);
+              setTarget(to);
+            }
+          }}
+          onRouted={setTarget}
+          auto={auto && !!coordinator.route && !about}
+          canAuto={!!coordinator.route}
+          about={about}
+          onClearAbout={() => setAbout(null)}
           onFold={fold}
           thread={data?.[slug]}
           seenAt={seen[slug]}
@@ -295,7 +323,14 @@ interface PanelProps {
   slug: string;
   slugs: string[];
   titleOf: (slug: string) => string;
-  onTarget: (slug: string) => void;
+  /** null: let the host work out the Project. */
+  onTarget: (slug: string | null) => void;
+  /** Where a "work it out" message went, so its reply shows here. */
+  onRouted: (slug: string) => void;
+  auto: boolean;
+  canAuto: boolean;
+  about: { about: About; label: string } | null;
+  onClearAbout: () => void;
   onFold: () => void;
   thread: ConversationMessage[] | undefined;
   seenAt: string | undefined;
@@ -310,23 +345,11 @@ interface PanelProps {
   cardTitle: (id: string) => string | undefined;
 }
 
-function Panel({ ref, field, slug, slugs, titleOf, onTarget, onFold, thread, seenAt, unread, asks, here, persona, name, people, live, actions, cardTitle }: PanelProps) {
-  const { send, busy, error } = useTalk();
+function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, thread, seenAt, unread, asks, here, persona, name, people, live, actions, cardTitle }: PanelProps) {
+  const { error } = useTalk();
   const turn = useTurn(slug, thread);
-  // A draft per Project, kept while the panel folds and opens again.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const text = drafts[slug] ?? "";
-  const setText = (t: string) => setDrafts((d) => ({ ...d, [slug]: t }));
   // Seen marks move as soon as the panel opens; keep the "new" line where it was when it opened.
   const [newSince] = useState(seenAt);
-
-  const submit = async () => {
-    const t = text.trim();
-    if (!t || busy) return;
-    setText("");
-    const ok = await send(slug, t);
-    if (!ok) setDrafts((d) => ({ ...d, [slug]: d[slug] || t }));
-  };
 
   // Keep the newest line in view as the thread grows or the reply streams in.
   const body = useRef<HTMLDivElement>(null);
@@ -339,7 +362,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onFold, thread, see
   const shown = (thread ?? []).filter((m) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id).slice(-RECENT);
   const firstNew = shown.find((m) => m.from.kind === "persona" && newSince && m.at > newSince)?.id;
   const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
-  const placeholder = actions ? `Ask ${name}, or give it work…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
+  const placeholder = about ? `What about it? Paste a screenshot if it helps…` : auto ? `Ask ${name} anything; it works out the Project…` : actions ? `Ask ${name}, or give it work…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
 
   return (
     <div
@@ -364,7 +387,8 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onFold, thread, see
           </h2>
           <label className="companion-to t-small">
             <span>in</span>
-            <select value={slug} onChange={(e) => onTarget(e.target.value)} aria-label="Project to talk about">
+            <select value={auto ? "" : slug} onChange={(e) => onTarget(e.target.value || null)} aria-label="Project to talk about">
+              {canAuto && <option value="">any Project (works it out)</option>}
               {slugs.map((s) => (
                 <option key={s} value={s}>
                   {titleOf(s)}
@@ -448,36 +472,19 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onFold, thread, see
         )}
       </div>
 
-      <form
-        className="companion-composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <label className="sr-only" htmlFor="companion-say">
-          Message {name} in {titleOf(slug)}
-        </label>
-        <textarea
-          id="companion-say"
-          ref={field}
-          rows={2}
-          value={text}
-          placeholder={placeholder}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()} aria-label="Send">
-          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
-          </svg>
-        </button>
-      </form>
+      <AskBox
+        slug={auto ? null : slug}
+        about={about?.about}
+        aboutLabel={about?.label}
+        onClearAbout={onClearAbout}
+        onSent={(to) => auto && onRouted(to)}
+        name={name}
+        projectTitle={titleOf(slug)}
+        titleOf={titleOf}
+        placeholder={placeholder}
+        field={field}
+        id="companion-say"
+      />
       {actions && <p className="t-small companion-hint">{name} starts the work you ask for. Merges, and anything that can't be undone, wait for your word.</p>}
       {error?.slug === slug && <Failed error={error.error} />}
     </div>
@@ -499,6 +506,7 @@ function Line({ message, people, fresh = false, cardTitle }: { message: Conversa
       {fresh && <span className="companion-new t-label">New</span>}
       <span className="sr-only">{who}: </span>
       <p className="companion-bubble">{messageWords(message, cardTitle)}</p>
+      <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
     </li>
   );
 }

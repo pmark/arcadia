@@ -38,6 +38,8 @@ export interface CoordinatorAction {
 export interface ActionTurn {
   slug: string;
   operatorWords: string;
+  /** The Focus Board step the operator is asking about this turn ("Ask about this"), which revise_step may rewrite. */
+  stepCode?: string;
 }
 
 /** A pull request, as the merge verb needs it. */
@@ -378,6 +380,52 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           }
         }
       },
+      ...(turn.stepCode && opts.source.reviseStep
+        ? [
+            {
+              name: "revise_step",
+              description: `Rewrite the words of Focus Board step ${turn.stepCode}, the step the operator is asking about this turn, when they are wrong or unclear (a missing setting, a wrong place to look, a step that can't work as written). The earlier wording is kept on the step and can be put back. Never changes whether it is done, its ticks' meaning or its task. Only this step; needs no quote. Tell the operator what changed.`,
+              params: {
+                why: { type: "string", description: "Why it changes, in one plain sentence." },
+                title: { type: "string", description: "A new title, if it changes.", optional: true },
+                detail: { type: "string", description: "A new one-paragraph detail, if it changes.", optional: true },
+                instructions: {
+                  type: "string",
+                  description:
+                    "The operator's step only: the whole new list of instructions, one per line, in order. A line may end with ' | copy: <text to copy>' and/or ' | link: <https URL>'. Replaces every line, so include the unchanged ones too.",
+                  optional: true
+                }
+              },
+              run: async (args: Record<string, unknown>) => {
+                const code = turn.stepCode!;
+                const attempt = { project: turn.slug, verb: "revise_step", args: { ...args, code } };
+                try {
+                  const { why, title, detail, instructions } = args;
+                  if (typeof why !== "string" || !why.trim()) throw new Error("why is required.");
+                  const revision = {
+                    why: why.trim(),
+                    ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
+                    ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}),
+                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) } : {})
+                  };
+                  record({ ...attempt, outcome: "attempt" });
+                  const step = await opts.source.reviseStep!(code, revision);
+                  safeRecord({ ...attempt, outcome: "done" });
+                  try {
+                    await note(turn.slug, `${personaName(persona)} rewrote ${step.code}, “${step.title}”: ${revision.why}`);
+                  } catch {
+                    return `Rewrote ${step.code}, but its note couldn't be added to the conversation; mention it in your reply.`;
+                  }
+                  return `Rewrote ${step.code}. It now reads: “${step.title}”${step.instructions?.length ? `, ${step.instructions.length} instructions` : ""}. The earlier wording is kept. Its ticks were cleared if the instructions changed.`;
+                } catch (error) {
+                  const reason = error instanceof Error ? error.message : String(error);
+                  safeRecord({ ...attempt, outcome: "failed", reason });
+                  return `Not done. ${reason}`;
+                }
+              }
+            } satisfies CoordinatorAction
+          ]
+        : []),
       {
         name: "set_loop",
         description:
@@ -392,6 +440,26 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
     ];
     return verbs;
   };
+}
+
+/** Instruction lines as revise_step takes them: "text | copy: ... | link: https://...". */
+export function parseInstructionLines(text: string): { text: string; command?: string; link?: string }[] {
+  return text
+    .split(/\n/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [head, ...rest] = line.split(/\s+\|\s+/);
+      const out: { text: string; command?: string; link?: string } = { text: head.trim() };
+      for (const piece of rest) {
+        const m = /^(copy|link):\s*(.+)$/i.exec(piece.trim());
+        if (!m) out.text += ` | ${piece}`;
+        else if (m[1].toLowerCase() === "copy") out.command = m[2].trim();
+        else if (/^https:\/\//.test(m[2].trim())) out.link = m[2].trim();
+        else throw new Error(`Links must be https URLs: ${m[2].trim()}`);
+      }
+      return out;
+    });
 }
 
 /**
