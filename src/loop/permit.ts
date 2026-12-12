@@ -156,10 +156,10 @@ export function describeAsk(tool: string, input: Record<string, unknown>): { act
   if (tool === "WebSearch") return { action: "search the web", ...shown(text("query")) };
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
     const file = text("file_path") || text("notebook_path");
-    return { action: `change ${path.basename(file) || "a file"}`, ...shown(file) };
+    return { action: `change ${path.basename(file) || "a file"}`, ...shown(`${file}\n\n${JSON.stringify(input, null, 2)}`, true) };
   }
   if (tool === "Read") return { action: `read ${path.basename(text("file_path")) || "a file"}`, ...shown(text("file_path")) };
-  return { action: `use ${tool}`, ...shown(JSON.stringify(input)) };
+  return { action: `use ${tool}`, ...shown(JSON.stringify(input, null, 2), true) };
 }
 
 /** A command as a code block whose fence can't be closed from inside it. */
@@ -200,15 +200,17 @@ export function askOptions(tool: string, input: Record<string, unknown>): { id: 
   // Never ask for a yes to something the card can't show in full.
   if (!complete) return [deny, { id: "deny-long", label: "Don't allow (too long to show)", consequence: "The worker is told the request was too long to review; it finishes without it." }];
   const options = [{ id: "allow", label: "Allow once", consequence: `The worker may ${action} this once, then carries on.` }];
-  if (alwaysScope(tool, input)) {
-    options.push({ id: "always", label: "Allow for this run", consequence: `The worker may ${action} again without asking until it finishes.` });
+  const scope = alwaysScope(tool, input);
+  if (scope) {
+    const covers = scope.startsWith("Bash:") ? `any command starting "${scope.slice(5)}"` : scope.startsWith("WebFetch:") ? `any page on ${scope.slice(9)}` : "any web search";
+    options.push({ id: "always", label: "Allow for this run", consequence: `The worker may run ${covers} without asking until it finishes.` });
   }
   options.push(deny);
   return options;
 }
 
 /** Mirrors NEVER_ALWAYS in scripts/loop-permit-server.mjs (a test keeps the two in step). */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget"]);
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill"]);
 const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
 
 /** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null when it can't be scoped safely. */

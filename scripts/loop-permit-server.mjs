@@ -54,7 +54,7 @@ function fail(id, code, message) {
  * Commands that run other commands, or reach GitHub and Git, are never
  * covered by "always": one yes to `gh issue view` must not cover `gh api ...merge`.
  */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget"]);
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill"]);
 /** Shell syntax that chains, substitutes or redirects: such a command is never covered by "always". */
 const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
 
@@ -119,6 +119,7 @@ async function ask(args) {
   const questionFile = path.join(dir, `${id}.json`);
   const answerFile = path.join(dir, `${id}.answer.json`);
   writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
+  const asked = Date.now();
   const deadline = Math.min(Date.now() + waitMinutes * 60_000, Number.isNaN(runDeadline) ? Infinity : runDeadline);
   let touched = Date.now();
   for (;;) {
@@ -135,7 +136,7 @@ async function ask(args) {
       // The operator may have answered in the same moment: the first answer on disk is the one that counts.
       const final = readAnswer(answerFile);
       if (final && final.by !== "timeout") continue;
-      return decision("deny", input, `The operator didn't answer within ${waitMinutes} minutes. Finish without this, or end with a needs-you outcome that explains what you need.`);
+      return decision("deny", input, `The operator didn't answer within ${Math.max(1, Math.round((Date.now() - asked) / 60_000))} minutes. Finish without this, or end with a needs-you outcome that explains what you need.`);
     }
     // Waiting on the operator isn't going quiet: keep the question file fresh for the loop's stall check.
     if (Date.now() - touched > 60_000) {
