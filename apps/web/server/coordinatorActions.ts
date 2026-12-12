@@ -464,7 +464,9 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const checks = lines(done_when);
             if (checks.length === 0) throw new Error("done_when is required: one observable check per line.");
             const parsed = lines(steps).map((line, i) => {
-              const [who, stepTitle, criteria] = line.split("|").map((part) => part.trim());
+              // Criteria may hold a "|" of their own: everything after the second one is criteria.
+              const [who, stepTitle, ...rest] = line.split("|").map((part) => part.trim());
+              const criteria = rest.join(" | ");
               const persona = (who ?? "").toLowerCase() as PersonaId;
               if (!TASK_WORKERS.includes(persona)) throw new Error(`Step ${i + 1}: "${who}" isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
               if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "persona | step title | criterion; criterion".`);
@@ -480,7 +482,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             } catch {
               return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
             }
-            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} steps. It waits as a draft in Plans and on Focus; nothing starts until the operator presses Start. Say so in one sentence.`;
+            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; nothing starts until the operator presses Start. Say so in one sentence.`;
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             safeRecord({ ...attempt, outcome: "failed", reason });

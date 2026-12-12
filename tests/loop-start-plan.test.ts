@@ -103,5 +103,8 @@ describe("a drafted plan", () => {
     expect(() => api.draftPlan("arc", { title: "plans view", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/already here/);
     expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: [" "] }] })).toThrow(/acceptance criterion/);
     expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: [], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/Done when/);
+    expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: Array.from({ length: 7 }, (_, i) => `c${i}`), steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/at most 6/);
+    expect(() => api.draftPlan("arc", { title: "Other", outcome: "x".repeat(501), acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/longer than 500/);
+    expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: Array.from({ length: 9 }, () => "w") }] })).toThrow(/more than 8/);
   });
 });

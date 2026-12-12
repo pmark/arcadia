@@ -122,6 +122,8 @@ export interface PlanDraftInput {
 }
 
 export const MAX_PLAN_STEPS = 12;
+/** One cap set for every caller (the verb, the route, the CLI): titles, outcome, lines and counts. */
+export const PLAN_LIMITS = { title: 200, outcome: 500, line: 300, checks: 6, criteria: 8 } as const;
 
 /**
  * A whole draft plan in one go, as the coordinator writes it in the Project
@@ -131,13 +133,24 @@ export const MAX_PLAN_STEPS = 12;
 export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date = new Date()): LoopPlan {
   const title = requireText(input.title, "Plan title");
   const acceptance = input.acceptance.map((line) => line.trim()).filter(Boolean);
+  const long = (text: string, max: number, what: string) => {
+    if (text.trim().length > max) throw new Error(`${what} is longer than ${max} characters; say it shorter.`);
+  };
+  long(title, PLAN_LIMITS.title, "The plan's title");
+  long(input.outcome, PLAN_LIMITS.outcome, "The outcome");
   if (acceptance.length === 0) throw new Error("A plan needs at least one \"Done when\" check.");
+  if (acceptance.length > PLAN_LIMITS.checks) throw new Error(`A plan holds at most ${PLAN_LIMITS.checks} "Done when" checks.`);
+  acceptance.forEach((line) => long(line, PLAN_LIMITS.line, "A \"Done when\" check"));
   if (input.steps.length === 0) throw new Error("A plan needs at least one step.");
   if (input.steps.length > MAX_PLAN_STEPS) throw new Error(`A plan holds at most ${MAX_PLAN_STEPS} steps; split it into two plans.`);
   input.steps.forEach((step, i) => {
     requireText(step.title, `Step ${i + 1} title`);
     if (step.persona && !isPersona(step.persona)) throw new Error(`Unknown persona "${String(step.persona)}" for step ${i + 1}.`);
     if (!step.acceptance.some((line) => line.trim())) throw new Error(`Step ${i + 1} ("${step.title.trim()}") needs at least one acceptance criterion.`);
+    long(step.title, PLAN_LIMITS.title, `Step ${i + 1}'s title`);
+    const criteria = step.acceptance.filter((line) => line.trim());
+    if (criteria.length > PLAN_LIMITS.criteria) throw new Error(`Step ${i + 1} has more than ${PLAN_LIMITS.criteria} criteria; split it.`);
+    criteria.forEach((line) => long(line, PLAN_LIMITS.line, `A criterion of step ${i + 1}`));
   });
   const open = project.plans.find((plan) => plan.status !== "done" && plan.title.trim().toLowerCase() === title.toLowerCase());
   if (open) throw new Error(`A plan called "${open.title}" is already here (${open.status}); change that one instead of making a second.`);

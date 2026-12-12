@@ -455,5 +455,9 @@ describe("the coordinator's draft plans", () => {
     expect(await draft.run({ ...base, steps: "ellis | Fix it" })).toMatch(/^Not done\./);
     expect(await draft.run({ ...base, done_when: "", steps: "ellis | Fix it | fixed" })).toMatch(/^Not done\./);
     expect((await s.source.project("ppn")).plans.some((p) => p.title === "X")).toBe(false);
+    // A "|" inside the criteria is kept; one step reads as one step.
+    expect(await draft.run({ ...base, steps: "ellis | Fix it | a | b; c" })).toMatch(/with 1 step\./);
+    const plan = (await s.source.project("ppn")).plans.find((p) => p.title === "X")!;
+    expect((await s.source.project("ppn")).tasks.find((t) => t.planId === plan.id)?.acceptance).toEqual(["a | b", "c"]);
   });
 });

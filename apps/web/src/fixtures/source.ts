@@ -343,9 +343,15 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     draftPlan: (slug, draft) => {
       const p = get(slug);
+      // Like the loop (src/loop/model.ts draftPlan): steps and checks, at most 12 steps, no twin titles.
       if (draft.steps.length === 0 || draft.acceptance.length === 0) throw new OperatorError("invalid", "A plan needs steps and a \"Done when\".");
+      if (draft.steps.length > 12) throw new OperatorError("invalid", "A plan holds at most 12 steps; split it into two plans.");
+      const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === draft.title.trim().toLowerCase());
+      if (twin) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
+      let n = p.plans.length + 1;
+      while (p.plans.some((x) => x.id === `plan-${n}`)) n += 1;
       const plan: LoopPlan = {
-        id: `plan-${p.plans.length + 1}`,
+        id: `plan-${n}`,
         moduleId: null,
         title: draft.title,
         outcome: draft.outcome,
@@ -360,7 +366,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       let previous: string | null = null;
       draft.steps.forEach((step, i) => {
         const id = `${plan.id}-t${i + 1}`;
-        p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis", status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
+        p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
         previous = id;
       });
       return wait(plan);

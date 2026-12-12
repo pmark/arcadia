@@ -202,12 +202,10 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           <h3 className="t-label" style={{ margin: 0 }}>
             Done when
           </h3>
+          {/* Plain bullets: nothing checks these yet, so nothing is drawn as met. */}
           <ul className="plan-checks">
             {plan.acceptance.map((check, i) => (
-              <li key={i} data-done={state === "done" ? "" : undefined}>
-                <span className="plan-check" aria-hidden="true" />
-                <span>{check}</span>
-              </li>
+              <li key={i}>{check}</li>
             ))}
           </ul>
         </section>
