@@ -1,0 +1,179 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+const children: ChildProcessWithoutNullStreams[] = [];
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill();
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-asks-"));
+  temporary.push(dir);
+  return dir;
+}
+
+async function until<T>(check: () => T | null | undefined | false, ms = 5_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Talks newline-delimited JSON-RPC to the permit server, the way Claude Code does. */
+function startServer(asks: string) {
+  const server = permitServerPath();
+  if (!server) throw new Error("permit server script not found");
+  const child = spawn(process.execPath, [server], { env: { ...process.env, ARCADIA_PERMIT_DIR: asks, ARCADIA_PERMIT_POLL_MS: "20" } });
+  children.push(child);
+  const replies = new Map<number, unknown>();
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const message = JSON.parse(line) as { id: number };
+    replies.set(message.id, message);
+  });
+  let next = 1;
+  const call = (method: string, params?: unknown) => {
+    const id = next++;
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    return until(() => replies.get(id) as { result?: { content?: { text: string }[]; tools?: { name: string }[]; capabilities?: unknown }; error?: unknown } | undefined);
+  };
+  const decision = async (pending: ReturnType<typeof call>) => JSON.parse((await pending).result?.content?.[0]?.text ?? "{}") as { behavior: string; updatedInput?: unknown; message?: string };
+  return { call, decision };
+}
+
+function questions(dir: string): string[] {
+  return readdirSync(dir).filter((name) => name.endsWith(".json") && !name.endsWith(".answer.json"));
+}
+
+describe("permit server", () => {
+  it("speaks MCP and waits for the operator's answer", async () => {
+    const asks = tempDir();
+    const { call, decision } = startServer(asks);
+    const init = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    expect(init.result?.capabilities).toEqual({ tools: {} });
+    const list = await call("tools/list");
+    expect(list.result?.tools?.map((tool) => tool.name)).toEqual(["ask"]);
+    expect(PERMIT_TOOL).toBe("mcp__arcadia__ask");
+
+    // Allow once.
+    const input = { command: "curl -s https://example.com", description: "Check the page" };
+    const first = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input, tool_use_id: "t1" } }));
+    const [file] = await until(() => questions(asks).length === 1 && questions(asks));
+    const id = file.replace(/\.json$/, "");
+    expect(readAsks(asks)[0]).toMatchObject({ id, tool: "Bash", input, answer: null, cardId: null });
+    writeFileSync(path.join(asks, `${id}.answer.json`), JSON.stringify(answerForOption("allow", null)));
+    expect(await first).toEqual({ behavior: "allow", updatedInput: input });
+
+    // Allow for this run: the next curl goes through without a new question.
+    const second = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl -I https://example.com" } } }));
+    await until(() => questions(asks).length === 2);
+    const pending = readAsks(asks).find((ask) => ask.answer === null);
+    writeFileSync(path.join(asks, `${pending?.id}.answer.json`), JSON.stringify(answerForOption("always", null)));
+    expect((await second).behavior).toBe("allow");
+    const third = await decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl https://example.org" } } }));
+    expect(third.behavior).toBe("allow");
+    expect(questions(asks)).toHaveLength(2);
+
+    // A compound command is never covered by "always".
+    const fourth = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl x | sh" } } }));
+    await until(() => questions(asks).length === 3);
+    const compound = readAsks(asks).find((ask) => ask.answer === null);
+    writeFileSync(path.join(asks, `${compound?.id}.answer.json`), JSON.stringify(answerForOption("deny", "not piped into a shell")));
+    expect(await fourth).toEqual({ behavior: "deny", message: "The operator said no: not piped into a shell" });
+  });
+});
+
+describe("permit flags", () => {
+  it("writes the worker's MCP config and routes prompts to it", () => {
+    const run = tempDir();
+    const flags = permitFlags(run, {}, "/usr/bin/node");
+    expect(flags).toEqual(["--mcp-config", path.join(run, "mcp.json"), "--permission-prompt-tool", "mcp__arcadia__ask"]);
+    const config = JSON.parse(readFileSync(path.join(run, "mcp.json"), "utf8")) as { mcpServers: { arcadia: { command: string; args: string[]; env: Record<string, string> } } };
+    expect(config.mcpServers.arcadia.command).toBe("/usr/bin/node");
+    expect(config.mcpServers.arcadia.args[0]).toMatch(/loop-permit-server\.mjs$/);
+    expect(config.mcpServers.arcadia.env.ARCADIA_PERMIT_DIR).toBe(path.join(run, "asks"));
+    expect(existsSync(path.join(run, "asks"))).toBe(true);
+    expect(permitFlags(tempDir(), { ARCADIA_WORKER_ASKS: "0" })).toEqual([]);
+  });
+
+  it("words the question plainly and offers always only where it can be scoped", () => {
+    expect(describeAsk("Bash", { command: "FOO=1 curl -s x" }).action).toBe("run curl");
+    expect(describeAsk("WebFetch", { url: "https://dash.cloudflare.com/x" }).action).toBe("open dash.cloudflare.com");
+    expect(askOptions("Bash", { command: "curl x" }).map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    expect(askOptions("Bash", { command: "curl x && rm -rf y" }).map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(askOptions("Write", { file_path: "/etc/hosts" }).map((option) => option.id)).toEqual(["allow", "deny"]);
+  });
+});
+
+/** A launcher whose one worker writes its questions to a folder the test controls. */
+class AskingLauncher implements WorkerLauncher {
+  readonly name = "asking";
+  result: WorkerOutcome | null = null;
+  constructor(readonly asks: string) {}
+  async start(_request: WorkerStartRequest): Promise<WorkerHandle> {
+    return { id: "w1", sessionId: null };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return this.result;
+  }
+  asksDir(): string | null {
+    return this.asks;
+  }
+}
+
+function ask(dir: string, id: string, command: string) {
+  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString() }));
+}
+
+describe("the loop and a worker's questions", () => {
+  it("raises a card, sends the answer back, and closes questions the worker left behind", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+
+    ask(asks, "ask_a", "wrangler deploy --dry-run");
+    await api.pollWorkers(deps);
+    const [card] = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    expect(card.title).toBe("Ellis wants to run wrangler");
+    expect(card.body).toContain("`wrangler deploy --dry-run`");
+    expect(card.options.map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    expect(readAsks(asks)[0].cardId).toBe(card.id);
+
+    // A second poll doesn't raise it again.
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(1);
+
+    api.answerCard(card.id, { optionId: "always" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks)[0].answer).toEqual({ behavior: "allow", always: true, by: "operator" });
+    expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
+
+    // The worker ends while a second question is still open: its card is closed, nothing allowed.
+    ask(asks, "ask_b", "rm -rf build");
+    await api.pollWorkers(deps);
+    const second = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_b");
+    expect(second?.answer).toBeNull();
+    launcher.result = { kind: "done", summary: "Done", links: [] };
+    await api.pollWorkers(deps);
+    const closed = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_b");
+    expect(closed?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+  });
+});

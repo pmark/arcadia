@@ -246,8 +246,12 @@ export interface CardAnswer {
   optionId: string | null;
   note: string | null;
   answeredAt: string;
-  /** Who answered. Only "operator" answers unblock work. */
-  by: "operator";
+  /**
+   * Who answered. Only "operator" answers unblock work. "arcadia" closes a
+   * question nobody can act on any more (a worker's permission question after
+   * the worker ended, say); it never allows anything.
+   */
+  by: "operator" | "arcadia";
 }
 
 export interface CardBatch {
@@ -326,4 +330,9 @@ export interface WorkerLauncher {
    * stopped between starting it and recording it) instead of starting another.
    */
   findByAttempt?(attemptId: string): WorkerHandle | null;
+  /**
+   * The folder this worker writes its permission questions to (permit.ts), or
+   * null. A launcher without it has workers that can't ask.
+   */
+  asksDir?(handle: WorkerHandle): string | null;
 }

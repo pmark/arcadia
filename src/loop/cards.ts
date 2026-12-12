@@ -114,7 +114,7 @@ function headline(cards: DecisionCard[]): string {
 export function answersForTask(file: CardsFile, project: string, taskId: string, askedKeys: readonly string[] = []): string[] {
   const asked = new Set(askedKeys.map((key) => questionScope(project, key)));
   return file.cards
-    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer
+    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer?.by === "operator"
       && (card.taskId === taskId || asked.has(questionScope(card.project, card.questionKey))))
     .map((card) => {
       const option = card.options.find((item) => item.id === card.answer?.optionId);
