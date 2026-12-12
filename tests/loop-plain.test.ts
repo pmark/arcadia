@@ -167,7 +167,7 @@ describe("plain-language asks", () => {
         "sort --compress-program=evil x", "uniq a b", "tree -o out.txt", "find . -exec rm {} ;", "find . -delete", "find . -fprint /tmp/x", "find . -execdir sh ;",
         "sed -i s/a/b/ f", "sed s/a/b/ f", "sed -n 'w /tmp/x' f", "sed -n '1e id' f", "awk '{print}' x", "less x", "git rebase --exec=evil origin/main", "git fetch --upload-pack=evil"
       ]) unknown(command);
-      for (const command of ["rg -n -t ts foo src", "grep -rn '/api/' src", "head -n 5 x", "git log --oneline -5", "git diff --stat origin/main"]) {
+      for (const command of ["rg -n -t ts foo src", "rg -n '/api/' src", "head -n 5 x", "git log --oneline -5", "git diff --stat origin/main"]) {
         expect(bash(command, wt).tier, command).toBe("routine");
       }
       // Readers outside the routine templates are only worth a look.
@@ -270,7 +270,7 @@ describe("plain-language asks", () => {
         "npm test", "pnpm lint", "yarn typecheck", "pnpm build", "npm run test:unit", "pnpm run format:check", "yarn run check", "npm test -- tests/a.test.ts",
         "npx vitest run tests/loop", "pnpm exec vitest run", "npx tsc --noEmit", "npx eslint src --max-warnings=0", "npx prettier --check src",
         "git status --short", "git diff --cached", "git log -n 5 --oneline", "git show --stat HEAD", "git branch -a",
-        "ls -la src", "cat src/a.ts", "head -n5 x", "tail -20 x", "wc -l src/a.ts", "grep -rn foo src", "rg -n foo -t ts src", "cd apps/web && pnpm test"
+        "ls -la src", "cat src/a.ts", "head -n5 x", "tail -20 x", "wc -l src/a.ts", "grep -n foo src/a.ts", "rg -n foo src", "rg -n foo -t ts src", "cd apps/web && pnpm test"
       ]) expect(bash(command, wt), command).toMatchObject({ tier: "routine", safe: { optionId: "always" } });
       for (const command of [
         "npm run deploy:test", "npm run lint-fix", "pnpm run test:prod", "npx tsc -p tsconfig.json", "npx prettier --write src", "npx eslint --rulesdir=x src", "pnpm exec vitest --root=..",
@@ -280,7 +280,7 @@ describe("plain-language asks", () => {
     });
 
     it("never reaches a secret through a glob, a git path or letter case (review round 3)", () => {
-      for (const command of ["cat .env*", "head .env*", "cat .e*", "cat .en?", "cat .npmr?", "cat id_*", "cat .ssh*/id", "cd .s* && cat x", "git show HEAD:.env", "git show HEAD:.env.local", "cat .ENV", "cat .Env.local", "cat [.]env", "npx eslint --fix src"]) refused(command);
+      for (const command of ["cat .env*", "head .env*", "cat .e*", "cat .en?", "cat .npmr?", "cat id_*", "cat .ssh*/id", "cd .s* && cat x", "git show HEAD:.env", "git show HEAD:.env.local", "cat .ENV", "cat .Env.local", "cat [.]env", "npx eslint --fix src", "rg --glob=.env foo", "rg --iglob=.ENV foo", "rg --glob=*.pem BEGIN", "rg -g .env foo", "grep -rn KEY .", "grep -r --include=.env KEY src", "cat .envrc", "cat .dev.vars", "cat .env~", "cat .env."]) refused(command);
     });
 
     it("never makes a dangerous command routine", () => {

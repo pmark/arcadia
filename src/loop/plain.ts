@@ -942,13 +942,13 @@ const READ_TEMPLATES: Record<string, Template> = {
   tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
   wc: { flags: /^-[lwmL]{1,4}$|^--(lines|words|chars)$/ },
   grep: {
-    flags: /^-[rnilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(include|exclude|exclude-dir)=[\w*.-]{1,40}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|recursive|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
+    flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
     pattern: true
   },
   rg: {
-    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(glob|iglob)=!?[\w*.-][\w*./-]{0,60}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
-    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-g": /^!?[\w*.-][\w*./-]{0,60}$/, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
+    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
     pattern: true
   }
 };
@@ -1234,7 +1234,8 @@ function secretFile(file: string): boolean {
   // Lower case: macOS file names ignore case, so ".ENV" opens ".env".
   const normal = file.replace(/\\/g, "/").toLowerCase();
   const base = path.posix.basename(normal);
-  return /^\.env(\..+)?$/.test(base) && base !== ".env.example"
+  return /^\.env/.test(base) && base !== ".env.example"
+    || /^\.dev\.vars/.test(base)
     || /(^|\/)\.(ssh|aws|gnupg|docker|kube)(\/|$)/.test(normal)
     || /\.(pem|key|p12|p8|keystore|mobileprovision)$/.test(base)
     || /(^|\/)\.config\/(gh|hub|gcloud)(\/|$)/.test(normal)
