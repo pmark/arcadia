@@ -124,9 +124,9 @@ export function buildPersonaBrief(input: BriefInput): string {
     `You are ${persona.name}, the ${persona.role}, working for Rowan on project "${project.title}".`,
     persona.stance,
     persona.mutates && task.sourceId?.startsWith("pr-flow:")
-      ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge, deploy or message anyone."
+      ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs, so run it as written and report what it printed."
       : persona.mutates
-      ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge, deploy or message anyone."
+      ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs, so run it as written and report what it printed."
       : "Do not change code or push. Report in words only.",
     "",
     "## You are a loop worker",

@@ -283,7 +283,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       {
         name: "start_task",
         description:
-          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging, deploying and anything that can't be undone are never part of a task.",
+          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging is never part of a task. A deploy or publish may be, when the operator's latest message asks for it: name it in the acceptance criteria. The worker's deploy command then waits for the operator's Allow on a card before it runs, so tell them to expect that card. Never hand the operator a command to run instead.",
         params: {
           title: { type: "string", description: "What will be true when it's done, in a few plain words, e.g. \"Use the practice's name in the confirmation email\"." },
           acceptance: { type: "string", description: "One to eight observable acceptance criteria, one per line." },
@@ -411,6 +411,34 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             return notDone("raise_card", reason);
           }
         }
+      },
+      {
+        name: "log_arcadia_problem",
+        description:
+          "Log a problem with Arcadia itself (not with this Project's code) so Arcadia can improve: something it couldn't do, a refusal that shouldn't have happened, a confusing screen, a step the operator had to do by hand. Use when the operator's latest message asks to log or report it, or agrees when you offer. It becomes a task in the Arcadia Project, waiting there (nothing starts), with a note in that Project's conversation. Stays on this machine; nothing is posted to GitHub.",
+        params: {
+          title: { type: "string", description: "What should be true once Arcadia is fixed, in a few plain words, e.g. \"Workers can deploy with the operator's Allow\"." },
+          problem: { type: "string", description: "What happened and why it matters, in the operator's words as far as possible: what they tried, what Arcadia did, what they had to do instead (2000 characters or fewer)." },
+          quote: QUOTE
+        },
+        run: gated("log_arcadia_problem", async ({ title, problem }) => {
+          if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
+          if (typeof problem !== "string" || !problem.trim()) throw new Error("problem is required.");
+          const self = (process.env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+          const projects = (await opts.source.portfolio()).projects;
+          if (!projects.some((p) => p.slug === self)) throw new Error(`Arcadia isn't registered as a Project on this machine (no "${self}" Project), so there is nowhere to log it. Tell the operator in one sentence; don't hand them a command.`);
+          // One line in the quick-task syntax (model.ts parseQuickTask): a "plan: title -- criterion" with nothing in the words read as syntax.
+          const clean = (text: string) => text.replace(/\s+/g, " ").replace(/--/g, "-").replace(/;/g, ",").trim();
+          const heading = clean(title).slice(0, 120);
+          const where = turn.slug === self ? "" : ` (from ${turn.slug})`;
+          // A plan of its own, made as a draft, so the loop never starts these by itself.
+          const task = await opts.source.addTask(self, `Arcadia problems: ${heading} -- The problem${where} no longer happens: ${clean(problem).slice(0, 400)}.`);
+          await note(self, `Problem logged${where} by ${personaName(persona)}: “${heading}”\n\n${problem.trim().slice(0, 2000)}`, [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
+          return {
+            done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.`,
+            noteText: `Logged a problem with Arcadia: “${heading}”`
+          };
+        })
       },
       ...(turn.stepCode && opts.source.reviseStep
         ? [

@@ -288,7 +288,7 @@ describe("briefs and memory", () => {
     expect(brief).toContain("You are Ellis, the Engineer");
     expect(brief).toContain("1. Export works");
     expect(brief).toContain("billing.md: how invoices work");
-    expect(brief).toContain("Never merge, deploy or message anyone.");
+    expect(brief).toContain("Never merge or message anyone. Deploy or publish only when this task's criteria call for it");
   });
 
   it("tells read-only personas not to push", () => {

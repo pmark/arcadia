@@ -306,6 +306,23 @@ describe("starting work from the conversation", () => {
   });
 });
 
+describe("logging a problem with Arcadia", () => {
+  it("leaves a waiting task and a note in the Arcadia Project, on the operator's word", async () => {
+    const s = setup("That's unacceptable. I need a way to log issues like this so that Arcadia can improve itself.");
+    const before = (await s.source.project("arcadia")).tasks.length;
+    const done = await s.verb("log_arcadia_problem").run({ title: "Workers can deploy with my Allow", problem: "Rowan said it can't deploy and handed me a terminal command.", quote: "log issues like this" });
+    expect(done).toMatch(/^Logged “Workers can deploy with my Allow” as a task in the Arcadia Project \(task \S+\); it waits there, and nothing started\./);
+    const tasks = (await s.source.project("arcadia")).tasks;
+    expect(tasks).toHaveLength(before + 1);
+    const task = tasks.at(-1)!;
+    expect(task.title).toMatch(/Workers can deploy with my Allow/);
+    expect(task.status).not.toBe("running");
+    expect(s.notes.some((m) => m.project === "arcadia" && m.parts.some((p) => p.kind === "text" && p.text.includes("handed me a terminal command")))).toBe(true);
+    expect(s.notes.at(-1)!.project).toBe("ppn");
+    expect(await s.verb("log_arcadia_problem").run({ title: "x", problem: "y", quote: "file a bug" })).toMatch(/^Not done\. Those words aren't/);
+  });
+});
+
 describe("the coordinator's own cards", () => {
   it("raises a question without a quote, once, and logs it", async () => {
     const s = setup("");
