@@ -13,6 +13,7 @@
  * sign-ins, messaging people, anything the table can't match, and changes to
  * Arcadia's own rules are never routine. A sentence never quotes a command.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { describeAsk } from "./permit.js";
 
@@ -34,6 +35,8 @@ export interface PlainAsk {
   tier: PlainTier;
   /** The marked safe pick: its words, and the card option it means when the card has one. */
   safe: { label: string; optionId: string | null };
+  /** The worker's exact request (a command, an address, a file and its change), carried apart from the card's prose. */
+  request?: string;
 }
 
 /** Tiers that always reach the operator as an ask: never pre-allowed, never "allow for this job". */
@@ -68,13 +71,24 @@ function unknown(): PlainAsk {
  */
 export function plainForPermit(tool: string, input: Record<string, unknown>, context: PlainContext = {}, options?: readonly { id: string; label: string }[]): PlainAsk {
   // A request too long to show in full can't be explained either: the card can only refuse it.
-  const result = describeAsk(tool, input).complete ? permitRow(tool, input, context) : unknown();
+  const result = { ...(describeAsk(tool, input).complete ? permitRow(tool, input, context) : unknown()), request: exactRequest(tool, input) };
   if (!options) return result;
   const offered = options.find((option) => option.id === result.safe.optionId);
   // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
   if (offered) return offered.id === "deny" ? result : { ...result, safe: { label: offered.label, optionId: offered.id } };
   const deny = options.find((option) => option.id === "deny");
   return { ...result, safe: { label: result.safe.optionId === "deny" ? result.safe.label : DONT_ALLOW.label, optionId: deny ? deny.id : null } };
+}
+
+/** The request exactly as the worker made it, as the card shows it above the options. */
+function exactRequest(tool: string, input: Record<string, unknown>): string {
+  const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
+  if (tool === "Bash") return text("command");
+  if (tool === "WebFetch") return text("url");
+  if (tool === "WebSearch") return text("query");
+  if (tool === "Read") return text("file_path");
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return `${text("file_path") || text("notebook_path")}\n\n${JSON.stringify(input, null, 2)}`;
+  return JSON.stringify(input, null, 2);
 }
 
 function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -257,7 +271,8 @@ const ALSO: Partial<Record<Kind, string>> = {
   outside: "files outside its job change",
   keys: "a password or key is used",
   rules: "Arcadia's own rules change",
-  unknown: "it does something Arcadia can't explain"
+  unknown: "it does something Arcadia can't explain",
+  add: "code written by others joins the project"
 };
 
 /** What another non-routine piece of a chain adds, so the card never leaves out a step it would allow. */
@@ -265,8 +280,7 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
   ...ALSO,
   web: "it reads a web page",
   files: "files in its own copy move or appear",
-  share: "its work is sent to the shared copy",
-  add: "code written by others joins the project"
+  share: "its work is sent to the shared copy"
 };
 
 function bashRow(command: string, context: PlainContext): PlainAsk {
@@ -600,7 +614,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (targets.length === 0) return { kind: "unknown" };
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
-    if (targets.some((target) => rulesFile(target))) return { kind: "rules" };
+    // Where each name lands after any cd, not only the name as typed.
+    const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
+    if (places.some((place) => secretFile(place))) return { kind: "keys" };
+    if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     return { kind: "files" };
   }
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
@@ -634,12 +651,17 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   return { kind: "unknown" };
 }
 
+const CWD_BUDGET = 16;
+
 /** "cd somewhere": fine while every place it may lead stays inside its own copy; otherwise nothing after it can be read. */
 function cdPiece(args: string[], where: Where): Piece {
   if (args.length !== 1 || args[0].startsWith("-")) return { kind: "unknown" };
   const reached = resolveAll(args[0], where);
   if (!reached) return { kind: "unknown" };
-  where.cwds = [...new Set([...where.cwds, ...reached])];
+  const next = [...new Set([...where.cwds, ...reached])];
+  // Each cd can double the places a command may be: past a few, nothing after it can be read plainly.
+  if (next.length > CWD_BUDGET) return { kind: "unknown" };
+  where.cwds = next;
   return { kind: "look" };
 }
 
@@ -665,6 +687,7 @@ function readPaths(files: string[], where: Where): Piece {
   if (files.some((file) => secretFile(file))) return { kind: "keys" };
   // A glob or a git "rev:path" can reach a secret no plain name shows.
   if (files.some((file) => /[*?[{:]/.test(file))) return { kind: "unknown" };
+  if (files.some((file) => (resolveAll(file, where) ?? []).some((place) => secretFile(place)))) return { kind: "keys" };
   return files.every((file) => resolveAll(file, where) !== null) ? { kind: "look" } : { kind: "unknown" };
 }
 
@@ -710,7 +733,8 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
     const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
     if (value === "" || value === "-") continue;
-    if ((looksLikePath(value) || value.startsWith(".")) && secretFile(value)) return "keys";
+    // Any word may name a secret file ("git add certs/server.pem", "git add api/.env").
+    if (secretFile(value)) return "keys";
     if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
     if (resolveAll(value, where) === null) return "outside";
@@ -811,6 +835,8 @@ function pushPiece(rest: string[]): Piece {
   if (!flags.every((flag) => /^(-u|--set-upstream|-q|--quiet|-v|--verbose|--porcelain|--progress)$/.test(flag))) return { kind: "unknown" };
   if (!remoteNamed(rest)) return { kind: "unknown" };
   const refs = plain.slice(1);
+  // Without a named branch it pushes whatever is current, which may be the main line.
+  if (refs.length === 0 || refs.every((ref) => ref === "HEAD")) return { kind: "unknown" };
   if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || (MAIN_LINE.test(ref) && ref !== "HEAD") || ref.startsWith("refs/"))) return { kind: "unknown" };
   return { kind: "share" };
 }
@@ -905,8 +931,9 @@ function toolPiece(args: string[]): Piece {
 }
 
 function checkToolPiece(tool: string, args: string[]): Piece {
-  // Fixing in place (eslint --fix, prettier --write) changes its own files; that is still checking its work.
   if (tool === "tsc" && args.some((arg) => arg === "--build" || arg === "-b")) return { kind: "build" };
+  // A fix or write mode rewrites files, so it isn't "nothing changes".
+  if (args.some((arg) => /^(--fix|--fix-dry-run=false|--write|-w|--update|-u|--apply|--unsafe)$|^--fix=/.test(arg))) return { kind: "unknown" };
   return { kind: "check" };
 }
 
@@ -914,6 +941,8 @@ function wranglerPiece(args: string[]): Piece {
   const words = args.filter((arg) => !arg.startsWith("-"));
   if (words.includes("secret")) return { kind: "keys" };
   if (words.includes("login") || words.includes("logout")) return { kind: "keys" };
+  // A dry run only builds and checks; nothing goes live.
+  if (words.includes("deploy") && args.includes("--dry-run")) return { kind: "build" };
   if (words.includes("deploy") || words.includes("publish") || words.includes("rollback")) return { kind: "live" };
   if (words[0] === "dev" || words[0] === "whoami") return { kind: "unknown" };
   return { kind: "unknown" };
@@ -1226,10 +1255,32 @@ function nameOf(file: string): string {
 
 /** Inside the worker's own copy: a relative path that never climbs out, or an absolute one under the workspace. */
 function inside(file: string, workspace: string | null | undefined): boolean {
-  if (!workspace) return false;
-  const resolved = path.resolve(workspace, file);
-  const root = path.resolve(workspace);
+  // "~" is the home folder, never the workspace; a variable can be anywhere.
+  if (!workspace || file.startsWith("~") || file.includes("$")) return false;
+  const root = realOrSelf(path.resolve(workspace));
+  const resolved = realNearest(path.resolve(workspace, file));
   return resolved === root || resolved.startsWith(`${root}${path.sep}`);
+}
+
+function realOrSelf(place: string): string {
+  try {
+    return fs.realpathSync(place);
+  } catch {
+    return place;
+  }
+}
+
+/** The real place a path reaches: links followed through its nearest folder that exists. */
+function realNearest(place: string): string {
+  let existing = place;
+  const rest: string[] = [];
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return place;
+    rest.unshift(path.basename(existing));
+    existing = parent;
+  }
+  return path.join(realOrSelf(existing), ...rest);
 }
 
 /**

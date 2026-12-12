@@ -287,7 +287,8 @@ export function fixtureCards(): DecisionCard[] {
         cost: "Free",
         seenBy: "Nobody",
         tier: "routine",
-        safe: { label: "Allow once", optionId: "allow" }
+        safe: { label: "Allow once", optionId: "allow" },
+        request: "cd apps/web && pnpm test && pnpm build"
       },
       createdAt: t(0.5),
       batchId: null,

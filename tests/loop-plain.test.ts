@@ -286,7 +286,17 @@ describe("plain-language asks", () => {
     it("names every step of a chain, reads rules files in any case, and follows no links (PR flow review)", () => {
       for (const command of ["find -L ~/.ssh -name id", "find -H / -name x", "find -follow . -name x"]) expect(bash(command, wt), command).toMatchObject({ sentence: UNKNOWN_SENTENCE });
       expect(bash("npm install left-pad && git push -u origin feat", wt).happens).toMatch(/shared copy/);
-      expect(bash("git push -u origin feat && npm install left-pad", wt).happens).toMatch(/written by others|shared copy/);
+      for (const command of ["npm install left-pad && git push -u origin feat", "git push -u origin feat && npm install left-pad"]) {
+        const happens = bash(command, wt).happens;
+        expect(happens, command).toMatch(/written by others/);
+        expect(happens, command).toMatch(/shared copy/);
+      }
+      expect(bash("npm install date-fns && npm publish", wt)).toMatchObject({ safe: { label: "Not yet" }, happens: expect.stringMatching(/written by others/) });
+      expect(bash("cd .arcadia && cp x settings.json", wt).tier).toBe("never-routine");
+      expect(bash("cd .ssh && cat config", wt).tier).toBe("never-routine");
+      expect(bash("npx eslint --fix src", wt).sentence).toBe(UNKNOWN_SENTENCE);
+      expect(bash(Array.from({ length: 12 }, (_, i) => `cd d${i}`).join(" && ") + " && ls", wt).sentence).toBe(UNKNOWN_SENTENCE);
+      expect(plainForPermit("Bash", { command: "pnpm test" }, wt).request).toBe("pnpm test");
       for (const file of ["/w/wt/claude.md", "/w/wt/.Claude/settings.json", "/w/wt/Agents.md"]) expect(plainForPermit("Edit", { file_path: file }, wt).tier, file).toBe("never-routine");
       expect(bash("npm run test:product", wt).tier).not.toBe("always-ask");
       expect(bash("npm run test:membership", wt).tier).not.toBe("always-ask");
@@ -312,6 +322,14 @@ describe("plain-language asks", () => {
       for (const file of ["/w/wt/package.json", "/w/wt/.github/workflows/ci.yml", "/w/wt/.husky/pre-commit", "/w/wt/.git/hooks/pre-push"]) {
         expect(plainForPermit("Write", { file_path: file }, wt), file).toMatchObject({ tier: "check", safe: { optionId: "deny" } });
       }
+    });
+
+    it("finds secrets in any word, keeps home out of the workspace, and names a dry run and a bare push (PR flow review 4)", () => {
+      for (const command of ["git add apps/api/.env", "git add certs/server.pem"]) expect(bash(command, wt).tier, command).toBe("never-routine");
+      expect(plainForPermit("Write", { file_path: "~/.bashrc", content: "x" }, wt).tier).toBe("never-routine");
+      expect(bash("wrangler deploy --dry-run", wt).safe.label).not.toBe("Not yet");
+      for (const command of ["git push", "git push origin", "git push origin HEAD"]) expect(bash(command, wt).sentence, command).toBe(UNKNOWN_SENTENCE);
+      expect(bash("git push -u origin feat", wt).tier).toBe("check");
     });
 
     it("never makes a dangerous command routine", () => {
