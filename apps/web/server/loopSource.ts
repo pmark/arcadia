@@ -334,6 +334,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     },
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+    setAutoMode: (slug, on) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { autoMode: on }))),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);

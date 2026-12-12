@@ -25,6 +25,12 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /**
+   * Auto mode; unset means on. Routine worker steps (look, test, build inside
+   * its own copy) are approved with no card; going live, deleting, keys and
+   * anything unclear still ask. false: every ask is a card.
+   */
+  autoMode?: boolean;
 }
 
 export interface LoopModule {
@@ -625,6 +631,8 @@ export interface OperatorSource {
    */
   startPlan(slug: string, planId: string): Promise<PlanStart>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+  /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
+  setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

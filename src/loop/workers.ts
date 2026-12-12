@@ -18,7 +18,7 @@ import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
 import { notesDirOf, workerSettingsFlags } from "./notes.js";
-import { asksDirOf, permitFlags, readAsks } from "./permit.js";
+import { asksDirOf, permitFlags, readAsks, workerAutoMode } from "./permit.js";
 import { claudeConfigDir, findTranscript } from "./session.js";
 import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -159,20 +159,39 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*git push*--follow-tags*)"
 ];
 
-/** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */
-export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
+/**
+ * Claude Code in print mode with the allow and deny lists above (plus a
+ * task's own extras). With auto true it runs in Claude Code's auto mode: a
+ * classifier approves routine steps the lists don't name, deny rules still
+ * refuse, and ask rules (DEFAULT_WORKER_ASK) still come to the operator.
+ */
+export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
   return [
     "claude",
     "-p",
     "--output-format",
     "text",
     "--permission-mode",
-    "acceptEdits",
+    auto ? "auto" : "acceptEdits",
     "--allowedTools",
     [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
     "--disallowedTools",
     [...DEFAULT_WORKER_DENY, ...extraDeny].join(",")
   ];
+}
+
+/** The first Claude Code version whose print mode takes --permission-mode auto. */
+export const AUTO_MODE_MIN_CLAUDE = [2, 1, 228] as const;
+
+/** True when `claude --version` output (e.g. "2.1.302 (Claude Code)") is at least min. */
+export function claudeVersionAtLeast(output: string, min: readonly number[]): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+  if (!match) return false;
+  const have = match.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== min[i]) return have[i] > min[i];
+  }
+  return true;
 }
 
 /** A task's extra permissions, refusing anything that isn't a plain tool rule. */
@@ -215,11 +234,22 @@ export class CliWorkerLauncher implements WorkerLauncher {
    * session id (fresh, or the one it resumes) so its transcript can be read
    * and resumed; a custom command gets no flags added.
    */
-  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
     if (this.options.command) return this.options.command;
-    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools), extraDeny), ...extra];
+    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools), extraDeny, auto), ...extra];
     if (!session) return base;
     return [...base, session.resume ? "--resume" : "--session-id", session.id];
+  }
+
+  private autoModeKnown: boolean | null = null;
+
+  /** True when the worker's claude is new enough for --permission-mode auto in print mode (asked once per launcher). */
+  claudeKnowsAutoMode(env: NodeJS.ProcessEnv): boolean {
+    if (this.autoModeKnown === null) {
+      const result = spawnSync("claude", ["--version"], { encoding: "utf8", env: { ...env }, timeout: 15_000 });
+      this.autoModeKnown = result.status === 0 && claudeVersionAtLeast(result.stdout, AUTO_MODE_MIN_CLAUDE);
+    }
+    return this.autoModeKnown;
   }
 
   /** The folder a running worker takes the operator's notes from (notes.ts), or null when it can't take notes. */
@@ -310,7 +340,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
         alsoDeny = DEFAULT_WORKER_ASK;
       }
     }
-    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks, alsoDeny).map(shellQuote).join(" ");
+    // Auto mode needs a Claude Code that knows it; an older one keeps today's acceptEdits rather than failing to start.
+    const auto = !this.options.command && workerAutoMode(request.project.settings, base) && this.claudeKnowsAutoMode(base);
+    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks, alsoDeny, auto).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
     const pictures: Record<string, string> = {};
