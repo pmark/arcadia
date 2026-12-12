@@ -115,7 +115,19 @@ Done means merged, so nothing ready may sit unmerged. The operator app's host pr
 
 ## Workers
 
-The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Print mode can't ask, so anything else is refused. The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
+The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Anything else becomes a question for the operator instead of a quiet refusal (below). The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
+
+### Workers ask before they act
+
+Print mode can't show a permission prompt, so each default worker also gets `--permission-prompt-tool mcp__arcadia__ask` and a one-tool MCP server (`scripts/loop-permit-server.mjs`, no dependencies) configured in its run folder's `mcp.json`. When the worker wants something outside its allow list, Claude Code asks that server instead of refusing:
+
+1. The server writes the question to `<run folder>/asks/<id>.json` and waits.
+2. The next poll (the operator app polls every 30 seconds, the timer every 10 minutes) raises a needs-you card: "Ellis wants to run curl", with the exact command, and **Allow once**, **Allow for this run** (that exact command again, any page on that web host, or web search) and **Don't allow**.
+3. The operator's answer goes back on the next poll, and the worker carries on, or is told no and finishes without it.
+
+Deny rules are checked by Claude Code before it asks, so no card can allow a merge, a force push, `git config` or `git reset --hard`. A question nobody answers within `ARCADIA_PERMIT_WAIT_MINUTES` (default 240) is a no. A waiting question keeps its file fresh, so the stall check doesn't stop a worker that is waiting on the operator; the 360-minute run backstop still applies. When a worker ends with a question still open, its card is closed by Arcadia (`answer.by: "arcadia"`), which allows nothing. `ARCADIA_WORKER_ASKS=0` turns asking off, and workers are refused quietly as before.
+
+This is a guard rail, not a sandbox: the answer files live in the worker's own run folder, and a worker that can run `node` could write one itself. Deny rules and branch protection remain the boundary; the cards make the worker's requests visible and answerable.
 
 Each worker's process carries `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for the agent identity (Claudia Atlas by default; `docs/agent-guidance/git-identity.md`), so its commits never carry the operator's name and it never needs to set them itself.
 

@@ -17,6 +17,7 @@ import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
+import { asksDirOf, permitFlags, readAsks } from "./permit.js";
 import { claudeConfigDir, findTranscript } from "./session.js";
 import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -64,8 +65,9 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
 }
 
 /**
- * What a default worker may do without asking. Print mode can't ask, so
- * anything outside this list is refused, not prompted. It covers the job the
+ * What a default worker may do without asking. Anything else becomes a
+ * question on a needs-you card (permit.ts), or, with ARCADIA_WORKER_ASKS=0, is
+ * refused. It covers the job the
  * brief gives: edit files in its own worktree, run the project's checks,
  * commit, push its branch and open one pull request.
  */
@@ -169,11 +171,18 @@ export class CliWorkerLauncher implements WorkerLauncher {
    * session id (fresh, or the one it resumes) so its transcript can be read
    * and resumed; a custom command gets no flags added.
    */
-  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }): string[] {
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = []): string[] {
     if (this.options.command) return this.options.command;
-    const base = defaultWorkerCommand(cleanAllowTools(task.allowTools));
+    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools)), ...extra];
     if (!session) return base;
     return [...base, session.resume ? "--resume" : "--session-id", session.id];
+  }
+
+  /** The folder a worker's permission questions are written to (permit.ts), or null when it has none. */
+  asksDir(handle: WorkerHandle): string | null {
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    const dir = asksDirOf(path.join(this.options.runsDir, handle.id));
+    return existsSync(dir) ? dir : null;
   }
 
   /** The worktree a worker ran in, or null when it is gone or worktrees are off. */
@@ -230,9 +239,18 @@ export class CliWorkerLauncher implements WorkerLauncher {
     }
 
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
-    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined).map(shellQuote).join(" ");
-    const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     const base = this.options.env ?? process.env;
+    // Anything outside the allow list becomes a question on a card instead of a quiet refusal (permit.ts).
+    const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
+    const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
+    let asks: string[] = [];
+    try {
+      asks = this.options.command ? [] : permitFlags(dir, base, process.execPath, deadline);
+    } catch {
+      // Couldn't set up asking: the worker still runs, and is refused quietly as before.
+    }
+    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks).map(shellQuote).join(" ");
+    const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
     const pictures: Record<string, string> = {};
     if (artifactsEnabled(base)) {
@@ -278,6 +296,8 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // out.log moves only when a custom command writes as it goes; Claude Code's
     // transcript moves with every message and tool result, headless runs included.
     for (const name of ["meta.json", "pid", "out.log"]) consider(path.join(dir, name));
+    // A question waiting on the operator is kept fresh by the permit server: waiting isn't going quiet.
+    for (const ask of readAsks(asksDirOf(dir))) if (ask.answer === null) consider(path.join(asksDirOf(dir), `${ask.id}.json`));
     const sessionId = readMeta(dir)?.sessionId;
     const transcript = typeof sessionId === "string" ? findTranscript(sessionId, claudeConfigDir(this.options.env ?? process.env)) : null;
     consider(transcript);

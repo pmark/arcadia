@@ -101,7 +101,8 @@ export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch
 function headline(cards: DecisionCard[]): string {
   const count = (kind: CardKind) => cards.filter((card) => card.kind === kind).length;
   const parts: string[] = [];
-  const needs = count("needs-you");
+  // A question Arcadia already closed (a worker's that ended, say) needs nobody.
+  const needs = cards.filter((card) => card.kind === "needs-you" && card.answer === null).length;
   const done = count("done");
   const failed = count("failed");
   if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);
@@ -114,7 +115,9 @@ function headline(cards: DecisionCard[]): string {
 export function answersForTask(file: CardsFile, project: string, taskId: string, askedKeys: readonly string[] = []): string[] {
   const asked = new Set(askedKeys.map((key) => questionScope(project, key)));
   return file.cards
-    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer
+    .filter((card) => card.project === project && card.kind === "needs-you" && card.answer?.by === "operator"
+      // A worker's permission answers are for that run only; a later brief must not read them as standing permission.
+      && !card.questionKey.startsWith("permit:")
       && (card.taskId === taskId || asked.has(questionScope(card.project, card.questionKey))))
     .map((card) => {
       const option = card.options.find((item) => item.id === card.answer?.optionId);

@@ -152,7 +152,8 @@ export interface CardAnswer {
   optionId: string | null;
   note: string | null;
   answeredAt: string;
-  by: "operator";
+  /** "arcadia" closes a question nobody can act on any more (a worker's question after it ended); it allows nothing. */
+  by: "operator" | "arcadia";
 }
 
 /**

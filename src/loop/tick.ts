@@ -12,7 +12,8 @@
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
-import { buildPersonaBrief } from "./personas.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -75,6 +76,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
+        closeOrphanAsks(deps.store, slug, now());
         await resolveMerges(deps, slug, report, now);
         if (gate.state === "killed") {
           report.skipped = gate.reason;
@@ -145,6 +147,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
           : { kind: "failed", summary: `The worker went quiet (no output for ${stallMinutes} minutes) and was stopped.`, retryable: true };
       }
     }
+    if (attempt?.workerId) serviceAsks(deps, slug, task, attempt.workerId, outcome !== null, now());
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
     if (!outcome) continue;
     if (stalled && attempt && !attempt.afterStall) {
@@ -158,6 +161,93 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (stalled) markStalled(deps.store, slug, task.id, now());
     applyOutcome(deps.store, slug, task.id, outcome, now());
   }
+}
+
+/**
+ * A worker's permission questions (permit.ts): each new one becomes a
+ * needs-you card, each answered card goes back to the worker, and a question
+ * that can no longer be answered (the worker ended, or the server gave up
+ * waiting) has its card closed so it stops asking for the operator.
+ */
+function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: string, ended: boolean, at: Date): void {
+  const dir = deps.launcher.asksDir?.({ id: workerId }) ?? null;
+  if (!dir) return;
+  let asks: PermitAsk[];
+  try {
+    asks = readAsks(dir);
+  } catch {
+    return;
+  }
+  for (const ask of asks) {
+    try {
+      if (ask.answer === null && ask.cardId === null) {
+        if (ended) continue;
+        const { action, detail } = describeAsk(ask.tool, ask.input);
+        const who = PERSONAS[task.persona]?.name ?? "The worker";
+        const raised = deps.store.updateCards((file) => raiseCard(file, {
+          project: slug,
+          taskId: task.id,
+          kind: "needs-you",
+          questionKey: `permit:${workerId}:${ask.id}`,
+          title: `${who} wants to ${action}`.slice(0, 200),
+          body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
+          options: askOptions(ask.tool, ask.input),
+          recommended: null
+        }, at));
+        recordAskCard(dir, ask.id, raised.card.id);
+        continue;
+      }
+      if (ask.cardId === null) continue;
+      const card = deps.store.readCards().cards.find((item) => item.id === ask.cardId);
+      if (!card) continue;
+      if (ask.answer === null) {
+        if (card.answer) {
+          const delivered = writeAskAnswer(dir, ask.id, answerForOption(card.answer.optionId, card.answer.note));
+          // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
+          if (!delivered && card.answer.optionId !== "deny") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
+        } else if (ended) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
+          closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
+        }
+      } else if (!card.answer) {
+        const why = ask.answer.by === "timeout"
+          ? "Nobody answered in time, so the worker was told no."
+          : ask.answer.message === "The worker stopped waiting."
+            ? "The worker stopped waiting for this answer, so nothing was allowed."
+            : "The worker finished before you answered, so nothing was allowed.";
+        closeAskCard(deps.store, card.id, why, at);
+      }
+    } catch {
+      // One bad question never stops the poll; the next poll tries again.
+    }
+  }
+}
+
+/**
+ * Closes a worker's open permission cards once no running worker can use the
+ * answer: its task was reset or restarted under a new worker, say. The ask
+ * itself needs no answer then; its worker is gone.
+ */
+function closeOrphanAsks(store: LoopStore, slug: string, at: Date): void {
+  const project = store.requireProject(slug);
+  const live = new Set(project.tasks.filter((task) => task.status === "running").map((task) => task.attempts.at(-1)?.workerId).filter((id): id is string => !!id));
+  const orphans = store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.questionKey.startsWith("permit:")
+    && !live.has(card.questionKey.split(":")[1] ?? ""));
+  for (const card of orphans) closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
+}
+
+function noteOnCard(store: LoopStore, cardId: string, note: string): void {
+  store.updateCards((file) => {
+    const card = file.cards.find((item) => item.id === cardId);
+    if (card?.answer && !card.answer.note?.includes(note)) card.answer.note = [card.answer.note, note].filter(Boolean).join(" ");
+  });
+}
+
+function closeAskCard(store: LoopStore, cardId: string, note: string, at: Date): void {
+  store.updateCards((file) => {
+    const card = file.cards.find((item) => item.id === cardId);
+    if (card && !card.answer) card.answer = { optionId: card.options.some((option) => option.id === "deny") ? "deny" : null, note, answeredAt: at.toISOString(), by: "arcadia" };
+  });
 }
 
 /** Marks a running task's open attempt as stopped for going quiet (kept on the record when it closes). */
@@ -591,6 +681,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
+        closeOrphanAsks(deps.store, slug, now());
         await resolveMerges(deps, slug, report, now);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;
