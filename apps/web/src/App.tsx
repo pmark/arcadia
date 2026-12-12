@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useRead } from "./client/data.tsx";
 import { href, usePlace, type Place } from "./client/router.ts";
@@ -68,6 +69,8 @@ function Shell({ labs }: { labs: boolean }) {
               <NewProject />
             ) : place.name === "remote" ? (
               <Remote />
+            ) : place.name === "learned" ? (
+              <LearnedPortfolio />
             ) : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
             )}
@@ -252,6 +255,10 @@ function MoreMenu({ labs }: { labs: boolean }) {
               <span className="grow">Type a command</span>
             </button>
           )}
+          <a className="btn btn-quiet menu-item" href={href({ name: "learned" })} onClick={() => close(false)}>
+            <SparkGlyph size="md" />
+            <span className="grow">Learned</span>
+          </a>
           {labs && <ReadAloudButton withLabel />}
           <SchemeChoice />
           {labs && (
@@ -370,6 +377,7 @@ function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "portfolio") return "the portfolio";
   if (place.name === "new") return "a new project";
   if (place.name === "remote") return "the remote";
+  if (place.name === "learned") return "what Arcadia has learned";
   if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;

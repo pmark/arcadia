@@ -18,6 +18,8 @@
  */
 import { plainRefusal } from "./refusals.ts";
 import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
+import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.ts";
+import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
@@ -42,6 +44,8 @@ export interface ActionTurn {
   operatorWords: string;
   /** The Focus Board step the operator is asking about this turn ("Ask about this"), which revise_step may rewrite. */
   stepCode?: string;
+  /** Told of each learning a verb saves, proposes or changes this turn, so the reply carries its mark. */
+  onLearned?: (mark: LearnedMark) => void;
 }
 
 /** A pull request, as the merge verb needs it. */
@@ -77,6 +81,10 @@ export interface CoordinatorActionsOptions {
   logFile: string;
   /** The operator's saved preferences (preferences.ts); remember_preference is offered only with one. */
   preferencesFile?: string;
+  /** What Arcadia has learned (learned.ts). With one, learn and its kin are offered and replace remember_preference. */
+  learned?: LearnedStore;
+  /** The Project that is Arcadia itself, where problems are logged. */
+  selfSlug?: string;
   persona?: PersonaId;
   now?: () => Date;
   /** For tests: how long to wait for GitHub to settle a PR after marking it ready. */
@@ -159,34 +167,38 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
     };
     /** Runs one verb behind the quote gate, logging every attempt. */
     const gated =
-      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[] }>) =>
+      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean }>) =>
       async (args: Record<string, unknown>): Promise<string> => {
-        const { quote, ...rest } = args;
+        const { quote, ...raw } = args;
+        // The log never keeps a secret-looking value, whatever the verb (a refused learn included).
+        const rest = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? redact(v) : v]));
+        const logQuote = typeof quote === "string" ? redact(quote) : quote;
         const refused = checkQuote(quote, turn.operatorWords);
         if (refused) {
-          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "refused", reason: refused });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "refused", reason: refused });
           return `Not done. ${refused}`;
         }
         // The attempt is on record before anything changes; if it can't be written, nothing runs.
         try {
-          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "attempt" });
+          record({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "attempt" });
         } catch (error) {
           return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
         }
-        let result: { done: string; noteText: string; parts?: MessagePart[] };
+        let result: { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean };
         try {
           // The body sees the operator's quote too (tell_worker and remember_preference keep their words); the log keeps it apart.
-          result = await body({ ...rest, quote });
+          result = await body({ ...raw, quote });
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
-          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "failed", reason });
           return notDone(name, reason);
         }
         // From here the action happened: a log or note failure is reported beside it, never as "not done".
         const problems: string[] = [];
-        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
+        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
-          await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`, result.parts);
+          // A quiet verb's mark rides on the coordinator's reply instead of a note of its own.
+          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
@@ -438,7 +450,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("log_arcadia_problem", async ({ title, problem }) => {
           if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
           if (typeof problem !== "string" || !problem.trim()) throw new Error("problem is required.");
-          const self = (process.env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+          const self = opts.selfSlug ?? selfProject();
           const projects = (await opts.source.portfolio()).projects;
           if (!projects.some((p) => p.slug === self)) throw new Error(`Arcadia isn't registered as a Project on this machine (no "${self}" Project), so there is nowhere to log it. Tell the operator in one sentence; don't hand them a command.`);
           // One line in the quick-task syntax (model.ts parseQuickTask): a "plan: title -- criterion" with nothing in the words read as syntax.
@@ -461,13 +473,23 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           } catch {
             noted = false;
           }
+          // Arcadia remembers it too: a problem learning for the Arcadia Project's coordinator, linked to its task.
+          if (opts.learned) {
+            try {
+              const kept = opts.learned.capture({ text: heading, kind: "problem", scope: "arcadia", audience: "rowan", by: "operator", how: "asked", quote: String(turn.operatorWords).slice(0, 300), ref: { project: turn.slug, taskId: task.id }, followUp: { project: self, taskId: task.id } });
+              turn.onLearned?.({ id: kept.learning.id, change: "noted", text: kept.learning.text, scope: kept.learning.scope });
+            } catch {
+              // The task is the record that matters; a learning that can't be kept (too long, refused words) is left out.
+            }
+          }
           return {
             done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.${noted ? "" : " Its note with the conversation couldn't be added to the Arcadia Project's conversation; don't log it again."}`,
             noteText: `Logged a problem with Arcadia: “${heading}”`
           };
         })
       },
-      ...(opts.preferencesFile
+      ...(opts.learned ? learningVerbs(opts.learned, turn, gated, opts.selfSlug) : []),
+      ...(opts.preferencesFile && !opts.learned
         ? [
             {
               name: "remember_preference",
@@ -704,4 +726,153 @@ export function projectCheckout(source: OperatorSource): (repo: string) => Promi
     const slug = await find(repo);
     return slug ? (await source.project(slug)).repoPath : null;
   };
+}
+
+const SCOPE_PARAM: ParamSpec = {
+  type: "string",
+  description: "\"here\" for this Project only, \"everywhere\" for every Project. How the operator works with you is everywhere; this Project's code, product or people is here."
+};
+const KIND_PARAM: ParamSpec = {
+  type: "string",
+  description: "preference (how the operator wants you to work), practice (how work is done here: a command, a step, an order) or fact (how something is)."
+};
+
+/** "here" or "everywhere" as a scope; anything else is refused. */
+function scopeOf(value: unknown, slug: string): LearningScope {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (v === "everywhere") return "everywhere";
+  if (v === "here" || v === "" || v === `project:${slug}`) return `project:${slug}`;
+  throw new Error("scope must be here or everywhere.");
+}
+function kindOf(value: unknown): Exclude<LearningKind, "problem"> {
+  if (value === "preference" || value === "practice" || value === "fact") return value;
+  throw new Error("kind must be preference, practice or fact.");
+}
+const idOf = (value: unknown): string => {
+  const id = typeof value === "string" ? value.trim().replace(/^\[|\]$/g, "").toUpperCase() : "";
+  if (!/^L\d{1,6}$/.test(id)) throw new Error("id must name a learning, like L12.");
+  return id;
+};
+const markOf = (l: Learning, change: LearnedMark["change"]): LearnedMark => ({ id: l.id, change, text: l.text, scope: l.scope });
+
+type Gate = (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean }>) => (args: Record<string, unknown>) => Promise<string>;
+
+/**
+ * learn and its kin (learned.ts). Saving, changing and forgetting need the
+ * operator's words; proposing needs none, because a proposal changes nothing
+ * until the operator keeps it, and at most one is taken per turn.
+ */
+function learningVerbs(store: LearnedStore, turn: ActionTurn, gated: Gate, selfSlug?: string): CoordinatorAction[] {
+  let proposed = false;
+  /** A learning this Project may change: its own, or one for everywhere. */
+  const mine = (id: string): Learning => {
+    const l = store.get(id);
+    if (!l || (l.scope !== "everywhere" && l.scope !== `project:${turn.slug}` && !(l.scope === "arcadia" && turn.slug === (selfSlug ?? selfProject())))) throw new Error(`No learning ${id} applies here.`);
+    return l;
+  };
+  return [
+    {
+      name: "learn",
+      description:
+        "Keep something the operator asks you to remember (\"remember…\", \"learn that…\", \"from now on…\", \"don't ever…\"). It is in force at once, in every later turn and session, and the operator sees it marked on your reply with an Undo. Then end your reply with where it applies. Never for permission, gates, spending or secrets: those are refused.",
+      params: {
+        text: { type: "string", description: `What to keep, as a short instruction or fact in the operator's words as far as possible (${LEARNING_MAX} characters or fewer).` },
+        kind: KIND_PARAM,
+        scope: { ...SCOPE_PARAM, description: `${SCOPE_PARAM.description} Leave out for a preference to keep it everywhere.`, optional: true },
+        quote: QUOTE
+      },
+      run: gated("learn", async ({ text, kind, scope, quote }) => {
+        if (typeof text !== "string" || !text.trim()) throw new Error("text is required.");
+        const k = kindOf(kind);
+        const sc = scope === undefined && k === "preference" ? "everywhere" : scopeOf(scope, turn.slug);
+        const { learning, outcome } = store.capture({ text, kind: k, scope: sc, by: "operator", how: "asked", quote: String(quote ?? ""), ref: { project: turn.slug } });
+        turn.onLearned?.(markOf(learning, "noted"));
+        const where = sc === "everywhere" ? "everywhere" : `for ${scopeWords(sc)}`;
+        return {
+          done: outcome === "existing" ? `Already kept as ${learning.id}, ${where}.` : `Kept as ${learning.id}, ${where}. End your reply with "Noted ${where}."`,
+          noteText: `Learned: “${learning.text}”`,
+          quiet: true
+        };
+      })
+    },
+    {
+      name: "forget_learning",
+      description: "Forget a learning when the operator says to (\"forget that\", \"that's no longer true\"). Name it by id (from your Learned list or the one you just saved). It stops being used at once and can be restored from Learned.",
+      params: { id: { type: "string", description: "The learning's id, like L12." }, quote: QUOTE },
+      run: gated("forget_learning", async ({ id }) => {
+        const l = store.act({ id: mine(idOf(id)).id, act: "forget" }, "rowan");
+        turn.onLearned?.(markOf(l, "forgotten"));
+        return { done: `Forgot ${l.id}: “${l.text}”. Say so in one line.`, noteText: `Forgot “${l.text}”`, quiet: true };
+      })
+    },
+    {
+      name: "edit_learning",
+      description: "Correct a learning's words when the operator says it is wrong or out of date (\"that's wrong, it's…\").",
+      params: { id: { type: "string", description: "The learning's id, like L12." }, text: { type: "string", description: `The corrected words (${LEARNING_MAX} characters or fewer).` }, quote: QUOTE },
+      run: gated("edit_learning", async ({ id, text }) => {
+        const l = store.act({ id: mine(idOf(id)).id, act: "edit", text: typeof text === "string" ? text : "" }, "rowan");
+        turn.onLearned?.(markOf(l, "changed"));
+        return { done: `${l.id} now reads “${l.text}”.`, noteText: `Corrected a learning: “${l.text}”`, quiet: true };
+      })
+    },
+    {
+      name: "rescope_learning",
+      description: "Change where a learning applies when the operator says so (\"everywhere\", \"just here\"): this Project only, or every Project.",
+      params: { id: { type: "string", description: "The learning's id, like L12." }, scope: SCOPE_PARAM, quote: QUOTE },
+      run: gated("rescope_learning", async ({ id, scope }) => {
+        const l = mine(idOf(id));
+        const to = scopeOf(scope, turn.slug);
+        // "Just here" pins a learning to this Project, which must be where it was learned; another Project's is never moved from here.
+        if (to !== "everywhere" && l.source.ref.project !== turn.slug) throw new Error(`${l.id} was learned in ${l.source.ref.project}; change it there, or forget it here.`);
+        const changed = store.act({ id: l.id, act: "rescope", scope: to }, "rowan");
+        turn.onLearned?.(markOf(changed, "changed"));
+        return { done: `${changed.id} now applies ${to === "everywhere" ? "everywhere" : `to ${scopeWords(to)} only`}.`, noteText: `Moved a learning ${to === "everywhere" ? "to everywhere" : `to ${scopeWords(to)}`}`, quiet: true };
+      })
+    },
+    {
+      name: "propose_learning",
+      description:
+        "Offer something worth keeping that you noticed without being asked: a correction the operator made twice, a command that failed and the one that worked, a refusal that keeps recurring, a reason they gave. One per turn at most. A fact or practice for this Project with evidence is kept at once (the operator sees a mark and can undo it); anything about the operator, for everywhere, or replacing a learning waits for them to keep it. Needs no quote; don't announce it in your reply.",
+      params: {
+        text: { type: "string", description: `What to keep, short and plain (${LEARNING_MAX} characters or fewer).` },
+        kind: KIND_PARAM,
+        scope: SCOPE_PARAM,
+        evidence: { type: "string", description: "What shows it: a PR address, the failing and the working command, the dates the operator said it. Leave out when you have none.", optional: true },
+        replaces: { type: "string", description: "The id of a learning this contradicts, like L12.", optional: true }
+      },
+      async run({ text, kind, scope, evidence, replaces }) {
+        if (proposed) return "Not done. One learning per turn; keep the rest for later.";
+        try {
+          if (typeof text !== "string" || !text.trim()) throw new Error("text is required.");
+          const sc = scopeOf(scope, turn.slug);
+          const { learning, outcome, why } = store.capture({
+            text,
+            kind: kindOf(kind),
+            scope: sc,
+            by: "rowan",
+            how: "noticed",
+            evidence: typeof evidence === "string" && evidence.trim() ? [evidence] : [],
+            ref: { project: turn.slug },
+            ...(replaces ? { replaces: mine(idOf(replaces)).id } : {})
+          });
+          proposed = true;
+          if (outcome === "existing") return `Already ${learning.state === "proposed" ? "proposed" : "kept"} as ${learning.id}.`;
+          turn.onLearned?.(markOf(learning, outcome === "saved" ? "noted" : "proposed"));
+          return outcome === "saved" ? `Kept as ${learning.id} for ${scopeWords(sc)}; the operator sees it marked with an Undo.` : `Proposed as ${learning.id}; it waits for the operator to keep it (${why}).`;
+        } catch (error) {
+          return `Not done. ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+    },
+    {
+      name: "recall_learnings",
+      description: "Search what has been learned for this Project and everywhere, beyond the list you were given. Read-only.",
+      params: { query: { type: "string", description: "A few keywords." } },
+      async run({ query }) {
+        const hits = store.search(turn.slug, typeof query === "string" ? query : "", selfSlug);
+        if (hits.length === 0) return "Nothing learned matches.";
+        return hits.map((l) => `[${l.id}] ${l.text}${inForce(l) ? "" : " (proposed, not in force)"}${l.state === "doubted" ? " (doubted)" : ""}`).join("\n");
+      }
+    }
+  ];
 }

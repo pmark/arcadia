@@ -12,6 +12,7 @@
  * authority: an answered card is a record of the operator's choice, and the
  * loop decides what it permits.
  */
+import type { LearnedMark } from "./learned.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
 
@@ -439,7 +440,9 @@ export type MessagePart =
   /** What the operator was looking at when they asked ("Ask about this"); see contract/ask.ts. */
   | { kind: "about"; about: About }
   /** A picture the operator pasted or uploaded, kept in the workspace asset store (asset:<project>/<key>), never in git. */
-  | { kind: "picture"; project: string; key: string; type: string; alt: string };
+  | { kind: "picture"; project: string; key: string; type: string; alt: string }
+  /** Learnings this message saved, proposed or was shaped by (contract/learned.ts); the room shows them as ✦ and ↺ marks. */
+  | { kind: "learned"; marks: LearnedMark[] };
 
 /**
  * The item a message is about. The browser names it; the server reads the

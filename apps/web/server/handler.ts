@@ -17,6 +17,8 @@ import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
 import { ASK_ROUTE_PATH, MAX_PICTURES, MAX_PICTURE_BYTES, PICTURES_PATH, checkTurnInput } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
+import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type LearnedView } from "../src/contract/learned.ts";
+import type { LearnedStore } from "./learned.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -41,6 +43,10 @@ export interface OperatorHandlerOptions {
   pictures?: PictureStore;
   /** Works out which Project and item a message is about (askRoute.ts). Absent, POST /ask/route answers that it is off. */
   askRouter?: AskRouter;
+  /** What Arcadia has learned (learned.ts). Absent, GET /learned answers that it is off. */
+  learned?: LearnedStore;
+  /** The Project that is Arcadia itself (its Learned view also shows Arcadia's problems). */
+  selfSlug?: string;
 }
 
 /** One picture, base64 in JSON: about 4/3 of its bytes. */
@@ -130,6 +136,28 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (pictures.length > MAX_PICTURES) throw new OperatorError("invalid", `At most ${MAX_PICTURES} pictures`);
         if (!text.trim() && pictures.length === 0) throw new OperatorError("invalid", "Say something or add a picture");
         return send(res, 200, await opts.askRouter.route({ text, pictures }));
+      }
+      if (path === LEARNED_PATH || path === LEARNED_ACT_PATH) {
+        if (!opts.learned) return send(res, 503, { error: "unavailable", message: "Learning is off on this host" });
+        if (req.method === "GET" && path === LEARNED_PATH) {
+          const project = url.searchParams.get("project");
+          const all = opts.learned.all();
+          const view: LearnedView = { learnings: project ? all.filter((l) => appliesIn(l, project, opts.selfSlug)) : all, at: new Date().toISOString() };
+          return send(res, 200, view);
+        }
+        if (req.method === "POST" && path === LEARNED_ACT_PATH) {
+          const input = checkLearnedAct(await readJson(req));
+          if (typeof input === "string") throw new OperatorError("invalid", input);
+          try {
+            return send(res, 200, opts.learned.act(input, "operator"));
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            // A busy or unreadable file is the host's trouble, not a bad request.
+            const code = /^No learning/.test(message) ? "not_found" : /locked by another process|isn't a learned file|JSON|EACCES|ENOSPC/.test(message) ? "unavailable" : "invalid";
+            throw new OperatorError(code, message);
+          }
+        }
+        return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       }
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));

@@ -26,6 +26,7 @@ import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
 import { preferencesPath } from "./preferences.ts";
+import { LearnedStore, learnedPath, selfProject } from "./learned.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
@@ -100,7 +101,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -111,6 +112,8 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
         ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL })
         : null;
   if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
+  const learned = opts.learned ?? learnedFromEnv(opts.stateDir, env);
+  const selfSlug = selfProject(env);
   const actions =
     env[COORDINATOR_ACTIONS_ENV] === "1" && opts.stateDir
       ? createCoordinatorActions({
@@ -120,10 +123,21 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           reviews: opts.reviews ?? reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
           allowedRepos: projectRepos(opts.source, (env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")),
           logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl"),
-          preferencesFile: preferencesPath(opts.stateDir)
+          preferencesFile: preferencesPath(opts.stateDir),
+          learned,
+          selfSlug
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug });
+}
+
+/** Turns off what Arcadia learns (the Learned store and its verbs) when set to 0. On by default. */
+export const LEARNED_ENV = "ARCADIA_LEARNED";
+
+/** The host's Learned store, in its web state folder beside the old preferences file it imports once; absent when off or stateless. */
+export function learnedFromEnv(stateDir: string | undefined, env: NodeJS.ProcessEnv = process.env): LearnedStore | undefined {
+  if (!stateDir || env[LEARNED_ENV] === "0") return undefined;
+  return new LearnedStore(learnedPath(stateDir), { preferencesFile: preferencesPath(stateDir), selfSlug: selfProject(env) });
 }
 
 /**

@@ -15,6 +15,7 @@ import { DocsList } from "./Docs.tsx";
 import { Crew } from "./Crew.tsx";
 import { RecordSheet } from "./Sheets.tsx";
 import { useMenu } from "../components/useMenu.ts";
+import { LearnedList, SparkGlyph, useLearnedCount } from "./Learned.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null };
 
@@ -29,10 +30,10 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   const people = useRead("personas", (s) => s.personas());
   const { run, busy, error: pauseError } = useWrite();
   // The conversation alone until a view is opened; then a desk shows both and a phone shows the view.
-  const [pane, setPane] = useState<"talk" | "map">(tab === "docs" || tab === "crew" ? "map" : "talk");
-  // Docs and Crew live in the map pane: a route to them shows that pane.
+  const [pane, setPane] = useState<"talk" | "map">(tab === "docs" || tab === "crew" || tab === "learned" ? "map" : "talk");
+  // Docs, Crew and Learned live in the map pane: a route to them shows that pane.
   useEffect(() => {
-    if (tab === "docs" || tab === "crew") setPane("map");
+    if (tab === "docs" || tab === "crew" || tab === "learned") setPane("map");
   }, [tab]);
   // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
   // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
@@ -54,7 +55,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     const on = (e: Event) => {
       const talk = (e as CustomEvent<"talk" | "map">).detail === "talk";
-      if (talk && (tab === "docs" || tab === "crew")) go({ name: "project", slug, tab: "map", sheet });
+      if (talk && (tab === "docs" || tab === "crew" || tab === "learned")) go({ name: "project", slug, tab: "map", sheet });
       setPane(talk ? "talk" : "map");
     };
     window.addEventListener("arcadia:pane", on);
@@ -119,6 +120,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           {tab === "map" && <ProjectMap project={p} people={crew} current={sheet} />}
           {tab === "docs" && <DocsList slug={slug} />}
           {tab === "crew" && <Crew project={p} people={crew} />}
+          {tab === "learned" && <LearnedList slug={slug} />}
         </aside>
       )}
 
@@ -135,11 +137,14 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
 function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[]; onOpen: () => void }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const docs = useRead(`docs:${slug}`, (s) => s.docs(slug));
+  const learned = useLearnedCount(slug);
   if (!coordinator.live || !docs.data) return null;
   const persona = coordinator.persona ?? "rowan";
   const name = people.find((p) => p.id === persona)?.name ?? "The coordinator";
   const n = docs.data.entries.length;
-  const sentence = n === 0 ? `${name} has no notes yet: ${docs.data.indexPath} is empty or missing` : `${name} knows ${n} ${n === 1 ? "note" : "notes"} from ${docs.data.indexPath}`;
+  const learnedPart = learned && learned.count > 0 ? `, ${learned.count} learned` : "";
+  const confirmPart = learned && learned.toConfirm > 0 ? `, ${learned.toConfirm} to confirm` : "";
+  const sentence = `${n === 0 ? `${name} has no notes yet: ${docs.data.indexPath} is empty or missing` : `${name} knows ${n} ${n === 1 ? "note" : "notes"} from ${docs.data.indexPath}`}${learnedPart}${confirmPart}`;
   return (
     <a className="ref memory-chip" href={href({ name: "project", slug, tab: "docs", sheet: null })} aria-label={`${sentence}. Open the docs.`} title="What the coordinator knows about this project" onClick={onOpen}>
       <Insignia persona={persona} size="md" people={people} />
@@ -153,19 +158,26 @@ function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[];
         )}
       </span>
       <DocGlyph />
+      {learned && learned.count + learned.toConfirm > 0 && (
+        <span className="memory-learned" aria-hidden="true">
+          <SparkGlyph />
+          {learned.count > 0 && <strong>{learned.count}</strong>}
+          {learned.toConfirm > 0 && <span className="memory-confirm">· {learned.toConfirm} to confirm</span>}
+        </span>
+      )}
     </a>
   );
 }
 
-const VIEWS = ["map", "docs", "crew"] as const;
-const VIEW_WORD: Record<Tab, string> = { map: "Map", docs: "Docs", crew: "Crew" };
+const VIEWS = ["map", "docs", "crew", "learned"] as const;
+const VIEW_WORD: Record<Tab, string> = { map: "Map", docs: "Docs", crew: "Crew", learned: "Learned" };
 
-/** The room's other views, one button away: the map of plans and tasks, the docs, the crew. */
+/** The room's other views, one button away: the map of plans and tasks, the docs, the crew, what has been learned. */
 function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: map, docs and crew" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: map, docs, crew and learned" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />

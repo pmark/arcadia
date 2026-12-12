@@ -406,7 +406,8 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
         { kind: "text", text: "I'm on the outbox worker but there's no Logs tab, only Metrics and Settings. What now?" }
       ]),
       m("ppn-5b", 13.9, rowan, [
-        { kind: "text", text: "Logs are switched off for that worker, so last night's run left nothing to read. Turn on **Logs** under its Settings, and I'll move the check to tomorrow morning, after tonight's run. Then deploy the worker again:\n\n```\nwrangler deploy --env production\n```" }
+        { kind: "text", text: "Logs are switched off for that worker, so last night's run left nothing to read. Turn on **Logs** under its Settings, and I'll move the check to tomorrow morning, after tonight's run. Then deploy the worker again:\n\n```\nwrangler deploy --env production\n```" },
+        { kind: "learned", marks: [{ id: "L1", change: "noted", text: "Logs are off for the outbox worker; turn them on under its Settings before checking a night run.", scope: "project:ppn" }] }
       ]),
       m("ppn-5", 6, { kind: "persona", persona: "mira" }, [
         { kind: "text", text: "The duplicate invoices come from Stripe retrying the webhook. I couldn't reproduce it in a test yet." },
@@ -418,7 +419,17 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
         { kind: "text", text: "Started “Use the practice's name in the confirmation email” with Ellis (Rowan, on your words: “Can you fix it?”)" },
         { kind: "ref", ref: { kind: "task", id: "talk-email" } }
       ]),
-      m("ppn-9", 0.4, rowan, [{ kind: "text", text: "On it. Ellis is fixing it now. It's done when the email shows the practice's own name and a test proves it." }])
+      m("ppn-9", 0.4, rowan, [
+        { kind: "text", text: "On it. Ellis is fixing it now. It's done when the email shows the practice's own name and a test proves it." },
+        {
+          kind: "learned",
+          marks: [
+            { id: "L4", change: "proposed", text: "Say up front what you can't do before suggesting a workaround.", scope: "everywhere" },
+            { id: "L2", change: "applied", text: "Keep replies short; lead with the answer.", scope: "everywhere" },
+            { id: "L5", change: "applied", text: "Run the unit tests, not the whole suite, before opening a PR.", scope: "project:ppn" }
+          ]
+        }
+      ])
     ];
   }
   if (slug === "arcadia") {
