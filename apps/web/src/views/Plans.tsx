@@ -135,7 +135,7 @@ function PlanRow({
           </span>
         )}
       </a>
-      {canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} state={state} compact onNote={onNote} />}
+      {canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} compact onNote={onNote} />}
     </div>
   );
 }
@@ -170,13 +170,11 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
 export function StartButton({
   project,
   plan,
-  state,
   compact = false,
   onNote
 }: {
   project: FullProject;
   plan: LoopPlan;
-  state: PlanState;
   compact?: boolean;
   /** Where the answer goes when the caller keeps it after the button is gone (the sheet). */
   onNote?: (note: string) => void;
@@ -185,7 +183,7 @@ export function StartButton({
   const [own, setOwn] = useState<string | null>(null);
   const note = onNote ? null : own;
   const setNote = onNote ?? setOwn;
-  const word = startWord(state);
+  const word = startWord(plan);
   const press = () =>
     void run((s) =>
       s.startPlan(project.slug, plan.id).catch((e: unknown) => {
@@ -213,9 +211,9 @@ export function StartButton({
 }
 
 /** What Start will do, in one line, before it is pressed. */
-export function startConsequence(project: FullProject, plan: LoopPlan, state: PlanState): string {
+export function startConsequence(project: FullProject, plan: LoopPlan): string {
   const first = nextStep(plan.id, project.tasks);
   const now = first ? `Starts "${first.title}" now` : "Approves it";
-  return state === "paused" ? `${now}, and lets its steps run again.` : `${now}. The loop carries on with the rest while it is on.`;
+  return plan.status === "paused" ? `${now}, and lets its steps run again.` : `${now}. The loop carries on with the rest while it is on.`;
 }
 

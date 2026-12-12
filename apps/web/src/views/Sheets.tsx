@@ -215,8 +215,8 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       </ol>
       {canStart(plan, state, project.tasks) && (
         <div className="stack">
-          <StartButton project={project} plan={plan} state={state} onNote={setNote} />
-          {!note && <span className="t-small muted">{startConsequence(project, plan, state)}</span>}
+          <StartButton project={project} plan={plan} onNote={setNote} />
+          {!note && <span className="t-small muted">{startConsequence(project, plan)}</span>}
         </div>
       )}
       {note && (

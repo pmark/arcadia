@@ -42,6 +42,11 @@ describe("plan states", () => {
     const tasks = [task("a", 1, "running"), task("a", 2, "ready")];
     expect(planState(p, tasks)).toBe("paused");
     expect(canStart(p, "paused", tasks)).toBe(true);
+    // A step waiting on the operator still wins the group, and Resume stays offered.
+    const waiting = [task("a", 1, "needs-you"), task("a", 2, "ready")];
+    expect(planState(p, waiting)).toBe("needs-you");
+    expect(groupPlans([p], waiting)["needs-you"]).toHaveLength(1);
+    expect(canStart(p, "needs-you", waiting)).toBe(true);
   });
 
   it("names the step the loop would start, by dependencies, not order alone", () => {

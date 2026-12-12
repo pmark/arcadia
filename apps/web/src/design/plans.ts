@@ -64,10 +64,10 @@ const live = (t: LoopTask) => !t.withdrawn;
 export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState {
   const mine = tasks.filter((t) => t.planId === plan.id && live(t));
   if (plan.status === "done") return "done";
-  // A paused plan says so first, whatever its steps are doing: the loop starts none of them until Resume.
-  if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
   if (mine.some((t) => t.status === "failed")) return "stuck";
+  // Otherwise a paused plan says so, even while a step runs: the loop starts no next step until Resume.
+  if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "running")) return "running";
   if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
   if (isHandLaunched(plan)) return "up-next";
@@ -93,12 +93,14 @@ export function planGroup(state: PlanState): PlanGroup {
 
 /** Start on the card: drafts, up-next and paused plans with steps, which the operator may start by hand. */
 export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): boolean {
-  if (isHandLaunched(plan) || !(state === "draft" || state === "up-next" || state === "paused")) return false;
+  // A paused plan always offers Resume, even when a step needs the operator.
+  const paused = plan.status === "paused";
+  if (isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
   return tasks.some((t) => t.planId === plan.id && live(t));
 }
 
-export function startWord(state: PlanState): string {
-  return state === "paused" ? "Resume" : "Start";
+export function startWord(plan: Pick<LoopPlan, "status">): string {
+  return plan.status === "paused" ? "Resume" : "Start";
 }
 
 /** One line under the title: what kind of thing and where it stands. */

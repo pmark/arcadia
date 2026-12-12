@@ -351,9 +351,18 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         plan.approvedAt = now();
       }
       const tasks = p.tasks.filter((t) => t.planId === planId).sort((a, b) => a.order - b.order);
-      if (tasks.some((t) => t.status === "running")) return wait({ plan, taskId: null, note: "A step is already running. The next one starts when it ends." });
       const next = nextStep(planId, p.tasks);
-      if (!next) return wait({ plan, taskId: null, note: "No step is ready to start yet." });
+      // The loop's notes when nothing can start (src/loop/api.ts nothingToStart).
+      if (!next) {
+        const note = tasks.some((t) => t.status === "running")
+          ? "A step is already running. The next one starts when it ends."
+          : tasks.some((t) => t.status === "needs-you")
+            ? "A step is waiting on you. Answer its card and the plan goes on."
+            : tasks.some((t) => t.status === "failed")
+              ? "A step failed. Open it to start it again or skip it."
+              : "No step is ready to start yet.";
+        return wait({ plan, taskId: null, note });
+      }
       next.status = "running";
       next.attempts.push({ id: `a${next.attempts.length + 1}`, persona: next.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator" });
       return wait({ plan, taskId: next.id, note: null });
