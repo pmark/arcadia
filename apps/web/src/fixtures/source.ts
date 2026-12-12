@@ -372,6 +372,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       p.settings.paused = paused;
       return wait(p.settings);
     },
+    setAutoMode: (slug, on) => {
+      const p = get(slug);
+      p.settings.autoMode = on;
+      return wait(p.settings);
+    },
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;
@@ -574,6 +579,16 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       extras.push({ kind: "said", text: message.trim(), at: now() }, { kind: "text", text: "Got it. Picking this up from where I stopped.", at: now() }, { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Bash", target: "Run the tests" }], at: now() });
       sessionExtras.set(task.id, extras);
       return wait(task);
+    },
+    setUpProject: (slug, folder) => {
+      const entry = board.projects.find((item) => item.slug === slug);
+      if (!entry) return Promise.reject(new OperatorError("not_found", `${slug} isn't on the Focus Board.`));
+      if (!folder && entry.repo) {
+        return wait({ state: "choose" as const, slug, title: entry.title, repo: entry.repo, candidates: [{ path: `/Users/you/Dev/${slug}`, shown: `~/Dev/${slug}` }, { path: `/Users/you/old/${slug}`, shown: `~/old/${slug}` }], reason: `2 copies of ${entry.repo} are on this computer; pick the one to work in.` });
+      }
+      entry.registered = true;
+      const where = folder ?? `/Users/you/Dev/${slug}`;
+      return wait({ state: "registered" as const, slug, title: entry.title, path: where, shown: where.replace(/^\/Users\/you/, "~"), already: false });
     },
     markStep: (code, patch) => {
       const step = findStep(code);

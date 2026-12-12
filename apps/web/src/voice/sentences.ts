@@ -55,7 +55,8 @@ function projectsLine(projects: ProjectSummary[]): string {
 export function cardSentence(card: DecisionCard, projectTitle?: string): string {
   const where = projectTitle ? `${projectTitle}. ` : "";
   // A card with everyday words (card.plain) is read by its sentence, never by the technical title.
-  const plain = card.plain;
+  // Only with the exact request, as on screen, so voice and screen always agree.
+  const plain = card.plain?.request ? card.plain : undefined;
   const head = plain
     ? `${where}${plain.sentence.replace(/[.?!]?$/, (end) => end || ".")}`
     : `${where}${card.title.replace(/[.?!]?$/, card.options.length ? "?" : ".")}`.replace(/\?\?$/, "?");
@@ -71,7 +72,7 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
   const options = card.options.map((o, i) => `Option ${i + 1}, ${o.label}: ${o.consequence.replace(/\.?$/, ".")}`);
   if (plain) {
     // The technical title names the programs, so a listener knows what they are approving.
-    const facts = `It happens: ${dot(plain.happens)} Undo: ${dot(plain.undo)} Costs: ${dot(plain.cost)} Seen by: ${dot(plain.seenBy)} In technical words: ${dot(card.title)}`;
+    const facts = `It happens: ${dot(plain.happens)} Undo: ${dot(plain.undo)} Costs: ${dot(plain.cost)} Seen by: ${dot(plain.seenBy)} In technical words: ${dot(card.title)}${plain.tier === "always-ask" || plain.tier === "never-routine" ? " Rule: always ask." : ""}`;
     const safe = card.options.findIndex((o) => o.id === plain.safe.optionId);
     const tail = ` Safe pick: ${plain.safe.label}${safe >= 0 ? `, option ${safe + 1}` : ""}.`;
     return `${head} ${facts} ${options.join(" ")}${tail}`;

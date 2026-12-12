@@ -250,6 +250,14 @@ describe("the other verbs", () => {
     expect((await s.source.loopSwitch()).on).toBe(true);
     expect(s.log().map((l) => l.outcome)).toEqual(["attempt", "done", "attempt", "done"]);
   });
+
+  it("turns a project's auto mode off and on", async () => {
+    const s = setup("stop auto approving things here");
+    expect(await s.verb("set_auto_mode").run({ on: false, quote: "stop auto approving things here" })).toMatch(/^Auto mode is off here/);
+    expect((await s.source.project("ppn")).settings.autoMode).toBe(false);
+    expect(await s.verb("set_auto_mode").run({ on: true, quote: "stop auto approving things here" })).toMatch(/^Auto mode is on here/);
+    expect((await s.source.project("ppn")).settings.autoMode).toBe(true);
+  });
 });
 
 describe("starting work from the conversation", () => {

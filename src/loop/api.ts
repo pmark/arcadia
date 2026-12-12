@@ -67,6 +67,7 @@ import type {
 } from "./types.js";
 import { reviewSkillProblem } from "./types.js";
 import { createProjectFromFolder, listFolders, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
+import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 
 export interface ProjectSummary {
   slug: string;
@@ -470,6 +471,8 @@ export class LoopApi {
   importBoard(input: unknown): BoardImportReport {
     const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
     writeBoard(this.store.stateDir, board);
+    // A project the import brings in gets its coordinator now, when its checkout is the only one found.
+    this.autoSetUpBoard();
     return report;
   }
 
@@ -489,6 +492,32 @@ export class LoopApi {
     board.updatedAt = now;
     writeBoard(this.store.stateDir, board);
     return { added: true };
+  }
+
+  /**
+   * Gives a board project its coordinator: registers it on its checkout
+   * (setUpBoard.ts), the given folder or the only one found. Writes nothing
+   * inside the checkout.
+   */
+  setUpBoardProject(slug: string, folder?: string | null): SetUpResult {
+    const entry = readBoard(this.store.stateDir)?.projects.find((item) => item.slug === slug);
+    if (!entry) throw new Error(`${slug} isn't on the Focus Board.`);
+    return setUpBoardProject(entry, this, { folder, env: this.env });
+  }
+
+  /** Sets up every unregistered board project whose checkout is the only one found. The rest are left for the operator's "Set up". */
+  autoSetUpBoard(): SetUpResult[] {
+    const board = readBoard(this.store.stateDir);
+    const out: SetUpResult[] = [];
+    for (const entry of board?.projects ?? []) {
+      if (this.store.readProject(entry.slug) || !entry.repo) continue;
+      try {
+        out.push(setUpBoardProject(entry, this, { env: this.env, cached: true }));
+      } catch {
+        // One project that can't be set up never keeps the others from it.
+      }
+    }
+    return out;
   }
 
   // ---- new projects (newProject.ts) ----
@@ -568,10 +597,12 @@ export class LoopApi {
       const board = readBoard(this.store.stateDir);
       const step = findStep(board, code);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
-      const project = this.store.readProject(step.project);
+      let project = this.store.readProject(step.project);
       if (!project) {
-        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
-        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+        // Not set up yet: find its checkout and set it up now, so the press still starts the step.
+        const set = this.setUpBoardProject(step.project);
+        if (set.state !== "registered") throw new Error(`${set.title} isn't set up yet. ${set.reason} Use "Set up" on its step.`);
+        project = this.store.requireProject(step.project);
       }
       if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
       // Refuse before creating anything, so a refused press leaves the board as it was.

@@ -252,6 +252,8 @@ interface Piece {
   names?: string[];
   /** For "delete": whether every target is inside its own copy. */
   own?: boolean;
+  /** For "delete": git reset, restore or clean, which throw away unsaved edits as well as files. */
+  discard?: boolean;
 }
 
 const ROUTINE_KINDS = new Set<Kind>(["look", "test", "check", "build", "setup", "catchup", "save"]);
@@ -326,7 +328,9 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk {
     case "delete":
       return classified.some((piece) => piece.kind === "delete" && !piece.own)
         ? outsideRow("delete")
-        : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
+        : classified.some((piece) => piece.kind === "delete" && piece.discard)
+          ? { sentence: `The builder wants to throw away work it hasn't saved, or files${on(context)}.`, happens: "Unsaved changes or files are thrown away", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW }
+          : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
     case "message":
       return {
         sentence: "The builder wants to post a message that other people will see.",
@@ -527,7 +531,8 @@ const LOOK: Record<string, { flags: RegExp; paths: "all" | "none" | "pattern" | 
   ls: { flags: /^-[A-Za-z1]+$|^--(all|almost-all|long|human-readable|recursive|reverse|classify|directory|size|color(=\w+)?|sort=\w+|time=\w+)$/, paths: "all" },
   cat: { flags: /^-[AbeEnstTuv]+$|^--(number|number-nonblank|show-all|show-ends|show-tabs|squeeze-blank)$/, paths: "all" },
   head: { flags: /^-(\d+|[nc]\d*|[qvz])$|^--(lines|bytes)=\d+$|^--(quiet|silent|verbose)$/, paths: "all" },
-  tail: { flags: /^-(\d+|[nc]\+?\d*|[qvfFz])$|^--(lines|bytes)=\+?\d+$|^--(quiet|silent|verbose|follow)$/, paths: "all" },
+  // -f, -F and --follow never finish, so the worker would wait forever: not a look.
+  tail: { flags: /^-(\d+|[nc]\+?\d*|[qvz])$|^--(lines|bytes)=\+?\d+$|^--(quiet|silent|verbose)$/, paths: "all" },
   wc: { flags: /^-[lwcmL]+$|^--(lines|words|bytes|chars|max-line-length)$/, paths: "all" },
   grep: {
     flags: /^-[ABCEFGHILPRUVZabcefhilmnoqrsuvwxyz0-9]+$|^--(include|exclude|exclude-dir|color|colour)=[^=]+$|^--(color|colour|line-number|ignore-case|count|files-with-matches|files-without-match|recursive|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|quiet|silent|no-messages|null)$|^--(max-count|context|after-context|before-context)=\d+$/,
@@ -678,7 +683,9 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
   if (rule.max !== undefined && plain.length > rule.max) return { kind: "unknown" };
   if (rule.paths === "none") return { kind: "look" };
   let files = plain;
-  if (rule.paths === "pattern" && !flags.some((flag) => /^-[A-Za-z0-9]*[ef]/.test(flag) || /^--(regexp|file)\b/.test(flag))) files = plain.slice(1);
+  // "rg --files <path>" lists files and takes no pattern: every word is a place.
+  const noPattern = name === "rg" && flags.some((flag) => flag === "--files" || flag === "--type-list");
+  if (rule.paths === "pattern" && !noPattern && !flags.some((flag) => /^-[A-Za-z0-9]*[ef]/.test(flag) || /^--(regexp|file)\b/.test(flag))) files = plain.slice(1);
   if (rule.paths === "filter") {
     // jq can print the environment, where passwords and keys live.
     // Any word may be the filter once --arg and --argjson take theirs, so every word is read for it.
@@ -810,7 +817,7 @@ function gitPiece(args: string[]): Piece {
     case "clean":
     case "reset":
     case "restore":
-      return { kind: "delete", own: true };
+      return { kind: "delete", own: true, discard: true };
     default:
       return { kind: "unknown" };
   }
@@ -953,7 +960,8 @@ function checkToolPiece(tool: string, args: string[]): Piece {
   if (tool === "ruff" && args.includes("format") && !args.some((arg) => arg === "--check" || arg === "--diff")) return { kind: "unknown" };
   if (tool === "swiftlint" && (args.includes("autocorrect") || args.includes("--autocorrect"))) return { kind: "unknown" };
   // A fix or write mode rewrites files, so it isn't "nothing changes".
-  if (args.some((arg) => /^(--fix|--fix-dry-run=false|--write|-w|--update|-u|--apply|--unsafe)$|^--fix=/.test(arg))) return { kind: "unknown" };
+  // Every --fix*, --write*, --apply*, --unsafe* form (--fix-only, --apply-unsafe, --unsafe-fixes) except a dry run.
+  if (args.some((arg) => arg !== "--fix-dry-run" && /^(-w|-u|--(fix|write|update|apply|unsafe)([-=].*)?)$/.test(arg))) return { kind: "unknown" };
   return { kind: "check" };
 }
 

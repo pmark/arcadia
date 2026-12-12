@@ -158,6 +158,14 @@ export interface LoopProjectSettings {
    * .md procedure. Swapping it changes which review runs, never whether one runs.
    */
   reviewSkill?: string;
+  /**
+   * Auto mode (unset means on): routine worker requests are approved without
+   * a card. Claude Code workers run with its own auto mode (a classifier
+   * approves low-risk steps), and Arcadia approves asks its plain-language
+   * table reads as routine. Deploys, publishing, deleting, keys and anything
+   * unclear still come to the operator. false: every ask is a card, as before.
+   */
+  autoMode?: boolean;
 }
 
 export const REVIEW_SKILL_AUTO = "auto";

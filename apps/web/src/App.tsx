@@ -22,6 +22,9 @@ import { NewProject } from "./views/NewProject.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
+import { ZEN } from "./client/labs.ts";
+import { setZenFull, useZenFull } from "./client/zen.ts";
+import { Zen } from "./views/Zen.tsx";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -50,6 +53,10 @@ function Shell({ labs }: { labs: boolean }) {
   const projectBrand: Brand | null =
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
+  // Zen Mode (?zen=1): the board is the calm home and nothing else draws over it, until "Full view".
+  const zenFull = useZenFull();
+  // A link to one step or card opens that place, with the way back to calm in the header.
+  const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
 
   return (
     <>
@@ -61,7 +68,9 @@ function Shell({ labs }: { labs: boolean }) {
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
-            {place.name === "board" ? (
+            {calm ? (
+              <Zen />
+            ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (
               <Portfolio />
@@ -76,7 +85,7 @@ function Shell({ labs }: { labs: boolean }) {
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && (
+        {place.name !== "remote" && !calm && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           <>
             <MergeDock />
@@ -98,6 +107,8 @@ function Places() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
   const waiting = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
+  const zenFull = useZenFull();
+  const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   return (
     <nav className="places" aria-label="Places">
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
@@ -106,7 +117,16 @@ function Places() {
         </Scope>
         <span className="wordmark">arcadia</span>
       </a>
-      {(place.name === "board" || place.name === "portfolio" || place.name === "new") && (
+      {/* Out of the calm home (Full view, or a link to one place): one way back. */}
+      {ZEN && !calmHome && place.name !== "remote" && (
+        <button type="button" className="btn btn-quiet zen-back" aria-label="Back to calm" onClick={() => {
+          setZenFull(false);
+          window.location.hash = href({ name: "board", step: null });
+        }}>
+          <span aria-hidden="true">‹ </span>Calm
+        </button>
+      )}
+      {!calmHome && (place.name === "board" || place.name === "portfolio" || place.name === "new") && (
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus

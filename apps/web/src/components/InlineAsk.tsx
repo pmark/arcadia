@@ -22,6 +22,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 import { BubbleWords } from "./Companion.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 import { CloseGlyph } from "./VoiceDock.tsx";
+import { SetUpProject } from "./SetUpProject.tsx";
 
 export function InlineAsk({ slug, projectTitle, registered, about, label, name, people }: { slug: string; projectTitle: string; registered: boolean; about: About; label: string; name: string; people: Persona[] }) {
   const [open, setOpen] = useState(false);
@@ -74,9 +75,7 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
           </a>
         </>
       ) : (
-        <p className="t-small" style={{ margin: 0 }}>
-          {projectTitle} isn't registered with the loop yet, so it has no coordinator to ask. Register it on the Mac first.
-        </p>
+        <SetUpProject slug={slug} title={projectTitle} />
       )}
     </section>
   );
