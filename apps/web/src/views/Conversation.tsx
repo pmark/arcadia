@@ -16,6 +16,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { FULL_SCOPE } from "../client/labs.ts";
+import { JumpToEnd } from "../components/JumpToEnd.tsx";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { sameItem } from "../client/ask.ts";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
@@ -117,6 +118,7 @@ export function Conversation({ project, people }: { project: FullProject; people
         {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
       <div ref={end} className="convo-end" />
+      <JumpToEnd end={end} className="jump-end-page" />
       {/* The composer lives in the floating companion (components/Companion.tsx), folded until it's wanted. */}
       <button type="button" className="btn convo-reply" onClick={() => openCompanion({ open: true, slug })}>
         <ReplyGlyph />

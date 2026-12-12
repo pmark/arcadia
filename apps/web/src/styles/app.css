@@ -3658,3 +3658,28 @@ span.learned-mark {
   align-items: center;
   gap: 2px;
 }
+/* Jump to the newest message: a round button that shows only while the end is out of view. */
+.jump-end {
+  width: var(--size-target-min);
+  padding: 0;
+  border-radius: var(--radius-round);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.jump-end-page {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(var(--corner-bottom), calc(var(--companion-cover, 0px) + var(--space-gap-related)));
+}
+.jump-end-panel {
+  position: sticky;
+  bottom: 0;
+  align-self: center;
+  flex: none;
+}
+.companion-body-end {
+  height: 0;
+  flex: none;
+}
