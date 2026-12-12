@@ -92,7 +92,7 @@ function ProjectTile({ project }: { project: ProjectSummary }) {
         className="panel tile"
         href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}
         data-paused={project.paused ? "" : undefined}
-        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} cards` : ""}.${project.summary ? ` ${project.summary}` : ""}`}
+        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} ${project.openCards === 1 ? "card" : "cards"}` : ""}.${project.summary ? ` ${project.summary}` : ""}`}
       >
         <div className="tile-head">
           <Mark brand={project.brand} size="lg" fallback={project.title} decorative />

@@ -106,10 +106,10 @@ function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: s
               ))}
             </div>
             {/* Screen readers and the keyboard get one set of icons, the shown one; the other copy is for eyes only. */}
-            <ul className="icon-tiles" aria-label="The icons" aria-hidden={hidden(side) ? true : undefined}>
+            <ul className="icon-tiles" aria-label={side === "light" ? "The icons on a light screen" : "The icons on a dark screen"} aria-hidden={hidden(side) ? true : undefined}>
               {items.map((item) => (
                 <li key={item.file} className="icon-tile">
-                  <button type="button" className="icon-open" tabIndex={hidden(side) ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} Open full size.`}>
+                  <button type="button" className="icon-open" tabIndex={hidden(side) ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} On a ${side} screen. Open full size.`}>
                     <img className="icon-at-tile" src={url(item.file)} alt="" />
                   </button>
                   <img className="icon-at-toolbar" src={url(item.file)} alt="" aria-hidden="true" />

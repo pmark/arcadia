@@ -92,10 +92,10 @@ export function Remote() {
           <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>
             What's new
           </button>
-          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "read-card" })} disabled={!card} aria-label="Read the card">
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "read-card" })} disabled={!card} title="Read the card aloud">
             Read card
           </button>
-          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "help" })} aria-label="What can I say">
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "help" })} title="What can I say">
             Help
           </button>
         </div>
@@ -125,7 +125,7 @@ export function Remote() {
               <button
                 type="button"
                 className="btn"
-                aria-label="Show this card's project on the big screen"
+                title="Show this card's project on the big screen"
                 onClick={() => show(href({ name: "project", slug: card.project, tab: "map", sheet: null }), projectOf(card.project)?.title ?? card.project, card.id)}
               >
                 Show on big screen

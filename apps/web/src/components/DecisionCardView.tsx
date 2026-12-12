@@ -166,8 +166,7 @@ function Sealed({ card }: { card: DecisionCard }) {
   // Arcadia closes a question nobody can act on any more; it chose nothing, so no option shows and its note is its reason.
   if (answer.by === "arcadia") {
     return (
-      <div className="seal" aria-label="Closed by Arcadia">
-        <StatusGlyph status="idle" size="md" label="Closed" />
+      <div className="seal" role="group" aria-label="Closed by Arcadia">
         <div className="grow">
           <div className="option-label">Closed by Arcadia</div>
           {answer.note && <div className="t-small">{answer.note}</div>}
@@ -179,7 +178,7 @@ function Sealed({ card }: { card: DecisionCard }) {
     );
   }
   return (
-    <div className="seal" aria-label="Answered">
+    <div className="seal" role="group" aria-label="Answered">
       <StatusGlyph status="done" size="md" label="Answered" />
       <div className="grow">
         <div className="option-label">{option?.label ?? answer.optionId ?? "Seen"}</div>
