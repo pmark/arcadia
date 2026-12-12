@@ -480,8 +480,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
               run: gated("remember_preference", async ({ preference, quote }) => {
                 if (typeof preference !== "string" || !preference.trim()) throw new Error("preference is required.");
                 // The operator's own words go with it, so every later session can see what they actually said.
-                const words = String(quote ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
-                const saved = addPreference(opts.preferencesFile!, `${preference.trim()} (the operator said: “${words}”)`.slice(0, PREFERENCE_MAX), now());
+                const words = String(quote ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+                const saved = addPreference(opts.preferencesFile!, `${preference.replace(/\s+/g, " ").trim().slice(0, PREFERENCE_MAX - 160)} (the operator said: “${words}”)`, now());
                 return { done: `Saved: “${preference.trim()}”. Every coordinator session keeps to it from now on (${saved.length} saved).`, noteText: `Saved a preference: “${preference.trim()}”` };
               })
             } satisfies CoordinatorAction

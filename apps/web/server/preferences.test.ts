@@ -16,6 +16,9 @@ describe("operator preferences", () => {
     addPreference(file, "  don't presume to know how I feel. ", at);
     expect(readPreferences(file)).toEqual(["don't presume to know how I feel. (saved 2026-12-12)"]);
     expect(readFileSync(file, "utf8")).toContain("# Operator preferences");
+    addPreference(file, "Keep replies short. (the operator said: “keep it short”)", at);
+    addPreference(file, "Keep replies short. (the operator said: “shorter please”)", at);
+    expect(readPreferences(file).filter((line) => line.startsWith("Keep replies short."))).toHaveLength(1);
     expect(() => addPreference(file, " ", at)).toThrow(/a few words/);
     // A file that exists but can't be read refuses the save rather than being overwritten.
     const unreadable = join(dir, "dir-not-file");

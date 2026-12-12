@@ -45,8 +45,9 @@ export function addPreference(file: string, text: string, at: Date): string[] {
   const day = at.toISOString().slice(0, 10);
   // A file that exists but can't be read refuses the save, so it can't be overwritten with one line.
   const existing = existsSync(file) ? parse(readFileSync(file, "utf8")) : [];
-  const bare = (line: string) => line.replace(/ \(saved \d{4}-\d{2}-\d{2}\)$/, "").toLowerCase();
-  const kept = existing.filter((line) => bare(line) !== clean.toLowerCase());
+  // The same preference said again replaces the old line, whatever words or day came with it.
+  const bare = (line: string) => line.replace(/ \(saved \d{4}-\d{2}-\d{2}\)$/, "").replace(/ \(the operator said: “[^”]*”\)$/, "").toLowerCase();
+  const kept = existing.filter((line) => bare(line) !== bare(clean));
   const next = [...kept, `${clean} (saved ${day})`].slice(-MAX_PREFERENCES);
   mkdirSync(dirname(file), { recursive: true });
   const body = ["# Operator preferences", "", "Saved by the coordinator on the operator's word. Every coordinator session reads these.", "", ...next.map((line) => `- ${line}`), ""].join("\n");
