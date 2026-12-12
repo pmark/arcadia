@@ -27,4 +27,10 @@ describe("designs from docs/design", () => {
     // Synthetic: chosen, with a negated "built" that must not count.
     expect(designState("design, 2026-12-11. The operator chose Resume only. Writing to a running worker is not built.")).toBe("chosen");
   });
+
+  it("shows a picture only from the project's own asset store", () => {
+    const md = "# D\n\n![x](asset:other/shots/a.png)\n";
+    expect(readDesign("d", "p", md, null, "mine").image).toBeNull();
+    expect(readDesign("d", "p", md.replace("other", "mine"), null, "mine").image).toEqual({ project: "mine", key: "shots/a.png" });
+  });
 });

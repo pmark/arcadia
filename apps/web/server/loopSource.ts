@@ -324,7 +324,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         if (!api.draftPlan) throw new OperatorError("unavailable", "This loop can't draft plans yet; update the Arcadia checkout.");
         project(slug);
-        return guard(() => api.draftPlan!(slug, draft));
+        // Drafting refuses only bad input, except a twin of an open plan, which is a conflict.
+        // Plain guard() would read words such as "only" in a step title as a conflict.
+        try {
+          return api.draftPlan(slug, draft);
+        } catch (error) {
+          if (error instanceof OperatorError) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (/is already here/.test(message)) throw new OperatorError("conflict", message);
+          throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
+        }
       }),
 
     startPlan: async (slug, id) => {
@@ -509,7 +518,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
       }),
 
-    designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath)),
+    designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath, slug)),
 
     doc: (slug, path) =>
       Promise.resolve().then(() => {

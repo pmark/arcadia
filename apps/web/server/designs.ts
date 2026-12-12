@@ -32,7 +32,7 @@ export function designState(status: string): DesignState {
 }
 
 /** One design doc summarized: pure, so it is tested without a disk. */
-export function readDesign(slug: string, path: string, markdown: string, updatedAt: string | null): DesignEntry {
+export function readDesign(slug: string, path: string, markdown: string, updatedAt: string | null, project?: string): DesignEntry {
   let body = markdown;
   const front: Record<string, string> = {};
   const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
@@ -54,7 +54,9 @@ export function readDesign(slug: string, path: string, markdown: string, updated
       .find((block) => block && !/^(?:#|\||!|<|>|```|~~~|---)/.test(block) && !/^\*\*Status:\*\*/i.test(block)) ||
     "";
   const asset = /asset:([a-z0-9][a-z0-9-]*)\/([^\s)"'`]+\.(?:png|jpe?g|webp|gif))/i.exec(body);
-  const image = asset && SAFE_KEY.test(asset[2]) && !asset[2].split("/").includes("..") ? { project: asset[1], key: asset[2] } : null;
+  // A picture only from this project's own asset store: a design can't show another project's images.
+  const ownProject = !project || asset?.[1] === project;
+  const image = asset && ownProject && SAFE_KEY.test(asset[2]) && !asset[2].split("/").includes("..") ? { project: asset[1], key: asset[2] } : null;
   return {
     slug,
     path,
@@ -72,7 +74,7 @@ export function readDesign(slug: string, path: string, markdown: string, updated
 }
 
 /** Every design in <repo>/docs/design/, newest first. Missing folder: none. */
-export function listDesigns(repoPath: string): DesignEntry[] {
+export function listDesigns(repoPath: string, project?: string): DesignEntry[] {
   const root = join(repoPath, "docs", "design");
   if (!existsSync(root)) return [];
   const out: DesignEntry[] = [];
@@ -90,7 +92,7 @@ export function listDesigns(repoPath: string): DesignEntry[] {
     const file = safePath(repoPath, `docs/design/${name}/${doc}`);
     if (!file) continue;
     try {
-      out.push(readDesign(name, `docs/design/${name}/${doc}`, readFileSync(file, "utf8"), statSync(file).mtime.toISOString()));
+      out.push(readDesign(name, `docs/design/${name}/${doc}`, readFileSync(file, "utf8"), statSync(file).mtime.toISOString(), project));
     } catch {
       // An unreadable doc is left out rather than failing the list.
     }

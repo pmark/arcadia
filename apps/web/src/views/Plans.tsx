@@ -55,7 +55,8 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
   const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
   const ideas = project.proposals.filter((p) => p.status === "exploring");
-  const empty = PLAN_GROUPS.every((g) => groups[g].length === 0) && (designs.data ?? []).length === 0 && ideas.length === 0;
+  // Only "empty" once designs have been read: no flash of the empty line while they load or after a failed read.
+  const empty = designs.state === "ready" && PLAN_GROUPS.every((g) => groups[g].length === 0) && designs.data.length === 0 && ideas.length === 0;
   // Projects with areas (modules) can still see plans nested by area, the old map.
   const areas = project.modules.length > 0 && (
     <button type="button" className="btn btn-quiet btn-sm plans-areas" aria-pressed={byArea} onClick={() => setByArea(!byArea)}>
