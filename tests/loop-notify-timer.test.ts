@@ -39,6 +39,14 @@ describe("Discord digest", () => {
     expect(portfolio).toMatchObject({ message: "Arcadia: 2 done across 2 projects.", link: "http://h/#/" });
   });
 
+  it("says one ask's everyday sentence when it has one (Zen Mode)", () => {
+    const plain = { sentence: "The builder wants to test its work on PPN", happens: "", undo: "", cost: "", seenBy: "", tier: "routine" as const, safe: { label: "Allow once", optionId: "allow" }, request: "pnpm test" };
+    const ping = digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain })], "http://h");
+    expect(ping.message).toBe("The builder wants to test its work on PPN.");
+    const { request: _request, ...old } = plain;
+    expect(digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain: old })], "http://h").message).toBe("Arcadia: 1 needs you in ppn.");
+  });
+
   it("sends a failed card as attention, since it waits on a retry or skip", () => {
     const ping = digestPing(batch("Arcadia: 1 failed", ["card_1"]), [card({ kind: "failed" })], "http://h");
     expect(ping.kind).toBe("attention");
