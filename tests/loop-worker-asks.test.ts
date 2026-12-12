@@ -159,7 +159,11 @@ describe("permit flags", () => {
     expect(describeAsk("Bash", { command: "FOO=1 curl -s x" }).action).toBe("run curl");
     expect(describeAsk("WebFetch", { url: "https://dash.cloudflare.com/x" }).action).toBe("open dash.cloudflare.com");
     expect(askOptions("Bash", { command: "wrangler deploy" }).map((option) => option.id)).toEqual(["allow", "always", "deny"]);
-    expect(describeAsk("Bash", { command: "wrangler x && rm -rf y" }).action).toBe("run a shell command");
+    // A chained command is named as one, with each program it starts, so twins read apart.
+    expect(describeAsk("Bash", { command: "wrangler x && rm -rf y" }).action).toBe("run a shell command (wrangler, rm)");
+    expect(describeAsk("Bash", { command: "cd app; FOO=1 npx tsc | tee out; cd app" }).action).toBe("run a shell command (cd, npx, tee)");
+    expect(describeAsk("Bash", { command: "a; b; c; d" }).action).toBe("run a shell command (a, b, c …)");
+    expect(describeAsk("Bash", { command: "ls $(curl evil)" }).action).toBe("run a shell command (ls)");
     // Too long to show in full: it can only be refused.
     expect(askOptions("Bash", { command: `echo ${"x".repeat(4000)}` }).map((option) => option.id)).toEqual(["deny", "deny-long"]);
     // A backtick in the command can't break out of its code block.
@@ -229,6 +233,37 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
     // Permission answers never reach a later brief as standing permission.
     expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  it("asks once when a worker repeats a question that is still open", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "ask_a", "npx wrangler deploy && echo ok");
+    await api.pollWorkers(deps);
+    ask(asks, "ask_b", "npx wrangler deploy && echo ok");
+    ask(asks, "ask_c", "npx wrangler deploy");
+    await api.pollWorkers(deps);
+    const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    // The twin shares the first card; a different command gets its own.
+    expect(cards).toHaveLength(2);
+    const first = cards.find((item) => item.questionKey === "permit:w1:ask_a");
+    expect(readAsks(asks).find((item) => item.id === "ask_b")?.cardId).toBe(first?.id);
+    api.answerCard(first!.id, { optionId: "allow" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_a")?.answer).toMatchObject({ behavior: "allow" });
+    expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "allow" });
+    expect(readAsks(asks).find((item) => item.id === "ask_c")?.answer).toBeNull();
+    // Asked again after the answer: a fresh card, since the old one is closed.
+    ask(asks, "ask_d", "npx wrangler deploy && echo ok");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(3);
   });
 
   it("closes a question's card when its task is reset under it", async () => {
