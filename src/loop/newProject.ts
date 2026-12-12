@@ -8,7 +8,7 @@
  * the memory index). Every git call runs without a shell.
  */
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -394,16 +394,26 @@ export function createProjectFromFolder(req: NewProjectRequest, loop: NewProject
 }
 
 /**
- * A folder this flow made on an earlier press that stopped before
- * registering: it holds nothing but what the flow writes (.git, the theme,
- * the memory index). Anyone else's folder with the same name is not this.
+ * Written into a folder the moment this flow makes it, holding the short name,
+ * and removed once the Project is registered and on the board. Only a folder
+ * carrying it for the same short name counts as an earlier press's own.
  */
-function onlyOurs(folder: string): boolean {
+const MAKING_MARK = ".arcadia-making";
+
+/**
+ * A folder this flow made on an earlier press for this short name that stopped
+ * before registering: it carries the making mark and nothing but what the flow
+ * writes (.git, the theme, the memory index). A folder that only looks like
+ * that, without the mark, is someone else's.
+ */
+function onlyOurs(folder: string, slug: string): boolean {
   const names = (dir: string) => readdirSync(dir).filter((n) => n !== ".DS_Store");
   try {
     if (lstatSync(folder).isSymbolicLink()) return false;
+    const mark = path.join(folder, MAKING_MARK);
+    if (!lstatSync(mark).isFile() || readFileSync(mark, "utf8").trim() !== slug) return false;
     const top = names(folder);
-    if (top.length === 0 || !top.every((n) => n === ".git" || n === "docs")) return false;
+    if (!top.every((n) => n === ".git" || n === "docs" || n === MAKING_MARK)) return false;
     if (!top.includes("docs")) return true;
     const docs = names(path.join(folder, "docs"));
     if (!docs.every((n) => n === "design" || n === "INDEX.md")) return false;
@@ -452,7 +462,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
     } catch {
       real = null;
     }
-    const ours = real !== null && real === folder && inside(root, real) && (resuming || (!here && onlyOurs(folder)));
+    const ours = real !== null && real === folder && inside(root, real) && (resuming || (!here && onlyOurs(folder, req.slug)));
     if (!ours) throw new NewProjectError("conflict", `${shownPath(folder)} already exists. Pick it instead, or use another name.`);
   }
   for (const rel of ["docs/design/theme.json", "docs/INDEX.md"]) {
@@ -463,6 +473,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
   let made = false;
   if (req.makeFolder && !existsSync(folder)) {
     mkdirSync(folder);
+    writeFileSync(path.join(folder, MAKING_MARK), `${req.slug}\n`, "utf8");
     made = true;
     did.push(`Made the folder ${shownPath(folder)}.`);
   }
@@ -474,6 +485,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
       // Leave nothing behind for a retry to trip over.
       if (made) {
         try {
+          unlinkSync(path.join(folder, MAKING_MARK));
           rmdirSync(folder);
         } catch {
           /* not empty: git wrote something; the retry resumes it */
@@ -508,6 +520,14 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
 
   const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");
+
+  if (req.makeFolder) {
+    try {
+      unlinkSync(path.join(folder, MAKING_MARK));
+    } catch {
+      /* already gone */
+    }
+  }
 
   return { slug, title, path: folder, did };
 }

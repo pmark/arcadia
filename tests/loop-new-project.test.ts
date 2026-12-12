@@ -216,10 +216,21 @@ describe("new project: review findings", () => {
 
   it("finishes a folder it made before registering, but not someone else's folder of the same name", async () => {
     const { loop, root } = setup();
-    mkdirSync(path.join(root, "kites", "docs", "design"), { recursive: true });
-    writeFileSync(path.join(root, "kites", "docs", "design", "theme.json"), "{}");
-    const report = await loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: false });
+    // A press that made the folder but failed to register is finished by the next press.
+    const register = loop.registerProject.bind(loop);
+    loop.registerProject = () => {
+      throw new Error("disk full");
+    };
+    await expect(loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: true })).rejects.toThrow("disk full");
+    loop.registerProject = register;
+    const report = await loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: true });
     expect(report.slug).toBe("kite-club");
+    expect(existsSync(path.join(root, "kites", ".arcadia-making"))).toBe(false);
+    // The same shape made by someone else, without the mark, is never taken or overwritten.
+    mkdirSync(path.join(root, "kites2", "docs", "design"), { recursive: true });
+    writeFileSync(path.join(root, "kites2", "docs", "design", "theme.json"), "{}");
+    await expect(loop.createProjectFromFolder({ ...base, slug: "kites2", path: root, makeFolder: "kites2", startGit: false })).rejects.toMatchObject({ code: "conflict" });
+    expect(readFileSync(path.join(root, "kites2", "docs", "design", "theme.json"), "utf8")).toBe("{}");
     mkdirSync(path.join(root, "notes"));
     writeFileSync(path.join(root, "notes", "todo.txt"), "mine");
     await expect(loop.createProjectFromFolder({ ...base, slug: "notes", path: root, makeFolder: "notes", startGit: false })).rejects.toMatchObject({ code: "conflict" });
