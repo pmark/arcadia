@@ -272,7 +272,11 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
           </button>
         );
       }
-      return <DecisionCardView key={card.id} card={card} compact />;
+      return (
+        <div key={card.id} id={`card-${card.id}`} tabIndex={-1}>
+          <DecisionCardView card={card} compact />
+        </div>
+      );
     }
     case "ref":
       // Beta 1 leaves proposals out (labs.ts FULL_SCOPE): a reference to one is not drawn.

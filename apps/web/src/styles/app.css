@@ -3384,3 +3384,26 @@ body:has(.companion-panel[data-room]) .convo-reply {
   padding: 0;
   box-shadow: none;
 }
+/* Now list: a card's line, and the request that tells it from its twins. */
+.companion-item-text.stack {
+  gap: 0;
+}
+.companion-item-line,
+.companion-item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-item-sub {
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.companion-sublist {
+  padding-inline-start: var(--space-inset-control);
+}
+/* A twin's command wraps, so two that share a long prefix still read apart on a phone. */
+.companion-sublist .companion-item-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
