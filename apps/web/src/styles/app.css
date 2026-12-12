@@ -563,6 +563,29 @@ a {
 .recommend {
   color: var(--color-ink-primary);
 }
+/* An ask in everyday words (card.plain): the four facts, two to a row on a phone. */
+.plain-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-related);
+}
+.plain-fact dt {
+  color: var(--color-ink-secondary);
+}
+.plain-fact dd {
+  margin: 0;
+}
+/* The exact request on every open ask: compact and wrapping; a long one scrolls inside its box. */
+.plain-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10lh;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  color: var(--color-ink-secondary);
+}
 .seal {
   display: flex;
   align-items: center;
@@ -3658,6 +3681,88 @@ span.learned-mark {
   align-items: center;
   gap: 2px;
 }
+
+/* Plans (the room's Plans view): rows grouped by what they need, one featured card, Start on the row. */
+.plans-group {
+  gap: var(--space-gap-tight);
+}
+.plans-group-head {
+  margin: 0;
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: center;
+}
+.plans-group-head .plans-count {
+  color: var(--color-ink-secondary);
+}
+.plans-areas {
+  align-self: flex-end;
+}
+.plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  padding-right: var(--space-gap-related);
+}
+.plan-row > .node {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--size-target-min);
+}
+/* Amber edge: the one sign that a plan needs the operator (DESIGN.md §3). */
+.plan-row[data-need] {
+  box-shadow: inset 3px 0 0 var(--color-status-attention);
+}
+.plan-title {
+  font-family: var(--type-heading-family);
+  font-weight: 600;
+}
+.plan-route {
+  flex: none;
+  width: calc(var(--size-target-min) * 2);
+}
+.plan-start {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.plan-row .plan-start {
+  flex: none;
+}
+.plan-note {
+  flex-basis: 100%;
+  color: var(--color-ink-secondary);
+}
+.plan-row .plan-note {
+  padding-left: var(--space-inset-control);
+}
+.plan-featured {
+  text-decoration: none;
+  color: inherit;
+}
+/* Narrower, never shorter: the 44px target stays (DESIGN.md). */
+.btn-sm {
+  padding-inline: var(--space-inset-control);
+}
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-round);
+  border: 1px solid currentColor;
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+}
+.plan-pill[data-status="attention"] { color: var(--color-status-attention); }
+.plan-pill[data-status="failed"] { color: var(--color-status-failed); }
+.plan-pill[data-status="working"] { color: var(--color-status-working); }
+.plan-pill[data-status="done"] { color: var(--color-status-done); }
+.plan-pill[data-status="waiting"],
+.plan-pill[data-status="idle"] { color: var(--color-ink-secondary); }
 /* Jump to the newest message: a round button that shows only while the end is out of view. */
 .jump-end {
   width: var(--size-target-min);
@@ -3682,4 +3787,88 @@ span.learned-mark {
 .companion-body-end {
   height: 0;
   flex: none;
+}
+
+/* ---------- Crew: busy rows, idle folded, graph as the expanded form ---------- */
+.crew-head {
+  align-items: center;
+}
+.crew-idle {
+  align-self: flex-start;
+  gap: var(--space-gap-related);
+  color: var(--color-ink-secondary);
+}
+.crew-idle .insignia {
+  color: var(--color-ink-secondary);
+}
+.persona[data-idle] {
+  opacity: var(--state-stale);
+}
+.crew-task {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+  border-radius: var(--radius-round);
+}
+.persona .crew-task {
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-gap-tight);
+}
+.crew-graph {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+}
+.crew-graph[data-phone] {
+  aspect-ratio: 4 / 5;
+}
+.crew-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.crew-edges line {
+  stroke: var(--color-line-strong);
+  stroke-width: 1.5;
+}
+.crew-edges line[data-kind="holds"] {
+  stroke: var(--color-line-subtle);
+  stroke-width: 2;
+}
+.crew-edges line[data-kind="needs"] {
+  stroke-dasharray: 4 4;
+}
+.crew-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.crew-persona {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-gap-tight);
+  pointer-events: none;
+}
+.crew-persona .insignia-plate {
+  background: var(--color-surface-raised);
+}
+.crew-persona .t-label {
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-round);
+  padding: 0 var(--space-gap-tight);
+}
+.crew-graph .crew-task:hover,
+.crew-graph .crew-task:focus-visible {
+  background: var(--color-surface-raised);
+}
+.crew-graph-empty {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-inset-control);
+  text-align: center;
+  color: var(--color-ink-secondary);
 }

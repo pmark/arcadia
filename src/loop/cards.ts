@@ -6,6 +6,7 @@
  */
 import { newId } from "./model.js";
 import type { CardsFile } from "./store.js";
+import type { PlainAsk } from "./plain.js";
 import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard } from "./types.js";
 
 export function questionScope(project: string, questionKey: string): string {
@@ -38,6 +39,8 @@ export interface RaiseCardInput {
   links?: string[];
   options?: CardOption[];
   recommended?: string | null;
+  /** The ask in everyday words (plain.ts); words only. */
+  plain?: PlainAsk;
 }
 
 export type RaiseResult =
@@ -67,6 +70,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     links: input.links ?? [],
     options,
     recommended,
+    ...(input.plain ? { plain: input.plain } : {}),
     createdAt: now.toISOString(),
     batchId: null,
     answer: null

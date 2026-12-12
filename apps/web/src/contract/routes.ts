@@ -84,6 +84,11 @@ export const ROUTES = {
     path: "/projects/:slug/plans/:id/approve",
     call: (s, pr) => s.approvePlan(p(pr, "slug"), p(pr, "id"))
   },
+  startPlan: {
+    method: "POST",
+    path: "/projects/:slug/plans/:id/start",
+    call: (s, pr) => s.startPlan(p(pr, "slug"), p(pr, "id"))
+  },
   setPaused: {
     method: "POST",
     path: "/projects/:slug/paused",

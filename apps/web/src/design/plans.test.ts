@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { LoopPlan, LoopTask, TaskStatus } from "../contract/operator.ts";
+import { canStart, groupPlans, nextStep, planLine, planState, startRefusal } from "./plans.ts";
+
+const plan = (id: string, over: Partial<LoopPlan> = {}): LoopPlan => ({
+  id,
+  moduleId: null,
+  title: id,
+  outcome: "",
+  status: "approved",
+  proposalId: null,
+  priority: 1,
+  approvedAt: null,
+  ...over
+});
+const task = (planId: string, order: number, status: TaskStatus, over: Partial<LoopTask> = {}): LoopTask => ({
+  id: `${planId}-${order}`,
+  planId,
+  title: `step ${order}`,
+  acceptance: ["ok"],
+  persona: "ellis",
+  status,
+  dependsOn: [],
+  order,
+  attempts: [],
+  openCardId: null,
+  ...over
+});
+
+describe("plan states", () => {
+  it("reads a draft, a running plan, a stuck one and a finished one", () => {
+    expect(planState(plan("a", { status: "draft" }), [task("a", 1, "ready")])).toBe("draft");
+    expect(planState(plan("a"), [task("a", 1, "done"), task("a", 2, "running")])).toBe("running");
+    expect(planState(plan("a"), [task("a", 1, "failed"), task("a", 2, "running")])).toBe("stuck");
+    expect(planState(plan("a"), [task("a", 1, "running"), task("a", 2, "needs-you")])).toBe("needs-you");
+    expect(planState(plan("a"), [task("a", 1, "done"), task("a", 2, "skipped")])).toBe("done");
+    expect(planState(plan("a", { status: "paused" }), [task("a", 1, "ready")])).toBe("paused");
+  });
+
+  it("keeps a paused plan paused, with Resume, even while a step runs", () => {
+    const p = plan("a", { status: "paused" });
+    const tasks = [task("a", 1, "running"), task("a", 2, "ready")];
+    expect(planState(p, tasks)).toBe("paused");
+    expect(canStart(p, "paused", tasks)).toBe(true);
+    // A step waiting on the operator still wins the group, and Resume stays offered.
+    const waiting = [task("a", 1, "needs-you"), task("a", 2, "ready")];
+    expect(planState(p, waiting)).toBe("needs-you");
+    expect(groupPlans([p], waiting)["needs-you"]).toHaveLength(1);
+    expect(canStart(p, "needs-you", waiting)).toBe(true);
+  });
+
+  it("names the step the loop would start, by dependencies, not order alone", () => {
+    const tasks = [task("a", 1, "ready", { dependsOn: ["a-3"] }), task("a", 2, "ready"), task("a", 3, "skipped")];
+    expect(nextStep("a", tasks)?.id).toBe("a-1");
+    const blocked = [task("a", 1, "ready", { dependsOn: ["a-2"] }), task("a", 2, "running")];
+    expect(nextStep("a", blocked)).toBeNull();
+    expect(startRefusal(plan("a", { source: { kind: "board" } }))).toMatch(/one step at a time/);
+    expect(startRefusal(plan("a", { status: "done" }))).toMatch(/already done/);
+  });
+
+  it("ignores withdrawn steps", () => {
+    expect(planState(plan("a"), [task("a", 1, "done"), task("a", 2, "failed", { withdrawn: true })])).toBe("done");
+  });
+
+  it("offers Start only on plans the operator may start by hand", () => {
+    const steps = [task("a", 1, "ready")];
+    expect(canStart(plan("a", { status: "draft" }), "draft", steps)).toBe(true);
+    expect(canStart(plan("a"), "up-next", steps)).toBe(true);
+    expect(canStart(plan("a"), "running", steps)).toBe(false);
+    expect(canStart(plan("a", { status: "draft" }), "draft", [])).toBe(false);
+    expect(canStart(plan("a", { status: "paused", source: { kind: "conversation" } }), "up-next", steps)).toBe(false);
+  });
+
+  it("says where a running plan is, by its worker", () => {
+    const tasks = [task("a", 1, "done"), task("a", 2, "running"), task("a", 3, "ready")];
+    expect(planLine(plan("a"), tasks, "running", (p) => p.toUpperCase())).toBe("ELLIS · step 2 of 3");
+    expect(planLine(plan("a", { status: "draft" }), tasks, "draft", String)).toBe("Draft plan · 3 steps");
+  });
+});
+
+describe("grouping", () => {
+  it("puts needs-you first and leaves out finished hand-launched plans", () => {
+    const plans = [
+      plan("draft", { status: "draft" }),
+      plan("run"),
+      plan("next"),
+      plan("old", { status: "done" }),
+      plan("talk", { status: "paused", source: { kind: "conversation" } }),
+      plan("talk-live", { status: "paused", source: { kind: "conversation" } })
+    ];
+    const tasks = [task("draft", 1, "ready"), task("run", 1, "running"), task("next", 1, "ready"), task("old", 1, "done"), task("talk", 1, "done"), task("talk-live", 1, "running")];
+    const g = groupPlans(plans, tasks);
+    expect(g["needs-you"].map((x) => x.plan.id)).toEqual(["draft"]);
+    expect(g.running.map((x) => x.plan.id)).toEqual(["run", "talk-live"]);
+    expect(g["up-next"].map((x) => x.plan.id)).toEqual(["next"]);
+    expect(g.done.map((x) => x.plan.id)).toEqual(["old", "talk"]);
+  });
+});

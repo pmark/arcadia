@@ -1,0 +1,1413 @@
+/**
+ * The plain-language layer (Zen Mode design §5): one everyday sentence for an
+ * ask, the four facts every ask answers (what happens, can it be undone, what
+ * it costs, who sees it), a tier and a safe pick.
+ *
+ * It is a deterministic table, matched on the ask's kind and, for a worker's
+ * tool ask, on the programs and arguments it runs. No model is called. It
+ * changes words, never authority: nothing here allows or answers anything, and
+ * a card's options and answers are exactly what they were without it.
+ *
+ * Rules (pmark, 2026-12-12): going live, publishing or deploying always has
+ * "Not yet" as its safe pick. Money, going live, deleting, passwords and
+ * sign-ins, messaging people, anything the table can't match, and changes to
+ * Arcadia's own rules are never routine. A sentence never quotes a command.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
+
+/**
+ * routine: harmless in the worker's own copy (tests, builds, reading).
+ * check: worth a look, usually fine (adding a building block, moving files).
+ * always-ask: an operator decision every time (money, going live, sign-ins, messages).
+ * never-routine: risky or unexplained (deleting, outside the workspace, keys, Arcadia's rules, unknown).
+ */
+export type PlainTier = "routine" | "check" | "always-ask" | "never-routine";
+
+export interface PlainAsk {
+  /** One everyday sentence. Never a command, a path or a code block. */
+  sentence: string;
+  happens: string;
+  undo: string;
+  cost: string;
+  seenBy: string;
+  tier: PlainTier;
+  /** The marked safe pick: its words, and the card option it means when the card has one. */
+  safe: { label: string; optionId: string | null };
+  /** The worker's exact request (a command, an address, a file and its change), carried apart from the card's prose. */
+  request?: string;
+}
+
+/** Tiers that always reach the operator as an ask: never pre-allowed, never "allow for this job". */
+export function neverAutoApproved(tier: PlainTier): boolean {
+  return tier === "always-ask" || tier === "never-routine";
+}
+
+export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
+
+export interface PlainContext {
+  /** The Project's name, as the operator knows it. */
+  project?: string | null;
+  /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
+  workspace?: string | null;
+}
+
+const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
+/** "Allow for this run" on today's cards (askOptions); it covers this exact request until the worker ends. */
+const DONT_ALLOW = { label: "Don't allow", optionId: "deny" };
+const NOT_YET = { label: "Not yet", optionId: "deny" };
+
+function unknown(): PlainAsk {
+  return { sentence: UNKNOWN_SENTENCE, happens: "Arcadia can't tell", undo: "Unknown", cost: "Unknown", seenBy: "Unknown", tier: "never-routine", safe: DONT_ALLOW };
+}
+
+/* ---------- Worker tool asks (permit.ts) ---------- */
+
+/**
+ * A worker's permission ask in everyday words. `options` are the card's own
+ * (askOptions): the safe pick names one of them, and falls back to "Don't
+ * allow" when the option it would name isn't offered.
+ */
+export function plainForPermit(tool: string, input: Record<string, unknown>, context: PlainContext = {}, options?: readonly { id: string; label: string }[]): PlainAsk {
+  // A request too long to show in full can't be explained either: the card can only refuse it.
+  const full = exactRequest(tool, input);
+  // The card shows at most what permit.ts keeps; past that it says so, and refuses.
+  const shown = full.length > ASK_DETAIL_MAX;
+  const request = shown ? `${full.slice(0, ASK_DETAIL_MAX)}\n… ${full.length - ASK_DETAIL_MAX} more characters not shown` : full;
+  const result = { ...(describeAsk(tool, input).complete && !shown ? permitRow(tool, input, context) : unknown()), request };
+  if (!options) return result;
+  const offered = options.find((option) => option.id === result.safe.optionId);
+  // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
+  if (offered) return offered.id === "deny" ? result : { ...result, safe: { label: offered.label, optionId: offered.id } };
+  const deny = options.find((option) => option.id === "deny");
+  return { ...result, safe: { label: result.safe.optionId === "deny" ? result.safe.label : DONT_ALLOW.label, optionId: deny ? deny.id : null } };
+}
+
+/** The request exactly as the worker made it, as the card shows it above the options. */
+function exactRequest(tool: string, input: Record<string, unknown>): string {
+  const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
+  if (tool === "Bash") return text("command");
+  if (tool === "WebFetch") return text("url");
+  if (tool === "WebSearch") return text("query");
+  if (tool === "Read") return text("file_path");
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return `${text("file_path") || text("notebook_path")}\n\n${JSON.stringify(input, null, 2)}`;
+  return JSON.stringify(input, null, 2);
+}
+
+function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
+  if (tool === "Bash") return bashRow(text("command"), context);
+  if (tool === "WebFetch") {
+    const host = safeHost(text("url"));
+    return host ? webRow(host) : unknown();
+  }
+  if (tool === "WebSearch") {
+    return {
+      sentence: "The builder wants to search the web.",
+      happens: "It reads search results and changes nothing",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "The search site sees the search",
+      tier: "check",
+      safe: ALLOW_ONCE
+    };
+  }
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
+    const file = text("file_path") || text("notebook_path");
+    if (!file) return unknown();
+    if (rulesFile(file)) return rulesRow();
+    if (secretFile(file)) return keysRow();
+    if (inside(file, context.workspace) && buildFile(file)) {
+      return {
+        sentence: `The builder wants to change how ${(context.project && plainName(context.project)) || "the project"} builds or checks itself.`,
+        happens: "The steps that build and check the project change",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: DONT_ALLOW
+      };
+    }
+    if (inside(file, context.workspace)) {
+      const name = nameOf(file);
+      return {
+        sentence: `The builder wants to change ${name ? `the file ${name}` : "a file"} in its own copy${on(context)}.`,
+        happens: "One file in its own copy changes",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    }
+    return outsideRow("change");
+  }
+  if (tool === "Read") {
+    const file = text("file_path");
+    if (!file) return unknown();
+    if (secretFile(file)) return keysRow();
+    if (inside(file, context.workspace)) return lookRow(context);
+    return {
+      sentence: "The builder wants to read a file outside its own workspace.",
+      happens: "It reads a file that isn't part of its job",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "The builder",
+      tier: "check",
+      safe: DONT_ALLOW
+    };
+  }
+  return unknown();
+}
+
+function webRow(host: string): PlainAsk {
+  return {
+    sentence: `The builder wants to read pages on ${host}.`,
+    happens: "It reads a web page and changes nothing",
+    undo: "Nothing changes",
+    cost: "Free",
+    seenBy: `${host} sees a visit and the address asked for`,
+    // The address itself can carry data out, so the exact request stays on the card and it is never routine.
+    tier: "check",
+    safe: ALLOW_ONCE
+  };
+}
+
+function lookRow(context: PlainContext): PlainAsk {
+  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
+}
+
+function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
+  return {
+    sentence: `The builder wants to ${verb} files outside its own workspace.`,
+    happens: "Files outside its job change",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Nobody",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+function rulesRow(): PlainAsk {
+  return {
+    sentence: "The builder wants to change Arcadia's own rules or permissions.",
+    happens: "How Arcadia decides or what it may do changes",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Everyone who works on the project",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+function keysRow(): PlainAsk {
+  return {
+    sentence: "The builder wants to use or change a password, key or sign-in.",
+    happens: "It touches a secret that guards an account",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Whoever gets the secret",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+/* ---------- Shell commands ---------- */
+
+/**
+ * What one piece of a shell command does. Ordered from harmless to grave:
+ * the gravest piece of a chained command decides the row.
+ */
+type Kind =
+  | "look"
+  | "test"
+  | "check"
+  | "build"
+  | "setup"
+  | "catchup"
+  | "save"
+  | "web"
+  | "files"
+  | "share"
+  | "add"
+  | "message"
+  | "live"
+  | "publish"
+  | "store"
+  | "delete"
+  | "outside"
+  | "keys"
+  | "rules"
+  | "unknown";
+
+const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "outside", "keys", "rules", "unknown"];
+
+interface Piece {
+  kind: Kind;
+  /** For "web": the site it reads. */
+  host?: string;
+  /** For "add": the building blocks it names. */
+  names?: string[];
+  /** For "delete": whether every target is inside its own copy. */
+  own?: boolean;
+}
+
+const ROUTINE_KINDS = new Set<Kind>(["look", "test", "check", "build", "setup", "catchup", "save"]);
+
+const PHRASE: Partial<Record<Kind, string>> = {
+  catchup: "catch up with the latest changes",
+  setup: "set up the building blocks it already uses",
+  test: "test its work",
+  build: "build its work",
+  check: "check its work for mistakes",
+  save: "save its work"
+};
+
+/** Pieces that go live, publish or ship: any one of them decides the card, whatever else the command does. */
+const GO_LIVE: Kind[] = ["live", "publish", "store"];
+
+/** What a risky piece alongside going live adds to the card's "what happens". */
+const ALSO: Partial<Record<Kind, string>> = {
+  message: "a message goes out",
+  delete: "files are deleted",
+  outside: "files outside its job change",
+  keys: "a password or key is used",
+  rules: "Arcadia's own rules change",
+  unknown: "it does something Arcadia can't explain",
+  add: "code written by others joins the project"
+};
+
+/** What another non-routine piece of a chain adds, so the card never leaves out a step it would allow. */
+const ALSO_ANY: Partial<Record<Kind, string>> = {
+  ...ALSO,
+  web: "it reads a web page",
+  files: "files in its own copy move or appear",
+  share: "its work is sent to the shared copy"
+};
+
+function bashRow(command: string, context: PlainContext): PlainAsk {
+  const row = bashRowFor(command, context);
+  const pieces = splitCommand(command);
+  if (!pieces || pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+  const kinds = pieces.map((words) => classify(words, where).kind);
+  if (kinds.some((kind) => GO_LIVE.includes(kind))) return row;
+  const gravest = kinds.reduce((worst, kind) => (GRAVITY.indexOf(kind) > GRAVITY.indexOf(worst) ? kind : worst));
+  const extra = [...new Set(kinds.filter((kind) => kind !== gravest && ALSO_ANY[kind]).map((kind) => ALSO_ANY[kind]!))];
+  return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+}
+
+function bashRowFor(command: string, context: PlainContext): PlainAsk {
+  const pieces = splitCommand(command);
+  if (!pieces || pieces.length === 0) return unknown();
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+  const classified = pieces.map((words) => classify(words, where));
+  const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
+  // Going live comes first: "Not yet" is its safe pick whatever else is chained to it.
+  const live = classified.filter((piece) => GO_LIVE.includes(piece.kind));
+  if (live.length > 0) {
+    const row = goLiveRow(live.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst)).kind, context);
+    const extra = [...new Set(classified.flatMap((piece) => (ALSO[piece.kind] ? [ALSO[piece.kind]!] : [])))];
+    return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+  }
+  // Only a piece that matches a routine template exactly may be allowed for the whole job.
+  const templated = pieces.every((words) => routineTemplate(words));
+  switch (gravest.kind) {
+    case "unknown":
+      return unknown();
+    case "rules":
+      return rulesRow();
+    case "keys":
+      return keysRow();
+    case "outside":
+      return outsideRow("change or delete");
+    case "delete":
+      return classified.some((piece) => piece.kind === "delete" && !piece.own)
+        ? outsideRow("delete")
+        : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
+    case "message":
+      return {
+        sentence: "The builder wants to post a message that other people will see.",
+        happens: "A message goes out under the project's name",
+        undo: "Not once it's read",
+        cost: "Free",
+        seenBy: "Everyone who follows the project",
+        tier: "always-ask",
+        safe: DONT_ALLOW
+      };
+    case "add": {
+      const names = [...new Set(classified.flatMap((piece) => piece.names ?? []))];
+      const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " and more" : "");
+      return {
+        sentence: `The builder wants to add ${names.length === 1 ? "a ready-made building block" : "ready-made building blocks"} (${shown}) to ${(context.project && plainName(context.project)) || "the project"}.`,
+        happens: "Code written by others joins the project",
+        undo: "Yes, until it goes live",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    }
+    case "share":
+      return {
+        sentence: "The builder wants to send its saved work to the project's shared copy, so it can be reviewed.",
+        happens: "Its work is copied to the shared place, and nothing goes live",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "People who can see the project's code",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    case "web": {
+      // Reading a page alongside anything but looking around is more than one sentence can say plainly.
+      const hosts = [...new Set(classified.flatMap((piece) => (piece.host ? [piece.host] : [])))];
+      if (hosts.length !== 1 || classified.some((piece) => piece.kind !== "web" && piece.kind !== "look")) return unknown();
+      const others = pieces.filter((_, index) => classified[index].kind !== "web");
+      return others.every((words) => routineTemplate(words)) ? webRow(hosts[0]) : { ...webRow(hosts[0]), tier: "check", safe: DONT_ALLOW };
+    }
+    case "files":
+      return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
+    default:
+      break;
+  }
+  // Every piece is one the table can name: say what it does, in order, without the looking around.
+  const kinds = [...new Set(classified.map((piece) => piece.kind))].filter((kind) => ROUTINE_KINDS.has(kind));
+  const doing = kinds.filter((kind) => kind !== "look");
+  const plain = doing.length === 0 ? lookRow(context) : namedRow(doing, context);
+  // Outside the templates it is at most worth a look, and the safe pick is no.
+  return templated ? plain : { ...plain, tier: "check", safe: DONT_ALLOW };
+}
+
+function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
+  const phrases = doing.map((kind) => PHRASE[kind]!).filter(Boolean);
+  const merged = phrases.includes(PHRASE.test!) && phrases.includes(PHRASE.build!)
+    ? phrases.filter((phrase) => phrase !== PHRASE.build).map((phrase) => (phrase === PHRASE.test ? "test and build its work" : phrase))
+    : phrases;
+  const changes = doing.some((kind) => kind === "catchup" || kind === "save" || kind === "setup");
+  const happens = doing.includes("catchup")
+    ? "Its own copy takes in the newest saved changes"
+    : doing.includes("save")
+      ? "Its work is saved in its own copy"
+      : doing.includes("setup")
+        ? "It downloads what the project already lists"
+        : "It runs its checks in its own copy";
+  return {
+    sentence: `The builder wants to ${joinWords(merged)}${on(context)}.`,
+    happens,
+    undo: changes ? "Yes" : "Nothing changes",
+    cost: "Free",
+    seenBy: "Nobody",
+    tier: "routine",
+    safe: ALLOW_ONCE
+  };
+}
+
+function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
+  if (kind === "store") {
+    return {
+      sentence: `The builder wants to send ${(context.project && plainName(context.project)) || "the app"} to the app store.`,
+      happens: "A new version goes to the store for review, then to everyone",
+      undo: "Not once it's out",
+      cost: "Usually nothing",
+      seenBy: "The store's reviewers, then everyone",
+      tier: "always-ask",
+      safe: NOT_YET
+    };
+  }
+  if (kind === "publish") {
+    return {
+      sentence: `The builder wants to publish ${(context.project && plainName(context.project)) || "this project"} for anyone to download.`,
+      happens: "A new version goes out to the public",
+      undo: "Not fully: copies people already took stay out",
+      cost: "Usually nothing",
+      seenBy: "Everyone",
+      tier: "always-ask",
+      safe: NOT_YET
+    };
+  }
+  return {
+    sentence: `The builder wants to put ${whose(context, "the latest changes")} live.`,
+    happens: "The new version replaces what people use now",
+    undo: "Usually, by putting the old version back",
+    cost: "Usually nothing",
+    seenBy: "Everyone who visits",
+    tier: "always-ask",
+    safe: NOT_YET
+  };
+}
+
+/**
+ * A command as pieces of words, split at && || ; | and newlines. Null when it
+ * does something the table can't read safely: command substitution, variable
+ * expansion, redirection into a file, background jobs, subshells, or
+ * unbalanced quotes.
+ */
+export function splitCommand(command: string): string[][] | null {
+  const pieces: string[][] = [];
+  let words: string[] = [];
+  let word = "";
+  let quoted = false;
+  let quote: "'" | '"' | null = null;
+  const endWord = () => {
+    if (word !== "" || quoted) words.push(word);
+    word = "";
+    quoted = false;
+  };
+  const endPiece = () => {
+    endWord();
+    if (words.length > 0) pieces.push(words);
+    words = [];
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index];
+    const next = command[index + 1] ?? "";
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (quote === '"' && (char === "$" || char === "`" || char === "\\")) return null;
+      else word += char;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      quoted = true;
+      continue;
+    }
+    if (char === "$" || char === "`" || char === "\\" || char === "(" || char === ")" || char === "{" || char === "}") return null;
+    if (char === "&" && next === "&") {
+      endPiece();
+      index += 1;
+      continue;
+    }
+    if (char === "|" && next === "|") {
+      endPiece();
+      index += 1;
+      continue;
+    }
+    if (char === ";" || char === "|" || char === "\n" || char === "\r") {
+      endPiece();
+      continue;
+    }
+    // A lone & runs a job in the background (2>&1 is read with the redirects below).
+    if (char === "&") return null;
+    if (char === ">" || char === "<") {
+      // Only "2>&1", ">&2" and output thrown away (">/dev/null", "2>/dev/null") are read, and only when the redirect ends
+      // there: ">&1foo" or ">/dev/nullfoo" writes a file. Any other redirect writes or reads a file.
+      const rest = command.slice(index);
+      const match = /^(>&[12]|>\s*\/dev\/null)(?=$|[\s;&|])/.exec(rest);
+      if (char === ">" && (word === "" || word === "2" || word === "1") && match) {
+        index += match[0].length - 1;
+        word = "";
+        continue;
+      }
+      return null;
+    }
+    if (/\s/.test(char)) {
+      endWord();
+      continue;
+    }
+    word += char;
+  }
+  if (quote) return null;
+  endPiece();
+  return pieces;
+}
+
+/**
+ * Programs that only read, with the flags each may take. A flag outside its
+ * list (one that runs a program, writes a file or pages output) makes the
+ * piece unknown. `paths` says which plain arguments name files: those must be
+ * inside the worker's own copy. "pattern" skips the first one (a search
+ * pattern) unless -e/-f name the pattern instead.
+ */
+const LOOK: Record<string, { flags: RegExp; paths: "all" | "none" | "pattern" | "filter"; max?: number }> = {
+  pwd: { flags: /^-[LP]$/, paths: "none", max: 0 },
+  true: { flags: /^$/, paths: "none", max: 0 },
+  ls: { flags: /^-[A-Za-z1]+$|^--(all|almost-all|long|human-readable|recursive|reverse|classify|directory|size|color(=\w+)?|sort=\w+|time=\w+)$/, paths: "all" },
+  cat: { flags: /^-[AbeEnstTuv]+$|^--(number|number-nonblank|show-all|show-ends|show-tabs|squeeze-blank)$/, paths: "all" },
+  head: { flags: /^-(\d+|[nc]\d*|[qvz])$|^--(lines|bytes)=\d+$|^--(quiet|silent|verbose)$/, paths: "all" },
+  tail: { flags: /^-(\d+|[nc]\+?\d*|[qvfFz])$|^--(lines|bytes)=\+?\d+$|^--(quiet|silent|verbose|follow)$/, paths: "all" },
+  wc: { flags: /^-[lwcmL]+$|^--(lines|words|bytes|chars|max-line-length)$/, paths: "all" },
+  grep: {
+    flags: /^-[ABCEFGHILPRUVZabcefhilmnoqrsuvwxyz0-9]+$|^--(include|exclude|exclude-dir|color|colour)=[^=]+$|^--(color|colour|line-number|ignore-case|count|files-with-matches|files-without-match|recursive|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|quiet|silent|no-messages|null)$|^--(max-count|context|after-context|before-context)=\d+$/,
+    paths: "pattern"
+  },
+  rg: {
+    flags: /^-[ABCcefFgHhiIjlLMmNnoqrSsTtUuvwx0-9]+$|^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|sort|sortr|color|colors|max-columns|max-filesize|replace|regexp|file)(=[^=]+)?$|^--(files|files-with-matches|files-without-match|count|count-matches|line-number|no-line-number|no-heading|heading|hidden|no-ignore|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|json|vimgrep|follow|multiline|no-filename|with-filename|quiet|null|trim|stats|type-list|pcre2|unrestricted|no-messages|column)$/,
+    paths: "pattern"
+  },
+  sort: { flags: /^-([bdfgiMhnRrsuVz]+|k[\d.,a-zA-Z]*|t.?)$|^--(reverse|numeric-sort|unique|ignore-case|version-sort|human-numeric-sort|general-numeric-sort|month-sort|stable|zero-terminated|key=[\w.,]+|field-separator=.)$/, paths: "all" },
+  // "uniq in out" writes its second file: one file at most.
+  uniq: { flags: /^-[cdiuz]+$|^--(count|repeated|ignore-case|unique)$/, paths: "all", max: 1 },
+  diff: { flags: /^-[abBdEiNpqrstTuUwy0-9]+$|^--(unified(=\d+)?|recursive|brief|new-file|text|side-by-side|color(=\w+)?|ignore-[a-z-]+)$/, paths: "all" },
+  file: { flags: /^-[bhiL]+$|^--(brief|mime|mime-type|mime-encoding|dereference)$/, paths: "all" },
+  stat: { flags: /^-[cfLt]+$|^--(format|printf)=.*$|^--(dereference|terse|file-system)$/, paths: "all" },
+  tree: { flags: /^-[adfilLpsughDFCnJPI]+$|^--(dirsfirst|noreport|gitignore|charset=\w+)$/, paths: "all" },
+  du: { flags: /^-[hsackmxbL]+$|^-d\d*$|^--(max-depth=\d+|summarize|human-readable|apparent-size)$/, paths: "all" },
+  df: { flags: /^-[hkTPaim]+$/, paths: "all" },
+  echo: { flags: /^-[neE]+$/, paths: "none" },
+  which: { flags: /^-[as]+$/, paths: "none" },
+  type: { flags: /^-[aftpP]+$/, paths: "none" },
+  basename: { flags: /^-[asz]+$|^--suffix=.*$/, paths: "none" },
+  dirname: { flags: /^-z$/, paths: "none" },
+  realpath: { flags: /^-[emsLPqz]+$/, paths: "all" },
+  cut: { flags: /^-[bcdfsnz].*$|^--(delimiter|fields|characters|bytes|output-delimiter)=.*$|^--(complement|only-delimited)$/, paths: "all" },
+  tr: { flags: /^-[cdsCt]+$/, paths: "none" },
+  jq: { flags: /^-[rcjnsSeaCMR]+$|^--(raw-output|compact-output|sort-keys|slurp|null-input|tab|join-output|raw-input|exit-status|ascii-output|indent|arg|argjson)$/, paths: "filter" },
+  nl: { flags: /^-[bdfhilnsvw].*$/, paths: "all" }
+};
+const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
+const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
+/** A script name that says it rewrites files ("lint:fix", "test:update"), whatever family it is in. */
+const WRITING_SCRIPT = /(^|[:._-])(fix|write|update|updates|snapshot|snapshots|u|format|prettier|apply)($|[:._-])/;
+const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
+/** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
+const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
+const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
+const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
+/** Programs that read secrets or sign in. */
+const KEY_PROGRAMS = new Set(["security", "ssh-keygen", "ssh-add", "gpg", "op", "pass", "printenv", "env", "keychain", "aws", "gcloud", "az", "doctl"]);
+/** Programs that change Arcadia itself or the agent's permissions. */
+const RULES_PROGRAMS = new Set(["arcadia", "claude", "codex", "opencode", "sudo", "su", "chmod", "chown", "crontab", "launchctl", "systemctl"]);
+/** Settings a command may carry in front ("CI=1 pnpm test"). Any other (PATH, NODE_OPTIONS, …) can change what runs. */
+const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "NO_COLOR"]);
+
+/**
+ * Where a command's pieces may be running: every folder, relative to the
+ * worker's own copy ("" is its top), that a `cd` earlier in the command may
+ * have left it in. A `cd` adds to the set rather than replacing it, since a
+ * failed `cd`, `||` or a pipe can leave a later piece where it was.
+ */
+interface Where {
+  root: string | null;
+  cwds: string[];
+}
+
+function classify(raw: string[], where: Where): Piece {
+  let words = raw;
+  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
+    const setting = words[0].slice(0, words[0].indexOf("="));
+    if (/(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE|AUTH|CREDENTIAL)/i.test(setting)) return { kind: "keys" };
+    if (!SAFE_SETTINGS.has(setting)) return { kind: "unknown" };
+    words = words.slice(1);
+  }
+  if (words.length === 0) return { kind: "look" };
+  const [program, ...args] = words;
+  // An absolute or relative path to a program runs whatever that file is.
+  if (program.includes("/")) return { kind: "unknown" };
+  if (program === "cd") return cdPiece(args, where);
+  const piece = classifyProgram(program, args, where);
+  // Anything that would pass as harmless names only files inside its own copy: a config, a plugin or an output elsewhere runs or writes there.
+  if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message")) {
+    const reach = argsReach(program, args, where);
+    if (reach !== "inside") return { kind: reach === "keys" ? "keys" : "unknown" };
+  }
+  return piece;
+}
+
+function classifyProgram(name: string, args: string[], where: Where): Piece {
+  if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
+  if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
+  if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
+    const targets = args.filter((arg) => !arg.startsWith("-"));
+    if (targets.length === 0) return { kind: "unknown" };
+    return { kind: "delete", own: targets.every((target) => ownPath(target, where)) };
+  }
+  if (name === "mkdir" || name === "touch" || name === "cp" || name === "mv" || name === "ln") {
+    const targets = args.filter((arg) => !arg.startsWith("-"));
+    if (targets.length === 0) return { kind: "unknown" };
+    if (targets.some((target) => secretFile(target))) return { kind: "keys" };
+    if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
+    // Where each name lands after any cd, not only the name as typed.
+    const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
+    if (places.some((place) => secretFile(place))) return { kind: "keys" };
+    if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
+    return { kind: "files" };
+  }
+  if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
+  if (name === "find") return findPiece(args, where);
+  // Only "sed -n '10,40p' file": any other script can write files (w) or run programs (e).
+  if (name === "sed") return args.length >= 2 && args[0] === "-n" && /^\d+(,(\d+|\$))?p$/.test(args[1]) && args.slice(2).every((arg) => !arg.startsWith("-")) ? readPaths(args.slice(2), where) : { kind: "unknown" };
+  if (name === "git") return gitPiece(args);
+  if (name === "gh") return ghPiece(args);
+  if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
+  if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
+  if (TEST_TOOLS.has(name)) return testPiece(args);
+  if (CHECK_TOOLS.has(name)) return checkToolPiece(name, args);
+  if (name === "curl" || name === "wget") return fetchPiece(name, args);
+  if (name === "go") return args[0] === "test" ? { kind: "test" } : args[0] === "build" || args[0] === "vet" ? { kind: "build" } : { kind: "unknown" };
+  if (name === "cargo") {
+    if (args[0] === "test") return { kind: "test" };
+    if (args[0] === "build" || args[0] === "check" || args[0] === "clippy") return { kind: "build" };
+    if (args[0] === "publish") return { kind: "publish" };
+    return { kind: "unknown" };
+  }
+  if (name === "swift") return args[0] === "test" ? { kind: "test" } : args[0] === "build" ? { kind: "build" } : { kind: "unknown" };
+  if (name === "make") return args.length === 0 || args.every((arg) => arg === "build" || arg === "all") ? { kind: "build" } : args.every((arg) => arg === "test" || arg === "check") ? { kind: "test" } : { kind: "unknown" };
+  if (name === "xcodebuild") return args.includes("archive") || args.includes("-exportArchive") ? { kind: "unknown" } : args.includes("test") ? { kind: "test" } : { kind: "build" };
+  if (name === "python" || name === "python3") return args[0] === "-m" && args[1] === "pytest" ? { kind: "test" } : { kind: "unknown" };
+  if (name === "wrangler") return wranglerPiece(args);
+  if (HOSTING.has(name)) return hostingPiece(name, args);
+  if (name === "twine" && args[0] === "upload") return { kind: "publish" };
+  if (name === "docker" && args[0] === "push") return { kind: "publish" };
+  if (name === "fastlane" || (name === "eas" && args[0] === "submit")) return { kind: "store" };
+  if (name === "xcrun" && args[0] === "altool") return { kind: "store" };
+  return { kind: "unknown" };
+}
+
+const CWD_BUDGET = 16;
+
+/** "cd somewhere": fine while every place it may lead stays inside its own copy; otherwise nothing after it can be read. */
+function cdPiece(args: string[], where: Where): Piece {
+  if (args.length !== 1 || args[0].startsWith("-")) return { kind: "unknown" };
+  const reached = resolveAll(args[0], where);
+  if (!reached) return { kind: "unknown" };
+  const next = [...new Set([...where.cwds, ...reached])];
+  // Each cd can double the places a command may be: past a few, nothing after it can be read plainly.
+  if (next.length > CWD_BUDGET) return { kind: "unknown" };
+  where.cwds = next;
+  return { kind: "look" };
+}
+
+function lookPiece(name: string, args: string[], where: Where): Piece {
+  const rule = LOOK[name];
+  const { flags, plain } = splitArgs(args);
+  if (!flags.every((flag) => rule.flags.test(flag))) return { kind: "unknown" };
+  if (rule.max !== undefined && plain.length > rule.max) return { kind: "unknown" };
+  if (rule.paths === "none") return { kind: "look" };
+  let files = plain;
+  if (rule.paths === "pattern" && !flags.some((flag) => /^-[A-Za-z0-9]*[ef]/.test(flag) || /^--(regexp|file)\b/.test(flag))) files = plain.slice(1);
+  if (rule.paths === "filter") {
+    // jq can print the environment, where passwords and keys live.
+    // Any word may be the filter once --arg and --argjson take theirs, so every word is read for it.
+    if (plain.some((word) => /\benv\b|\$ENV|\$__loc__|input_filename/.test(word))) return { kind: "keys" };
+    files = plain.slice(1);
+  }
+  return readPaths(files, where);
+}
+
+/** Reading files: a secret is a key, anything outside its own copy is more than one sentence can say. */
+function readPaths(files: string[], where: Where): Piece {
+  if (files.some((file) => secretFile(file))) return { kind: "keys" };
+  // A glob or a git "rev:path" can reach a secret no plain name shows.
+  if (files.some((file) => /[*?[{:]/.test(file))) return { kind: "unknown" };
+  if (files.some((file) => (resolveAll(file, where) ?? []).some((place) => secretFile(place)))) return { kind: "keys" };
+  return files.every((file) => resolveAll(file, where) !== null) ? { kind: "look" } : { kind: "unknown" };
+}
+
+/** find with only tests that read: no -exec, -delete, -fprint, -ok … */
+function findPiece(args: string[], where: Where): Piece {
+  const TESTS = /^-(name|iname|path|ipath|wholename|iwholename|type|maxdepth|mindepth|newer|mtime|mmin|size|empty|not|o|or|a|and|print|print0|prune|regex|iregex)$/;
+  if (!args.every((arg) => !arg.startsWith("-") || TESTS.test(arg))) return { kind: "unknown" };
+  if (args.includes("!")) return { kind: "unknown" };
+  // The starting folders come before the first test; a test's value (a name pattern) isn't a folder.
+  const start = args.slice(0, args.findIndex((arg) => arg.startsWith("-")) === -1 ? args.length : args.findIndex((arg) => arg.startsWith("-")));
+  return readPaths(start, where);
+}
+
+/** A program's arguments, as flags (before a lone "--") and plain words. */
+function splitArgs(args: string[]): { flags: string[]; plain: string[] } {
+  const flags: string[] = [];
+  const plain: string[] = [];
+  let ended = false;
+  for (const arg of args) {
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && arg.startsWith("-") && arg !== "-") flags.push(arg);
+    else plain.push(arg);
+  }
+  return { flags, plain };
+}
+
+/**
+ * Every argument that could name a file (a plain word, a --flag=value's value
+ * or a short flag's attached value, as in -F/file or -C/) stays inside its own
+ * copy, and none is a secret. A commit's or pull request's message is skipped:
+ * it is never a file.
+ */
+function argsReach(program: string, args: string[], where: Where): "inside" | "outside" | "keys" {
+  // Programs that only read check their own files (a search pattern or a jq filter isn't one).
+  if (Object.hasOwn(LOOK, program) || program === "find" || program === "sed") return "inside";
+  const prose = program === "git" ? /^(-m|--message)$/ : program === "gh" ? /^(-b|--body|-t|--title)$/ : null;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (prose && prose.test(arg)) {
+      index += 1;
+      continue;
+    }
+    if (prose && /^--(message|body|title)=/.test(arg)) continue;
+    const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
+    if (value === "" || value === "-") continue;
+    // Any word may name a secret file ("git add certs/server.pem", "git add api/.env").
+    if (secretFile(value)) return "keys";
+    if (/^https?:\/\//.test(value)) continue;
+    if (!looksLikePath(value)) continue;
+    if (resolveAll(value, where) === null) return "outside";
+  }
+  return "inside";
+}
+
+/** A word that reaches outside if read as a path: absolute, from home, or climbing with "..". */
+function looksLikePath(value: string): boolean {
+  return value.startsWith("/") || value.startsWith("~") || value.split("/").some((part) => part === ".." || /^\.[*?[]/.test(part));
+}
+
+function gitPiece(args: string[]): Piece {
+  const [verb, ...rest] = args;
+  const flags = rest.filter((arg) => arg.startsWith("-"));
+  // Flags that run a program, write a file or page output, whatever the verb.
+  if (flags.some((flag) => /^(-O|--open-files-in-pager|--output|--ext-diff|--textconv|--exec|--upload-pack|--receive-pack|--config|--template|--paginate|--no-verify|--git-dir|--work-tree)/.test(flag))) return { kind: "unknown" };
+  switch (verb) {
+    case "status":
+    case "log":
+    case "diff":
+    case "show":
+    case "rev-parse":
+    case "ls-files":
+    case "blame":
+    case "describe":
+    case "shortlog":
+    case "grep":
+    case "merge-base":
+      // "rev:path" (git show HEAD:.env) reads a file from history; a secret name there is a key.
+      if (rest.some((arg) => !arg.startsWith("-") && arg.includes(":") && secretFile(arg.slice(arg.indexOf(":") + 1)))) return { kind: "keys" };
+      return { kind: "look" };
+    case "branch":
+      // Only listing is looking: a name, -u or any other flag writes refs or config.
+      return rest.every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--verbose|--show-current|--no-color)$/.test(arg)) ? { kind: "look" } : { kind: "unknown" };
+    case "remote":
+      // "update" and "prune" reach the network and rewrite remote-tracking refs: catching up, not looking.
+      if ((rest[0] === "update" || rest[0] === "prune") && rest.slice(1).every((arg) => /^[\w.-]+$/.test(arg))) return { kind: "catchup" };
+      return rest.length === 0 || (rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1])) ? { kind: "look" } : { kind: "unknown" };
+    case "fetch":
+      // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
+      return remoteNamed(rest) ? { kind: "catchup" } : { kind: "unknown" };
+    case "pull":
+      return flags.some((flag) => flag === "--force" || flag === "-f") || !remoteNamed(rest) ? { kind: "unknown" } : { kind: "catchup" };
+    case "rebase":
+      return flags.some((flag) => /^(-[a-zA-Z]*[ix]|--interactive|--exec)/.test(flag)) ? { kind: "unknown" } : { kind: "catchup" };
+    case "merge":
+      // Taking in the main line (origin/main and the like) is catching up; merging anything else is a decision.
+      return rest.includes("--abort") || rest.includes("--continue") || rest.some((arg) => /^(origin|upstream)\//.test(arg)) ? { kind: "catchup" } : { kind: "unknown" };
+    case "add":
+    case "commit":
+      // -n (skip the checks) hides in a cluster too: -anm.
+      return rest.some((arg) => /^--no-verify$|^-[a-zA-Z]*n[a-zA-Z]*$/.test(arg)) ? { kind: "unknown" } : { kind: "save" };
+    case "stash":
+      return rest[0] === "drop" || rest[0] === "clear" ? { kind: "delete", own: true } : { kind: "save" };
+    case "switch":
+    case "checkout": {
+      // A new work line; -B and -C reset one that may already exist, and the main line is never a new one.
+      const name = splitArgs(rest).plain[0] ?? "";
+      if (flags.some((flag) => /^-[BC]|^--force-create/.test(flag)) || MAIN_LINE.test(name)) return { kind: "unknown" };
+      return flags.length === 1 && (flags[0] === "-b" || flags[0] === "-c") ? { kind: "save" } : { kind: "unknown" };
+    }
+    case "push":
+      return pushPiece(rest);
+    case "config":
+      return { kind: "rules" };
+    case "clean":
+    case "reset":
+    case "restore":
+      return { kind: "delete", own: true };
+    default:
+      return { kind: "unknown" };
+  }
+}
+
+/** Main lines: never a work line to send or create. */
+const MAIN_LINE = /^(refs\/heads\/)?(main|master|trunk|develop|HEAD)$/;
+/** A remote by its name ("origin"), never a URL or a path. */
+const REMOTE_NAME = /^[A-Za-z][\w-]*$/;
+
+function remoteNamed(rest: string[]): boolean {
+  const remote = splitArgs(rest).plain[0];
+  return remote === undefined || REMOTE_NAME.test(remote);
+}
+
+/**
+ * Sending saved work for review: a plain push of a work line to a named remote.
+ * Tags and versions publish, release and production lines go live; forcing,
+ * deleting, mirroring, renaming on the way ("a:b"), a URL or naming the main
+ * line is not something one sentence can make safe.
+ */
+function pushPiece(rest: string[]): Piece {
+  const { flags, plain } = splitArgs(rest);
+  if (flags.some((flag) => flag === "--tags" || flag === "--follow-tags")) return { kind: "publish" };
+  const targets = plain.slice(1).map((ref) => ref.replace(/^\+/, "").split(":").pop() ?? "");
+  if (targets.some((ref) => ref.startsWith("refs/tags/") || /^v?\d+(\.\d+)+([-+.][\w.-]*)?$/.test(ref))) return { kind: "publish" };
+  if (targets.some((ref) => /^(refs\/heads\/)?(release|releases|production|prod|live|gh-pages)([/_-]|$)/.test(ref))) return { kind: "live" };
+  if (!flags.every((flag) => /^(-u|--set-upstream|-q|--quiet|-v|--verbose|--porcelain|--progress)$/.test(flag))) return { kind: "unknown" };
+  if (!remoteNamed(rest)) return { kind: "unknown" };
+  const refs = plain.slice(1);
+  // Without a named branch it pushes whatever is current, which may be the main line.
+  if (refs.length === 0 || refs.every((ref) => ref === "HEAD")) return { kind: "unknown" };
+  if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || (MAIN_LINE.test(ref) && ref !== "HEAD") || ref.startsWith("refs/"))) return { kind: "unknown" };
+  return { kind: "share" };
+}
+
+function ghPiece(args: string[]): Piece {
+  const [group, verb] = args;
+  if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
+  if (group === "release") return verb === "view" || verb === "list" ? { kind: "look" } : { kind: "publish" };
+  // Running a workflow or merging a pull request is how most projects go live.
+  if (group === "workflow" && verb === "run") return { kind: "live" };
+  if (group === "pr" && verb === "merge") return { kind: "live" };
+  if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look" };
+  if (group === "run" && (verb === "view" || verb === "list" || verb === "watch")) return { kind: "look" };
+  if (group === "pr" && verb === "create") return { kind: "share" };
+  if ((group === "pr" || group === "issue") && (verb === "comment" || verb === "create" || verb === "review" || verb === "close" || verb === "edit")) return { kind: "message" };
+  return { kind: "unknown" };
+}
+
+/** Package-manager flags that take a value ("pnpm --filter web test"): the value isn't the verb. */
+const VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
+/** Flags an install may carry; any other (a registry, a global install, …) changes what is fetched or where it goes. */
+const INSTALL_FLAGS = /^(-D|--save-dev|-E|--save-exact|-O|--save-optional|-P|--save-prod|--frozen-lockfile|--prefer-frozen-lockfile|--immutable|--prefer-offline|--no-audit|--no-fund|--silent|--ignore-scripts|-w|--workspace-root|--filter|-F|-C|--dir|--prefix|--workspace|--cwd)$/;
+
+function packagePiece(manager: string, args: string[]): Piece {
+  if (args.some((arg) => arg === "-g" || arg === "--global" || /^--location=global/.test(arg))) return { kind: "unknown" };
+  const words: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (VALUE_FLAGS.has(arg) || (manager === "npm" && arg === "-w")) index += 1;
+    else if (!arg.startsWith("-")) words.push(arg);
+  }
+  if (manager === "yarn" && words[0] === "global") return { kind: "unknown" };
+  if (manager === "yarn" && words[0] === "workspace") words.splice(0, 2);
+  let [verb, ...rest] = words;
+  if (verb === "exec" || verb === "dlx" || verb === "x") return toolPiece(args.slice(args.indexOf(verb) + 1));
+  if (verb === "run" || verb === "run-script") [verb, ...rest] = rest;
+  if (verb === undefined) return manager === "yarn" ? { kind: "setup" } : { kind: "unknown" };
+  // Going live is read first, so a script named "build:deploy" or "test:release" is never routine.
+  if (verb === "publish") return { kind: "publish" };
+  if (LIVE_WORDS.test(verb)) return { kind: "live" };
+  // The verb's own flags stay with it: "pnpm eslint --fix src", "pnpm test -u".
+  const after = args.slice(args.indexOf(verb) + 1);
+  if (verb !== "format:check" && WRITING_SCRIPT.test(verb)) return { kind: "unknown" };
+  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return testPiece(after);
+  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, after);
+  if (CHECK_SCRIPTS.test(verb)) return checkToolPiece(verb, after);
+  if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
+  if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
+  if (verb === "install" || verb === "i" || verb === "add" || verb === "ci" || verb === "rebuild") {
+    if (!args.filter((arg) => arg.startsWith("-")).every((flag) => INSTALL_FLAGS.test(flag) || (manager === "npm" && flag === "-w"))) return { kind: "unknown" };
+  }
+  if (verb === "ci" || verb === "rebuild") return rest.length === 0 ? { kind: "setup" } : { kind: "unknown" };
+  if (verb === "install" || verb === "i" || verb === "add") {
+    if (rest.length === 0) return verb === "add" ? { kind: "unknown" } : { kind: "setup" };
+    const names = rest.map(packageName);
+    if (names.some((value) => value === null)) return { kind: "unknown" };
+    return { kind: "add", names: names as string[] };
+  }
+  if (verb === "list" || verb === "ls" || verb === "outdated" || verb === "why" || verb === "view" || verb === "info") return { kind: "look" };
+  // "yarn wrangler deploy", "pnpm vercel": a tool by name, read as the tool.
+  return toolPiece(args.slice(args.indexOf(verb)));
+}
+
+/** Programs that put a site live. */
+const HOSTING = new Set(["vercel", "netlify", "firebase", "fly", "flyctl"]);
+
+function hostingPiece(name: string, args: string[]): Piece {
+  if (args.includes("login") || args.includes("logout") || args.includes("env") || args.includes("secrets")) return { kind: "keys" };
+  // A bare "vercel" deploys, and so does nearly everything else it is given.
+  if (name === "vercel" || args.includes("deploy") || args.includes("--prod")) return { kind: "live" };
+  return { kind: "unknown" };
+}
+
+/**
+ * A tool run through npx, pnpm exec or a package manager. Anything in front of
+ * the tool's name that picks another package (--package, -p) or runs a command
+ * (--call, -c) means the name no longer says what runs.
+ */
+function toolPiece(args: string[]): Piece {
+  const at = args.findIndex((arg) => !arg.startsWith("-"));
+  if (at === -1) return { kind: "unknown" };
+  if (!args.slice(0, at).every((flag) => /^(-y|--yes|--no|--no-install|-q|--quiet|--silent)$/.test(flag))) return { kind: "unknown" };
+  const words = args.slice(at).filter((arg) => !arg.startsWith("-"));
+  const [tool, ...rest] = words;
+  if (!tool) return { kind: "unknown" };
+  if (TEST_TOOLS.has(tool)) return testPiece(args.slice(args.indexOf(tool) + 1));
+  if (tool === "playwright" && rest[0] === "test") return testPiece(args.slice(args.indexOf(tool) + 1));
+  if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
+  if (tool === "vite" && rest[0] === "build") return { kind: "build" };
+  if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
+  if (HOSTING.has(tool)) return hostingPiece(tool, args.slice(args.indexOf(tool) + 1));
+  if (tool === "fastlane") return { kind: "store" };
+  if (tool === "eas" && rest[0] === "submit") return { kind: "store" };
+  return { kind: "unknown" };
+}
+
+/** A test run that also rewrites snapshots or files isn't "nothing changes". */
+function testPiece(args: string[]): Piece {
+  if (args.some((arg) => /^(-u|--update|--updateSnapshot|--update-snapshots|--snapshot-update|--fix|--write|-w)$|^--update[-=]|^--updateSnapshot=|^--update-snapshots=|^--snapshot-update=/.test(arg))) return { kind: "unknown" };
+  return { kind: "test" };
+}
+
+function checkToolPiece(tool: string, args: string[]): Piece {
+  if (tool === "tsc" && args.some((arg) => arg === "--build" || arg === "-b")) return { kind: "build" };
+  // tsc writes its output unless told not to.
+  if (tool === "tsc" && !args.some((arg) => arg === "--noEmit" || arg === "--noEmit=true")) return { kind: "build" };
+  // "ruff format" and "swiftlint autocorrect" rewrite files unless only checking.
+  if (tool === "ruff" && args.includes("format") && !args.some((arg) => arg === "--check" || arg === "--diff")) return { kind: "unknown" };
+  if (tool === "swiftlint" && (args.includes("autocorrect") || args.includes("--autocorrect"))) return { kind: "unknown" };
+  // A fix or write mode rewrites files, so it isn't "nothing changes".
+  if (args.some((arg) => /^(--fix|--fix-dry-run=false|--write|-w|--update|-u|--apply|--unsafe)$|^--fix=/.test(arg))) return { kind: "unknown" };
+  return { kind: "check" };
+}
+
+function wranglerPiece(args: string[]): Piece {
+  const words = args.filter((arg) => !arg.startsWith("-"));
+  if (words.includes("secret")) return { kind: "keys" };
+  if (words.includes("login") || words.includes("logout")) return { kind: "keys" };
+  // A dry run only builds and checks; nothing goes live.
+  if (words.includes("deploy") && args.includes("--dry-run")) return { kind: "build" };
+  if (words.includes("deploy") || words.includes("publish") || words.includes("rollback")) return { kind: "live" };
+  if (words[0] === "dev" || words[0] === "whoami") return { kind: "unknown" };
+  return { kind: "unknown" };
+}
+
+function fetchPiece(program: string, args: string[]): Piece {
+  // Only a plain read of one https page: no sending data, no saving files, no other methods.
+  const reading = program === "curl" ? /^(-s|-S|-sS|-Ss|-L|-sL|-Ls|-sSL|-fsSL|-fsS|-f|-I|-i|--silent|--show-error|--location|--fail|--head|--compressed)$/ : /^(-q|--quiet|-qO-|-O-|-S)$/;
+  const urls = args.filter((arg) => !arg.startsWith("-"));
+  const flags = args.filter((arg) => arg.startsWith("-"));
+  if (urls.length !== 1 || !flags.every((flag) => reading.test(flag))) return { kind: "unknown" };
+  if (program === "wget" && !flags.some((flag) => flag === "-qO-" || flag === "-O-")) return { kind: "unknown" };
+  const host = safeHost(urls[0]);
+  return host ? { kind: "web", host } : { kind: "unknown" };
+}
+
+/* ---------- Routine templates ---------- */
+
+/**
+ * The only shell pieces that may be "routine" (safe pick: allow for this job).
+ * A positive list of exact shapes: a piece that doesn't match one is at most
+ * "check", however harmless the table thinks it is. In every template each
+ * flag is listed whole, with any value it carries ("-n5", "--filter=web"), a
+ * flag's separate value must match its own pattern, and every other word must
+ * stay inside the worker's own copy (see insideWord).
+ *
+ *   cd <dir>
+ *   npm|pnpm|yarn test|lint|typecheck|build [words]
+ *   npm|pnpm|yarn run <test|lint|typecheck|build|check[:name]|format:check> [words]
+ *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
+ *   npx|pnpm exec prettier --check [words]
+ *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
+ *   ls|cat|head|tail|wc [allowed flags] [words]; grep|rg [allowed flags] <pattern> [words]
+ */
+interface Template {
+  /** Flags allowed as written, value included. */
+  flags: RegExp;
+  /** Flags that take the next word as their value, and what that value may be. */
+  valued?: Record<string, RegExp>;
+  /** The first plain word is a search pattern, never opened as a file. */
+  pattern?: boolean;
+  /** At most this many plain words. */
+  max?: number;
+}
+
+/** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
+const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)(=|$)/;
+const DIGITS = /^\d{1,6}$/;
+const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check)(:[a-z0-9-]+)?$|^format:check$/;
+
+const GIT_TEMPLATES: Record<string, Template> = {
+  status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },
+  diff: { flags: /^(--stat|--shortstat|--numstat|--name-only|--name-status|--cached|--staged|--check|--no-color|--color(=(always|never|auto))?|-w|--ignore-all-space|--quiet|--exit-code|-U\d{1,3}|--unified=\d{1,3}|--no-ext-diff)$/ },
+  log: {
+    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--abbrev-commit|--no-color|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
+    valued: { "-n": DIGITS }
+  },
+  show: { flags: /^(--stat|--shortstat|--name-only|--name-status|--oneline|--no-patch|-s|--quiet|--abbrev-commit|--no-color|--(format|pretty)=[\w%:()<>|.,\- ]{0,80})$/ },
+  branch: { flags: /^(-a|--all|-r|--remotes|-v|-vv|-av|-va|-avv|--list|--show-current|--no-color)$/, max: 0 }
+};
+
+const READ_TEMPLATES: Record<string, Template> = {
+  ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
+  cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
+  head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
+  tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
+  wc: { flags: /^-[lwmL]{1,4}$|^--(lines|words|chars)$/ },
+  grep: {
+    flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
+    pattern: true
+  },
+  rg: {
+    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
+    pattern: true
+  }
+};
+
+const PM_TEMPLATE: Template = { flags: /^(--silent|-s|--if-present|-r|--recursive|--filter=[@\w.-][@\w./-]{0,60})$/, valued: { "--filter": /^[@\w.-][@\w./-]{0,60}$/ } };
+
+const TOOL_TEMPLATES: Record<string, Template> = {
+  vitest: { flags: /^(--run|--coverage|--passWithNoTests|--silent|--reporter=(default|verbose|dot|basic|json))$/ },
+  tsc: { flags: /^(--noEmit|--pretty|--pretty=(true|false)|--skipLibCheck)$/ },
+  eslint: { flags: /^(--quiet|--cache|--max-warnings=\d{1,5}|--format=(stylish|compact|json|unix)|--ext=[\w.,]{1,40})$/, valued: { "--max-warnings": DIGITS, "--ext": /^[\w.,]{1,40}$/ } },
+  prettier: { flags: /^(--check|--list-different|-l|--log-level=(silent|error|warn|log))$/ }
+};
+
+/** A plain word that stays inside its own copy wherever it is read: relative, never climbing, never home, a variable, a URL, Git's own files or a secret. */
+function insideWord(word: string): boolean {
+  // Globs ("*", "?", "[") could match a secret file, and "rev:path" (git show HEAD:.env) reads one from history.
+  if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\*?[:]/.test(word)) return false;
+  if (word.split("/").some((part) => part === ".." || part === ".git" || /^\.[*?[]/.test(part))) return false;
+  return !secretFile(word);
+}
+
+/** The plain words of a piece once its flags pass the template, or null. */
+function matchTemplate(args: string[], template: Template): string[] | null {
+  const plain: string[] = [];
+  let ended = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!ended && arg === "--") {
+      ended = true;
+      continue;
+    }
+    if (!ended && arg.startsWith("-") && arg !== "-") {
+      if (BANNED_FLAG.test(arg)) return null;
+      if (template.valued && Object.hasOwn(template.valued, arg)) {
+        const value = args[index + 1];
+        if (value === undefined || !template.valued[arg].test(value) || !insideWord(value)) return null;
+        index += 1;
+        continue;
+      }
+      if (!template.flags.test(arg)) return null;
+      // An attached value ("--glob=x", "--filter=x") never reaches outside either.
+      const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "";
+      if (/^[/~$]/.test(value) || value.split("/").some((part) => part === "..")) return null;
+      continue;
+    }
+    plain.push(arg);
+  }
+  if (template.max !== undefined && plain.length > template.max) return null;
+  return plain;
+}
+
+function wordsInside(plain: string[] | null, pattern = false): boolean {
+  return plain !== null && plain.every((word, index) => (pattern && index === 0) || insideWord(word));
+}
+
+/** Whether one piece of a command matches a routine template exactly. */
+export function routineTemplate(raw: string[]): boolean {
+  let words = raw;
+  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
+    const [setting, value] = [words[0].slice(0, words[0].indexOf("=")), words[0].slice(words[0].indexOf("=") + 1)];
+    if (!SAFE_SETTINGS.has(setting) || !/^[\w.:-]{0,40}$/.test(value)) return false;
+    words = words.slice(1);
+  }
+  const [program, ...args] = words;
+  if (program === undefined) return false;
+  if (program === "cd") return args.length === 1 && insideWord(args[0]);
+  if (program === "npm" || program === "pnpm" || program === "yarn") return packageTemplate(program, args);
+  if (program === "npx") return toolTemplate(args);
+  if (program === "git") {
+    const [verb, ...rest] = args;
+    return verb !== undefined && Object.hasOwn(GIT_TEMPLATES, verb) && wordsInside(matchTemplate(rest, GIT_TEMPLATES[verb]));
+  }
+  if (Object.hasOwn(READ_TEMPLATES, program)) {
+    const template = READ_TEMPLATES[program];
+    return wordsInside(matchTemplate(args, template), template.pattern);
+  }
+  return false;
+}
+
+function packageTemplate(manager: string, args: string[]): boolean {
+  // "pnpm exec <tool>": nothing in front of exec.
+  if (manager === "pnpm" && args[0] === "exec") return toolTemplate(args.slice(1));
+  const plain = matchTemplate(args, manager === "pnpm" ? PM_TEMPLATE : { flags: /^(--silent|-s|--if-present)$/ });
+  if (plain === null || plain.length === 0) return false;
+  const [verb, ...rest] = plain;
+  if (verb === "test" || verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
+  if (verb === "run") {
+    const [script, ...more] = rest;
+    return script !== undefined && ROUTINE_SCRIPT.test(script) && (script === "format:check" || !WRITING_SCRIPT.test(script)) && !LIVE_WORDS.test(script) && wordsInside(more);
+  }
+  return false;
+}
+
+function toolTemplate(args: string[]): boolean {
+  const [tool, ...rest] = args;
+  if (tool === undefined || !Object.hasOwn(TOOL_TEMPLATES, tool)) return false;
+  if (tool === "prettier" && !rest.some((arg) => arg === "--check" || arg === "--list-different" || arg === "-l")) return false;
+  return wordsInside(matchTemplate(rest, TOOL_TEMPLATES[tool]));
+}
+
+/* ---------- Events that aren't tool asks ---------- */
+
+export type PlainEvent =
+  /** Something goes live or is published: a deploy, a store release, a post. */
+  | { kind: "publish"; what: string; where?: string | null }
+  /** A paid service or fee. */
+  | { kind: "spend"; what: string; amount: string; refundable?: boolean }
+  /** A sign-in only the operator can do. */
+  | { kind: "sign-in"; service: string; minutes?: number | null }
+  /** A message to another person. */
+  | { kind: "message"; to: string }
+  /** A change to Arcadia's own rules, permissions or production switch. */
+  | { kind: "rules" };
+
+/** A non-tool event in everyday words. Each is always an ask; none is ever routine. */
+export function plainForEvent(event: PlainEvent, context: PlainContext = {}): PlainAsk {
+  switch (event.kind) {
+    case "publish": {
+      const what = plainName(event.what) || "the new version";
+      const where = event.where ? plainName(event.where) : "";
+      return {
+        sentence: `Put ${what} live${where ? ` on ${where}` : ""}?`,
+        happens: `${capital(what)} replaces what people see now`,
+        undo: "Usually, by putting the old version back",
+        cost: "Usually nothing",
+        seenBy: "Everyone who visits",
+        tier: "always-ask",
+        safe: { label: "Not yet", optionId: null }
+      };
+    }
+    case "spend": {
+      const what = plainName(event.what) || "a paid service";
+      const amount = plainName(event.amount) || "money";
+      return {
+        sentence: `${(context.project && plainName(context.project)) || "This project"} needs ${what}: ${amount}.`,
+        happens: `You pay ${amount}`,
+        undo: event.refundable ? "It can be refunded" : "No refund",
+        cost: amount,
+        seenBy: "Only you",
+        tier: "always-ask",
+        safe: { label: "Not now", optionId: null }
+      };
+    }
+    case "sign-in": {
+      const service = plainName(event.service) || "an account";
+      const minutes = typeof event.minutes === "number" && event.minutes > 0 ? Math.round(event.minutes) : null;
+      return {
+        sentence: `${(context.project && plainName(context.project)) || "This project"} needs you to sign in to ${service} once.${minutes ? ` It takes about ${minutes} minute${minutes === 1 ? "" : "s"}.` : ""}`,
+        happens: `You sign in to ${service} yourself, and Arcadia never sees the password`,
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Only you",
+        tier: "always-ask",
+        safe: { label: "Do it now", optionId: null }
+      };
+    }
+    case "message": {
+      const to = plainName(event.to) || "someone";
+      return {
+        sentence: `The builder wants to send a message to ${to}.`,
+        happens: `${capital(to)} gets a message`,
+        undo: "Not once it's read",
+        cost: "Free",
+        seenBy: capital(to),
+        tier: "always-ask",
+        safe: { label: "Don't send", optionId: null }
+      };
+    }
+    case "rules":
+      return { ...rulesRow(), sentence: "Arcadia wants to change its own rules or permissions." };
+  }
+}
+
+/** One ask standing for several identical ones (a worker that asked five times): "… (5 requests)." */
+export function foldPlain(plain: PlainAsk, count: number): PlainAsk {
+  if (!Number.isInteger(count) || count < 2) return plain;
+  return { ...plain, sentence: plain.sentence.replace(/([.?!])?$/, (end) => ` (${count} requests)${end || "."}`) };
+}
+
+/* ---------- Helpers ---------- */
+
+function on(context: PlainContext): string {
+  const name = context.project ? plainName(context.project) : "";
+  return name ? ` on ${name}` : "";
+}
+
+function whose(context: PlainContext, thing: string): string {
+  return context.project && plainName(context.project) ? `${plainName(context.project)}'s ${thing.replace(/^the /, "")}` : thing;
+}
+
+/** Words fit for a sentence: letters, digits, spaces and a little punctuation, at most 80 characters. */
+function plainName(value: string): string {
+  return value.replace(/[^\p{L}\p{N} .,'&$€£@/+-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function capital(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function joinWords(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * An https URL's host, if it is an ordinary public name: never plain http, an
+ * IP address (or a name that spells one), a port, a sign-in in the URL, or a
+ * local, internal or cloud-metadata name.
+ */
+function safeHost(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!/^[a-z0-9.-]{1,80}$/.test(host) || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(host)) return null;
+    if (/(^|[.-])\d{1,3}[.-]\d{1,3}[.-]\d{1,3}[.-]\d{1,3}([.-]|$)/.test(host)) return null;
+    if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|arpa|test|invalid|example|onion)$/.test(host)) return null;
+    if (/(^|\.)(metadata|instance-data)(\.|$)/.test(host)) return null;
+    return host;
+  } catch {
+    return null;
+  }
+}
+
+/** A package name as npm spells it, version stripped; null for anything else (a URL, a path, a git source). */
+function packageName(spec: string): string | null {
+  const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@[\w.^~<>=*|-]+)?$/.exec(spec);
+  return match ? match[1].slice(0, 60) : null;
+}
+
+/** A file's name for a sentence: plain characters only. */
+function nameOf(file: string): string {
+  return path.basename(file).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 60);
+}
+
+/** Inside the worker's own copy: a relative path that never climbs out, or an absolute one under the workspace. */
+function inside(file: string, workspace: string | null | undefined): boolean {
+  // "~" is the home folder, never the workspace; a variable can be anywhere.
+  if (!workspace || file.startsWith("~") || file.includes("$") || climbsBack(file)) return false;
+  return realInside(path.resolve(workspace, file), path.resolve(workspace));
+}
+/** Whether a place, with every link on its way followed, is in root. A link that can't be followed is never inside. */
+function realInside(place: string, root: string): boolean {
+  const realRoot = realOrSelf(root);
+  const resolved = realNearest(place);
+  return resolved !== null && (resolved === realRoot || resolved.startsWith(`${realRoot}${path.sep}`));
+}
+/** True when something (a link too) is there, false when nothing is; throws on any other error, so callers fail closed. */
+function present(place: string): boolean {
+  try {
+    fs.lstatSync(place);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+/** "a/../b": ".." after a name. If "a" is a link, ".." leaves from wherever it points, so such a path is never read by name. */
+function climbsBack(target: string): boolean {
+  let named = false;
+  for (const part of target.split(/[\\/]+/)) {
+    if (part === "..") {
+      if (named) return true;
+    } else if (part !== "" && part !== ".") named = true;
+  }
+  return false;
+}
+
+function realOrSelf(place: string): string {
+  try {
+    return fs.realpathSync(place);
+  } catch {
+    return place;
+  }
+}
+
+/** The real place a path reaches: links followed through its nearest folder that exists. */
+/** The real path of a place that may not exist yet: its nearest existing part, links followed. Null when a link dangles or can't be read. */
+function realNearest(place: string): string | null {
+  let existing = place;
+  const rest: string[] = [];
+  try {
+    // lstat, not exists: a dangling link is present, and a write through it lands wherever it points.
+    while (!present(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) return place;
+      rest.unshift(path.basename(existing));
+      existing = parent;
+    }
+    return path.join(fs.realpathSync(existing), ...rest);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A path as folders inside the worker's own copy ("" is its top), once for each
+ * place the command may be running; null when any of them reaches outside or
+ * can't be known (home, a glob that may climb, no known workspace for an absolute path).
+ */
+function resolveAll(target: string, where: Where): string[] | null {
+  if (target === "" || target.startsWith("~") || target.split("/").some((part) => /^\.[*?[]/.test(part))) return null;
+  // "a/../b" can't be read by name ("a" may be a link), absolute or not.
+  if (climbsBack(target)) return null;
+  if (path.isAbsolute(target)) {
+    if (!where.root) return null;
+    const resolved = path.resolve(target);
+    if (resolved !== where.root && !resolved.startsWith(`${where.root}${path.sep}`)) return null;
+    if (!realInside(resolved, where.root)) return null;
+    return [path.relative(where.root, resolved)];
+  }
+  // Without a known worktree no place can be checked, and "a/../b" can't be read by name.
+  if (!where.root) return null;
+  const root = where.root;
+  const realRoot = realOrSelf(root);
+  const reached: string[] = [];
+  for (const cwd of where.cwds) {
+    let normal = path.posix.normalize(path.posix.join(cwd, target));
+    if (normal === ".." || normal.startsWith("../")) return null;
+    if (target.split("/")[0] === "..") {
+      // "..": the parent of where the shell really is, which a link may have moved.
+      const base = realNearest(path.join(root, cwd));
+      if (base === null) return null;
+      const real = path.resolve(base, target);
+      if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+      normal = path.relative(realRoot, real).split(path.sep).join("/") || ".";
+    }
+    // A link in the worktree can lead out of it, so the real place is checked too.
+    if (!realInside(path.join(root, normal), root)) return null;
+    reached.push(normal === "." ? "" : normal.replace(/\/$/, ""));
+  }
+  return reached;
+}
+
+/** A file it may change or delete: inside its own copy wherever the command runs, and never the whole copy itself. */
+function ownPath(target: string, where: Where): boolean {
+  if (/[*?[\]]/.test(target)) return false;
+  const reached = resolveAll(target, where);
+  return reached !== null && reached.every((place) => place !== "");
+}
+
+/** Files that decide what runs when the project is built, checked or saved: scripts, CI and hooks. */
+function buildFile(file: string): boolean {
+  const normal = file.replace(/\\/g, "/").toLowerCase();
+  const base = path.posix.basename(normal);
+  return ["package.json", "makefile", "justfile", ".gitlab-ci.yml", "lefthook.yml", ".pre-commit-config.yaml", "vite.config.ts", "vitest.config.ts"].includes(base)
+    || /(^|\/)\.(github|husky|circleci|githooks)(\/|$)/.test(normal)
+    || /(^|\/)\.git\//.test(normal);
+}
+
+/** Files that hold Arcadia's own rules or an agent's permissions. */
+function rulesFile(file: string): boolean {
+  // Lower case: macOS file names ignore case, so "claude.md" is CLAUDE.md.
+  const normal = file.replace(/\\/g, "/").toLowerCase();
+  const base = path.posix.basename(normal);
+  return ["claude.md", "agents.md", "constitution.md", "project.md"].includes(base)
+    || /(^|\/)\.(claude|arcadia|codex|opencode)(\/|$)/.test(normal)
+    || /(^|\/)docs\/decisions\//.test(normal);
+}
+
+/** Files that hold passwords or keys. */
+function secretFile(file: string): boolean {
+  // Lower case: macOS file names ignore case, so ".ENV" opens ".env".
+  const normal = file.replace(/\\/g, "/").toLowerCase();
+  const base = path.posix.basename(normal);
+  return /^\.env/.test(base) && base !== ".env.example"
+    || /^\.dev\.vars/.test(base)
+    || /(^|\/)\.(ssh|aws|gnupg|docker|kube)(\/|$)/.test(normal)
+    || /\.(pem|key|p12|p8|keystore|mobileprovision)$/.test(base)
+    || /(^|\/)\.config\/(gh|hub|gcloud)(\/|$)/.test(normal)
+    || /^(id_rsa|id_ecdsa|id_ed25519|credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.pgpass|hosts\.yml)/.test(base);
+}

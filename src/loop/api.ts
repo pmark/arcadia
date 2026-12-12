@@ -13,7 +13,9 @@ import {
   addTask,
   createProject,
   nextReadyTask,
+  nextReadyTaskIn,
   promoteProposal,
+  requirePlan,
   requireTask,
   resolveModule,
   setPlanStatus,
@@ -677,6 +679,38 @@ export class LoopApi {
     });
   }
 
+  /**
+   * The operator's Start on a plan card: approves the plan (a draft or a
+   * paused one) and launches its next ready task now, by hand, under the
+   * same lock and rails as any hand launch. A rail that refuses the launch
+   * (OFF switch, pause, caps, spend) leaves the plan approved and says why,
+   * so the loop or a later press picks it up. Plans the operator launches
+   * step by step (board, PR flow, conversation) are refused: approving one
+   * would let ticks start its tasks.
+   */
+  async startPlan(slug: string, planId: string, deps: Omit<TickDeps, "store" | "env" | "now"> | null): Promise<PlanStart> {
+    const run = async (): Promise<PlanStart> => {
+      const before = requirePlan(this.store.requireProject(slug), planId);
+      const refusal = startPlanRefusal(before);
+      if (refusal) throw new Error(refusal);
+      const plan = before.status === "approved" ? before : this.setPlanStatus(slug, planId, "approved");
+      const project = this.store.requireProject(slug);
+      const next = nextReadyTaskIn(project, planId);
+      if (!next) return { plan, launch: null, note: nothingToStart(project, planId) };
+      if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
+      const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+      const railRefusal = launchRefusal(full, project, this.clock());
+      if (railRefusal) return { plan, launch: null, note: `Approved, but nothing started: ${railRefusal}` };
+      try {
+        const launch = await launchTaskLocked(full, slug, next.id, "operator");
+        return { plan: requirePlan(this.store.requireProject(slug), planId), launch, note: null };
+      } catch (error) {
+        return { plan: requirePlan(this.store.requireProject(slug), planId), launch: null, note: `Approved, but "${next.title}" did not start: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    };
+    return deps ? withLaunchLock({ ...deps, store: this.store, now: this.clock }, run) : run();
+  }
+
   private async launchConversation(full: TickDeps, slug: string, taskId: string, fresh: boolean): Promise<ConversationLaunch> {
     try {
       const launch = await launchTaskLocked(full, slug, taskId, "operator");
@@ -713,6 +747,30 @@ export class LoopApi {
       blockedBy: cap.ok ? (next ? null : "no ready task in an approved plan") : cap.reason
     };
   }
+}
+
+export interface PlanStart {
+  plan: LoopPlan;
+  /** The step that started now, or null with a note saying why none did. */
+  launch: LaunchResult | null;
+  note: string | null;
+}
+
+/** Plans whose source launches them step by step stay paused for good. */
+export const HAND_LAUNCHED_SOURCES: ReadonlySet<string> = new Set(["board", "pr-flow", "conversation"]);
+
+export function startPlanRefusal(plan: LoopPlan): string | null {
+  if (plan.status === "done") return `"${plan.title}" is already done.`;
+  if (HAND_LAUNCHED_SOURCES.has(plan.source?.kind ?? "")) return `"${plan.title}" holds work you start one step at a time; start its steps from where they live.`;
+  return null;
+}
+
+function nothingToStart(project: LoopProject, planId: string): string {
+  const tasks = project.tasks.filter((task) => task.planId === planId);
+  if (tasks.some((task) => task.status === "running")) return "A step is already running. The next one starts when it ends.";
+  if (tasks.some((task) => task.status === "needs-you")) return "A step is waiting on you. Answer its card and the plan goes on.";
+  if (tasks.some((task) => task.status === "failed")) return "A step failed. Open it to start it again or skip it.";
+  return "No step is ready to start yet.";
 }
 
 function isOpen(card: DecisionCard): boolean {

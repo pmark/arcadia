@@ -86,6 +86,11 @@ function ppn(): LoopProject {
   Object.assign(tasks[tasks.length - 1].attempts[0], { startedAt: t(0.4), links: [] });
   tasks[3].dependsOn = [tasks[1].id, tasks[2].id];
   tasks[5].dependsOn = [tasks[4].id];
+  // A draft plan with steps, so the Plans view's Start has something to begin.
+  const pdf = task("notes-export", "Render a session note as a PDF", "ellis", "ready", ["A note renders to a one-page PDF", "The practice's name and logo are on it"]);
+  const share = task("notes-export", "Add Export PDF to the note screen", "ellis", "ready", ["A practitioner exports a note in two taps", "Passes axe with no serious issues"]);
+  share.dependsOn = [pdf.id];
+  tasks.push(pdf, share);
   return {
     slug: "ppn",
     title: "Private Practice Now",
@@ -262,6 +267,36 @@ export function fixtureCards(): DecisionCard[] {
       recommended: "detailed",
       createdAt: t(2),
       batchId: "batch-morning",
+      answer: null
+    },
+    {
+      // A worker's permission ask, as the loop raises it (src/loop/tick.ts serviceAsks), with its everyday words (src/loop/plain.ts).
+      id: "card-ppn-permit",
+      project: "ppn",
+      taskId: "intake-v2-t3",
+      kind: "needs-you",
+      questionKey: "permit:w-ppn-1:ask_1",
+      title: "Ellis wants to run a shell command (cd, pnpm)",
+      body: 'While working on "Intake form v2", Ellis asked to run a shell command (cd, pnpm). It isn\'t on the worker\'s allow list, so it is waiting for you.\n\n```\ncd apps/web && pnpm test && pnpm build\n```',
+      links: [],
+      options: [
+        { id: "allow", label: "Allow once", consequence: "The worker may run a shell command (cd, pnpm) this once, then carries on." },
+        { id: "always", label: "Allow for this run", consequence: "The worker may run this exact command again without asking until it finishes." },
+        { id: "deny", label: "Don't allow", consequence: "The worker is told no and finishes without it, or asks you on a card." }
+      ],
+      recommended: null,
+      plain: {
+        sentence: "The builder wants to test and build its work on Private Practice Now.",
+        happens: "It runs its checks in its own copy",
+        undo: "Nothing changes",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: { label: "Allow once", optionId: "allow" },
+        request: "cd apps/web && pnpm test && pnpm build"
+      },
+      createdAt: t(0.5),
+      batchId: null,
       answer: null
     },
     {

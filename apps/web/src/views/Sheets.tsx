@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Persona } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { go, href, type Sheet } from "../client/router.ts";
-import { isBlocked, planStatus, proposalStatus, taskStatus, STATUS_WORD } from "../design/status.ts";
+import { isBlocked, proposalStatus, taskStatus, STATUS_WORD } from "../design/status.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { Route } from "../components/Route.tsx";
@@ -15,8 +15,9 @@ import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { FULL_SCOPE } from "../client/labs.ts";
+import { canStart, planState, STATE_WORD } from "../design/plans.ts";
+import { STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 
-const HAND_LAUNCHED = new Set(["board", "pr-flow", "conversation"]);
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
 export function RecordSheet({ project, people, sheet }: { project: FullProject; people: Persona[]; sheet: NonNullable<Sheet> }) {
@@ -51,7 +52,7 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
         </div>
         {sheet.kind === "task" && sheet.session && <SessionSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "task" && !sheet.session && <TaskSheet project={project} people={people} id={sheet.id} />}
-        {sheet.kind === "plan" && <PlanSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "plan" && <PlanSheet key={sheet.id} project={project} people={people} id={sheet.id} />}
         {sheet.kind === "proposal" && (FULL_SCOPE ? <ProposalSheet project={project} id={sheet.id} /> : <p className="t-small">Proposals aren&apos;t part of this version of Arcadia.</p>)}
         {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
       </div>
@@ -179,45 +180,50 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
 
 function PlanSheet({ project, people, id }: { project: FullProject; people: Persona[]; id: string }) {
   const plan = project.plans.find((p) => p.id === id);
-  const { run, busy, error } = useWrite();
+  // Start's answer stays after the button goes (a started plan has no Start).
+  const [note, setNote] = useState<string | null>(null);
   if (!plan) return <Missing what="plan" />;
-  const tasks = project.tasks.filter((t) => t.planId === plan.id).sort((a, b) => a.order - b.order);
-  const status = planStatus(plan.status, tasks);
+  const tasks = project.tasks.filter((t) => t.planId === plan.id && !t.withdrawn).sort((a, b) => a.order - b.order);
+  const state = planState(plan, project.tasks);
   const proposal = project.proposals.find((p) => p.id === plan.proposalId);
   const module = project.modules.find((m) => m.id === plan.moduleId);
+  const from = plan.source?.kind === "governed-plan" ? plan.source.path : null;
   return (
     <>
       <div className="row">
-        <StatusGlyph status={status} size="xl" />
-        <div className="grow">
-          <span className="t-label">{module?.title}</span>
-          <h2 className="t-title">{plan.title}</h2>
-        </div>
+        <span className="plan-pill" data-status={STATE_STATUS[state]}>{STATE_WORD[state]}</span>
+        {module && <span className="t-label">{module.title}</span>}
       </div>
-      <p style={{ margin: 0 }}>{plan.outcome}</p>
+      <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
+      {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
+      {from && <span className="t-small muted">{from}</span>}
       <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
-      {/* Hand-launch plans (board, PR flow, conversation) stay paused for good: approving one would let ticks start its tasks. */}
-      {(plan.status === "draft" || plan.status === "paused") && !HAND_LAUNCHED.has(plan.source?.kind ?? "") && (
-        <div className="row">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.approvePlan(project.slug, plan.id))}>
-            {plan.status === "draft" ? "Approve plan" : "Resume plan"}
-          </button>
-          <span className="t-small">{plan.status === "draft" ? "The loop may start its tasks." : "Its tasks may start again."}</span>
-        </div>
-      )}
-      {error && <Failed error={error} />}
-      <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Tasks">
+      <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
         {tasks.map((t) => (
           <li key={t.id}>
             <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
               <StatusGlyph status={taskStatus(t.status)} size="md" />
               <span className="grow">{t.title}</span>
-              <span className="sr-only">, {t.acceptance.length} acceptance criteria</span>
+              <span className="t-label" title={t.acceptance.join("\n")}>
+                {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
+                <span aria-hidden="true">✓</span>
+              </span>
               <Insignia persona={t.persona} size="md" people={people} />
             </a>
           </li>
         ))}
       </ol>
+      {canStart(plan, state, project.tasks) && (
+        <div className="stack">
+          <StartButton project={project} plan={plan} onNote={setNote} />
+          {!note && <span className="t-small muted">{startConsequence(project, plan)}</span>}
+        </div>
+      )}
+      {note && (
+        <p className="t-small" role="status" style={{ margin: 0 }}>
+          {note}
+        </p>
+      )}
       {FULL_SCOPE && proposal && (
         <a className="node" data-kind="proposal" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "proposal", id: proposal.id } })}>
           <span className="t-label">From idea</span>
