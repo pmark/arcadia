@@ -55,7 +55,8 @@ function Shell({ labs }: { labs: boolean }) {
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
   // Zen Mode (?zen=1): the board is the calm home and nothing else draws over it, until "Full view".
   const zenFull = useZenFull();
-  const calm = ZEN && !zenFull && place.name === "board";
+  // A link to one step or card opens that place, with the way back to calm in the header.
+  const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
 
   return (
     <>
@@ -107,7 +108,7 @@ function Places() {
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
   const waiting = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
   const zenFull = useZenFull();
-  const calmHome = ZEN && !zenFull && place.name === "board";
+  const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   return (
     <nav className="places" aria-label="Places">
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
@@ -117,7 +118,7 @@ function Places() {
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
-      {ZEN && !calmHome && (
+      {ZEN && !calmHome && place.name !== "remote" && (
         <button type="button" className="btn btn-quiet zen-back" aria-label="Back to calm" onClick={() => {
           setZenFull(false);
           window.location.hash = href({ name: "board", step: null });

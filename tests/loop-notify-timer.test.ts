@@ -45,6 +45,8 @@ describe("Discord digest", () => {
     expect(ping.message).toBe("The builder wants to test its work on PPN.");
     const { request: _request, ...old } = plain;
     expect(digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain: old })], "http://h").message).toBe("Arcadia: 1 needs you in ppn.");
+    // A failed card keeps the headline: the builder doesn't "want" a failure.
+    expect(digestPing(batch("Arcadia: 1 failed", ["card_1"]), [card({ kind: "failed", plain })], "http://h").message).toBe("Arcadia: 1 failed in ppn.");
   });
 
   it("sends a failed card as attention, since it waits on a retry or skip", () => {

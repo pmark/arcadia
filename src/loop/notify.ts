@@ -39,7 +39,7 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   }
   // One ask with everyday words (Zen Mode): the ping says that sentence, the same words as the card.
   const asking = cards.filter((card) => card.kind !== "done" && card.answer === null);
-  const plain = asking.length === 1 && cards.length === 1 && asking[0].plain?.request ? asking[0].plain.sentence.replace(/[.?!]*$/, ".") : null;
+  const plain = asking.length === 1 && cards.length === 1 && asking[0].kind === "needs-you" && asking[0].plain?.request ? asking[0].plain.sentence.replace(/[.?!]*$/, ".") : null;
   return { message: plain ?? `${batch.headline}${where}.`, link, kind: needsYou ? "attention" : "fyi" };
 }
 
