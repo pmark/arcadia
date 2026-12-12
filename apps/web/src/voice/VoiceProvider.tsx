@@ -22,6 +22,7 @@ import { useSession } from "../client/session.tsx";
 import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
 import { cardSentence, confirmSentence, portfolioSummary, projectSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
+import { plainText } from "../components/Markdown.tsx";
 
 export interface Caption {
   id: number;
@@ -186,7 +187,7 @@ function Voice({ children }: { children: ReactNode }) {
       if (ev.kind === "error") throw new Error(ev.message);
     }
     refresh();
-    const plain = reply.replace(/[#*_`>]/g, "").replace(/\s+/g, " ").trim();
+    const plain = plainText(reply);
     const short = plain.length > 600 ? `${plain.slice(0, 600).replace(/\s\S*$/, "")}. The rest is on screen.` : plain;
     say(short || "The coordinator answered with no text.", "done");
   };

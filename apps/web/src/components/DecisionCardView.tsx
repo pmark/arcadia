@@ -8,6 +8,7 @@ import { ExtLink } from "./ExtLink.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
 import { openCompanion } from "../client/talk.tsx";
 import { aboutLabel } from "../client/ask.ts";
+import { Markdown } from "./Markdown.tsx";
 
 /** Longer than about one sentence, a card's body is a record: folded behind "Read the full record". */
 const SHORT_BODY = 160;
@@ -61,7 +62,7 @@ export function DecisionCardView({
         </h3>
       </div>
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && !compact && !recordOnly && <p className="t-small" style={{ margin: 0 }}>{card.body}</p>}
+      {card.body && !compact && !recordOnly && <Markdown text={card.body} compact className="t-small" />}
 
       {sealed ? (
         <Sealed card={card} />
@@ -102,7 +103,7 @@ export function DecisionCardView({
           {card.body && !compact && recordOnly && (
             <details className="record">
               <summary className="t-small">Read the full record</summary>
-              <p className="t-small" style={{ margin: 0 }}>{card.body}</p>
+              <Markdown text={card.body} compact className="t-small" />
             </details>
           )}
           {noting && (

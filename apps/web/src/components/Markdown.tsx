@@ -1,100 +1,304 @@
 import type { ReactNode } from "react";
 
 /**
- * A small, safe Markdown reader for Project docs: headings, paragraphs,
- * lists, quotes, fenced code, links, bold, italics and inline code. It builds
- * React elements (never HTML strings), so a doc can't inject markup.
+ * A small, safe Markdown reader for Project docs and for what the coordinator
+ * and other agents write: headings, paragraphs, ordered and bulleted lists
+ * (nested by indent), quotes, rules, tables, fenced code, links, bold,
+ * italics, strikethrough and inline code. It builds React elements (never
+ * HTML strings), so text can't inject markup, and only http(s), mailto and
+ * in-app `#` links become anchors.
+ *
+ * `compact` is for chat bubbles and cards: headings stay at heading size and
+ * the reading measure follows the bubble.
  */
-export function Markdown({ text }: { text: string }) {
-  const blocks: ReactNode[] = [];
-  const lines = text.replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n");
+export function Markdown({ text, compact = false, className }: { text: string; compact?: boolean; className?: string }) {
+  const lines = normalize(text).split("\n");
+  const cls = ["md", compact ? "md-compact" : "", className ?? ""].filter(Boolean).join(" ");
+  return <div className={cls}>{blocks(lines, compact)}</div>;
+}
+
+/** The words of a Markdown text with its marks taken out: for one-line peeks, live regions and speech. */
+export function plainText(text: string): string {
+  return normalize(text)
+    .split("\n")
+    .map((line) => {
+      if (FENCE.test(line) || RULE.test(line) || TABLE_RULE.test(line)) return "";
+      return line
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*>\s?/, "")
+        .replace(/^\s*[-*+]\s+(\[[ xX]\]\s+)?/, "")
+        .replace(/^\s*\|(.*)\|\s*$/, (_, cells: string) => cells.split("|").map((c) => c.trim()).join(", "));
+    })
+    .map(plainInline)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function plainInline(s: string): string {
+  return s
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!?\[([^\]]+)\]\([^)\s]+\)/g, "$1")
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
+    .replace(/(^|[^\w*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w])_(?=[^\s_])([^_]*?[^\s_])_(?!\w)/g, "$1$2");
+}
+
+const normalize = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+
+const FENCE = /^\s{0,3}(```|~~~)/;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const QUOTE = /^\s{0,3}>/;
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** Does this line start a block other than a paragraph? */
+function startsBlock(line: string, next: string | undefined): boolean {
+  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || ITEM.test(line) || QUOTE.test(line) || (TABLE_ROW.test(line) && next !== undefined && TABLE_RULE.test(next));
+}
+
+const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+
+function blocks(lines: string[], compact: boolean): ReactNode[] {
+  const out: ReactNode[] = [];
   let i = 0;
   let key = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (line.startsWith("```")) {
+    if (line.trim() === "") {
+      i += 1;
+      continue;
+    }
+    const fence = FENCE.exec(line);
+    if (fence) {
       const body: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i].startsWith("```")) body.push(lines[i++]);
+      // An unclosed fence (a reply still streaming) runs to the end.
+      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) body.push(lines[i++]);
       i += 1;
-      blocks.push(
+      out.push(
         <pre key={key++} className="md-code">
           <code>{body.join("\n")}</code>
         </pre>
       );
       continue;
     }
-    const h = /^(#{1,6})\s+([\s\S]*)$/.exec(line);
+    const h = HEADING.exec(line);
     if (h) {
-      const cls = h[1].length <= 2 ? "t-title" : "t-heading";
-      blocks.push(
-        <h3 key={key++} className={cls}>
+      const big = !compact && h[1].length <= 2;
+      const Tag = big ? "h3" : "h4";
+      out.push(
+        <Tag key={key++} className={big ? "t-title" : "t-heading"}>
           {inline(h[2])}
-        </h3>
+        </Tag>
       );
       i += 1;
       continue;
     }
-    if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ""));
+    if (RULE.test(line)) {
+      out.push(<hr key={key++} className="md-rule" />);
+      i += 1;
+      continue;
+    }
+    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) {
+      const head = cells(line);
+      const align = cells(lines[i + 1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : undefined));
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push(
+        <div key={key++} className="md-table-wrap" tabIndex={0}>
+          <table className="md-table">
+            <thead>
+              <tr>
+                {head.map((c, j) => (
+                  <th key={j} scope="col" style={{ textAlign: align[j] }}>
+                    {inline(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, n) => (
+                <tr key={n}>
+                  {head.map((_, j) => (
+                    <td key={j} style={{ textAlign: align[j] }}>
+                      {inline(r[j] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+    const first = ITEM.exec(line);
+    if (first) {
+      const base = indentOf(line);
+      const ordered = /\d/.test(first[2]);
+      const items: string[][] = [];
+      while (i < lines.length) {
+        const m = ITEM.exec(lines[i]);
+        if (!m || indentOf(lines[i]) !== base || /\d/.test(m[2]) !== ordered) break;
+        const body = [m[3]];
+        const content = indentOf(lines[i]) + m[2].length + 1;
+        i += 1;
+        // The item runs on through indented lines, lazy continuation lines and blank lines before more of it.
+        while (i < lines.length) {
+          const l = lines[i];
+          if (l.trim() === "") {
+            const next = lines.slice(i + 1).find((x) => x.trim() !== "");
+            if (next === undefined || indentOf(next) <= base) break;
+            body.push("");
+            i += 1;
+            continue;
+          }
+          if (indentOf(l) > base) {
+            body.push(l.replace(/\t/g, "    ").slice(Math.min(indentOf(l), content)));
+            i += 1;
+            continue;
+          }
+          if (!startsBlock(l, lines[i + 1])) {
+            body.push(l.trim());
+            i += 1;
+            continue;
+          }
+          break;
+        }
+        items.push(body);
+        // A blank line between items keeps one list.
+        let j = i;
+        while (j < lines.length && lines[j].trim() === "") j += 1;
+        const again = j < lines.length ? ITEM.exec(lines[j]) : null;
+        if (j > i && again && indentOf(lines[j]) === base && /\d/.test(again[2]) === ordered) i = j;
+      }
+      const start = ordered ? parseInt(first[2], 10) : undefined;
       const List = ordered ? "ol" : "ul";
-      blocks.push(
-        <List key={key++} className="md-list">
-          {items.map((it, j) => (
-            <li key={j}>{inline(it)}</li>
+      out.push(
+        <List key={key++} className="md-list" start={start !== undefined && start !== 1 ? start : undefined}>
+          {items.map((body, j) => (
+            <li key={j}>{itemContent(body, compact)}</li>
           ))}
         </List>
       );
       continue;
     }
-    if (line.startsWith(">")) {
+    if (QUOTE.test(line)) {
       const quote: string[] = [];
-      while (i < lines.length && lines[i].startsWith(">")) quote.push(lines[i++].replace(/^>\s?/, ""));
-      blocks.push(
+      while (i < lines.length && QUOTE.test(lines[i])) quote.push(lines[i++].replace(/^\s{0,3}>\s?/, ""));
+      out.push(
         <blockquote key={key++} className="md-quote">
-          {inline(quote.join(" "))}
+          {blocks(quote, compact)}
         </blockquote>
       );
       continue;
     }
-    if (line.trim() === "") {
-      i += 1;
-      continue;
-    }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() !== "" && !/^(#{1,6}\s|```|>|\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
-    if (para.length === 0) {
-      i += 1; // never stall on a line no rule claims
-      continue;
-    }
-    blocks.push(<p key={key++}>{inline(para.join(" "))}</p>);
+    while (i < lines.length && lines[i].trim() !== "" && (para.length === 0 || !startsBlock(lines[i], lines[i + 1]))) para.push(lines[i++]);
+    out.push(<p key={key++}>{withBreaks(para)}</p>);
   }
-  return <div className="md">{blocks}</div>;
+  return out;
 }
 
-const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)\s]+\))/g;
+/** A list item: plain words stay inline; anything more (a nested list, a second paragraph) reads as blocks. */
+function itemContent(body: string[], compact: boolean): ReactNode {
+  const [lead, ...rest] = body;
+  const task = /^\[([ xX])\]\s+(.*)$/.exec(lead);
+  const words = task ? task[2] : lead;
+  const box = task ? (
+    <span className="md-task" role="img" aria-label={task[1] === " " ? "Not done" : "Done"}>
+      {task[1] === " " ? "☐" : "☑"}{" "}
+    </span>
+  ) : null;
+  if (rest.every((l) => l.trim() === "")) {
+    return (
+      <>
+        {box}
+        {inline(words)}
+      </>
+    );
+  }
+  // Lines that carry on the lead's paragraph belong to it.
+  let k = 0;
+  while (k < rest.length && rest[k].trim() !== "" && !startsBlock(rest[k], rest[k + 1])) k += 1;
+  return (
+    <>
+      <span className="md-item-lead">
+        {box}
+        {withBreaks([words, ...rest.slice(0, k)])}
+      </span>
+      {blocks(rest.slice(k), true)}
+    </>
+  );
+}
 
-function inline(text: string): ReactNode[] {
-  return text.split(INLINE).map((part, i) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 1) return <code key={i}>{part.slice(1, -1)}</code>;
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) return <em key={i}>{part.slice(1, -1)}</em>;
-    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
-    if (link) {
-      const href = link[2];
-      const safe = /^(https?:|mailto:|#)/i.test(href);
-      return safe ? (
-        <a key={i} href={href} target={href.startsWith("#") ? undefined : "_blank"} rel="noreferrer">
-          {link[1]}
-        </a>
-      ) : (
-        <span key={i} title={href}>
-          {link[1]}
-        </span>
-      );
-    }
-    return part;
+/** Lines of one paragraph join with a space; a line ending in two spaces or a backslash keeps its break. */
+function withBreaks(lines: string[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  lines.forEach((l, n) => {
+    const hard = n < lines.length - 1 && (/ {2,}$/.test(l) || /\\$/.test(l));
+    const words = l.trim().replace(/\\$/, "");
+    out.push(...inline(words, `${n}-`));
+    if (n < lines.length - 1) out.push(hard ? <br key={`br${n}`} /> : " ");
   });
+  return out;
+}
+
+function cells(row: string): string[] {
+  return row
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+
+/** Inline marks, earliest first; bold, italics and strikethrough may hold other marks. */
+const INLINE =
+  /(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]*?\S)\5|~~(?=\S)([\s\S]*?\S)~~|(?<![\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?![\w*])|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\bhttps?:\/\/[^\s<>()]*[^\s<>().,;:!?'"\]]/;
+
+export function inline(text: string, prefix = ""): ReactNode[] {
+  const out: ReactNode[] = [];
+  let rest = text;
+  let n = 0;
+  while (rest) {
+    const m = INLINE.exec(rest);
+    if (!m) {
+      out.push(rest);
+      break;
+    }
+    if (m.index > 0) out.push(rest.slice(0, m.index));
+    const key = `${prefix}${n++}`;
+    if (m[1]) out.push(<code key={key}>{m[2].trim() || m[2]}</code>);
+    else if (m[3]) out.push(link(m[4], inline(m[3], `${key}-`), key));
+    else if (m[5]) out.push(<strong key={key}>{inline(m[6], `${key}-`)}</strong>);
+    else if (m[7] !== undefined) out.push(<del key={key}>{inline(m[7], `${key}-`)}</del>);
+    else if (m[8] !== undefined) out.push(<em key={key}>{inline(m[8], `${key}-`)}</em>);
+    else if (m[9] !== undefined) out.push(<em key={key}>{inline(m[9], `${key}-`)}</em>);
+    else out.push(link(m[0], [m[0]], key));
+    rest = rest.slice(m.index + m[0].length);
+  }
+  return out;
+}
+
+function link(href: string, label: ReactNode[], key: string): ReactNode {
+  const safe = /^(https?:|mailto:|#)/i.test(href);
+  if (!safe) {
+    return (
+      <span key={key} title={href}>
+        {label}
+      </span>
+    );
+  }
+  const outside = !href.startsWith("#");
+  return (
+    <a key={key} href={href} target={outside ? "_blank" : undefined} rel={outside ? "noreferrer" : undefined}>
+      {label}
+    </a>
+  );
 }

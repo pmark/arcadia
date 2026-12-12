@@ -14,6 +14,7 @@ import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -304,7 +305,7 @@ function Stage({
               {step.title}
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
-            {step.detail && !card && !done && <p style={{ margin: 0 }}>{step.detail}</p>}
+            {step.detail && !card && !done && <Markdown text={step.detail} compact />}
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
               <span className="t-label step-code">{step.code}</span>
               <KindTag step={step} />

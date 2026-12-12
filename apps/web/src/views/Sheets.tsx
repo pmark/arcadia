@@ -10,7 +10,7 @@ import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
-import { Markdown } from "../components/Markdown.tsx";
+import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
@@ -141,7 +141,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
               <Insignia persona={a.persona} size="md" people={people} />
               <div className="grow stack" style={{ gap: 0 }}>
                 <span className="t-small" style={{ color: "var(--color-ink-primary)" }}>
-                  {a.summary ?? "No summary yet."}
+                  {a.summary ? inline(a.summary) : "No summary yet."}
                 </span>
                 <span className="row-tight">
                   {a.links.map((url) => (
@@ -245,7 +245,7 @@ function ProposalSheet({ project, id }: { project: FullProject; id: string }) {
           <span className="t-label">{proposal.status === "exploring" ? "Exploring" : STATUS_WORD[status]}</span>
         </div>
       </div>
-      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{proposal.body}</p>
+      <Markdown text={proposal.body} compact />
       {proposal.status === "exploring" && (
         <div className="row">
           <button

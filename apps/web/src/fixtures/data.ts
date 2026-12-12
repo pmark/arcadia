@@ -371,7 +371,10 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
     return [
       m("arc-1", 3, { kind: "operator" }, [{ kind: "text", text: "Let's build as much of the app as possible in anticipation of the new loop." }]),
       m("arc-2", 2.9, rowan, [
-        { kind: "text", text: "Two lanes: Ellis builds the loop, and the app is built against a typed seam with fixtures." },
+        {
+          kind: "text",
+          text: "Two lanes, and neither needs you yet.\n\n1. **The loop.** Ellis builds it behind `ARCADIA_LOOP`, off by default.\n2. **The app.** It's built against a typed seam with fixtures, so it runs before the loop does.\n   - The seam lives in `src/contract/operator.ts`.\n   - Every colour comes from *DESIGN.md* tokens.\n\nThe plan and the design rules are below."
+        },
         { kind: "ref", ref: { kind: "plan", id: "web-v1" } },
         { kind: "ref", ref: { kind: "doc", path: "DESIGN.md" } }
       ]),
