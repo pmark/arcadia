@@ -13,7 +13,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { missedNotes, writeNote } from "./notes.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
@@ -207,6 +207,14 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     try {
       if (ask.answer === null && ask.cardId === null) {
         if (ended) continue;
+        // The worker asked again for what an open card already asks: this ask shares that card and its answer.
+        const twin = asks.find((other) => other !== ask && other.cardId !== null && other.answer === null && sameAsk(other, ask)
+          && deps.store.readCards().cards.some((card) => card.id === other.cardId && card.answer === null));
+        if (twin?.cardId) {
+          recordAskCard(dir, ask.id, twin.cardId);
+          ask.cardId = twin.cardId;
+          continue;
+        }
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = PERSONAS[task.persona]?.name ?? "The worker";
         const raised = deps.store.updateCards((file) => raiseCard(file, {
@@ -220,6 +228,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           recommended: null
         }, at));
         recordAskCard(dir, ask.id, raised.card.id);
+        ask.cardId = raised.card.id;
         continue;
       }
       if (ask.cardId === null) continue;

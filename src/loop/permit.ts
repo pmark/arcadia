@@ -155,8 +155,9 @@ export function describeAsk(tool: string, input: Record<string, unknown>): { act
     const command = text("command");
     const { detail, complete } = shown(command);
     const why = text("description").trim().slice(0, 300);
-    // A chained command is named as one, so the headline never hides its later parts behind the first word.
-    const action = SHELL_SYNTAX.test(command) ? "run a shell command" : `run ${plain(firstWord(command)) || "a command"}`;
+    // A chained command is named as one, so the headline never hides its later parts behind the first word;
+    // it still names the programs it starts, so two different chained asks don't read alike.
+    const action = SHELL_SYNTAX.test(command) ? shellAction(command) : `run ${plain(firstWord(command)) || "a command"}`;
     return { action, detail: [detail, why ? `Its stated reason:\n\n${fenced(why)}` : ""].filter(Boolean).join("\n\n"), complete };
   }
   if (tool === "WebFetch") return { action: `open ${plain(hostOf(text("url"))) || "a web page"}`, ...shown(text("url")) };
@@ -179,6 +180,32 @@ function fenced(value: string): string {
   const longest = Math.max(2, ...[...value.matchAll(/`+/g)].map((match) => match[0].length));
   const fence = "`".repeat(longest + 1);
   return `${fence}\n${value}\n${fence}`;
+}
+
+/**
+ * "run a shell command (git, npx …)": the first word of each part split at
+ * ; & | and newlines, in order, at most three. A label only; the card shows
+ * the command in full.
+ */
+function shellAction(command: string): string {
+  const parts = command.split(/[;&|\n\r]+/).map((part) => plain(firstWord(part.replace(/^[\s({!]+/, "")))).filter(Boolean);
+  const names = [...new Set(parts)];
+  if (names.length === 0) return "run a shell command";
+  const shown = names.slice(0, 3).join(", ");
+  return `run a shell command (${shown}${names.length > 3 ? " …" : ""})`;
+}
+
+/** Same tool and same input: a worker asking again for what it already has a card for. */
+export function sameAsk(a: Pick<PermitAsk, "tool" | "input">, b: Pick<PermitAsk, "tool" | "input">): boolean {
+  return a.tool === b.tool && stableJson(a.input) === stableJson(b.input);
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
 }
 
 function firstWord(command: string): string {
