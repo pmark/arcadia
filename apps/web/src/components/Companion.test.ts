@@ -27,3 +27,24 @@ describe("companion", () => {
     expect(messageWords(thread[1])).toBe("On it.");
   });
 });
+
+import { askSnippet, groupAsks } from "./Companion.tsx";
+import type { DecisionCard } from "../contract/operator.ts";
+
+describe("repeated asks", () => {
+  const card = (id: string, project: string, title: string, body = ""): DecisionCard => ({ id, project, title, body } as unknown as DecisionCard);
+  it("groups cards with the same title in the same Project, keeping order", () => {
+    const groups = groupAsks([
+      card("1", "a", "Ellis wants to run a shell command"),
+      card("2", "a", "Ellis wants to change x.ts"),
+      card("3", "a", "Ellis wants to run a shell command"),
+      card("4", "b", "Ellis wants to run a shell command")
+    ]);
+    expect(groups.map((g) => g.cards.map((c) => c.id))).toEqual([["1", "3"], ["2"], ["4"]]);
+  });
+  it("tells twins apart by the first line of the request they quote", () => {
+    expect(askSnippet(card("1", "a", "t", "While working on it, Ellis asked.\n\n```\ncd web && pnpm test\nmore\n```\n\nIts stated reason:"))).toBe("cd web && pnpm test");
+    expect(askSnippet(card("1", "a", "t", "````\n``` inside\n````"))).toBe("``` inside");
+    expect(askSnippet(card("1", "a", "t", "No code here."))).toBe("");
+  });
+});

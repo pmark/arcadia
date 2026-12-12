@@ -420,7 +420,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
   const shown = (thread ?? []).filter((m) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id).slice(-RECENT);
   const firstNew = shown.find((m) => m.from.kind === "persona" && newSince && m.at > newSince)?.id;
   const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
-  const placeholder = about ? `What about it? Paste a screenshot if it helps…` : auto ? `Ask ${name} anything; it works out the Project…` : actions ? `Ask ${name}, or give it work…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
+  const placeholder = about ? `What about it?` : auto ? `Ask ${name} anything…` : actions ? `Ask ${name}…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
 
   return (
     <div
@@ -470,28 +470,12 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
               Now
             </h3>
             <ul className="companion-list">
-              {asks.slice(0, 3).map((c) => (
-                <li key={c.id}>
-                  <a
-                    className="ref companion-item"
-                    href={href({ name: "project", slug: c.project, tab: "map", sheet: null })}
-                    onClick={() => {
-                      // The card is pinned above its Project's thread: show that pane and take focus to it.
-                      window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
-                      window.setTimeout(() => document.getElementById(`pinned-${c.id}`)?.focus(), c.project === here ? 0 : 400);
-                      onFold();
-                    }}
-                  >
-                    <StatusGlyph status={c.kind === "failed" ? "failed" : "attention"} size="md" />
-                    <span className="t-label">Card</span>
-                    <span className="companion-item-text">
-                      {c.title}
-                      {c.project !== slug ? ` · ${titleOf(c.project)}` : ""}
-                    </span>
-                  </a>
-                </li>
-              ))}
-              {asks.length > 3 && <li className="t-small">and {asks.length - 3} more cards</li>}
+              {groupAsks(asks)
+                .slice(0, 3)
+                .map((g) => (
+                  <AskGroup key={g.cards[0].id} cards={g.cards} label={g.cards[0].project !== slug ? ` · ${titleOf(g.cards[0].project)}` : ""} here={here} onFold={onFold} />
+                ))}
+              {groupAsks(asks).length > 3 && <li className="t-small">and {groupAsks(asks).length - 3} more</li>}
               {latestPer(unread).map((u) => (
                 <li key={u.message.id}>
                   <button type="button" className="ref companion-item" onClick={() => onTarget(u.slug)}>
@@ -553,6 +537,90 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
       {actions && <p className="t-small companion-hint">{name} starts the work you ask for. Merges, and anything that can't be undone, wait for your word.</p>}
       {error?.slug === slug && <Failed error={error.error} />}
     </div>
+  );
+}
+
+/** Cards that ask the same thing in the same Project, together: one row for a worker's three identical asks. */
+export function groupAsks(cards: DecisionCard[]): { cards: DecisionCard[] }[] {
+  const by = new Map<string, DecisionCard[]>();
+  for (const c of cards) {
+    const key = `${c.project}\u0000${c.title}`;
+    by.set(key, [...(by.get(key) ?? []), c]);
+  }
+  return [...by.values()].map((list) => ({ cards: list }));
+}
+
+/** What tells one ask from another with the same title: the first line of the request it quotes. */
+export function askSnippet(card: Pick<DecisionCard, "body">): string {
+  const m = /(`{3,})[^\n]*\n([\s\S]*?)\n\1/.exec(card.body ?? "");
+  const first = m?.[2].split("\n").find((l) => l.trim())?.trim() ?? "";
+  return first.length > 120 ? `${first.slice(0, 119)}…` : first;
+}
+
+function openCard(c: DecisionCard, here: string | null, onFold: () => void) {
+  // The card is pinned above its Project's thread: show that pane and take focus to it.
+  window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
+  window.setTimeout(() => document.getElementById(`pinned-${c.id}`)?.focus(), c.project === here ? 0 : 400);
+  onFold();
+}
+
+function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCard; label: string; here: string | null; onFold: () => void; twin?: boolean }) {
+  const snippet = askSnippet(card);
+  // Under its group's row the shared title is said once: each twin shows only what tells it apart.
+  if (twin && snippet)
+    return (
+      <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
+        <span className="sr-only">Card: {card.title}: </span>
+        <code className="companion-item-text companion-item-sub">{snippet}</code>
+      </a>
+    );
+  return (
+    <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
+      <StatusGlyph status={card.kind === "failed" ? "failed" : "attention"} size="md" />
+      <span className="sr-only">Card: </span>
+      <span className="companion-item-text stack">
+        <span className="companion-item-line">
+          {card.title}
+          {label}
+        </span>
+        {snippet && <code className="companion-item-sub">{snippet}</code>}
+      </span>
+    </a>
+  );
+}
+
+function AskGroup({ cards, label, here, onFold }: { cards: DecisionCard[]; label: string; here: string | null; onFold: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (cards.length === 1) {
+    return (
+      <li>
+        <AskRow card={cards[0]} label={label} here={here} onFold={onFold} />
+      </li>
+    );
+  }
+  return (
+    <li className="stack companion-group">
+      <button type="button" className="ref companion-item" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <StatusGlyph status={cards.some((c) => c.kind === "failed") ? "failed" : "attention"} size="md" />
+        <span className="companion-item-text">
+          <span className="sr-only">{cards.length} cards: </span>
+          {cards[0].title}
+          {label}
+        </span>
+        <span className="count" aria-hidden="true">
+          ×{cards.length}
+        </span>
+      </button>
+      {open && (
+        <ul className="companion-list companion-sublist">
+          {cards.map((c) => (
+            <li key={c.id}>
+              <AskRow card={c} label="" here={here} onFold={onFold} twin />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
