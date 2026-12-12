@@ -16,6 +16,7 @@ import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered } from "./Focus.tsx";
 import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
+import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 
@@ -382,14 +383,7 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
 
       {(step.live?.prs.length ?? 0) > 0 && <PullRequests step={step} />}
 
-      {project && !project.registered && (
-        <section className="stack" aria-label="Register the project">
-          <p style={{ margin: 0 }}>
-            {project.title} isn't registered with the loop yet. Register it once on the Mac, with the folder of its repo:
-          </p>
-          <CopyBlock text={`pnpm arcadia loop register ${project.slug} <repo folder> --title "${project.title}"`} />
-        </section>
-      )}
+      {project && !project.registered && <SetUpProject slug={project.slug} title={project.title} />}
       {!board.launch.on && (
         <section className="stack" aria-label="Turn launching on">
           <p style={{ margin: 0 }}>Launching is off on this host. Start the app with:</p>

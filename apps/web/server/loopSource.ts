@@ -36,6 +36,7 @@ import {
   type Persona,
   type PersonaId,
   type Portfolio,
+  type ProjectSetUp,
   type ProjectSummary,
   type RaisedCard,
   type Status,
@@ -72,6 +73,9 @@ export interface LoopApiLike {
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
+  setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
+  autoSetUpBoard?(): unknown;
   reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
@@ -163,7 +167,20 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
+  // Board projects with no coordinator yet are set up on their own when their only checkout is found (setUpBoard.ts),
+  // at most every ten minutes, so the board never asks the operator to register a project by hand.
+  let autoSetUpAt = 0;
+  const autoSetUp = () => {
+    if (!api.autoSetUpBoard || Date.now() - autoSetUpAt < 10 * 60_000) return;
+    autoSetUpAt = Date.now();
+    try {
+      api.autoSetUpBoard();
+    } catch {
+      // Setting up is a help, never a reason the board can't be read.
+    }
+  };
   const readBoard = (): Board => {
+    autoSetUp();
     const view = api.board
       ? guard(() => api.board!())
       : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
@@ -400,6 +417,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }
       return readBoard();
     },
+
+    setUpProject: (slug, folder) =>
+      Promise.resolve().then(() => {
+        if (!api.setUpBoardProject) throw new OperatorError("unavailable", "This loop can't set up projects; update the Arcadia checkout.");
+        return guard(() => api.setUpBoardProject!(slug, folder));
+      }),
 
     markStep: (code, patch) =>
       Promise.resolve().then(() => {

@@ -135,7 +135,7 @@ describe("launching a board step", () => {
   it("refuses with a reason the operator can act on", async () => {
     const { api, deps } = setup();
     await expect(api.launchBoardStep("PPN-2", deps)).rejects.toThrow(/yours to do/);
-    await expect(api.launchBoardStep("MO-1", deps)).rejects.toThrow(/pnpm arcadia loop register midi <repo folder> --title "MIDI Opener"/);
+    await expect(api.launchBoardStep("MO-1", deps)).rejects.toThrow(/MIDI Opener isn.t set up yet\. .*pick its folder\. Use "Set up" on its step\./);
     await expect(api.launchBoardStep("NOPE-1", deps)).rejects.toThrow(/No step/);
     await expect(api.launchBoardStep("PPN-1", { ...deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
 

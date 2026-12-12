@@ -150,6 +150,15 @@ export const ROUTES = {
     }
   },
   launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
+  setUpProject: {
+    method: "POST",
+    path: "/board/projects/:slug/set-up",
+    call: (s, pr, _q, b) => {
+      const folder = (b as Record<string, unknown> | null)?.folder;
+      if (folder !== undefined && folder !== null && (typeof folder !== "string" || folder.length > 1000)) throw new OperatorError("invalid", "folder must be a path");
+      return s.setUpProject(p(pr, "slug"), folder ?? null);
+    }
+  },
   markStep: {
     method: "POST",
     path: "/board/:code/mark",

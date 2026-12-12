@@ -322,6 +322,11 @@ export interface BoardProject {
   registered: boolean;
 }
 
+/** The answer to setUpProject. */
+export type ProjectSetUp =
+  | { state: "registered"; slug: string; title: string; path: string; shown: string; already: boolean }
+  | { state: "choose"; slug: string; title: string; repo: string | null; candidates: { path: string; shown: string }[]; reason: string };
+
 export interface Board {
   title: string;
   /** When the board's words (each project's "where it stands") were last read from the repos. */
@@ -648,6 +653,13 @@ export interface OperatorSource {
   launchStep(code: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
+  /**
+   * Gives a board project its coordinator: registers it with the loop on its
+   * local checkout. With no folder, the only checkout of its repo on this
+   * computer; when there is none or several, nothing changes and the answer
+   * lists what was found so the operator can pick.
+   */
+  setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
   /**

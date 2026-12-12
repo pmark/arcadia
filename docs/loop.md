@@ -98,6 +98,12 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
+
+### Every board project has a coordinator
+
+A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.
+
+When there is no copy, or more than one, the step sheet and "Ask about this" show **Set up**, which searches again and offers each copy found as a one-press choice, plus "Pick another folder" (New project). `POST /api/v1/board/projects/:slug/set-up {"folder"?}` is the same call (`src/loop/setUpBoard.ts`).
 ## PR flow (keep every pull request moving)
 
 Done means merged, so nothing ready may sit unmerged. The operator app's host process (not the tick, which stays off) sweeps every open pull request of the registered Projects' repositories every 10 minutes when `ARCADIA_PR_FLOW=1`. `src/loop/prFlow.ts` sorts each into one stage with one owner and one move:
