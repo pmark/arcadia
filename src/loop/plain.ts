@@ -1267,7 +1267,7 @@ function nameOf(file: string): string {
 /** Inside the worker's own copy: a relative path that never climbs out, or an absolute one under the workspace. */
 function inside(file: string, workspace: string | null | undefined): boolean {
   // "~" is the home folder, never the workspace; a variable can be anywhere.
-  if (!workspace || file.startsWith("~") || file.includes("$")) return false;
+  if (!workspace || file.startsWith("~") || file.includes("$") || climbsBack(file)) return false;
   return realInside(path.resolve(workspace, file), path.resolve(workspace));
 }
 /** Whether a place, with every link on its way followed, is in root. A link that can't be followed is never inside. */
@@ -1276,13 +1276,26 @@ function realInside(place: string, root: string): boolean {
   const resolved = realNearest(place);
   return resolved !== null && (resolved === realRoot || resolved.startsWith(`${realRoot}${path.sep}`));
 }
+/** True when something (a link too) is there, false when nothing is; throws on any other error, so callers fail closed. */
 function present(place: string): boolean {
   try {
     fs.lstatSync(place);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
   }
+}
+/** "a/../b": ".." after a name. If "a" is a link, ".." leaves from wherever it points, so such a path is never read by name. */
+function climbsBack(target: string): boolean {
+  let named = false;
+  for (const part of target.split(/[\\/]+/)) {
+    if (part === "..") {
+      if (named) return true;
+    } else if (part !== "" && part !== ".") named = true;
+  }
+  return false;
 }
 
 function realOrSelf(place: string): string {
@@ -1298,14 +1311,14 @@ function realOrSelf(place: string): string {
 function realNearest(place: string): string | null {
   let existing = place;
   const rest: string[] = [];
-  // lstat, not exists: a dangling link is present, and a write through it lands wherever it points.
-  while (!present(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) return place;
-    rest.unshift(path.basename(existing));
-    existing = parent;
-  }
   try {
+    // lstat, not exists: a dangling link is present, and a write through it lands wherever it points.
+    while (!present(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) return place;
+      rest.unshift(path.basename(existing));
+      existing = parent;
+    }
     return path.join(fs.realpathSync(existing), ...rest);
   } catch {
     return null;
@@ -1326,12 +1339,24 @@ function resolveAll(target: string, where: Where): string[] | null {
     if (!realInside(resolved, where.root)) return null;
     return [path.relative(where.root, resolved)];
   }
+  // Without a known worktree no place can be checked, and "a/../b" can't be read by name.
+  if (!where.root || climbsBack(target)) return null;
+  const root = where.root;
+  const realRoot = realOrSelf(root);
   const reached: string[] = [];
   for (const cwd of where.cwds) {
-    const normal = path.posix.normalize(path.posix.join(cwd, target));
+    let normal = path.posix.normalize(path.posix.join(cwd, target));
     if (normal === ".." || normal.startsWith("../")) return null;
+    if (target.split("/")[0] === "..") {
+      // "..": the parent of where the shell really is, which a link may have moved.
+      const base = realNearest(path.join(root, cwd));
+      if (base === null) return null;
+      const real = path.resolve(base, target);
+      if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+      normal = path.relative(realRoot, real).split(path.sep).join("/") || ".";
+    }
     // A link in the worktree can lead out of it, so the real place is checked too.
-    if (where.root && !realInside(path.join(where.root, normal), where.root)) return null;
+    if (!realInside(path.join(root, normal), root)) return null;
     reached.push(normal === "." ? "" : normal.replace(/\/$/, ""));
   }
   return reached;

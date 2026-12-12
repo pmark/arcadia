@@ -382,6 +382,12 @@ describe("plain-language asks", () => {
       expect(bash("cp README.md out/x", context).tier).not.toBe("routine");
       expect(bash("cat out/notes.txt", context).tier).not.toBe("routine");
       expect(bash("cat src/a.ts", context).tier).toBe(bash("cat src/b.ts", context).tier);
+      fs.mkdirSync(path.join(away, "nested"));
+      fs.symlinkSync(path.join(away, "nested"), path.join(tree, "deep"));
+      expect(bash("cp README.md deep/../result.txt", context).safe.optionId).not.toBe("allow");
+      expect(write("deep/../result.txt").safe.optionId).not.toBe("allow");
+      expect(bash("cd deep && cat ../notes.txt", context).tier).not.toBe("routine");
+      expect(bash("cat README.md", { project: "PPN", workspace: null as unknown as string }).tier).not.toBe("routine");
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
     }
