@@ -15,7 +15,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { FULL_SCOPE } from "../client/labs.ts";
-import { setUi, useUi } from "../client/ui.ts";
+import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { sameItem } from "../client/ask.ts";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 
@@ -41,20 +41,22 @@ export function Conversation({ project, people }: { project: FullProject; people
   const { arrival } = useUi();
   const here = arrival?.slug === slug ? arrival : null;
   // Arriving from a step's ask box: open at the last exchange about it (or the newest words), not wherever the page was.
-  const landed = useRef(false);
+  const landed = useRef<Arrival | null>(null);
   // The way back is for this visit: leaving the room drops it.
   // (Deferred, so a development remount of the same room keeps it.)
   useEffect(() => {
     window.clearTimeout(leaving);
     return () => {
-      leaving = window.setTimeout(() => setUi({ arrival: null }), 0);
+      leaving = window.setTimeout(() => {
+        if (uiNow().arrival?.slug === slug) setUi({ arrival: null });
+      }, 0);
     };
-  }, []);
+  }, [slug]);
   const list = messages.data;
   useEffect(() => {
-    if (landed.current || !list) return;
-    landed.current = true;
-    if (!here) return;
+    // Once per arrival, as soon as both the arrival and the messages are here.
+    if (!here || !list || landed.current === here) return;
+    landed.current = here;
     const target = [...list].reverse().find((m) => m.parts.some((p) => p.kind === "about" && sameItem(p.about, here.about)));
     const el = (target && document.getElementById(`msg-${target.id}`)) || end.current;
     el?.scrollIntoView({ block: target ? "start" : "end" });
@@ -124,7 +126,6 @@ export function Conversation({ project, people }: { project: FullProject; people
   );
 }
 
-/** A speech bubble with a tail: the way into the companion's composer. */
 let leaving = 0;
 const dayOf = (at: string) => new Date(at).toDateString();
 /** "Today", "Yesterday", or "Wed, Dec 10": old words look old. */
@@ -148,6 +149,7 @@ function BackGlyph() {
 /** Beta 1 leaves proposals out: a message that only pointed at one has nothing left to show. */
 const onlyHidden = (m: ConversationMessage) => !FULL_SCOPE && m.parts.length > 0 && m.parts.every((p) => p.kind === "ref" && p.ref.kind === "proposal");
 
+/** A speech bubble with a tail: the way into the companion's composer. */
 export function ReplyGlyph() {
   return (
     <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">

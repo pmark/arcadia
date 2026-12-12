@@ -377,8 +377,30 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
   }, [tail]);
 
   // In the Project's own room the room is the conversation: the panel is only its composer, never a second copy.
-  const inRoom = here === slug && !auto;
+  // On a phone with Map, Docs or Crew open, the conversation is out of view: then the panel keeps its thread.
+  const [talkShown, setTalkShown] = useState(true);
+  useEffect(() => {
+    const check = () => requestAnimationFrame(() => setTalkShown(!!document.querySelector(".project .convo")?.getClientRects().length));
+    check();
+    // The room's pane switch is its data-pane attribute.
+    const mo = new MutationObserver(check);
+    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-pane"] });
+    window.addEventListener("resize", check);
+    return () => {
+      mo.disconnect();
+      window.removeEventListener("resize", check);
+    };
+  }, [here]);
+  const inRoom = here === slug && !auto && talkShown;
   const own = useRef<HTMLDivElement>(null);
+  const setRefs = useCallback(
+    (el: HTMLDivElement | null) => {
+      own.current = el;
+      if (typeof ref === "function") ref(el);
+      else if (ref) ref.current = el;
+    },
+    [ref]
+  );
   useEffect(() => {
     const el = own.current;
     const root = document.documentElement;
@@ -402,11 +424,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
 
   return (
     <div
-      ref={(el) => {
-        own.current = el;
-        if (typeof ref === "function") ref(el);
-        else if (ref) ref.current = el;
-      }}
+      ref={setRefs}
       id="companion-panel"
       className="companion-panel stack"
       data-room={inRoom ? "" : undefined}
