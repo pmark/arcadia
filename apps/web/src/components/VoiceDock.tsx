@@ -114,7 +114,7 @@ export function CaptionDock() {
       {v.readBack ? "" : v.announcement}
     </div>
   );
-  const strip = v.listening || !!v.interim || !!v.pending || fresh;
+  const strip = v.listening || v.speaking || !!v.interim || !!v.pending || fresh;
   const shown = open ? v.captions : v.captions.slice(-1);
   // The live region stays mounted in one place whatever shows, so no announcement is lost to a remount.
   return (

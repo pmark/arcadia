@@ -305,7 +305,7 @@ function Stage({
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
             {step.detail && !card && !done && (
-              <Clamp lines={2}>
+              <Clamp key={step.code} lines={2}>
                 <Markdown text={step.detail} compact />
               </Clamp>
             )}

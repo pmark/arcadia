@@ -3165,3 +3165,8 @@ main[data-labs] {
     overflow-wrap: anywhere;
   }
 }
+/* The phone menu scrolls inside itself on a short screen (landscape), so its last row is never cut off. */
+.more-panel {
+  max-height: calc(100dvh - var(--size-target-min) * 2);
+  overflow-y: auto;
+}
