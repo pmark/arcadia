@@ -7,6 +7,7 @@ import type {
   Brand,
   ConversationMessage,
   DecisionCard,
+  DesignEntry,
   DocBody,
   DocEntry,
   LoopProject,
@@ -442,7 +443,21 @@ export function fixtureDocs(slug: string): DocEntry[] {
   return base;
 }
 
+/** Designs in docs/design/ (server/designs.ts reads the real ones). Pictures are left out: fixtures have no asset store. */
+export function fixtureDesigns(slug: string): DesignEntry[] {
+  if (slug === "arcadia")
+    return [
+      { slug: "zen-mode", path: "docs/design/zen-mode/design.md", title: "Zen Mode", state: "choosing", summary: "A calm layer of the app that even a nontechnical operator can use: plain words, a safe pick on every ask.", image: null, planId: null, updatedAt: t(2) },
+      { slug: "learning", path: "docs/design/learning/design.md", title: "How Arcadia learns", state: "built", summary: "One store for what Arcadia learns, per project and portfolio, with marks you can undo.", image: null, planId: null, updatedAt: t(30) }
+    ];
+  if (slug === "ppn")
+    return [{ slug: "booking-page", path: "docs/design/booking-page/README.md", title: "New booking page", state: "exploring", summary: "Clients pick a time in two taps, on the practice's own page.", image: null, planId: null, updatedAt: t(5) }];
+  return [];
+}
+
 export function fixtureDoc(slug: string, path: string): DocBody | null {
+  const design = fixtureDesigns(slug).find((d) => d.path === path);
+  if (design) return { path, title: design.title, markdown: `# ${design.title}\n\n${design.summary}\n\nThis is fixture text. The host serves the real design from the project's repository.\n` };
   const entry = fixtureDocs(slug).find((d) => d.path === path);
   if (!entry) return null;
   return {

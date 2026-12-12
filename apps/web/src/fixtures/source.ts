@@ -34,6 +34,7 @@ import {
   PORTFOLIO_BRAND,
   fixtureCards,
   fixtureConversation,
+  fixtureDesigns,
   fixtureDoc,
   fixtureDocs,
   fixtureProjects
@@ -416,6 +417,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     docs: (slug) => {
       const p = get(slug);
       return wait({ project: slug, indexPath: p.memoryIndex, entries: fixtureDocs(slug) });
+    },
+    designs: (slug) => {
+      get(slug);
+      return wait(fixtureDesigns(slug));
     },
     doc: (slug, path) => {
       get(slug);

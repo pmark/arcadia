@@ -46,6 +46,7 @@ import {
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { planCounts, startRefusal } from "../src/design/plans.ts";
+import { listDesigns } from "./designs.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
@@ -504,6 +505,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const markdown = file && existsSync(file) ? readFileSync(file, "utf8") : "";
         return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
       }),
+
+    designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath)),
 
     doc: (slug, path) =>
       Promise.resolve().then(() => {

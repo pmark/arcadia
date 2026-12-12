@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
-import type { LoopPlan, LoopTask, Persona, Status } from "../contract/operator.ts";
+import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, Status } from "../contract/operator.ts";
+import { useRead } from "../client/data.tsx";
+import { pictureUrl } from "../contract/ask.ts";
 import { useWrite } from "../client/data.tsx";
 import { href, type Sheet } from "../client/router.ts";
 import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
@@ -48,7 +50,13 @@ export function PlansList({ project, people, current }: { project: FullProject; 
       )}
     </div>
   );
-  const empty = PLAN_GROUPS.every((g) => groups[g].length === 0);
+  const designs = useRead(`designs:${project.slug}`, (s) => s.designs(project.slug));
+  const [showIdeas, setShowIdeas] = useState(false);
+  // Designs with choices waiting stand with the plans that need the operator; the rest sit with the ideas.
+  const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
+  const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
+  const ideas = project.proposals.filter((p) => p.status === "exploring");
+  const empty = PLAN_GROUPS.every((g) => groups[g].length === 0) && (designs.data ?? []).length === 0 && ideas.length === 0;
   // Projects with areas (modules) can still see plans nested by area, the old map.
   const areas = project.modules.length > 0 && (
     <button type="button" className="btn btn-quiet btn-sm plans-areas" aria-pressed={byArea} onClick={() => setByArea(!byArea)}>
@@ -65,12 +73,13 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   return (
     <div className="stack-group plans">
       {areas}
-      {empty && <p className="t-small muted" style={{ margin: 0 }}>No plans yet. Ask Rowan for one in the conversation.</p>}
-      {PLAN_GROUPS.filter((g) => g !== "done" && groups[g].length > 0).map((g) => (
-        <section key={g} className="stack plans-group" aria-label={`${GROUP_WORD[g]}, ${groups[g].length}`}>
+      {empty && <p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
+      {PLAN_GROUPS.filter((g) => g !== "done" && groups[g].length + (g === "needs-you" ? choosing.length : 0) > 0).map((g) => (
+        <section key={g} className="stack plans-group" aria-label={`${GROUP_WORD[g]}, ${groups[g].length + (g === "needs-you" ? choosing.length : 0)}`}>
           <h3 className="t-label plans-group-head" aria-hidden="true">
-            {GROUP_WORD[g]} <span className="plans-count">{groups[g].length}</span>
+            {GROUP_WORD[g]} <span className="plans-count">{groups[g].length + (g === "needs-you" ? choosing.length : 0)}</span>
           </h3>
+          {g === "needs-you" && choosing.map((d) => <DesignRow key={d.slug} slug={project.slug} design={d} />)}
           {groups[g].map(({ plan, state }, i) =>
             withNote(
               plan.id,
@@ -84,6 +93,26 @@ export function PlansList({ project, people, current }: { project: FullProject; 
           )}
         </section>
       ))}
+      {otherDesigns.length + ideas.length > 0 && (
+        <section className="stack plans-group" aria-label={`Designs and ideas, ${otherDesigns.length + ideas.length}`}>
+          <h3 className="t-label plans-group-head" aria-hidden="true">
+            Designs and ideas <span className="plans-count">{otherDesigns.length + ideas.length}</span>
+          </h3>
+          {otherDesigns.map((d) => (
+            <DesignRow key={d.slug} slug={project.slug} design={d} />
+          ))}
+          {ideas.length > 0 && (
+            <button type="button" className="node plans-fold" aria-expanded={showIdeas} onClick={() => setShowIdeas(!showIdeas)}>
+              <StatusGlyph status="waiting" size="md" label="Ideas" />
+              <span className="grow">
+                {ideas.length} {ideas.length === 1 ? "idea" : "ideas"}
+              </span>
+              <span aria-hidden="true">{showIdeas ? "‹" : "›"}</span>
+            </button>
+          )}
+          {showIdeas && ideas.map((idea) => <IdeaRow key={idea.id} slug={project.slug} idea={idea} current={current?.kind === "proposal" && current.id === idea.id} />)}
+        </section>
+      )}
       {groups.done.length > 0 && (
         <section className="stack plans-group" aria-label={`Done, ${groups.done.length}`}>
           <button type="button" className="node plans-fold" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
@@ -99,6 +128,45 @@ export function PlansList({ project, people, current }: { project: FullProject; 
       )}
       <QuickTask slug={project.slug} />
     </div>
+  );
+}
+
+export const DESIGN_WORD: Record<DesignState, string> = {
+  exploring: "Exploring",
+  choosing: "Choices for you",
+  chosen: "Chosen",
+  built: "Built"
+};
+
+const DESIGN_STATUS: Record<DesignState, Status> = { exploring: "waiting", choosing: "attention", chosen: "working", built: "done" };
+
+/** A design: its first picture before its words (or a mark when it has none), what it is, where it stands. Opens its doc. */
+function DesignRow({ slug, design }: { slug: string; design: DesignEntry }) {
+  const needs = design.state === "choosing";
+  return (
+    <div className="plan-row" data-need={needs ? "" : undefined}>
+      <a className="node grow" href={href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: design.path } })} title={design.summary}>
+        {design.image ? (
+          <img className="design-thumb" src={pictureUrl(design.image)} alt="" loading="lazy" />
+        ) : (
+          <StatusGlyph status={DESIGN_STATUS[design.state]} size="md" label={DESIGN_WORD[design.state]} />
+        )}
+        <span className="grow stack" style={{ gap: 0, minWidth: 0 }}>
+          <span className="clip-line plan-title">{design.title}</span>
+          <span className="t-small clip-line muted">Design · {DESIGN_WORD[design.state]}</span>
+        </span>
+      </a>
+    </div>
+  );
+}
+
+/** An idea (a proposal still being explored): dashed, one line; its card can make it a plan. */
+function IdeaRow({ slug, idea, current }: { slug: string; idea: LoopProposal; current: boolean }) {
+  return (
+    <a className="node" data-kind="proposal" aria-current={current} href={href({ name: "project", slug, tab: "map", sheet: { kind: "proposal", id: idea.id } })}>
+      <StatusGlyph status="waiting" size="md" label="Idea" />
+      <span className="grow clip-line">{idea.title}</span>
+    </a>
   );
 }
 

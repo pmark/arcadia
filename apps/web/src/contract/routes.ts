@@ -106,6 +106,7 @@ export const ROUTES = {
       return s.draftPlan(p(pr, "slug"), { title: str(b, "title", 200), outcome: str(b, "outcome", 500), acceptance: lines(body.acceptance, "acceptance", 6), steps: parsed, inOrder: body.inOrder as boolean | undefined });
     }
   },
+  designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },
   startPlan: {
     method: "POST",
     path: "/projects/:slug/plans/:id/start",

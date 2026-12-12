@@ -76,6 +76,25 @@ export interface PlanDraft {
   inOrder?: boolean;
 }
 
+/** Where a design stands: Iris exploring, choices waiting for the operator, chosen, built. */
+export type DesignState = "exploring" | "choosing" | "chosen" | "built";
+
+/** One design: a folder under the Project's docs/design/ (server/designs.ts). */
+export interface DesignEntry {
+  slug: string;
+  /** Repo-relative path of its doc, opened as a doc sheet. */
+  path: string;
+  title: string;
+  state: DesignState;
+  /** One line of what it is. */
+  summary: string;
+  /** Its first picture, in the workspace asset store; null when it has none. */
+  image: { project: string; key: string } | null;
+  /** The plan built from it, when its front matter names one. */
+  planId: string | null;
+  updatedAt: string | null;
+}
+
 /** What the plan card's Start did. */
 export interface PlanStart {
   plan: LoopPlan;
@@ -628,6 +647,8 @@ export interface OperatorSource {
   setLoop(on: boolean): Promise<LoopSwitch>;
 
   docs(slug: string): Promise<DocsIndex>;
+  /** The Project's designs (docs/design/<slug>/), newest first. */
+  designs(slug: string): Promise<DesignEntry[]>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */

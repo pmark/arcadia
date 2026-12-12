@@ -3773,3 +3773,13 @@ span.learned-mark {
   flex-direction: column;
   gap: var(--space-gap-tight);
 }
+/* A design's first picture on its row: a small phone-shaped crop, picture before words. */
+.design-thumb {
+  flex: none;
+  width: calc(var(--size-target-min) * 0.75);
+  height: var(--size-target-min);
+  object-fit: cover;
+  object-position: top;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+}

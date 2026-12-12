@@ -14,7 +14,6 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
-import { FULL_SCOPE } from "../client/labs.ts";
 import { canStart, planState, STATE_WORD } from "../design/plans.ts";
 import { STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 
@@ -53,7 +52,7 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
         {sheet.kind === "task" && sheet.session && <SessionSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "task" && !sheet.session && <TaskSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "plan" && <PlanSheet key={sheet.id} project={project} people={people} id={sheet.id} />}
-        {sheet.kind === "proposal" && (FULL_SCOPE ? <ProposalSheet project={project} id={sheet.id} /> : <p className="t-small">Proposals aren&apos;t part of this version of Arcadia.</p>)}
+        {sheet.kind === "proposal" && <ProposalSheet project={project} id={sheet.id} />}
         {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
       </div>
     </>
@@ -242,7 +241,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           {note}
         </p>
       )}
-      {FULL_SCOPE && proposal && (
+      {proposal && (
         <a className="node" data-kind="proposal" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "proposal", id: proposal.id } })}>
           <span className="t-label">From idea</span>
           <span>{proposal.title}</span>
@@ -269,7 +268,7 @@ function ProposalSheet({ project, id }: { project: FullProject; id: string }) {
         </div>
       </div>
       <Markdown text={proposal.body} compact />
-      {FULL_SCOPE && proposal.status === "exploring" && (
+      {proposal.status === "exploring" && (
         <div className="row">
           <button
             type="button"
