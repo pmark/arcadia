@@ -340,6 +340,14 @@ describe("plain-language asks", () => {
         expect(bash(command, wt).tier, command).not.toBe("routine");
       }
       for (const command of ["pnpm test", "npx vitest run", "pnpm --filter web test"]) expect(bash(command, wt).tier, command).toBe("routine");
+      for (const command of ["pnpm run lint:fix", "npm run lint -- --fix", "pnpm lint --fix", "pnpm run test:update", "yarn format", "pnpm run check:write", "pnpm eslint --fix src", "vitest -u"]) {
+        const card = bash(command, wt);
+        expect(card.tier, command).not.toBe("routine");
+        expect(card.undo, command).not.toBe("Nothing changes");
+        expect(card.safe.optionId, command).not.toBe("allow");
+      }
+      expect(bash("pnpm run lint:ci", wt).undo).toBe("Nothing changes");
+      expect(bash("pnpm format:check", wt).undo).toBe("Nothing changes");
     });
 
     it("never makes a dangerous command routine", () => {

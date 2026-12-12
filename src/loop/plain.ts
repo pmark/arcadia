@@ -556,6 +556,8 @@ const LOOK: Record<string, { flags: RegExp; paths: "all" | "none" | "pattern" | 
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
 const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
+/** A script name that says it rewrites files ("lint:fix", "test:update"), whatever family it is in. */
+const WRITING_SCRIPT = /(^|[:._-])(fix|write|update|updates|snapshot|snapshots|u|format|prettier|apply)($|[:._-])/;
 const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 /** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
 const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
@@ -879,9 +881,10 @@ function packagePiece(manager: string, args: string[]): Piece {
   if (LIVE_WORDS.test(verb)) return { kind: "live" };
   // The verb's own flags stay with it: "pnpm eslint --fix src", "pnpm test -u".
   const after = args.slice(args.indexOf(verb) + 1);
+  if (verb !== "format:check" && WRITING_SCRIPT.test(verb)) return { kind: "unknown" };
   if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return testPiece(after);
   if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, after);
-  if (CHECK_SCRIPTS.test(verb)) return { kind: "check" };
+  if (CHECK_SCRIPTS.test(verb)) return checkToolPiece(verb, after);
   if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
   if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
   if (verb === "install" || verb === "i" || verb === "add" || verb === "ci" || verb === "rebuild") {
@@ -1114,7 +1117,7 @@ function packageTemplate(manager: string, args: string[]): boolean {
   if (verb === "test" || verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
   if (verb === "run") {
     const [script, ...more] = rest;
-    return script !== undefined && ROUTINE_SCRIPT.test(script) && !LIVE_WORDS.test(script) && wordsInside(more);
+    return script !== undefined && ROUTINE_SCRIPT.test(script) && (script === "format:check" || !WRITING_SCRIPT.test(script)) && !LIVE_WORDS.test(script) && wordsInside(more);
   }
   return false;
 }
