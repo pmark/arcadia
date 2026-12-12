@@ -49,6 +49,19 @@ describe("notes hook", () => {
     expect(readdirSync(dir).filter((name) => name.endsWith(".delivered"))).toHaveLength(3);
   });
 
+  it("logs every step to the run's tool log, never a file's new contents", () => {
+    const run = tempDir();
+    const log = path.join(run, "tool-log.jsonl");
+    const step = (input: Record<string, unknown>) => spawnSync(process.execPath, [notesHookPath() ?? "", "-", log], { input: JSON.stringify({ hook_event_name: "PostToolUse", permission_mode: "auto", ...input }), encoding: "utf8" });
+    expect(step({ tool_name: "Bash", tool_input: { command: "pnpm test" } }).status).toBe(0);
+    expect(step({ tool_name: "Write", tool_input: { file_path: "/w/a.ts", content: "SECRET BODY" } }).status).toBe(0);
+    // A Stop event writes nothing to the log.
+    spawnSync(process.execPath, [notesHookPath() ?? "", "-", log], { input: JSON.stringify({ hook_event_name: "Stop" }), encoding: "utf8" });
+    const lines = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { tool: string; mode: string; what: string });
+    expect(lines.map((line) => [line.tool, line.mode, line.what])).toEqual([["Bash", "auto", "pnpm test"], ["Write", "auto", "/w/a.ts"]]);
+    expect(readFileSync(log, "utf8")).not.toContain("SECRET BODY");
+  });
+
   it("is importable without running, and refuses empty or long notes", async () => {
     const hook = (await import(pathToFileURL(notesHookPath() ?? "").href)) as { hookOutput: (event: string, notes: string[]) => unknown };
     expect(hook.hookOutput("PostToolUse", [])).toBeNull();
@@ -65,9 +78,15 @@ describe("notes hook", () => {
     const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
     expect(Object.keys(settings.hooks)).toEqual(["PostToolUse", "Stop"]);
     expect(settings.hooks.PostToolUse[0].matcher).toBe("*");
-    expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes'$/);
+    expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes' '.+\/tool-log\.jsonl'$/);
     expect(existsSync(path.join(run, "notes"))).toBe(true);
-    expect(notesFlags(tempDir(), { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+    // Notes off: no notes folder and no Stop hook, but every step still reaches the tool log.
+    const quiet = tempDir();
+    expect(notesFlags(quiet, { ARCADIA_WORKER_NOTES: "0" }, "/usr/bin/node")).toEqual(["--settings", path.join(quiet, "settings.json")]);
+    const logOnly = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+    expect(Object.keys(logOnly.hooks)).toEqual(["PostToolUse"]);
+    expect(logOnly.hooks.PostToolUse[0].hooks[0].command).toMatch(/' '-' '.+\/tool-log\.jsonl'$/);
+    expect(existsSync(path.join(quiet, "notes"))).toBe(false);
   });
 
   it("puts deploys on the ask list, with or without notes", () => {
@@ -80,8 +99,8 @@ describe("notes hook", () => {
     const quiet = tempDir();
     workerSettingsFlags(quiet, DEFAULT_WORKER_ASK, { ARCADIA_WORKER_NOTES: "0" });
     const only = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as Record<string, unknown>;
-    expect(Object.keys(only)).toEqual(["permissions"]);
-    expect(workerSettingsFlags(tempDir(), [], { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+    expect(Object.keys(only)).toEqual(["permissions", "hooks"]);
+    expect(Object.keys(only.hooks as Record<string, unknown>)).toEqual(["PostToolUse"]);
   });
 });
 

@@ -47,16 +47,16 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Writes <run folder>/settings.json with the two hooks and returns the Claude
- * Code flags that load it. Empty when notes are off or the hook can't be
- * found, so the worker still starts.
+ * Writes <run folder>/settings.json with the hooks and returns the Claude
+ * Code flags that load it. Empty when the hook can't be found, so the worker
+ * still starts. With notes off, only the tool log is kept.
  */
 export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
   return workerSettingsFlags(runDir, [], env, nodePath);
 }
 
 /**
- * The worker's settings.json: the notes hooks (when notes are on) and
+ * The worker's settings.json: the tool log, the notes hooks (when notes are on) and
  * `permissions.ask` rules, which Claude Code checks before allow rules, so a
  * matching command always comes to the operator as a card (permit.ts), or
  * is refused when nobody can be asked. Empty when there is nothing to write.
@@ -64,21 +64,27 @@ export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env,
 export function workerSettingsFlags(runDir: string, ask: readonly string[], env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
   const hook = notesHookPath();
   const notes = hook !== null && workerNotesEnabled(env);
-  if (!notes && ask.length === 0) return [];
+  if (hook === null && ask.length === 0) return [];
   const settings: { permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
   if (ask.length > 0) settings.permissions = { ask: [...ask] };
-  if (notes) {
-    const dir = notesDirOf(runDir);
-    mkdirSync(dir, { recursive: true });
-    const command = [nodePath, hook, dir].map(shellQuote).join(" ");
+  if (hook !== null) {
+    const dir = notes ? notesDirOf(runDir) : "-";
+    if (notes) mkdirSync(dir, { recursive: true });
+    // Every step the worker takes is written to the run's tool log (auto-approved ones included), notes or not.
+    const command = [nodePath, hook, dir, toolLogOf(runDir)].map(shellQuote).join(" ");
     settings.hooks = {
       PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }],
-      Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }]
+      ...(notes ? { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } : {})
     };
   }
   const file = path.join(runDir, "settings.json");
   writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
   return ["--settings", file];
+}
+
+/** The run's tool log: one JSON line per step the worker took (scripts/loop-notes-hook.mjs). */
+export function toolLogOf(runDir: string): string {
+  return path.join(runDir, "tool-log.jsonl");
 }
 
 /** Leaves a note for a running worker. Returns the note's file name. */

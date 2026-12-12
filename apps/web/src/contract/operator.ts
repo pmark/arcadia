@@ -25,6 +25,12 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /**
+   * Auto mode; unset means on. Routine worker steps (look, test, build inside
+   * its own copy) are approved with no card; going live, deleting, keys and
+   * anything unclear still ask. false: every ask is a card.
+   */
+  autoMode?: boolean;
 }
 
 export interface LoopModule {
@@ -339,6 +345,11 @@ export interface BoardProject {
   registered: boolean;
 }
 
+/** The answer to setUpProject. */
+export type ProjectSetUp =
+  | { state: "registered"; slug: string; title: string; path: string; shown: string; already: boolean }
+  | { state: "choose"; slug: string; title: string; repo: string | null; candidates: { path: string; shown: string }[]; reason: string };
+
 export interface Board {
   title: string;
   /** When the board's words (each project's "where it stands") were last read from the repos. */
@@ -648,6 +659,8 @@ export interface OperatorSource {
    */
   startPlan(slug: string, planId: string): Promise<PlanStart>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+  /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
+  setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;
@@ -663,6 +676,13 @@ export interface OperatorSource {
   launchStep(code: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
+  /**
+   * Gives a board project its coordinator: registers it with the loop on its
+   * local checkout. With no folder, the only checkout of its repo on this
+   * computer; when there is none or several, nothing changes and the answer
+   * lists what was found so the operator can pick.
+   */
+  setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
   /**

@@ -3929,3 +3929,75 @@ span.learned-mark {
   max-height: 16lh;
   overflow-y: auto;
 }
+
+/* ---------- Zen Mode (?zen=1): the calm home and its one-at-a-time asks ---------- */
+.zen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-section);
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: var(--space-gap-section) 0;
+}
+/* Text always sits on a panel or a filled button: the sky is dark at night even in the light scheme. */
+.zen-panel {
+  gap: var(--space-gap-group);
+}
+.zen-sentence {
+  margin: 0;
+}
+/* The sentence takes focus by script (back from an ask) to be heard, not to be outlined. */
+.zen-sentence:focus:not(:focus-visible) {
+  outline: none;
+}
+.zen-line {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+/* Amber means only "needs you". */
+.zen-amber {
+  color: var(--color-status-attention);
+}
+.zen-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-group);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.zen-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.zen-mark[aria-expanded="true"] {
+  border-color: var(--color-line-subtle);
+}
+.zen-mark-glyph {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  line-height: 1;
+}
+.zen-said {
+  margin: var(--space-gap-group) 0 0;
+  min-height: 1lh;
+}
+.zen-said:empty {
+  display: none;
+}
+.zen-more {
+  color: var(--color-ink-secondary);
+}
+.zen-foot {
+  display: flex;
+  justify-content: center;
+}

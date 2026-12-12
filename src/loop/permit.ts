@@ -32,6 +32,14 @@ export const DEFAULT_PERMIT_WAIT_MINUTES = 240;
 /** ARCADIA_WORKER_ASKS=0 turns asking off: workers are refused quietly, as before. */
 export const WORKER_ASKS_ENV = "ARCADIA_WORKER_ASKS";
 
+/** ARCADIA_WORKER_AUTO=0 turns auto mode off for every project, whatever its own setting. */
+export const WORKER_AUTO_ENV = "ARCADIA_WORKER_AUTO";
+
+/** True when routine worker requests are approved without a card (LoopProjectSettings.autoMode). */
+export function workerAutoMode(settings: { autoMode?: boolean } | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[WORKER_AUTO_ENV] !== "0" && settings?.autoMode !== false;
+}
+
 export interface PermitAsk {
   id: string;
   tool: string;
@@ -48,7 +56,8 @@ export interface PermitAnswer {
   /** Allow the same kind of call for the rest of this worker's run without asking again. */
   always?: boolean;
   message?: string;
-  by: "operator" | "arcadia" | "timeout";
+  /** "auto": Arcadia's auto mode approved it with no card (tick.ts serviceAsks). */
+  by: "operator" | "arcadia" | "timeout" | "auto";
 }
 
 export function workerAsksEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -113,7 +122,7 @@ export function readAsks(asksDir: string): PermitAsk[] {
 function readAnswer(asksDir: string, id: string): PermitAnswer | null {
   const value = readJson(path.join(asksDir, `${id}.answer.json`));
   if (!value || (value.behavior !== "allow" && value.behavior !== "deny")) return null;
-  const by = value.by === "operator" || value.by === "timeout" ? value.by : "arcadia";
+  const by = value.by === "operator" || value.by === "timeout" || value.by === "auto" ? value.by : "arcadia";
   return { behavior: value.behavior, ...(value.always === true ? { always: true } : {}), ...(typeof value.message === "string" ? { message: value.message } : {}), by };
 }
 
@@ -187,13 +196,18 @@ function fenced(value: string): string {
  * ; & | and newlines, in order, at most three. A label only; the card shows
  * the command in full.
  */
-function shellAction(command: string): string {
-  const parts = command.split(/[;&|\n\r]+/).map((part) => plain(firstWord(part.replace(/^[\s({!]+/, "")))).filter(Boolean);
-  const names = [...new Set(parts)];
+function shellAction(raw: string): string {
+  // A here-document's body is data, not commands; "2>&1" and "&>" are redirections, not separators.
+  const command = (/<<-?\s*['"]?[A-Za-z_]/.test(raw) ? raw.split(/\r?\n/)[0] : raw).replace(/\d*[<>]&\d*-?|&>>?/g, " ");
+  const parts = command.split(/[;&|\n\r]+/).map((part) => plain(firstWord(part.replace(/^(?:[\s({!]+|(?:do|then|else|elif|if|while|until|time)\s+)+/, "")))).filter(Boolean);
+  const names = [...new Set(parts.filter((name) => !SHELL_WORDS.has(name) && !/^\d+$/.test(name)))];
   if (names.length === 0) return "run a shell command";
   const shown = names.slice(0, 3).join(", ");
   return `run a shell command (${shown}${names.length > 3 ? " …" : ""})`;
 }
+
+/** Shell grammar, not programs: left out of a chained command's label. */
+const SHELL_WORDS = new Set(["for", "in", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "time", "!"]);
 
 /** Same tool and same input: a worker asking again for what it already has a card for. */
 export function sameAsk(a: Pick<PermitAsk, "tool" | "input">, b: Pick<PermitAsk, "tool" | "input">): boolean {

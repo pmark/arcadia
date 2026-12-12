@@ -98,6 +98,12 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
+
+### Every board project has a coordinator
+
+A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.
+
+When there is no copy, or more than one, the step sheet and "Ask about this" show **Set up**, which searches again and offers each copy found as a one-press choice, plus "Pick another folder" (New project). `POST /api/v1/board/projects/:slug/set-up {"folder"?}` is the same call (`src/loop/setUpBoard.ts`).
 ## PR flow (keep every pull request moving)
 
 Done means merged, so nothing ready may sit unmerged. The operator app's host process (not the tick, which stays off) sweeps every open pull request of the registered Projects' repositories every 10 minutes when `ARCADIA_PR_FLOW=1`. `src/loop/prFlow.ts` sorts each into one stage with one owner and one move:
@@ -139,6 +145,17 @@ Print mode can't show a permission prompt, so each default worker also gets `--p
 Deploys and publishes always ask, even when a task's own `allowTools` or a broad rule such as `Bash(npx:*)` would allow them: the run's `settings.json` lists them under `permissions.ask` (`DEFAULT_WORKER_ASK` in `src/loop/workers.ts`: `wrangler deploy`, `vercel --prod`, `npm publish`, `cargo publish`, `docker push`, `fastlane`, `gh release create` and similar), and Claude Code checks ask rules before allow rules. If the settings file can't be written, those commands are denied outright instead.
 
 Deny rules are checked by Claude Code before it asks, so no card can allow a merge, a force push, `git config` or `git reset --hard`. A question nobody answers within `ARCADIA_PERMIT_WAIT_MINUTES` (default 240) is a no. A waiting question keeps its file fresh, so the stall check doesn't stop a worker that is waiting on the operator; the 360-minute run backstop still applies. When a worker ends with a question still open, its card is closed by Arcadia (`answer.by: "arcadia"`), which allows nothing. `ARCADIA_WORKER_ASKS=0` turns asking off, and workers are refused quietly as before.
+
+### Auto mode (fewer cards)
+
+Auto mode is on for every project unless turned off. It keeps cards for the steps that matter and lets routine work go ahead:
+
+- **Claude Code's own auto mode.** A default worker runs with `--permission-mode auto` instead of `acceptEdits`, when its `claude --version` is 2.1.228 or later (an older one keeps `acceptEdits`). Claude Code's classifier then approves routine steps the allow list doesn't name (a `for` loop over files, `python3` reading a file, `which`) and blocks risky ones, telling the worker why. Deny rules still refuse, and `permissions.ask` rules (deploys and publishes) still come to the operator as cards. After repeated blocks Claude Code goes back to asking, which reaches the operator through the permit server as before. If auto mode is unavailable to the account or model, Claude Code starts in its default mode and the allow list still applies.
+- **Arcadia's routine reading.** Any ask that still reaches the loop and that the plain-language table (`src/loop/plain.ts`) reads as `routine` (look, test, lint, typecheck or build inside the worker's own copy) is answered "allow" with no card (`answer.by: "auto"`). Anything it reads as `check`, `always-ask` or `never-routine`, or can't read at all, is a card with the same safe pick as before.
+
+Every step a worker takes, auto-approved ones included, is written to `<run folder>/tool-log.jsonl` (time, tool, permission mode, the command or path; never a file's new contents) by the PostToolUse hook. Auto-approved asks also keep their `asks/<id>.answer.json` with `by: "auto"`.
+
+Turn it off for one project with `autoMode: false` in its settings (the Operator app's `POST /api/v1/projects/:slug/auto-mode {"on": false}`, or tell Rowan "turn off auto mode"), or for the whole host with `ARCADIA_WORKER_AUTO=0`. Off, workers run in `acceptEdits` and every ask is a card.
 
 This is a guard rail, not a sandbox: the answer files live in the worker's own run folder, and a worker that can run `node` could write one itself. Deny rules and branch protection remain the boundary; the cards make the worker's requests visible and answerable.
 
