@@ -118,7 +118,9 @@ export function looseSegments(line) {
 
 /** True when a line runs code the simple splitter can't see: substitutions, process substitution, ANSI-C quotes, eval, subshells. */
 export function hidesCommands(line) {
-  return /\$\(|`|<\(|>\(|\$'|(^|[\s;&|(])(eval|exec|source)\s|(^|[\s;&|])\.\s|(^|[;&|]\s*)\(/.test(line);
+  if (/\$\(|`|<\(|>\(|\$'/.test(line)) return true;
+  // eval, exec, source, . and a subshell count only where a command starts, so `find . -name x` or a message saying "source" still pass.
+  return splitCommand(line).some((segment) => /^(eval|exec|source|\.)(\s|$)/.test(segment) || segment.startsWith("("));
 }
 
 function commandOf(input) {

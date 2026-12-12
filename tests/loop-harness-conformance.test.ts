@@ -333,6 +333,9 @@ describe("guard hook", () => {
     expect(bash("git log $'--x'")).toBe("ask");
     expect(bash("(git status)")).toBe("ask");
     expect(bash("eval git status")).toBe("ask");
+    expect(bash("git status && . ./env.sh")).toBe("ask");
+    expect(bash("find . -name '*.ts'")).toBe("allow");
+    expect(bash("git commit -m 'source of truth; exec summary'")).toBe("allow");
     expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
     expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");
     expect(judge(policy, "update_plan", {})).toBe("allow");
