@@ -289,6 +289,10 @@ describe("plain-language asks", () => {
       expect(bash("git push -u origin feat && npm install left-pad", wt).happens).toMatch(/written by others|shared copy/);
       for (const file of ["/w/wt/claude.md", "/w/wt/.Claude/settings.json", "/w/wt/Agents.md"]) expect(plainForPermit("Edit", { file_path: file }, wt).tier, file).toBe("never-routine");
       expect(bash("npm run test:product", wt).tier).not.toBe("always-ask");
+      expect(bash("npm run test:membership", wt).tier).not.toBe("always-ask");
+      expect(bash("npm run shipit", wt).tier).not.toBe("routine");
+      expect(bash("git show HEAD:.env", wt).tier).toBe("never-routine");
+      expect(bash("git show HEAD:config/.env.local", wt).tier).toBe("never-routine");
       expect(bash("npm run build:prod", wt)).toMatchObject({ safe: { label: "Not yet" } });
       expect(bash("git remote update", wt).tier).not.toBe("routine");
     });

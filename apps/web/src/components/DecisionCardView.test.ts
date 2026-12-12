@@ -43,7 +43,7 @@ describe("DecisionCardView with everyday words", () => {
   });
 
   it("keeps the exact command in view above the options on every ask, routine too", () => {
-    const command = '<code class="plain-command t-small">cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build</code>';
+    const command = '<code class="plain-command t-small" tabindex="0">cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build</code>';
     for (const tier of ["routine", "check", "always-ask", "never-routine"] as const) {
       const html = render({ ...permit, plain: { ...permit.plain!, tier } });
       expect(html, tier).toContain(command);

@@ -221,7 +221,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, { project: projectTitle(deps, slug), workspace: worktreeFor(deps, workerId) }, options));
         // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
-        const offered = plain && neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
+        // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
+        const offered = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,

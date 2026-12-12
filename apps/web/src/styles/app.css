@@ -581,6 +581,8 @@ a {
   display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-height: 10lh;
+  overflow-y: auto;
   font-family: var(--font-mono);
   color: var(--color-ink-secondary);
 }

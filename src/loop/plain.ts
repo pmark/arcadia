@@ -544,7 +544,7 @@ const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
 const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
 const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 /** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
-const LIVE_WORDS = /deploy|release|publish|ship|prod(?![a-z])|production/i;
+const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
 const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
 const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
 /** Programs that read secrets or sign in. */
@@ -740,6 +740,8 @@ function gitPiece(args: string[]): Piece {
     case "shortlog":
     case "grep":
     case "merge-base":
+      // "rev:path" (git show HEAD:.env) reads a file from history; a secret name there is a key.
+      if (rest.some((arg) => !arg.startsWith("-") && arg.includes(":") && secretFile(arg.slice(arg.indexOf(":") + 1)))) return { kind: "keys" };
       return { kind: "look" };
     case "branch":
       // Only listing is looking: a name, -u or any other flag writes refs or config.
