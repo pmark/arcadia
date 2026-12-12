@@ -117,6 +117,17 @@ Done means merged, so nothing ready may sit unmerged. The operator app's host pr
 
 The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Anything else becomes a question for the operator instead of a quiet refusal (below). The lists live in `src/loop/workers.ts`. A custom `--worker` command gets no flags added.
 
+### Telling a running worker something
+
+The operator can say something to a worker while it works: in the task session ("Tell Ellis"), or by asking Rowan in the Project's conversation (`tell_worker`, on the operator's own words). A running worker takes it as a note; a stopped one picks its session back up with it, as before (Resume).
+
+A worker in print mode has no input channel, so each default worker gets two Claude Code hooks in its run folder's `settings.json` (passed with `--settings`), both running `scripts/loop-notes-hook.mjs`:
+
+- **PostToolUse:** after each tool call, any waiting note is added to the worker's context.
+- **Stop:** a note that arrives as the worker is about to finish keeps it going, with the note as the reason.
+
+Notes are files in `<run folder>/notes/`; the hook renames each to `.delivered` as it hands it over, so a note reaches the worker once. A note starts nothing, so no rail is involved, and the worker's allow and deny lists still apply. `ARCADIA_WORKER_NOTES=0` turns this off.
+
 ### Workers ask before they act
 
 Print mode can't show a permission prompt, so each default worker also gets `--permission-prompt-tool mcp__arcadia__ask` and a one-tool MCP server (`scripts/loop-permit-server.mjs`, no dependencies) configured in its run folder's `mcp.json`. When the worker wants something outside its allow list, Claude Code asks that server instead of refusing:

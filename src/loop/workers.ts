@@ -17,6 +17,7 @@ import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
+import { notesDirOf, notesFlags } from "./notes.js";
 import { asksDirOf, permitFlags, readAsks } from "./permit.js";
 import { claudeConfigDir, findTranscript } from "./session.js";
 import { processAlive } from "./store.js";
@@ -178,6 +179,13 @@ export class CliWorkerLauncher implements WorkerLauncher {
     return [...base, session.resume ? "--resume" : "--session-id", session.id];
   }
 
+  /** The folder a running worker takes the operator's notes from (notes.ts), or null when it can't take notes. */
+  notesDir(handle: WorkerHandle): string | null {
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    const dir = notesDirOf(path.join(this.options.runsDir, handle.id));
+    return existsSync(dir) ? dir : null;
+  }
+
   /** The folder a worker's permission questions are written to (permit.ts), or null when it has none. */
   asksDir(handle: WorkerHandle): string | null {
     if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
@@ -248,6 +256,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
       asks = this.options.command ? [] : permitFlags(dir, base, process.execPath, deadline);
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
+    }
+    try {
+      // The operator's notes reach the worker while it runs (notes.ts).
+      if (!this.options.command) asks = [...asks, ...notesFlags(dir, base)];
+    } catch {
+      // Couldn't set up notes: the worker still runs; notes are refused while it does.
     }
     const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;

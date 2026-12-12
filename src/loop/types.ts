@@ -335,4 +335,10 @@ export interface WorkerLauncher {
    * null. A launcher without it has workers that can't ask.
    */
   asksDir?(handle: WorkerHandle): string | null;
+  /**
+   * The folder this running worker takes the operator's notes from (notes.ts),
+   * or null. A launcher without it has workers that can't be written to while
+   * they run.
+   */
+  notesDir?(handle: WorkerHandle): string | null;
 }

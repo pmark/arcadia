@@ -636,7 +636,11 @@ export interface OperatorSource {
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
   restartTask(slug: string, taskId: string): Promise<LoopTask>;
-  /** Continues the task's latest session with the operator's message, as a new attempt. The loop's rails still decide. */
+  /**
+   * The operator's words to a task's worker. A running worker takes them as a
+   * note after its next step (where the host supports it); a stopped one
+   * continues its latest session with them, as a new attempt, under the loop's rails.
+   */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
