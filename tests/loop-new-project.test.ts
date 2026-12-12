@@ -236,6 +236,24 @@ describe("new project: review findings", () => {
     await expect(loop.createProjectFromFolder({ ...base, slug: "notes", path: root, makeFolder: "notes", startGit: false })).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("keeps the making mark when a failed git init leaves something behind", async () => {
+    const { dropMadeFolder } = await import("../src/loop/newProject.js");
+    const { loop, root } = setup();
+    const empty = path.join(root, "empty");
+    mkdirSync(empty);
+    writeFileSync(path.join(empty, ".arcadia-making"), "kite-club\n");
+    expect(dropMadeFolder(empty)).toBe(true);
+    expect(existsSync(empty)).toBe(false);
+    const partial = path.join(root, "kites");
+    mkdirSync(path.join(partial, ".git"), { recursive: true });
+    writeFileSync(path.join(partial, ".arcadia-making"), "kite-club\n");
+    expect(dropMadeFolder(partial)).toBe(false);
+    expect(existsSync(path.join(partial, ".arcadia-making"))).toBe(true);
+    // The next press finishes it.
+    const report = await loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: true });
+    expect(report.slug).toBe("kite-club");
+  });
+
   it("makes one project when two presses race for the same folder", async () => {
     const { loop, root } = setup();
     const folder = path.join(root, "site");

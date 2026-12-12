@@ -423,6 +423,22 @@ function onlyOurs(folder: string, slug: string): boolean {
   }
 }
 
+/**
+ * Undo a folder this press made, if nothing but the making mark is in it.
+ * When git (or anything else) left something behind, the mark stays, so the
+ * next press can finish the folder.
+ */
+export function dropMadeFolder(folder: string): boolean {
+  try {
+    if (readdirSync(folder).some((n) => n !== MAKING_MARK)) return false;
+    unlinkSync(path.join(folder, MAKING_MARK));
+    rmdirSync(folder);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv): Promise<NewProjectReport> {
   check(req);
   const root = projectsRoot(env);
@@ -483,14 +499,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
     const init = await git(folder, ["init"]);
     if (!init.ok) {
       // Leave nothing behind for a retry to trip over.
-      if (made) {
-        try {
-          unlinkSync(path.join(folder, MAKING_MARK));
-          rmdirSync(folder);
-        } catch {
-          /* not empty: git wrote something; the retry resumes it */
-        }
-      }
+      if (made) dropMadeFolder(folder);
       throw new NewProjectError("invalid", `git couldn't start a repository there: ${init.err}`);
     }
     did.push("Started a git repository.");
