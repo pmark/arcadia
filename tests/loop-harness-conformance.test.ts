@@ -255,6 +255,12 @@ describe("Codex adapter", () => {
       JSON.stringify({ type: "thread.started", thread_id: SESSION }),
       JSON.stringify({ type: "item.started", item: { id: "1", type: "command_execution", command: "ls" } })
     ].join("\n"));
+    // A call that has only started may not have reached its PreToolUse hook yet.
+    expect(codexHarness.guardFailure?.(runDir)).toBeNull();
+    writeFileSync(path.join(runDir, "out.log"), [
+      JSON.stringify({ type: "thread.started", thread_id: SESSION }),
+      JSON.stringify({ type: "item.completed", item: { id: "1", type: "command_execution", command: "ls" } })
+    ].join("\n"));
     expect(codexHarness.guardFailure?.(runDir)).toMatch(/without Arcadia's worker guard/);
     writeFileSync(path.join(runDir, "guard-seen"), "now\n");
     expect(codexHarness.guardFailure?.(runDir)).toBeNull();
@@ -428,6 +434,10 @@ describe("guard hook", () => {
     expect(bash("git -c core.pager=cat -C /tmp/x config user.name x")).toBe("deny");
     expect(bash("git --no-pager log -1")).toBe("allow");
     expect(bash("git -c alias.p=push p -f")).toBe("ask");
+    // A backslash-newline is joined the way the shell joins it.
+    expect(bash("git push origin \\\n--force")).toBe("deny");
+    expect(bash("git push \\\r\n-f origin HEAD")).toBe("deny");
+    expect(bash("git status \\\n--short")).toBe("allow");
     expect(bash("git commit -m 'source of truth; exec summary'")).toBe("allow");
     expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
     expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");

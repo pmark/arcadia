@@ -167,8 +167,13 @@ export function hidesCommands(line) {
 
 function commandOf(input) {
   const value = input?.command ?? input?.cmd;
-  if (Array.isArray(value)) return normalizeSpaces(value.map(String).join(" "));
-  return typeof value === "string" ? normalizeSpaces(value) : "";
+  if (Array.isArray(value)) return normalizeSpaces(joinContinuations(value.map(String).join(" ")));
+  return typeof value === "string" ? normalizeSpaces(joinContinuations(value)) : "";
+}
+
+/** The shell drops a backslash-newline before running a line, so the guard reads the line the shell runs. */
+export function joinContinuations(line) {
+  return line.replace(/\\\r?\n/g, "");
 }
 
 function matchesAny(rules, tool, input) {

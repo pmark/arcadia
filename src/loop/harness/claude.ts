@@ -61,11 +61,14 @@ const autoModeKnown = new Map<string, boolean>();
 /** True when the worker's claude is new enough for --permission-mode auto in print mode (asked once per PATH). */
 export function claudeKnowsAutoMode(env: NodeJS.ProcessEnv): boolean {
   const key = env.PATH ?? "";
-  if (!autoModeKnown.has(key)) {
-    const result = spawnSync("claude", ["--version"], { encoding: "utf8", env: { ...env }, timeout: 15_000 });
-    autoModeKnown.set(key, result.status === 0 && claudeVersionAtLeast(result.stdout, AUTO_MODE_MIN_CLAUDE));
-  }
-  return autoModeKnown.get(key)!;
+  const known = autoModeKnown.get(key);
+  if (known !== undefined) return known;
+  const result = spawnSync("claude", ["--version"], { encoding: "utf8", env: { ...env }, timeout: 15_000 });
+  // Only a version that was read is remembered: a failed or timed-out check is tried again next launch.
+  if (result.status !== 0) return false;
+  const answer = claudeVersionAtLeast(result.stdout, AUTO_MODE_MIN_CLAUDE);
+  autoModeKnown.set(key, answer);
+  return answer;
 }
 
 /** Files under dir, at most depth folders down; empty when it isn't there. */

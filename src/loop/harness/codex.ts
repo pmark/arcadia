@@ -270,13 +270,15 @@ export const codexHarness: HarnessAdapter = {
   guardFailure(runDir: string): string | null {
     // The guard marks every call it sees. A tool call in the event log with no mark means Codex isn't running the guard
     // (hooks turned off by a managed policy, say), so the worker must stop.
-    if (existsSync(path.join(runDir, GUARD_SEEN))) return null;
+    // Read the log before looking for the mark, so a call that completed has had its mark written by then.
     const log = readHead(path.join(runDir, "out.log"), 4 * 1024 * 1024);
+    if (existsSync(path.join(runDir, GUARD_SEEN))) return null;
     for (const line of log.split("\n")) {
       if (!line.includes("item.")) continue;
       try {
         const event = JSON.parse(line) as { type?: string; item?: { type?: string } };
-        if ((event.type === "item.started" || event.type === "item.completed") && ["command_execution", "file_change", "mcp_tool_call"].includes(event.item?.type ?? "")) {
+        // Only completed items: PreToolUse runs (and writes the mark) before the call does, but item.started can be printed first.
+        if (event.type === "item.completed" && ["command_execution", "file_change", "mcp_tool_call"].includes(event.item?.type ?? "")) {
           return "Codex ran a tool call without Arcadia's worker guard (its hooks may be turned off on this host), so the worker was stopped.";
         }
       } catch {
