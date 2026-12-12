@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findCheckouts, originRepo } from "../src/loop/setUpBoard.js";
+import { findCheckouts, originRepo, searchCheckouts } from "../src/loop/setUpBoard.js";
+import { notesHookPath } from "../src/loop/notes.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -107,5 +109,38 @@ describe("finding a board project's checkout", () => {
     expect(later.board().projects[0].registered).toBe(false);
     const launcher = new Launcher();
     await expect(later.launchBoardStep("NT-1", { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) })).rejects.toThrow(/Number Trek isn't set up yet\. No copy of pmark\/trek/);
+  });
+});
+
+describe("set-up edge cases", () => {
+  it("never registers on its own from a search cut short, and refuses a worktree or an origin-less folder", () => {
+    const root = tempDir();
+    const only = checkout(path.join(root, "a", "trek"), "pmark/trek");
+    for (let i = 0; i < 5; i += 1) mkdirSync(path.join(root, `z${i}`), { recursive: true });
+    const api = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    api.importBoard(board("pmark/trek"));
+    expect(searchCheckouts("pmark/trek", root, { budget: 3 }).complete).toBe(false);
+    expect(searchCheckouts("pmark/trek", root).complete).toBe(true);
+    expect(api.getProject("trek").repoPath).toBe(only);
+
+    const wt = path.join(root, "wt");
+    mkdirSync(wt);
+    writeFileSync(path.join(wt, ".git"), "gitdir: /elsewhere\n");
+    const bare = path.join(root, "bare");
+    mkdirSync(path.join(bare, ".git"), { recursive: true });
+    const other = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    other.importBoard(board("pmark/elsewhere"));
+    expect(() => other.setUpBoardProject("trek", wt)).toThrow(/worktree/);
+    expect(() => other.setUpBoardProject("trek", bare)).toThrow(/no GitHub origin/);
+  });
+});
+
+describe("tool log", () => {
+  it("blanks secrets a command carries inline", async () => {
+    const { redact } = (await import(pathToFileURL(notesHookPath() ?? "").href)) as { redact: (text: string) => string };
+    const out = redact("GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 curl -H 'Authorization: Bearer abc.def' https://me:hunter2@example.com --password s3cret --api-key=k123 && echo NODE_ENV=test sk-ant-abcdefghijklmnopqrstuvwx");
+    for (const secret of ["ghp_abc", "abc.def", "hunter2", "s3cret", "k123", "sk-ant-abc"]) expect(out).not.toContain(secret);
+    expect(out).toContain("NODE_ENV=test");
+    expect(out).toContain("curl");
   });
 });

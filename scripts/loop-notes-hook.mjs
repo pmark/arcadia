@@ -59,7 +59,22 @@ export function hookOutput(event, notes) {
 /** How much of one step the tool log keeps. */
 const LOG_MAX = 2000;
 
-/** One tool-log line: what ran, never a file's new contents. */
+/**
+ * Secrets a command may carry inline, blanked before the log keeps it:
+ * NAME=value where the name says key, token, secret or password; --token and
+ * --password style flags; Authorization/Bearer values; user:password@ in URLs;
+ * and well-known token shapes (GitHub, Anthropic, OpenAI, Slack, AWS).
+ */
+export function redact(text) {
+  return text
+    .replace(/\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?|AUTH)[A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)/gi, "$1=[redacted]")
+    .replace(/(--?(?:[a-z-]*(?:token|password|secret|api-key|apikey|auth))(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, "$1[redacted]")
+    .replace(/(authorization:\s*(?:(?:bearer|basic|token)\s+)?|bearer\s+)([^\s'"]+)/gi, "$1[redacted]")
+    .replace(/(\/\/[^\s:@/]+:)[^\s@/]+@/g, "$1[redacted]@")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g, "[redacted]");
+}
+
+/** One tool-log line: what ran, never a file's new contents, with inline secrets blanked. */
 export function toolLogLine(input, at = new Date()) {
   const tool = String(input.tool_name ?? "");
   const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
@@ -71,6 +86,7 @@ export function toolLogLine(input, at = new Date()) {
   else if (typeof args.query === "string") what = args.query;
   else if (typeof args.pattern === "string") what = args.pattern;
   else what = JSON.stringify(args);
+  what = redact(what);
   const line = { at: at.toISOString(), tool, mode: typeof input.permission_mode === "string" ? input.permission_mode : null, what: what.length > LOG_MAX ? `${what.slice(0, LOG_MAX)}…` : what };
   return `${JSON.stringify(line)}\n`;
 }
