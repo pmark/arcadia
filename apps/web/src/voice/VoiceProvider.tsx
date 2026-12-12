@@ -334,7 +334,7 @@ function Voice({ children }: { children: ReactNode }) {
           // The room shows the conversation alone until a view is asked for: open it, even on the route it's already on.
           window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "map" }));
         }
-        return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Map." : t.tab === "docs" ? "Docs." : "Crew.");
+        return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Plans." : t.tab === "docs" ? "Docs." : "Crew.");
       }
       case "ask-about": {
         // An open step or task sheet answers by opening its ask box (InlineAsk); otherwise the companion opens.

@@ -3658,3 +3658,85 @@ span.learned-mark {
   align-items: center;
   gap: 2px;
 }
+
+/* Plans (the room's Plans view): rows grouped by what they need, one featured card, Start on the row. */
+.plans-group {
+  gap: var(--space-gap-tight);
+}
+.plans-group-head {
+  margin: 0;
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: center;
+}
+.plans-group-head .plans-count {
+  color: var(--color-ink-secondary);
+}
+.plans-areas {
+  align-self: flex-end;
+}
+.plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  padding-right: var(--space-gap-related);
+}
+.plan-row > .node {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--size-target-min);
+}
+/* Amber edge: the one sign that a plan needs the operator (DESIGN.md §3). */
+.plan-row[data-need] {
+  box-shadow: inset 3px 0 0 var(--color-status-attention);
+}
+.plan-title {
+  font-family: var(--type-heading-family);
+  font-weight: 600;
+}
+.plan-route {
+  flex: none;
+  width: calc(var(--size-target-min) * 2);
+}
+.plan-start {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.plan-row .plan-start {
+  flex: none;
+}
+.plan-note {
+  flex-basis: 100%;
+  color: var(--color-ink-secondary);
+}
+.plan-row .plan-note {
+  padding-left: var(--space-inset-control);
+}
+.plan-featured {
+  text-decoration: none;
+  color: inherit;
+}
+/* Narrower, never shorter: the 44px target stays (DESIGN.md). */
+.btn-sm {
+  padding-inline: var(--space-inset-control);
+}
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-round);
+  border: 1px solid currentColor;
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+}
+.plan-pill[data-status="attention"] { color: var(--color-status-attention); }
+.plan-pill[data-status="failed"] { color: var(--color-status-failed); }
+.plan-pill[data-status="working"] { color: var(--color-status-working); }
+.plan-pill[data-status="done"] { color: var(--color-status-done); }
+.plan-pill[data-status="waiting"],
+.plan-pill[data-status="idle"] { color: var(--color-ink-secondary); }

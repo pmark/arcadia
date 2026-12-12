@@ -10,7 +10,7 @@ import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { StatusPair } from "../components/StatusGlyph.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { ProjectMap } from "./ProjectMap.tsx";
+import { PlansList } from "./Plans.tsx";
 import { DocsList } from "./Docs.tsx";
 import { Crew } from "./Crew.tsx";
 import { RecordSheet } from "./Sheets.tsx";
@@ -117,7 +117,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
               <CloseGlyph />
             </button>
           </div>
-          {tab === "map" && <ProjectMap project={p} people={crew} current={sheet} />}
+          {tab === "map" && <PlansList project={p} people={crew} current={sheet} />}
           {tab === "docs" && <DocsList slug={slug} />}
           {tab === "crew" && <Crew project={p} people={crew} />}
           {tab === "learned" && <LearnedList slug={slug} />}
@@ -170,14 +170,14 @@ function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[];
 }
 
 const VIEWS = ["map", "docs", "crew", "learned"] as const;
-const VIEW_WORD: Record<Tab, string> = { map: "Map", docs: "Docs", crew: "Crew", learned: "Learned" };
+const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned" };
 
-/** The room's other views, one button away: the map of plans and tasks, the docs, the crew, what has been learned. */
+/** The room's other views, one button away: the plans, the docs, the crew, what has been learned. */
 function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: map, docs, crew and learned" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew and learned" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />

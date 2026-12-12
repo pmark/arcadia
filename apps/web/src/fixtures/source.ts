@@ -338,6 +338,24 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       plan.approvedAt = now();
       return wait(plan);
     },
+    startPlan: (slug, planId) => {
+      const p = get(slug);
+      const plan = p.plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (plan.status === "done") throw new OperatorError("conflict", `"${plan.title}" is already done.`);
+      if (!p.tasks.some((t) => t.planId === planId)) throw new OperatorError("conflict", `Plan ${planId} has no tasks; add at least one before approving.`);
+      if (plan.status !== "approved") {
+        plan.status = "approved";
+        plan.approvedAt = now();
+      }
+      const tasks = p.tasks.filter((t) => t.planId === planId).sort((a, b) => a.order - b.order);
+      if (tasks.some((t) => t.status === "running")) return wait({ plan, taskId: null, note: "A step is already running. The next one starts when it ends." });
+      const next = tasks.find((t) => t.status === "ready" && t.dependsOn.every((d) => tasks.find((o) => o.id === d)?.status === "done"));
+      if (!next) return wait({ plan, taskId: null, note: "No step is ready to start yet." });
+      next.status = "running";
+      next.attempts.push({ id: `a${next.attempts.length + 1}`, persona: next.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator" });
+      return wait({ plan, taskId: next.id, note: null });
+    },
     setPaused: (slug, paused) => {
       const p = get(slug);
       p.settings.paused = paused;

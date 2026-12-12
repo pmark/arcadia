@@ -84,6 +84,9 @@ export interface LoopApiLike {
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
 
+/** Approves a plan and launches its next ready step (LoopApi.startPlan with the host's launcher, or none). */
+export type PlanStarter = (slug: string, planId: string) => Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
+
 /** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
 export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
 
@@ -113,6 +116,8 @@ export interface LoopSourceOptions {
   start?: ConversationStarter;
   stop?: TaskStopper;
   restart?: ConversationRestarter;
+  /** The plan card's Start. Absent (an older loop): Start only approves. */
+  startPlan?: PlanStarter;
   /** What the board says when launch is absent. */
   launchOffReason?: string;
   /** Serve task sessions (ARCADIA_TASK_SESSIONS=1). Absent or false: they are refused as unavailable. */
@@ -305,6 +310,23 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+
+    startPlan: async (slug, id) => {
+      const p = project(slug);
+      if (!p.plans.some((pl) => pl.id === id)) throw new OperatorError("not_found", `No plan ${id}`);
+      if (!opts.startPlan) {
+        const plan = guard(() => api.setPlanStatus(slug, id, "approved"));
+        return { plan, taskId: null, note: "Approved. This loop can't start a plan's first step by hand yet; update the Arcadia checkout." };
+      }
+      try {
+        const started = await opts.startPlan(slug, id);
+        return { plan: started.plan, taskId: started.launch?.taskId ?? null, note: started.note };
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // The loop's refusals (done, a hand-launched plan, a task without criteria) are the operator's to read, word for word.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+    },
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
     loopSwitch: () =>

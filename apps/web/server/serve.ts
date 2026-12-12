@@ -30,7 +30,7 @@ import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
-import type { ConversationTaskInput } from "../src/contract/operator.ts";
+import type { ConversationTaskInput, LoopPlan } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** The New project flow is on unless this is "0". It writes only into the folder the operator picks, inside their home folder (or ARCADIA_PROJECTS_ROOT). */
@@ -60,6 +60,8 @@ export interface LaunchApiLike {
   startConversationTask?(slug: string, input: ConversationTaskInput, deps: LaunchDeps): Promise<{ task: { id: string } }>;
   /** Starts a ready conversation task again. */
   restartConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Approves a plan and launches its next ready step; deps null approves only. */
+  startPlan?(slug: string, planId: string, deps: LaunchDeps | null): Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
   /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
   stopConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
 }
@@ -174,6 +176,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
       ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
       : undefined;
+  // Start on a plan card is the operator's own press: with launching off it still approves.
+  const planApi = opts.api as unknown as Partial<LaunchApiLike>;
+  const startPlan = typeof planApi.startPlan === "function" ? (slug: string, planId: string) => planApi.startPlan!(slug, planId, opts.launch ?? null) : undefined;
   const refreshApi = opts.refresh ? (opts.api as unknown as Partial<RefreshApiLike>) : null;
   if (refreshApi && typeof refreshApi.refreshBoard !== "function") throw new Error("This loop can't refresh the board; update the Arcadia checkout.");
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
@@ -188,7 +193,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0" });
+  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, startPlan, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0" });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

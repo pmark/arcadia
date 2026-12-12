@@ -152,7 +152,7 @@ function NewProposal({ slug, moduleId, onDone }: { slug: string; moduleId: strin
   );
 }
 
-function QuickTask({ slug }: { slug: string }) {
+export function QuickTask({ slug }: { slug: string }) {
   const { run, busy, error } = useWrite();
   const [line, setLine] = useState("");
   return (
