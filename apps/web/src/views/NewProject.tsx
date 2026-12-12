@@ -150,9 +150,13 @@ export function NewProject() {
 
   return (
     <Scope kind="project" brand={made ? previewBrand(draft) : brand} className="new-project stack-group">
-      <header className="panel stack">
+      <header className="panel stack new-project-head">
         <div className="row">
-          <span className="t-label grow">{made ? "New project made" : `New project · step ${step + 1} of ${STEPS.length}`}</span>
+          {/* The question is the heading; where it sits in the five is said, and drawn by the route below. */}
+          <h1 className="t-title grow" ref={heading} tabIndex={-1} aria-live="polite">
+            <span className="sr-only">{made ? "New project made: " : `New project, step ${step + 1} of ${STEPS.length}: `}</span>
+            {title}
+          </h1>
           {!made && (
             <a className="btn btn-quiet" href={href({ name: "portfolio" })}>
               Cancel
@@ -160,9 +164,6 @@ export function NewProject() {
           )}
         </div>
         <Route stops={stops} label="New project" />
-        <h1 className="t-title" ref={heading} tabIndex={-1} aria-live="polite">
-          {title}
-        </h1>
       </header>
       {made ? (
         <Made report={made} />
@@ -226,6 +227,7 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
     return s.folders(path || undefined);
   });
   const l = listing.data;
+  const atRoot = !!l && l.folder.path === l.root;
   const nameIssue = making ? newFolderIssue(newName, l?.folders ?? []) : null;
   // Opening a folder replaces the list under the pressed button: move focus to the folder's name so
   // a keyboard or screen reader user stays in place and hears where they are.
@@ -250,19 +252,25 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
 
   return (
     <section className="stack-group" aria-label="Pick a folder">
-      <form className="panel stack" onSubmit={open} role="search" aria-label="Open a folder by its path">
-        <p style={{ margin: 0 }}>Pick the folder on this computer that holds the project, or make a new one. Nothing changes until the last step.</p>
-        <div className="stack-tight">
-          <label className="t-label" htmlFor="new-project-path-field">
-            Type or paste a folder path
-          </label>
-          <div className="row path-row">
-            <input id="new-project-path-field" className="field grow" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="~/Sites/my-site" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
-            <button type="submit" className="btn" disabled={!typed.trim()}>
-              Open
-            </button>
-          </div>
-        </div>
+      <form className="panel row path-row" onSubmit={open} role="search" aria-label="Open a folder by its path">
+        <p id="new-project-where-help" className="sr-only">
+          Pick the folder on this computer that holds the project, or make a new one. Nothing changes until the last step.
+        </p>
+        <input
+          id="new-project-path-field"
+          className="field grow"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          placeholder="Paste a path, like ~/Sites/my-site"
+          aria-label="Type or paste a folder path"
+          aria-describedby="new-project-where-help"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+        />
+        <button type="submit" className="btn" disabled={!typed.trim()}>
+          Open
+        </button>
       </form>
 
       {listing.state === "error" && <Failed error={listing.error} />}
@@ -275,23 +283,31 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
               <h2 className="t-heading new-project-path" ref={pathHeading} tabIndex={-1} aria-live="polite" style={{ margin: 0 }}>
                 {l.folder.shown}
               </h2>
-              <FolderFactsLine folder={l.folder} />
+              {atRoot ? (
+                <p className="t-small" style={{ margin: 0 }}>
+                  {l.rootShown === "~" ? "Home" : "The top folder"} can't be a project. Open one inside, or make one.
+                </p>
+              ) : (
+                <FolderFactsLine folder={l.folder} />
+              )}
             </div>
           </div>
-          <div className="row" style={{ flexWrap: "wrap" }}>
-            <button type="button" className="btn btn-primary btn-large" disabled={!!l.folder.project || l.folder.path === l.root} onClick={() => onPick(l.folder, null)}>
-              Use this folder
-            </button>
-            {l.parent && (
-              <button type="button" className="btn btn-large" onClick={() => goTo(l.parent!)}>
-                Up to {l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}
+          <div className="row folder-actions">
+            {!atRoot && (
+              <button type="button" className="btn btn-primary" disabled={!!l.folder.project} onClick={() => onPick(l.folder, null)}>
+                Use this folder
               </button>
             )}
-            <button type="button" className="btn btn-large" aria-expanded={making} onClick={() => setMaking((v) => !v)}>
-              New folder here
+            {l.parent && (
+              <button type="button" className="btn" onClick={() => goTo(l.parent!)} aria-label={`Up to ${l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}`}>
+                <span aria-hidden="true">↑ </span>
+                {l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}
+              </button>
+            )}
+            <button type="button" className="btn" aria-expanded={making} aria-label="New folder here" onClick={() => setMaking((v) => !v)}>
+              <span aria-hidden="true">+ </span>New folder
             </button>
           </div>
-          {l.folder.path === l.root && <p className="t-small" style={{ margin: 0 }}>{l.rootShown === "~" ? "Your home folder" : "This top folder"} can't be a project. Open the folder inside it that holds the project, or make a new one here.</p>}
           {making && (
             <form
               className="row panel-sunken"
@@ -329,7 +345,7 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
           ) : (
             <p className="t-small" style={{ margin: 0 }}>No folders inside this one.</p>
           )}
-          {l.truncated && <p className="t-small" style={{ margin: 0 }}>Only the first folders are shown. Type the path above to reach another.</p>}
+          {l.truncated && <p className="t-small" style={{ margin: 0 }}>Only the first folders are shown. Paste a path above for another.</p>}
         </div>
       )}
     </section>
@@ -599,12 +615,15 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
           ) : (
             <label className="row check-row">
               <input type="checkbox" checked={draft.startGit} onChange={(e) => setDraft((d) => ({ ...d, startGit: e.target.checked }))} />
-              <span>Start a git repository in it (recommended: Arcadia's helpers work through git)</span>
+              <span>
+                Start a git repository <span className="t-small">(recommended)</span>
+                <span className="sr-only">: Arcadia's helpers work through git</span>
+              </span>
             </label>
           )}
           {!hasRemote && (repo || draft.startGit) && (
             <label className="stack">
-              <span className="t-label">Its GitHub repo, if it has one (owner/name or a link)</span>
+              <span className="t-label">GitHub repo, if any</span>
               <input
                 className="field"
                 value={draft.github}
@@ -616,26 +635,25 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
                 aria-describedby="github-help"
               />
               <span id="github-help" className="t-small" role="status">
-                {githubBad ? "That doesn't look like a GitHub repo. Try owner/name." : "Leave it empty if it isn't on GitHub yet. Arcadia doesn't make GitHub repos for you."}
+                {githubBad ? "That doesn't look like a GitHub repo. Try owner/name." : "owner/name or a link. Arcadia doesn't make one for you."}
               </span>
             </label>
           )}
         </fieldset>
       </div>
 
-      <section className="panel stack" aria-labelledby="will-do">
-        <h2 id="will-do" className="t-heading">
-          Arcadia will
-        </h2>
+      {/* Folded by default: the summary above is what the operator checks; the steps are there to read. */}
+      <details className="panel will-do-panel">
+        <summary className="t-heading">What Arcadia will do ({plan(draft).length})</summary>
         <ol className="will-do">
           {plan(draft).map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ol>
-        <p className="t-small" style={{ margin: 0 }}>
+        <p className="t-small will-do-note">
           It starts no work. The two files it adds aren't committed; Rowan can do that with you.
         </p>
-      </section>
+      </details>
 
       {write.error && <Failed error={write.error} />}
       <div className="row new-project-nav">

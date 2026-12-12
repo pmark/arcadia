@@ -74,7 +74,7 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
       <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`${n} ${n === 1 ? "card needs" : "cards need"} you. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>
-        <span className="count">{n}</span>
+        <span className="count" aria-hidden="true">{n}</span>
         <span className="chevron" aria-hidden="true" />
       </a>
       {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}
@@ -92,7 +92,7 @@ function ProjectTile({ project }: { project: ProjectSummary }) {
         className="panel tile"
         href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}
         data-paused={project.paused ? "" : undefined}
-        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} cards` : ""}.${project.summary ? ` ${project.summary}` : ""}`}
+        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} ${project.openCards === 1 ? "card" : "cards"}` : ""}.${project.summary ? ` ${project.summary}` : ""}`}
       >
         <div className="tile-head">
           <Mark brand={project.brand} size="lg" fallback={project.title} decorative />

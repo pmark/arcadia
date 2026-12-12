@@ -332,6 +332,24 @@ export function fixtureCards(): DecisionCard[] {
       createdAt: t(220),
       batchId: null,
       answer: { optionId: "client", note: null, answeredAt: t(219), by: "operator" }
+    },
+    {
+      id: "card-ppn-closed",
+      project: "ppn",
+      taskId: "intake-v2-t2",
+      kind: "needs-you",
+      questionKey: "ppn.intake.copy",
+      title: "Keep the old intake wording?",
+      body: "",
+      links: [],
+      options: [
+        { id: "keep", label: "Keep it", consequence: "The form reads as it does today." },
+        { id: "new", label: "Use the new wording", consequence: "The form uses the shorter questions." }
+      ],
+      recommended: "new",
+      createdAt: t(30),
+      batchId: null,
+      answer: { optionId: null, note: "The worker that asked has ended, so nobody can act on an answer.", answeredAt: t(29), by: "arcadia" }
     }
   ];
 }

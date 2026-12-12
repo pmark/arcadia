@@ -71,7 +71,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
 
       {/* Phone: one row of four (Talk, Map, Docs, Crew). The desk shows Talk beside the map, which has its own tabs. */}
       <nav className="seg pane-switch" aria-label="Views">
-        <button type="button" aria-pressed={pane === "talk"} onClick={() => setPane("talk")}>
+        <button type="button" aria-current={pane === "talk" ? "page" : undefined} onClick={() => setPane("talk")}>
           Talk
         </button>
         {(["map", "docs", "crew"] as const).map((t) => (

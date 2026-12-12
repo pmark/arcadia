@@ -26,7 +26,8 @@ export function VoiceButtons({ readAloud = true }: { readAloud?: boolean }) {
         aria-label={v.canListen ? (v.listening ? "Stop listening" : "Talk") : "Type a command"}
       >
         <MicGlyph />
-        <span className="t-label">{state}</span>
+        {/* Ready is the resting state and goes unsaid; the others show while they last. */}
+        {state !== "Ready" && <span className="t-label">{state}</span>}
       </button>
       {readAloud && <ReadAloudButton />}
     </div>

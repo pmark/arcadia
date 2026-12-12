@@ -49,13 +49,18 @@ export function Remote() {
 
   const stages = (session?.devices ?? []).filter((d) => d.role === "stage");
   const onStage = session?.theirFocus?.role === "stage" ? session.theirFocus.focus.label : null;
+  // One short word or two on screen; the full sentence is the accessible name.
   const connection = !session?.live
-    ? { status: "idle" as const, text: "Working alone. The shared session is off on this host." }
+    ? { status: "idle" as const, short: "On its own", text: "Working alone. The shared session is off on this host." }
     : !session.connected
-      ? { status: "waiting" as const, text: "Connecting to the host…" }
+      ? { status: "waiting" as const, short: "Connecting…", text: "Connecting to the host…" }
       : stages.length === 0
-        ? { status: "waiting" as const, text: "No big screen yet. Open Arcadia on your laptop or iPad with the voice preview on." }
-        : { status: "done" as const, text: onStage ? `On the big screen: ${onStage}.` : `${stages.length === 1 ? "A big screen is" : `${stages.length} big screens are`} connected.` };
+        ? { status: "waiting" as const, short: "No big screen", text: "No big screen yet. Open Arcadia on your laptop or iPad with the voice preview on." }
+        : {
+            status: "done" as const,
+            short: onStage ?? (stages.length === 1 ? "Big screen on" : `${stages.length} big screens`),
+            text: onStage ? `On the big screen: ${onStage}.` : `${stages.length === 1 ? "A big screen is" : `${stages.length} big screens are`} connected.`,
+          };
 
   const show = (hash: string, label: string, cardId: string | null = null) => {
     session?.publishFocus({ hash, cardId, label }, true);
@@ -71,14 +76,14 @@ export function Remote() {
 
   return (
     <div className="remote stack-group">
-      <section className="panel row" aria-label="Connection">
-        <StatusGlyph status={connection.status} size="lg" label={connection.text} />
-        <p className="t-small grow" style={{ margin: 0 }} aria-hidden="true">
-          {connection.text}
-        </p>
-      </section>
-
       <section className="panel stack remote-talk" aria-label="Talk">
+        <p className="remote-status t-small" role="status">
+          <StatusGlyph status={connection.status} size="sm" />
+          <span className="clip-line" aria-hidden="true">
+            {connection.short}
+          </span>
+          <span className="sr-only">{connection.text}</span>
+        </p>
         <button type="button" className="btn talk-big" data-state={voice.listening ? "listening" : voice.speaking ? "speaking" : "ready"} aria-pressed={voice.listening} onClick={voice.toggleListen}>
           <MicGlyph />
           <span>{voice.listening ? "Listening… tap to stop" : "Tap and talk"}</span>
@@ -87,11 +92,11 @@ export function Remote() {
           <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>
             What's new
           </button>
-          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "read-card" })} disabled={!card}>
-            Read the card
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "read-card" })} disabled={!card} title="Read the card aloud">
+            Read card
           </button>
-          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "help" })}>
-            What can I say
+          <button type="button" className="btn" onClick={() => void voice.exec({ kind: "help" })} title="What can I say">
+            Help
           </button>
         </div>
       </section>
@@ -99,12 +104,17 @@ export function Remote() {
       <section className="stack" aria-label="Card">
         {card ? (
           <>
-            <div className="spread panel">
+            <div className="spread panel remote-pager">
               <button type="button" className="btn" onClick={() => step(-1)} disabled={list.length < 2} aria-label="Previous card">
                 ‹
               </button>
-              <span className="t-label">
-                Card {index + 1} of {list.length}
+              <span className="t-small">
+                <span aria-hidden="true">
+                  {index + 1} / {list.length}
+                </span>
+                <span className="sr-only">
+                  Card {index + 1} of {list.length}
+                </span>
               </span>
               <button type="button" className="btn" onClick={() => step(1)} disabled={list.length < 2} aria-label="Next card">
                 ›
@@ -112,8 +122,13 @@ export function Remote() {
             </div>
             <DecisionCardView key={card.id} card={card} project={projectOf(card.project)} />
             {session?.live && (
-              <button type="button" className="btn" onClick={() => show(href({ name: "project", slug: card.project, tab: "map", sheet: null }), projectOf(card.project)?.title ?? card.project, card.id)}>
-                Show this card's project on the big screen
+              <button
+                type="button"
+                className="btn"
+                title="Show this card's project on the big screen"
+                onClick={() => show(href({ name: "project", slug: card.project, tab: "map", sheet: null }), projectOf(card.project)?.title ?? card.project, card.id)}
+              >
+                Show on big screen
               </button>
             )}
           </>

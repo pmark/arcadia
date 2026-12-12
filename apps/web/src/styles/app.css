@@ -1599,7 +1599,7 @@ main[data-labs] {
 }
 .talk-big {
   width: 100%;
-  min-height: calc(var(--size-target-min) * 2.5);
+  min-height: calc(var(--size-target-min) * 1.75);
   font-size: var(--type-heading-size);
   gap: var(--space-gap-group);
 }
@@ -1617,6 +1617,22 @@ main[data-labs] {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--size-target-min) * 3.5)), 1fr));
   gap: var(--space-gap-related);
+}
+/* Three short actions on one line, phone included. */
+.remote-quick {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.remote-quick .btn {
+  padding-inline: var(--space-gap-tight);
+  white-space: nowrap;
+}
+.remote-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  min-width: 0;
+  color: var(--color-ink-muted);
 }
 .remote-places {
   grid-template-columns: 1fr;
@@ -1647,8 +1663,14 @@ main[data-labs] {
     width: min(calc(var(--space-measure) * 0.75), calc(100vw - var(--space-gap-group)));
   }
 }
-.remote .spread.panel {
+.remote-pager {
   padding: var(--space-gap-tight);
+}
+.remote-pager .btn {
+  border-color: transparent;
+}
+.remote-pager .btn {
+  min-width: var(--size-target-min);
 }
 
 /* ---------- PR flow: the floating merge button and its sheet ---------- */
@@ -2754,6 +2776,23 @@ main[data-labs] {
   flex-direction: column;
   gap: var(--space-gap-tight);
 }
+.will-do-panel > summary {
+  cursor: pointer;
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+}
+.will-do-panel[open] > summary {
+  margin-bottom: var(--space-gap-related);
+}
+.will-do-note {
+  margin: var(--space-gap-related) 0 0;
+}
+.folder-actions {
+  flex-wrap: wrap;
+}
+/* The path form is one slim line: no padding beyond the field's own. */
+.panel.path-row {
+  padding: var(--space-gap-tight);
+}
 .did-list {
   list-style: none;
   margin: 0;
@@ -3060,12 +3099,22 @@ main[data-labs] {
     display: none;
   }
 }
+/* The chrome's crumb already names the project with its mark: the room's head keeps status, memory and Pause. */
+.project-head-mark {
+  display: none;
+}
+.project-head .project-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.project-head {
+  padding-block: var(--space-gap-tight);
+}
 @media (max-width: 700px) {
-  /* The chrome already names the project with its mark: the room's head keeps status, memory and Pause. */
-  .project-head-mark {
-    display: none;
-  }
-  .project-head .project-title,
   .project-head .pause-word {
     position: absolute;
     width: 1px;
