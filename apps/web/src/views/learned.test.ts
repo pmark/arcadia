@@ -28,12 +28,13 @@ describe("the fixture Learned store", () => {
     for (const m of marks) expect(ids.has(m.id)).toBe(true);
   });
 
-  it("reads again once for a learning a reply brings, however many marks name it", () => {
-    const learnings = fixtureLearnings();
+  it("reads again for each new change a reply brings, once", () => {
     const mark = { id: "L99", change: "noted" as const, text: "New.", scope: "project:ppn" as const };
-    expect(refreshFor([{ ...mark, id: "L1" }], learnings)).toBe(false);
-    expect(refreshFor([mark], learnings)).toBe(true);
-    expect(refreshFor([mark], learnings)).toBe(false);
+    expect(refreshFor([mark])).toBe(true);
+    expect(refreshFor([mark])).toBe(false);
+    // The same learning changed again (edited, forgotten) is a new mark.
+    expect(refreshFor([{ ...mark, change: "changed", text: "Newer." }])).toBe(true);
+    expect(refreshFor([{ ...mark, change: "forgotten" }])).toBe(true);
   });
 
   it("keeps the store's guards and hands out copies", async () => {

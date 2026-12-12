@@ -102,22 +102,30 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 
 const proposedMissing = (marks: LearnedMark[], learnings: Learning[]) => marks.some((m) => m.change === "proposed" && !learnings.some((l) => l.id === m.id));
 
-/** Learnings already asked for: however many marks bring one, it causes one read (and none again if it never shows up). */
-const askedFor = new Set<string>();
-/** True when a mark names a learning the view doesn't have yet and hasn't already been read again for. */
-export function refreshFor(marks: LearnedMark[], learnings: Learning[]): boolean {
-  const fresh = marks.filter((m) => !askedFor.has(m.id) && !learnings.some((l) => l.id === m.id));
-  for (const m of fresh) askedFor.add(m.id);
+/**
+ * Marks this page has already read again for. A mark is one change to one
+ * learning (noted, proposed, changed, forgotten, applied), so a new reply's
+ * marks always bring a read, and a mark seen again (remount, scrolling back)
+ * doesn't. Calls on one page coalesce into one read (client/learned.ts).
+ */
+const seenMarks = new Set<string>();
+const SEEN_MAX = 500;
+const markKey = (m: LearnedMark) => `${m.id}\u0000${m.change}\u0000${m.text}\u0000${m.scope}`;
+/** True when a reply carries a mark this page hasn't read again for yet. */
+export function refreshFor(marks: LearnedMark[]): boolean {
+  const fresh = marks.map(markKey).filter((k) => !seenMarks.has(k));
+  if (seenMarks.size + fresh.length > SEEN_MAX) seenMarks.clear();
+  for (const k of fresh) seenMarks.add(k);
   return fresh.length > 0;
 }
 
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
 export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
   const { view, state, act } = useLearned(slug);
-  // A reply that brings a learning the last read hasn't got: the tab, the chip and the portfolio read again, once per learning.
+  // A reply's marks change what's learned: the tab, the chip and the portfolio read again (once per mark, coalesced).
   useEffect(() => {
-    if (view && refreshFor(marks, view.learnings)) learnedChanged();
-  }, [marks, view]);
+    if (refreshFor(marks)) learnedChanged();
+  }, [marks]);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);
