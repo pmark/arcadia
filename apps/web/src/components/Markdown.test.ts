@@ -75,7 +75,45 @@ describe("Markdown in chat", () => {
 
 describe("plainText", () => {
   it("takes the marks out for peeks and speech", () => {
-    expect(plainText("1. **PPN-2.** Search for `retention`.\n- see [docs](https://x.dev)\n## Next")).toBe("1. PPN-2. Search for retention. see docs Next");
+    expect(plainText("1. **Step two.** Search for `retention`.\n- see [docs](https://x.dev)\n## Next")).toBe("Step two. Search for retention. see docs Next");
     expect(plainText("keep snake_case_name and 2 * 3")).toBe("keep snake_case_name and 2 * 3");
+  });
+});
+
+describe("Markdown review follow-ups", () => {
+  const compact = (text: string) => renderToStaticMarkup(createElement(Markdown, { text, compact: true }));
+
+  it("keeps single line breaks in chat, cards and steps, but joins them in docs", () => {
+    expect(compact("First line\nsecond line")).toContain("First line<br/>second line");
+    expect(render("First line\nsecond line")).toContain("First line second line");
+  });
+
+  it("keeps a closing # that is part of a word", () => {
+    expect(render("## Moving to C#")).toContain(">Moving to C#</h3>");
+    expect(render("## Closed heading ##")).toContain(">Closed heading</h3>");
+  });
+
+  it("leaves __init__.py alone but still bolds __words__", () => {
+    expect(render("Edit __init__.py now")).toContain("Edit __init__.py now");
+    expect(render("a __bold__ b")).toContain("<strong>bold</strong>");
+  });
+
+  it("does not start a list from a wrapped year, but numbered items still follow each other", () => {
+    const html = render("We shipped it in\n2019. Then more.");
+    expect(html).not.toContain("<ol");
+    expect(html).toContain("in 2019. Then more.");
+    const list = render("1. one\n2. two\n3. three");
+    expect(list.match(/<li>/g)?.length).toBe(3);
+  });
+
+  it("closes a fence only on a bare run at least as long as the opener", () => {
+    const html = render("````\n```js\ninner\n```\n````\nafter");
+    expect(html).toContain("```js\ninner\n```");
+    expect(html).toContain("<p>after</p>");
+  });
+
+  it("plainText drops numbers, link titles and code blocks", () => {
+    expect(plainText('1. Read [the doc](https://x.dev "Title")\n```\nrm -rf x\n```\n2) Done ##')).toBe("Read the doc Done");
+    expect(plainText("Edit __init__.py")).toBe("Edit __init__.py");
   });
 });
