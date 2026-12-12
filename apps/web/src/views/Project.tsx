@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
 import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -14,23 +14,38 @@ import { ProjectMap } from "./ProjectMap.tsx";
 import { DocsList } from "./Docs.tsx";
 import { Crew } from "./Crew.tsx";
 import { RecordSheet } from "./Sheets.tsx";
+import { useMenu } from "../components/useMenu.ts";
 
 export type FullProject = LoopProject & { brand: Brand | null };
 
 /**
- * A Project is a room: the one conversation with its coordinator in the
- * middle, the map of what's being built beside it.
+ * A Project is a room: the one conversation with its coordinator. The map of
+ * what's being built, its docs and its crew open from the room's views menu,
+ * beside the conversation on a desk and in its place on a phone (beta 1 keeps
+ * the room to the conversation by default).
  */
 export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: Sheet }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   const { run, busy, error: pauseError } = useWrite();
-  // On a phone the room shows one pane at a time; the desk shows both.
-  const [pane, setPane] = useState<"talk" | "map">(tab === "map" ? "talk" : "map");
+  // The conversation alone until a view is opened; then a desk shows both and a phone shows the view.
+  const [pane, setPane] = useState<"talk" | "map">(tab === "docs" || tab === "crew" ? "map" : "talk");
   // Docs and Crew live in the map pane: a route to them shows that pane.
   useEffect(() => {
     if (tab === "docs" || tab === "crew") setPane("map");
   }, [tab]);
+  // Opening a view moves focus to its tabs; closing it returns focus to the conversation's side.
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    const sel = pane === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
+    document.querySelector<HTMLElement>(sel)?.focus();
+  }, [pane]);
+  const show = (next: "talk" | "map") => {
+    moved.current = true;
+    setPane(next);
+  };
   // The voice preview's "show the conversation" on a phone.
   useEffect(() => {
     const on = (e: Event) => setPane((e as CustomEvent<"talk" | "map">).detail === "talk" ? "talk" : "map");
@@ -54,7 +69,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           <h1 className="t-title project-title">{p.title}</h1>
           <StatusPair status={health} size="sm" word={p.settings.paused ? "Paused" : undefined} />
         </div>
-        <MemoryChip slug={slug} people={crew} />
+        <MemoryChip slug={slug} people={crew} onOpen={() => setPane("map")} />
         <button
           type="button"
           className="btn"
@@ -66,43 +81,33 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           <PauseGlyph paused={p.settings.paused} />
           <span className="pause-word">{p.settings.paused ? "Resume" : "Pause"}</span>
         </button>
+        <ViewsMenu slug={slug} onOpen={() => show("map")} />
       </header>
       {pauseError && <Failed error={pauseError} />}
-
-      {/* Phone: one row of four (Talk, Map, Docs, Crew). The desk shows Talk beside the map, which has its own tabs. */}
-      <nav className="seg pane-switch" aria-label="Views">
-        <button type="button" aria-current={pane === "talk" ? "page" : undefined} onClick={() => setPane("talk")}>
-          Talk
-        </button>
-        {(["map", "docs", "crew"] as const).map((t) => (
-          <a
-            key={t}
-            className="seg-item"
-            href={href({ name: "project", slug, tab: t, sheet: null })}
-            aria-current={pane === "map" && tab === t ? "page" : undefined}
-            onClick={() => setPane("map")}
-          >
-            {t === "map" ? "Map" : t === "docs" ? "Docs" : "Crew"}
-          </a>
-        ))}
-      </nav>
 
       <section aria-label="Conversation" className="pane-talk">
         <Conversation key={p.slug} project={p} people={crew} />
       </section>
 
-      <aside className="panel side stack pane-map" aria-label="Project map">
-        <nav className="seg tabs" role="tablist" aria-label="Views">
-          {(["map", "docs", "crew"] as const).map((t) => (
-            <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>
-              {t === "map" ? "Map" : t === "docs" ? "Docs" : "Crew"}
-            </a>
-          ))}
-        </nav>
-        {tab === "map" && <ProjectMap project={p} people={crew} current={sheet} />}
-        {tab === "docs" && <DocsList slug={slug} />}
-        {tab === "crew" && <Crew project={p} people={crew} />}
-      </aside>
+      {pane === "map" && (
+        <aside className="panel side stack pane-map" aria-label="Project views">
+          <div className="row pane-map-head">
+            <nav className="seg tabs grow" role="tablist" aria-label="Views">
+              {VIEWS.map((t) => (
+                <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>
+                  {VIEW_WORD[t]}
+                </a>
+              ))}
+            </nav>
+            <button type="button" className="btn btn-quiet" onClick={() => show("talk")} aria-label="Close the views and go back to the conversation" title="Back to the conversation">
+              <CloseGlyph />
+            </button>
+          </div>
+          {tab === "map" && <ProjectMap project={p} people={crew} current={sheet} />}
+          {tab === "docs" && <DocsList slug={slug} />}
+          {tab === "crew" && <Crew project={p} people={crew} />}
+        </aside>
+      )}
 
       {sheet && <RecordSheet project={p} people={crew} sheet={sheet} />}
     </div>
@@ -114,7 +119,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
  * coordinator session is given (server/memory.ts). Shown only when a live
  * coordinator answers here, so the claim is true. Opens the Docs tab.
  */
-function MemoryChip({ slug, people }: { slug: string; people: Persona[] }) {
+function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[]; onOpen: () => void }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const docs = useRead(`docs:${slug}`, (s) => s.docs(slug));
   if (!coordinator.live || !docs.data) return null;
@@ -123,7 +128,7 @@ function MemoryChip({ slug, people }: { slug: string; people: Persona[] }) {
   const n = docs.data.entries.length;
   const sentence = n === 0 ? `${name} has no notes yet: ${docs.data.indexPath} is empty or missing` : `${name} knows ${n} ${n === 1 ? "note" : "notes"} from ${docs.data.indexPath}`;
   return (
-    <a className="ref memory-chip" href={href({ name: "project", slug, tab: "docs", sheet: null })} aria-label={`${sentence}. Open the docs.`} title="What the coordinator knows about this project">
+    <a className="ref memory-chip" href={href({ name: "project", slug, tab: "docs", sheet: null })} aria-label={`${sentence}. Open the docs.`} title="What the coordinator knows about this project" onClick={onOpen}>
       <Insignia persona={persona} size="md" people={people} />
       <span className="memory-words" aria-hidden="true">
         {n === 0 ? (
@@ -136,6 +141,52 @@ function MemoryChip({ slug, people }: { slug: string; people: Persona[] }) {
       </span>
       <DocGlyph />
     </a>
+  );
+}
+
+const VIEWS = ["map", "docs", "crew"] as const;
+const VIEW_WORD: Record<Tab, string> = { map: "Map", docs: "Docs", crew: "Crew" };
+
+/** The room's other views, one button away: the map of plans and tasks, the docs, the crew. */
+function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
+  const { open, setOpen, close, button, panel, id } = useMenu();
+  return (
+    <div className="more">
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: map, docs and crew" onClick={() => setOpen(!open)}>
+        <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+        <span aria-hidden="true">Views</span>
+      </button>
+      {open && (
+        <div ref={panel} id={id} className="more-panel panel stack views-panel" role="group" aria-label="Views">
+          {VIEWS.map((t) => (
+            <a
+              key={t}
+              className="btn btn-quiet menu-item"
+              href={href({ name: "project", slug, tab: t, sheet: null })}
+              onClick={() => {
+                onOpen();
+                close(false);
+              }}
+            >
+              <span className="grow">{VIEW_WORD[t]}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CloseGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }
 

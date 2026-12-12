@@ -7,6 +7,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { Route } from "../components/Route.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import type { FullProject } from "./Project.tsx";
+import { FULL_SCOPE } from "../client/labs.ts";
 
 const UNFILED = "__unfiled";
 
@@ -17,7 +18,8 @@ const UNFILED = "__unfiled";
 export function ProjectMap({ project, people, current }: { project: FullProject; people: Persona[]; current: Sheet }) {
   const [adding, setAdding] = useState<string | null>(null);
   // Plans and proposals not filed under a module yet get a place of their own.
-  const unfiled = project.plans.some((p) => !p.moduleId) || project.proposals.some((p) => !p.moduleId && p.status === "exploring");
+  // Beta 1 leaves proposals out: the map shows plans and their tasks only (labs.ts FULL_SCOPE).
+  const unfiled = project.plans.some((p) => !p.moduleId) || (FULL_SCOPE && project.proposals.some((p) => !p.moduleId && p.status === "exploring"));
   const modules: LoopModule[] = unfiled ? [...project.modules, { id: UNFILED, title: "Unfiled" }] : project.modules;
   return (
     <div className="stack-group">
@@ -45,7 +47,7 @@ function ModuleNode({
   onAdd: (v: boolean) => void;
 }) {
   const plans = project.plans.filter((p) => (p.moduleId ?? UNFILED) === m.id).sort((a, b) => a.priority - b.priority);
-  const proposals = project.proposals.filter((p) => (p.moduleId ?? UNFILED) === m.id && p.status === "exploring");
+  const proposals = FULL_SCOPE ? project.proposals.filter((p) => (p.moduleId ?? UNFILED) === m.id && p.status === "exploring") : [];
   const moduleTasks = project.tasks.filter((t) => plans.some((p) => p.id === t.planId));
   const status = rollUp(plans.map((pl) => planStatus(pl.status, project.tasks.filter((t) => t.planId === pl.id))));
   const byId = new Map(project.tasks.map((t) => [t.id, t]));
@@ -56,10 +58,12 @@ function ModuleNode({
       <div className="row">
         <StatusGlyph status={moduleTasks.length || plans.length ? status : "idle"} size="md" />
         <h3 className="t-heading grow">{m.title}</h3>
-        <button type="button" className="btn btn-quiet" onClick={() => onAdd(!adding)} aria-expanded={adding} title="New proposal in this module">
-          <PlusGlyph />
-          <span className="sr-only">New proposal</span>
-        </button>
+        {FULL_SCOPE && (
+          <button type="button" className="btn btn-quiet" onClick={() => onAdd(!adding)} aria-expanded={adding} title="New proposal in this module">
+            <PlusGlyph />
+            <span className="sr-only">New proposal</span>
+          </button>
+        )}
       </div>
       <div className="indent stack">
         {plans.map((pl) => {

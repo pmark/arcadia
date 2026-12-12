@@ -50,3 +50,25 @@ export function setPref(name: string, value: boolean): void {
 
 /** The phone breakpoint, the same one app.css uses. */
 export const PHONE_QUERY = "(max-width: 700px)";
+
+/**
+ * Beta 1's scope (decided 2026-12-12): pilot testers see the Focus Board, a
+ * room per project with its coordinator, tasks to merged PRs, pings and New
+ * project. Proposals and promoting one to a plan are left out. `?full=1`
+ * brings them back for this browser and remembers it; `?full=0` hides them again.
+ */
+const FULL_KEY = "arcadia.full";
+
+export function fullScopeOn(): boolean {
+  try {
+    const flag = new URLSearchParams(window.location.search).get("full");
+    if (flag === "1") localStorage.setItem(FULL_KEY, "1");
+    if (flag === "0") localStorage.removeItem(FULL_KEY);
+    return localStorage.getItem(FULL_KEY) === "1";
+  } catch {
+    return new URLSearchParams(window.location.search).get("full") === "1";
+  }
+}
+
+/** Read once per page load: the scope doesn't change while the app runs. */
+export const FULL_SCOPE: boolean = typeof window !== "undefined" && fullScopeOn();
