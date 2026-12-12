@@ -710,8 +710,9 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
     const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
     if (value === "" || value === "-") continue;
-    if ((looksLikePath(value) || value.startsWith(".")) && secretFile(value)) return "keys";
     if (/^https?:\/\//.test(value)) continue;
+    // Any word may name a secret, a relative one included: apps/api/.env, certs/server.pem.
+    if (secretFile(value)) return "keys";
     if (!looksLikePath(value)) continue;
     if (resolveAll(value, where) === null) return "outside";
   }

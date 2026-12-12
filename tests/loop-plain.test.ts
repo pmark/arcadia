@@ -195,6 +195,9 @@ describe("plain-language asks", () => {
 
     it("treats sign-in files as keys and other files outside its copy as unknown", () => {
       for (const command of ["cat ~/.git-credentials", "cat ~/.config/gh/hosts.yml", "cat .netrc", "cat ~/.npmrc", "head ~/.ssh/config", "grep token ~/.config/gh/hosts.yml", "jq -n env"]) keys(command);
+      // A secret named by a plain relative path is still a secret, whatever the program.
+      for (const command of ["git add apps/api/.env", "git add certs/server.pem", "git add config/.ENV.local", "git add -- deploy/id_rsa", "git commit -m 'x' apps/api/.env", "cp certs/server.pem out", "mv apps/api/.env x"]) keys(command);
+      expect(bash("git add apps/api/.env.example", wt).tier).not.toBe("never-routine");
       for (const command of ["cat /etc/passwd", "cat ../x", "grep -r foo /etc", "ls ~", "cat /w/other/x"]) unknown(command);
       expect(bash("cat /w/wt/src/a.ts", wt)).toMatchObject({ tier: "check", safe: { optionId: "deny" } });
       expect(plainForPermit("Read", { file_path: "/home/op/.git-credentials" }, wt).tier).toBe("never-routine");
