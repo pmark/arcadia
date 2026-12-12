@@ -3153,3 +3153,13 @@ main[data-labs] {
 .tile[data-paused] .taskbar {
   opacity: var(--state-stale);
 }
+/* Code blocks (a worker's exact command on a permission card): wrap on a phone instead of scrolling sideways, and cap long ones. */
+.md-code {
+  max-height: 40vh;
+}
+@media (max-width: 700px) {
+  .md-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
