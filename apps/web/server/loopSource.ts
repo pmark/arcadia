@@ -328,11 +328,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       const target = p.plans.find((pl) => pl.id === id);
       if (!target) throw new OperatorError("not_found", `No plan ${id}`);
       if (!opts.startPlan) {
-        // An older loop: approve only, and only what the loop's own Start would accept.
+        // An older loop can't approve and launch under one lock; refuse rather than approve as a side effect.
         const refused = startRefusal(target);
-        if (refused) throw new OperatorError("conflict", refused);
-        const plan = guard(() => api.setPlanStatus(slug, id, "approved"));
-        return { plan, taskId: null, note: "Approved. This loop can't start a plan's first step by hand yet; update the Arcadia checkout." };
+        throw new OperatorError(refused ? "conflict" : "unavailable", refused ?? "This loop can't start a plan yet; update the Arcadia checkout.");
       }
       try {
         const started = await opts.startPlan(slug, id);

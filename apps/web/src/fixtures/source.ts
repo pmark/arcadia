@@ -378,6 +378,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const refused = startRefusal(plan);
       if (refused) throw new OperatorError("conflict", refused);
       if (!p.tasks.some((t) => t.planId === planId)) throw new OperatorError("conflict", `Plan ${planId} has no tasks; add at least one before approving.`);
+      // The loop's approval check: every step needs criteria (src/loop/model.ts setPlanStatus).
+      const bare = p.tasks.find((t) => t.planId === planId && t.acceptance.length === 0);
+      if (bare && plan.status !== "approved") throw new OperatorError("conflict", `Task "${bare.title}" has no acceptance criteria; every task needs at least one before approval.`);
       if (plan.status !== "approved") {
         plan.status = "approved";
         plan.approvedAt = now();

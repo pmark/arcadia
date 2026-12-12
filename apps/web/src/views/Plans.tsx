@@ -36,10 +36,12 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   // Start's answers, by plan: a started or approved plan moves to another group, so the note can't live in its button.
   const [notes, setNotes] = useState<Record<string, string>>({});
   const noteFor = (id: string) => (note: string) => setNotes((n) => ({ ...n, [id]: note }));
-  const withNote = (id: string, el: ReactNode) => (
+  // A note answers the press; once the plan has ended, stuck or needs the operator, its own state says more.
+  const stale = (state: PlanState) => state === "done" || state === "stuck" || state === "needs-you";
+  const withNote = (id: string, el: ReactNode, state: PlanState) => (
     <div key={id} className="stack plan-item">
       {el}
-      {notes[id] && (
+      {notes[id] && !stale(state) && (
         <p className="t-small plan-note" role="status">
           {notes[id]}
         </p>
@@ -76,7 +78,8 @@ export function PlansList({ project, people, current }: { project: FullProject; 
                 <FeaturedPlan project={project} people={people} plan={plan} state={state} />
               ) : (
                 <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />
-              )
+              ),
+              state
             )
           )}
         </section>
@@ -90,7 +93,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
           </button>
           {showDone &&
             groups.done.map(({ plan, state }) =>
-              withNote(plan.id, <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />)
+              withNote(plan.id, <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />, state)
             )}
         </section>
       )}

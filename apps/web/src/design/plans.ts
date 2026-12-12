@@ -66,10 +66,11 @@ export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState
   if (plan.status === "done") return "done";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
   if (mine.some((t) => t.status === "failed")) return "stuck";
+  // Every step finished: done, even if the plan was paused on the way.
+  if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
   // Otherwise a paused plan says so, even while a step runs: the loop starts no next step until Resume.
   if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "running")) return "running";
-  if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
   if (isHandLaunched(plan)) return "up-next";
   if (plan.status === "draft") return "draft";
   if (plan.status === "paused") return "paused";
@@ -96,7 +97,9 @@ export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopT
   // A paused plan always offers Resume, even when a step needs the operator.
   const paused = plan.status === "paused";
   if (isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
-  return tasks.some((t) => t.planId === plan.id && live(t));
+  // The loop approves only a plan whose every step has criteria (src/loop/model.ts setPlanStatus).
+  const mine = tasks.filter((t) => t.planId === plan.id);
+  return mine.some(live) && mine.every((t) => t.acceptance.length > 0);
 }
 
 export function startWord(plan: Pick<LoopPlan, "status">): string {
