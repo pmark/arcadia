@@ -1,0 +1,111 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { findCheckouts, originRepo } from "../src/loop/setUpBoard.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-setup-"));
+  temporary.push(dir);
+  return dir;
+}
+
+/** A folder that looks like a checkout of repo (only .git/config is read). */
+function checkout(at: string, repo: string, url = `git@github.com:${repo}.git`): string {
+  mkdirSync(path.join(at, ".git"), { recursive: true });
+  writeFileSync(path.join(at, ".git", "config"), `[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/other/x.git\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  return at;
+}
+
+class Launcher implements WorkerLauncher {
+  readonly name = "fake";
+  started: WorkerStartRequest[] = [];
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.started.push(request);
+    return { id: `w${this.started.length}`, sessionId: null };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return null;
+  }
+}
+
+const board = (repo?: string) => ({
+  title: "Focus Board",
+  projects: [{ slug: "trek", title: "Number Trek", goal: "Grow", ...(repo ? { repo } : {}) }],
+  steps: [{ code: "NT-1", project: "trek", kind: "agent", persona: "ellis", title: "Fix the score", detail: "It resets.", acceptance: ["Score keeps"] }]
+});
+
+describe("finding a board project's checkout", () => {
+  it("reads origin from .git/config and finds only real checkouts of that repo", () => {
+    const root = tempDir();
+    const main = checkout(path.join(root, "Dev", "math-game"), "pmark/math-game");
+    expect(originRepo(main)).toBe("pmark/math-game");
+    checkout(path.join(root, "Dev", "other"), "pmark/other");
+    // Inside node_modules, a hidden folder, or a worktree (.git is a file): never a candidate.
+    checkout(path.join(root, "Dev", "node_modules", "math-game"), "pmark/math-game");
+    checkout(path.join(root, ".cache", "math-game"), "pmark/math-game");
+    mkdirSync(path.join(root, "Dev", "wt"), { recursive: true });
+    writeFileSync(path.join(root, "Dev", "wt", ".git"), "gitdir: /elsewhere\n");
+    // A repository is never entered, so one nested inside the checkout doesn't count either.
+    checkout(path.join(main, "vendor-copy"), "pmark/math-game");
+    expect(findCheckouts("PMark/Math-Game", root).map((c) => c.path)).toEqual([main]);
+  });
+
+  it("sets up the only checkout, and offers the choices when there are several or none", () => {
+    const root = tempDir();
+    const api = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    api.importBoard(board("pmark/math-game"));
+    // Nothing found yet: the import left it for the operator.
+    expect(api.board().projects[0].registered).toBe(false);
+    const none = api.setUpBoardProject("trek");
+    expect(none).toMatchObject({ state: "choose", candidates: [] });
+    if (none.state === "choose") expect(none.reason).toMatch(/No copy of pmark\/math-game/);
+
+    const a = checkout(path.join(root, "Dev", "math-game"), "pmark/math-game", "https://github.com/pmark/math-game");
+    const b = checkout(path.join(root, "old", "math-game"), "pmark/math-game");
+    const two = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    two.importBoard(board("pmark/math-game"));
+    const choose = two.setUpBoardProject("trek");
+    expect(choose.state).toBe("choose");
+    if (choose.state === "choose") expect(choose.candidates.map((c) => c.path).sort()).toEqual([a, b].sort());
+    // Picking one registers it there, and nothing inside the checkout is written.
+    expect(two.setUpBoardProject("trek", a)).toMatchObject({ state: "registered", path: a, already: false });
+    expect(two.getProject("trek").repoPath).toBe(a);
+    expect(two.setUpBoardProject("trek")).toMatchObject({ state: "registered", already: true });
+  });
+
+  it("refuses a folder of another repository, or one another Project uses", () => {
+    const root = tempDir();
+    const api = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    const wrong = checkout(path.join(root, "x"), "pmark/other");
+    const used = checkout(path.join(root, "y"), "pmark/math-game");
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: used });
+    api.importBoard(board("pmark/math-game"));
+    expect(() => api.setUpBoardProject("trek", wrong)).toThrow(/checkout of pmark\/other, not pmark\/math-game/);
+    expect(() => api.setUpBoardProject("trek", used)).toThrow(/already the folder of the ppn Project/);
+    expect(() => api.setUpBoardProject("trek", tempDir())).toThrow(/Projects live inside/);
+  });
+
+  it("sets a project up on import, and on a launch press, when its checkout is the only one", async () => {
+    const root = tempDir();
+    const where = checkout(path.join(root, "Dev", "trek"), "pmark/trek");
+    const api = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    api.importBoard(board("pmark/trek"));
+    expect(api.board().projects[0].registered).toBe(true);
+    expect(api.getProject("trek").repoPath).toBe(where);
+
+    // Registered by hand later on: a launch press still sets it up first.
+    const later = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: tempDir() }, () => new Date("2026-12-12T12:00:00Z"));
+    later.importBoard(board("pmark/trek"));
+    expect(later.board().projects[0].registered).toBe(false);
+    const launcher = new Launcher();
+    await expect(later.launchBoardStep("NT-1", { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) })).rejects.toThrow(/Number Trek isn't set up yet\. No copy of pmark\/trek/);
+  });
+});
