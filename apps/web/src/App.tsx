@@ -155,6 +155,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <ActivityTicker quiet={phone} />}
       {!phone && <Weather />}
       {labs && <Switcher button={!phone} />}
+      {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}
       {phone ? <MoreMenu labs={labs} /> : <SchemeSwitch />}
     </div>
@@ -226,7 +227,6 @@ function MoreMenu({ labs }: { labs: boolean }) {
         ref={button}
         type="button"
         className="btn btn-quiet more-button"
-        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={id}
         aria-label={`More${alarm && w ? `. ${w.line}` : ""}`}
@@ -299,6 +299,15 @@ function MoreMenu({ labs }: { labs: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** On a desk, the typed command line and the caption history open from here (a phone has them in More). */
+function TypeCommandButton() {
+  return (
+    <button type="button" className="btn btn-quiet" onClick={(e) => openDock(e.currentTarget)} aria-label="Type a command" title="Type a command; captions so far">
+      <KeysGlyph />
+    </button>
   );
 }
 

@@ -16,8 +16,10 @@ export function Clamp({ lines = 3, children, className = "" }: { lines?: number;
     const check = () => setOver(el.scrollHeight > el.clientHeight + 1);
     check();
     if (typeof ResizeObserver === "undefined") return;
+    // Watch the content as well as the capped box: a late font swap changes the content's height, not the box's.
     const ro = new ResizeObserver(check);
     ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
   }, [open, children]);
   return (

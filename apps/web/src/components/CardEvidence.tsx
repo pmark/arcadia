@@ -78,11 +78,20 @@ function Picture({ src, alt, onOpen }: { src: string; alt: string; onOpen: (p: {
  * bookmark at real size, and a phone home-screen tile, on light and dark.
  */
 function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: string; url: (file: string) => string; onOpen: (p: { src: string; alt: string }) => void }) {
+  // A desk shows light and dark side by side; a phone shows one at a time, switched here.
+  const [shown, setShown] = useState<"light" | "dark">("light");
   return (
     <figure className="evidence-figure">
+      <span className="seg icon-side-switch" role="group" aria-label="Screen">
+        {(["light", "dark"] as const).map((side) => (
+          <button key={side} type="button" aria-pressed={shown === side} onClick={() => setShown(side)}>
+            {side === "light" ? "Light" : "Dark"}
+          </button>
+        ))}
+      </span>
       <div className="evidence-icons">
         {(["light", "dark"] as const).map((side) => (
-          <div key={side} className="icon-stage" data-side={side}>
+          <div key={side} className="icon-stage" data-side={side} data-shown={shown === side ? "" : undefined}>
             <span className="t-label">{side === "light" ? "Light" : "Dark"}</span>
             <div className="icon-tabs" aria-hidden="true">
               {items.map((item) => (
@@ -92,11 +101,11 @@ function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: s
                 </span>
               ))}
             </div>
-            {/* Screen readers and the keyboard get one set of icons; the dark copy is for eyes only. */}
-            <ul className="icon-tiles" aria-label="The icons" aria-hidden={side === "dark" ? true : undefined}>
+            {/* Screen readers and the keyboard get one set of icons, the shown one; the other copy is for eyes only. */}
+            <ul className="icon-tiles" aria-label="The icons" aria-hidden={side !== shown ? true : undefined}>
               {items.map((item) => (
                 <li key={item.file} className="icon-tile">
-                  <button type="button" className="icon-open" tabIndex={side === "dark" ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} Open full size.`}>
+                  <button type="button" className="icon-open" tabIndex={side !== shown ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} Open full size.`}>
                     <img className="icon-at-tile" src={url(item.file)} alt="" />
                   </button>
                   <img className="icon-at-toolbar" src={url(item.file)} alt="" aria-hidden="true" />

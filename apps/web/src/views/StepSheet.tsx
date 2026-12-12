@@ -147,8 +147,9 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
         </h2>
         {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
         <p className="t-small" style={{ margin: 0 }}>
-          {step.minutes ? `About ${step.minutes} minutes. ` : ""}
-          {allDone ? `All ${lines.length} done.` : `Step ${current + 1} of ${lines.length}.`} Your ticks are saved, so you can stop and come back.
+          {step.minutes ? `About ${step.minutes} min · ` : ""}
+          {allDone ? `All ${lines.length} done.` : `Step ${current + 1} of ${lines.length}`}
+          <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
         </p>
         <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Step ${i + 1}` }))} label="Your steps" />
       </header>
@@ -182,7 +183,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
           </>
         ) : (
           <>
-            <span className="t-small">{allDone ? "That's every step." : "Mark it done whenever it's finished."}</span>
+            <span className="t-small">{allDone ? "That's every step." : ""}</span>
             <button
               type="button"
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}

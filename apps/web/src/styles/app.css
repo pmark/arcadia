@@ -2951,3 +2951,222 @@ main[data-labs] {
   padding: var(--space-gap-tight) var(--space-gap-related);
   border-radius: var(--radius-round);
 }
+
+/* ---------- Minimal pass 2: compact rows that open in place ---------- */
+/* A folded project is one line: mark, name, (route on a desk), "3/14", one count, chevron. */
+.project-toggle {
+  display: flex;
+}
+.project-toggle .project-name {
+  flex: 0 1 auto;
+}
+.project-toggle .project-route {
+  flex: 1 1 4rem;
+  min-width: 0;
+}
+.project-toggle .project-sum {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 700px) {
+  .project-toggle .project-name {
+    flex: 1 1 auto;
+  }
+}
+/* Amber badges carry dark ink in both schemes (white on light-mode amber is under 4.5:1). */
+.count:not([data-tone]) {
+  color: var(--color-ink-primary);
+}
+:root[data-scheme="dark"] .count:not([data-tone]) {
+  color: var(--color-ink-inverse);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .count:not([data-tone]) {
+    color: var(--color-ink-inverse);
+  }
+}
+.stage-eyebrow {
+  color: var(--color-ink-secondary);
+}
+/* Projects: one compact row per project on a phone, a calm tile on a desk. */
+.needs-row {
+  text-decoration: none;
+  color: inherit;
+  min-height: var(--size-target-min);
+  padding-block: var(--space-gap-tight);
+}
+.tile-summary {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--color-ink-secondary);
+}
+@media (max-width: 700px) {
+  .portfolio-grid {
+    gap: var(--space-gap-related);
+  }
+  .tile {
+    border-top-width: 0;
+    border-left: 3px solid var(--color-brand-accent);
+    padding-block: var(--space-gap-related);
+    gap: var(--space-gap-tight);
+  }
+  .tile-new {
+    border-left-style: dashed;
+    border-left-color: var(--color-line-strong);
+  }
+  .tile-summary {
+    display: none;
+  }
+}
+/* Card options: the label for each, the consequence only for the chosen one. The others' consequences stay in the page for screen readers. */
+.option[aria-checked="false"] .option-consequence {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Icon evidence: side by side on a desk; one screen at a time on a phone, switched by Light | Dark. */
+.icon-side-switch {
+  display: none;
+}
+@media (max-width: 700px) {
+  .icon-side-switch {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+  .icon-stage:not([data-shown]) {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .icon-side-switch {
+    width: fit-content;
+    margin-bottom: var(--space-gap-tight);
+  }
+  .icon-stage > .t-label {
+    display: none;
+  }
+}
+/* Project room: on a phone, one row of four views, and the map's own tabs step aside. */
+@media (max-width: 900px) {
+  .pane-map > .tabs {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  /* The chrome already names the project with its mark: the room's head keeps status, memory and Pause. */
+  .project-head-mark {
+    display: none;
+  }
+  .project-head .project-title,
+  .project-head .pause-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .project-head {
+    padding-block: var(--space-gap-tight);
+  }
+}
+/* One line, with the rest on hover and in the accessible text: crew purposes, doc descriptions. */
+.clip-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-ink-secondary);
+}
+.persona > .stack {
+  min-width: 0;
+}
+.node > .grow {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .persona {
+    padding: var(--space-gap-related) var(--space-inset-control);
+  }
+}
+
+/* ---------- Quinn's phone check (2026-12-12) ---------- */
+/* Overlays the eye reads through: an opaque base under the raised surface (a blurred parent stops their own blur). */
+.more-panel,
+.switcher {
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+/* Go to: the place sits under its title, so a long place never squeezes the title on a phone. */
+.switch-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-gap-related);
+}
+.switch-label {
+  flex: 1;
+  min-width: 0;
+}
+.switch-where {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .switch-text {
+    flex-direction: column;
+    gap: 0;
+    padding-block: var(--space-gap-tight);
+  }
+  .switch-where {
+    max-width: 100%;
+  }
+}
+/* Every tab and toggle is a full target. */
+.seg button,
+.seg .seg-item {
+  min-height: var(--size-target-min);
+}
+.tile-new {
+  min-height: var(--size-target-min);
+}
+/* Folds keep the browser's own disclosure triangle (list-item), padded to a full target. */
+.record > summary,
+.msg[data-from="system"] details > summary {
+  display: list-item;
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+}
+/* A paused tile dims its marks and bar, never its words (opacity on text failed contrast). */
+.tile[data-paused] {
+  opacity: 1;
+}
+.tile[data-paused] .mark,
+.tile[data-paused] .taskbar {
+  opacity: var(--state-stale);
+}
+/* Code blocks (a worker's exact command on a permission card): wrap on a phone instead of scrolling sideways, and cap long ones. */
+.md-code {
+  max-height: 40vh;
+}
+@media (max-width: 700px) {
+  .md-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+/* The phone menu scrolls inside itself on a short screen (landscape), so its last row is never cut off. */
+.more-panel {
+  max-height: calc(100dvh - var(--size-target-min) * 2);
+  overflow-y: auto;
+}

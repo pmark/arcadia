@@ -47,9 +47,11 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
     <div className="project" data-pane={pane}>
       <Stale read={project} />
       <header className="project-head row panel">
-        <Mark brand={p.brand} size="xl" fallback={p.title} />
+        <span className="project-head-mark">
+          <Mark brand={p.brand} size="xl" fallback={p.title} />
+        </span>
         <div className="grow">
-          <h1 className="t-title">{p.title}</h1>
+          <h1 className="t-title project-title">{p.title}</h1>
           <StatusPair status={health} size="sm" word={p.settings.paused ? "Paused" : undefined} />
         </div>
         <MemoryChip slug={slug} people={crew} />
@@ -62,18 +64,27 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           title={p.settings.paused ? "Resume: the loop may start this project's tasks again." : "Pause: the loop starts no new tasks here. Running ones finish."}
         >
           <PauseGlyph paused={p.settings.paused} />
-          {p.settings.paused ? "Resume" : "Pause"}
+          <span className="pause-word">{p.settings.paused ? "Resume" : "Pause"}</span>
         </button>
       </header>
       {pauseError && <Failed error={pauseError} />}
 
-      <nav className="seg pane-switch" aria-label="Pane">
+      {/* Phone: one row of four (Talk, Map, Docs, Crew). The desk shows Talk beside the map, which has its own tabs. */}
+      <nav className="seg pane-switch" aria-label="Views">
         <button type="button" aria-pressed={pane === "talk"} onClick={() => setPane("talk")}>
           Talk
         </button>
-        <button type="button" aria-pressed={pane === "map"} onClick={() => setPane("map")}>
-          Map
-        </button>
+        {(["map", "docs", "crew"] as const).map((t) => (
+          <a
+            key={t}
+            className="seg-item"
+            href={href({ name: "project", slug, tab: t, sheet: null })}
+            aria-current={pane === "map" && tab === t ? "page" : undefined}
+            onClick={() => setPane("map")}
+          >
+            {t === "map" ? "Map" : t === "docs" ? "Docs" : "Crew"}
+          </a>
+        ))}
       </nav>
 
       <section aria-label="Conversation" className="pane-talk">

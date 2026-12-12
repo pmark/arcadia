@@ -14,13 +14,13 @@ export function Crew({ project, people }: { project: FullProject; people: Person
         const holding = open.filter((t) => t.persona === p.id);
         return (
           <div key={p.id} className="persona panel-sunken" style={{ opacity: holding.length ? 1 : "var(--state-stale)" }}>
-            <Insignia persona={p.id} size="xl" plate people={people} />
+            <Insignia persona={p.id} size="lg" plate people={people} />
             <div className="stack" style={{ gap: "var(--space-gap-tight)" }}>
               <div className="row">
                 <span className="t-heading">{p.name}</span>
                 <span className="t-label">{p.title}</span>
               </div>
-              <span className="t-small">{p.purpose}</span>
+              <span className="t-small clip-line" title={p.purpose}>{p.purpose}</span>
               {holding.length > 0 && (
                 <div className="row-tight" aria-label={`${holding.length} open tasks`}>
                   {holding.map((t) => (
