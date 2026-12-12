@@ -12,8 +12,8 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
  * own transcript drawn as a conversation, and Resume, which continues that
- * session with the operator's words as a new attempt. Writing to a running
- * worker is not offered; the operator resumes once it stops.
+ * session with the operator's words as a new attempt (or, while it runs, leaves
+ * the worker a note it reads after its next step).
  */
 
 /** The task's session, or null when the host has sessions off or the task has none. */
@@ -305,18 +305,18 @@ const GROUP: Record<string, string> = {
   Bash: "run"
 };
 
-/** Resume: the only way to write to a session in this version. */
+/**
+ * Writing to the session. While the worker runs, a note it reads after its
+ * next step ("Tell {who}"); once it has stopped, Resume starts a new attempt
+ * that picks the same session back up. Both go through resumeTask.
+ */
 function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; who: string; session: TaskSession }) {
   const { run, busy, error } = useWrite();
   const [text, setText] = useState("");
-  if (session.running) {
-    return (
-      <p className="t-small" style={{ margin: 0 }}>
-        {who} is working. Once {who} stops, you can write here to pick the session back up.
-      </p>
-    );
-  }
-  if (session.resumeRefusal) {
+  const [sent, setSent] = useState<string | null>(null);
+  const live = session.running;
+  // A running task's refusal still reads "running": check running first.
+  if (!live && session.resumeRefusal) {
     return (
       <p className="t-small" style={{ margin: 0 }}>
         {session.resumeRefusal}
@@ -327,10 +327,13 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
     const t = text.trim();
     if (!t || busy) return;
     setText("");
+    setSent(null);
     const ok = await run((s) => s.resumeTask(slug, task.id, t));
     if (!ok) setText(t);
+    else if (live) setSent(`Sent. ${who} gets this after the next step.`);
   };
   const id = `resume-${task.id}`;
+  const label = live ? `Tell ${who}` : `Ask ${who} to keep going`;
   return (
     <>
       <form
@@ -341,28 +344,32 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
         }}
       >
         <label className="sr-only" htmlFor={id}>
-          Ask {who} to keep going
+          {label}
         </label>
         <textarea
           id={id}
           rows={1}
           value={text}
           maxLength={4000}
-          placeholder={`Ask ${who} to keep going…`}
-          onChange={(e) => setText(e.target.value)}
+          placeholder={`${label}…`}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (sent) setSent(null);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void send();
             }
           }}
+          aria-describedby={`${id}-hint`}
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
-          Resume
+          {live ? "Send" : "Resume"}
         </button>
       </form>
-      <p className="t-small" style={{ margin: 0 }}>
-        Sending starts a new attempt that picks up this same session.
+      <p id={`${id}-hint`} className="t-small" style={{ margin: 0 }} role="status">
+        {sent ?? (live ? `${who} is working and gets this after the next step.` : "Sending starts a new attempt that picks up this same session.")}
       </p>
       {error && <Failed error={error instanceof OperatorError ? error : new Error(error.message)} />}
     </>
