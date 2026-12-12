@@ -17,6 +17,8 @@ import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts"
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
 import { memoryForTurn } from "./memory.ts";
 import { preferencesPath, readPreferences } from "./preferences.ts";
+import { learnedLines, takeCitations, type LearnedStore } from "./learned.ts";
+import type { LearnedMark } from "../src/contract/learned.ts";
 import type { TurnInput } from "../src/contract/ask.ts";
 import { pictureRef } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
@@ -87,6 +89,10 @@ export interface CoordinatorChatOptions {
   reportTimeoutMs?: number;
   /** Where pictures pasted into the conversation are kept (pictures.ts). Absent, a turn with pictures is refused. */
   pictures?: PictureStore;
+  /** What Arcadia has learned (learned.ts): its Learned block goes into every turn, and [L12] citations become marks. */
+  learned?: LearnedStore;
+  /** The Project that is Arcadia itself. */
+  selfSlug?: string;
 }
 
 export interface CoordinatorReport {
@@ -140,8 +146,19 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
     // The Project's memory: its docs index (and, for a fresh session, where the work stands).
     const docs = await opts.source.docs(slug).catch(() => null);
-    const preferences = opts.stateDir ? readPreferences(preferencesPath(opts.stateDir)) : [];
-    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences });
+    // With learning off after the old file was imported (and renamed), its words are still read.
+    const preferences = !opts.learned && opts.stateDir ? (readPreferences(preferencesPath(opts.stateDir)).length ? readPreferences(preferencesPath(opts.stateDir)) : readPreferences(`${preferencesPath(opts.stateDir)}.imported`)) : [];
+    // A store that can't be read leaves the block out for this turn rather than failing the conversation.
+    let learned: string[] | undefined;
+    if (opts.learned) {
+      try {
+        learned = learnedLines(opts.learned.forProject(slug, opts.selfSlug), now());
+      } catch (error) {
+        console.warn(`[arcadia] ${slug}: learned file unreadable: ${error instanceof Error ? error.message : String(error)}`);
+        learned = [];
+      }
+    }
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned });
     return { thread, cards, resume, context, memory };
   };
 
@@ -159,6 +176,18 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
     if (failed) sessions.delete(input.slug);
     return { final, failed };
+  };
+
+  /** The reply without its [L12] citations, and an "applied" mark for each cited learning in force here (counted as used). */
+  const applied = (text: string, slug: string, messageId: string): { text: string; marks: LearnedMark[] } => {
+    const cited = takeCitations(text);
+    if (!opts.learned || cited.ids.length === 0) return { text: cited.text, marks: [] };
+    try {
+      const used = opts.learned.markUsed(cited.ids, { project: slug, messageId }, opts.selfSlug);
+      return { text: cited.text, marks: used.map((l) => ({ id: l.id, change: "applied", text: l.text, scope: l.scope })) };
+    } catch {
+      return { text: cited.text, marks: [] };
+    }
   };
 
   return {
@@ -190,6 +219,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       res.on("close", onClose);
       try {
         const { thread, cards, resume, context, memory } = await prepare(slug, project);
+        const marks: LearnedMark[] = [];
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
         const skin = isTldrAsk(text) ? ("tldr" as const) : undefined;
         let snapshot: string[] | undefined;
@@ -223,7 +253,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           context,
           resume,
           signal: abort.signal,
-          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode }),
+          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, onLearned: (mark) => void marks.push(mark) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
@@ -235,18 +265,22 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
         if (abort.signal.aborted && !final.trim()) {
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }] });
+          // What the turn saved still gets its mark, so the operator can see it and undo it.
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])] });
           return;
         }
 
         // A failed turn is a system note, even if some text streamed before the failure.
         const answered = !failed && !!final.trim();
+        const replyId = id();
+        const said_ = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        const allMarks = [...marks, ...said_.marks];
         const reply: ConversationMessage = {
-          id: id(),
+          id: replyId,
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? final.trim() : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }]
+          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : [])]
         };
         await opts.log.append(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
@@ -278,12 +312,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           outcome = { final: "", failed: error instanceof Error ? error.message : String(error) };
         }
         const answered = !outcome.failed && !abort.signal.aborted && !!outcome.final.trim();
+        const replyId = id();
+        const said = answered ? applied(outcome.final.trim(), slug, replyId) : { text: report.fallback, marks: [] };
         await opts.log.append({
-          id: id(),
+          id: replyId,
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? outcome.final.trim() : report.fallback }, ...(report.parts ?? [])]
+          parts: [{ kind: "text", text: said.text }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])]
         });
         // It has seen everything up to the report; its own reply is in its session.
         const last = thread.at(-1);
