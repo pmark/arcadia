@@ -346,6 +346,12 @@ describe("plain-language asks", () => {
         expect(card.undo, command).not.toBe("Nothing changes");
         expect(card.safe.optionId, command).not.toBe("allow");
       }
+      for (const command of ["npx ruff format src", "npx swiftlint autocorrect"]) expect(bash(command, wt).undo, command).not.toBe("Nothing changes");
+      expect(bash("npx tsc -p .", wt).sentence).not.toBe(bash("npx tsc --noEmit -p .", wt).sentence);
+      const long = plainForPermit("Bash", { command: `echo ${"x".repeat(5000)}` }, wt);
+      expect(long.request!.length).toBeLessThan(3100);
+      expect(long.request).toMatch(/more characters not shown$/);
+      expect(long.sentence).toBe(UNKNOWN_SENTENCE);
       expect(bash("pnpm run lint:ci", wt).undo).toBe("Nothing changes");
       expect(bash("pnpm format:check", wt).undo).toBe("Nothing changes");
     });

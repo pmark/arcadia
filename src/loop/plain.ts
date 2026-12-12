@@ -15,7 +15,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describeAsk } from "./permit.js";
+import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
 
 /**
  * routine: harmless in the worker's own copy (tests, builds, reading).
@@ -71,7 +71,11 @@ function unknown(): PlainAsk {
  */
 export function plainForPermit(tool: string, input: Record<string, unknown>, context: PlainContext = {}, options?: readonly { id: string; label: string }[]): PlainAsk {
   // A request too long to show in full can't be explained either: the card can only refuse it.
-  const result = { ...(describeAsk(tool, input).complete ? permitRow(tool, input, context) : unknown()), request: exactRequest(tool, input) };
+  const full = exactRequest(tool, input);
+  // The card shows at most what permit.ts keeps; past that it says so, and refuses.
+  const shown = full.length > ASK_DETAIL_MAX;
+  const request = shown ? `${full.slice(0, ASK_DETAIL_MAX)}\n… ${full.length - ASK_DETAIL_MAX} more characters not shown` : full;
+  const result = { ...(describeAsk(tool, input).complete && !shown ? permitRow(tool, input, context) : unknown()), request };
   if (!options) return result;
   const offered = options.find((option) => option.id === result.safe.optionId);
   // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
@@ -943,6 +947,11 @@ function testPiece(args: string[]): Piece {
 
 function checkToolPiece(tool: string, args: string[]): Piece {
   if (tool === "tsc" && args.some((arg) => arg === "--build" || arg === "-b")) return { kind: "build" };
+  // tsc writes its output unless told not to.
+  if (tool === "tsc" && !args.some((arg) => arg === "--noEmit" || arg === "--noEmit=true")) return { kind: "build" };
+  // "ruff format" and "swiftlint autocorrect" rewrite files unless only checking.
+  if (tool === "ruff" && args.includes("format") && !args.some((arg) => arg === "--check" || arg === "--diff")) return { kind: "unknown" };
+  if (tool === "swiftlint" && (args.includes("autocorrect") || args.includes("--autocorrect"))) return { kind: "unknown" };
   // A fix or write mode rewrites files, so it isn't "nothing changes".
   if (args.some((arg) => /^(--fix|--fix-dry-run=false|--write|-w|--update|-u|--apply|--unsafe)$|^--fix=/.test(arg))) return { kind: "unknown" };
   return { kind: "check" };

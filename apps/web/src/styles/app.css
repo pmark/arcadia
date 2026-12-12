@@ -576,7 +576,7 @@ a {
 .plain-fact dd {
   margin: 0;
 }
-/* The exact request on an ask that isn't routine: compact, wrapping, never scrolled out of sight. */
+/* The exact request on every open ask: compact and wrapping; a long one scrolls inside its box. */
 .plain-command {
   display: block;
   white-space: pre-wrap;
