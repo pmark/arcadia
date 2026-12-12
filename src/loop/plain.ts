@@ -1341,6 +1341,8 @@ function realNearest(place: string): string | null {
  */
 function resolveAll(target: string, where: Where): string[] | null {
   if (target === "" || target.startsWith("~") || target.split("/").some((part) => /^\.[*?[]/.test(part))) return null;
+  // "a/../b" can't be read by name ("a" may be a link), absolute or not.
+  if (climbsBack(target)) return null;
   if (path.isAbsolute(target)) {
     if (!where.root) return null;
     const resolved = path.resolve(target);
@@ -1349,7 +1351,7 @@ function resolveAll(target: string, where: Where): string[] | null {
     return [path.relative(where.root, resolved)];
   }
   // Without a known worktree no place can be checked, and "a/../b" can't be read by name.
-  if (!where.root || climbsBack(target)) return null;
+  if (!where.root) return null;
   const root = where.root;
   const realRoot = realOrSelf(root);
   const reached: string[] = [];
