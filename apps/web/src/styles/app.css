@@ -2935,3 +2935,19 @@ main[data-labs] {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* The badge's ink: dark on amber in both schemes (white on light-mode amber is under 4.5:1). */
+.nav-badge {
+  color: var(--color-ink-primary);
+}
+:root[data-scheme="dark"] .nav-badge {
+  color: var(--color-ink-inverse);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .nav-badge {
+    color: var(--color-ink-inverse);
+  }
+}
+.panel.focus-header {
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-round);
+}

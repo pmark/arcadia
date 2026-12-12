@@ -24,49 +24,45 @@ interface Item {
  * A combobox with a listbox, so screen readers and the keyboard get the same
  * thing the eye does.
  */
+/** Where focus returns when the switcher closes: whatever opened it. */
+let opener: HTMLElement | null = null;
+
+/** Opens the switcher from elsewhere (the phone header's menu), returning focus to `from` on close. */
+export function openSwitcher(from: HTMLElement | null): void {
+  opener = from;
+  setUi({ switcher: true });
+}
+
 export function Switcher({ button = true }: { button?: boolean }) {
   const { switcher: open } = useUi();
-  const setOpen = (o: boolean | ((o: boolean) => boolean)) => setUi({ switcher: typeof o === "function" ? o(uiNow().switcher) : o });
-  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        opener.current = document.activeElement as HTMLElement | null;
-        setOpen((o) => !o);
+        if (uiNow().switcher) close();
+        else openSwitcher(document.activeElement as HTMLElement | null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // Opened from elsewhere (the header's menu): return focus to whatever had it.
-  useEffect(() => {
-    if (open && !opener.current) opener.current = document.activeElement as HTMLElement | null;
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    opener.current?.focus?.();
-    opener.current = null;
-  };
   return (
     <>
       {button && (
-        <button
-          type="button"
-          className="btn btn-quiet"
-          onClick={(e) => {
-            opener.current = e.currentTarget;
-            setOpen(true);
-          }}
-          aria-label="Go to (Ctrl+K)"
-          title="Go to (Ctrl+K or Cmd+K)"
-        >
+        <button type="button" className="btn btn-quiet" onClick={(e) => openSwitcher(e.currentTarget)} aria-label="Go to (Ctrl+K)" title="Go to (Ctrl+K or Cmd+K)">
           <SearchGlyph />
         </button>
       )}
       {open && <SwitcherDialog onClose={close} />}
     </>
   );
+}
+
+function close(): void {
+  setUi({ switcher: false });
+  const back = opener;
+  opener = null;
+  if (back?.isConnected) back.focus();
 }
 
 export function SearchGlyph() {

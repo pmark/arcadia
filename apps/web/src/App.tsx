@@ -5,9 +5,9 @@ import { href, usePlace, type Place } from "./client/router.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
 import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
 import { ActivityTicker } from "./components/Activity.tsx";
-import { SearchGlyph, Switcher } from "./components/Switcher.tsx";
-import { setUi, usePhone } from "./client/ui.ts";
-import { CaptionDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
+import { openSwitcher, SearchGlyph, Switcher } from "./components/Switcher.tsx";
+import { usePhone } from "./client/ui.ts";
+import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
 import { Remote } from "./views/Remote.tsx";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark } from "./components/Mark.tsx";
@@ -197,7 +197,15 @@ function MoreMenu({ labs }: { labs: boolean }) {
     if (!open) return;
     panel.current?.querySelector<HTMLElement>("button, a")?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        close();
+      }
+    };
+    // Tabbing out of the open menu closes it, so it never lingers behind the focus.
+    const onFocus = (e: FocusEvent) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !button.current?.contains(t)) close(false);
     };
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
@@ -205,22 +213,20 @@ function MoreMenu({ labs }: { labs: boolean }) {
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onDown);
+    window.addEventListener("focusin", onFocus);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("focusin", onFocus);
     };
   }, [open]);
-  const then = (f: () => void) => () => {
-    close(false);
-    f();
-  };
   return (
     <div className="more">
       <button
         ref={button}
         type="button"
         className="btn btn-quiet more-button"
-        aria-haspopup="true"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={id}
         aria-label={`More${alarm && w ? `. ${w.line}` : ""}`}
@@ -254,13 +260,27 @@ function MoreMenu({ labs }: { labs: boolean }) {
             </div>
           )}
           {labs && (
-            <button type="button" className="btn btn-quiet menu-item" onClick={then(() => setUi({ switcher: true }))}>
+            <button
+              type="button"
+              className="btn btn-quiet menu-item"
+              onClick={() => {
+                close();
+                openSwitcher(button.current);
+              }}
+            >
               <SearchGlyph />
               <span className="grow">Go to…</span>
             </button>
           )}
           {labs && (
-            <button type="button" className="btn btn-quiet menu-item" onClick={then(() => setUi({ dock: true }))}>
+            <button
+              type="button"
+              className="btn btn-quiet menu-item"
+              onClick={() => {
+                close();
+                openDock(button.current);
+              }}
+            >
               <KeysGlyph />
               <span className="grow">Type a command</span>
             </button>
@@ -303,6 +323,7 @@ let schemeNow: Scheme = (() => {
 const schemeSubs = new Set<() => void>();
 function applyScheme(scheme: Scheme) {
   schemeNow = scheme;
+  if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (scheme === "auto") delete root.dataset.scheme;
   else root.dataset.scheme = scheme;
@@ -313,7 +334,7 @@ function applyScheme(scheme: Scheme) {
   }
   schemeSubs.forEach((f) => f());
 }
-applyScheme(schemeNow);
+if (typeof document !== "undefined") applyScheme(schemeNow);
 function useScheme(): [Scheme, (s: Scheme) => void] {
   const scheme = useSyncExternalStore(
     (f) => {

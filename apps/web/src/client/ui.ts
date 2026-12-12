@@ -38,8 +38,13 @@ export function usePhone(): boolean {
     const mq = query();
     if (!mq) return;
     const on = () => setPhone(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    // Older Safari has only addListener.
+    if (mq.addEventListener) {
+      mq.addEventListener("change", on);
+      return () => mq.removeEventListener("change", on);
+    }
+    mq.addListener(on);
+    return () => mq.removeListener(on);
   }, []);
   return phone;
 }

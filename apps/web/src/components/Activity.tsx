@@ -45,46 +45,50 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
   );
   // Zero is never drawn: with nothing running and nothing new, only the live region stays.
   // `quiet` (a phone header) keeps the announcements and earcons and leaves the drawing to the menu.
-  if (quiet || (working === 0 && !latest)) return politely;
+  const drawn = !quiet && (working > 0 || !!latest);
   return (
-    <details className="activity">
-      <summary className="btn btn-quiet" aria-label={`Activity. ${crewLine}.${latest ? ` Latest: ${latest.text}.` : ""}`}>
-        <StatusGlyph status={working ? "working" : "idle"} size="md" label={crewLine} />
-        <span className="t-label" aria-hidden="true">
-          {working}
-        </span>
-        {latest && (
-          <span key={latest.id} className="activity-latest t-small" aria-hidden="true">
-            <StatusGlyph status={latest.status} size="sm" />
-            {latest.text}
-          </span>
-        )}
-      </summary>
-      <div className="activity-list panel">
-        <p className="t-small" style={{ margin: 0 }}>
-          {crewLine}.
-        </p>
-        {events.length === 0 ? (
-          <p className="t-small muted" style={{ margin: 0 }}>
-            Changes since you opened Arcadia appear here.
-          </p>
-        ) : (
-          <ol aria-label="Recent activity">
-            {[...events].reverse().map((e) => (
-              <li key={e.id}>
-                <a className="ref" href={e.project ? href({ name: "project", slug: e.project, tab: "map", sheet: null }) : href({ name: "portfolio" })}>
-                  <StatusGlyph status={e.status} size="sm" />
-                  <span className="t-small">{e.text}</span>
-                  <time className="t-label" dateTime={e.at}>
-                    {new Date(e.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
-                  </time>
-                </a>
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
+    <>
       {politely}
-    </details>
+      {drawn && (
+        <details className="activity">
+          <summary className="btn btn-quiet" aria-label={`Activity. ${crewLine}.${latest ? ` Latest: ${latest.text}.` : ""}`}>
+            <StatusGlyph status={working ? "working" : "idle"} size="md" label={crewLine} />
+            <span className="t-label" aria-hidden="true">
+              {working}
+            </span>
+            {latest && (
+              <span key={latest.id} className="activity-latest t-small" aria-hidden="true">
+                <StatusGlyph status={latest.status} size="sm" />
+                {latest.text}
+              </span>
+            )}
+          </summary>
+          <div className="activity-list panel">
+            <p className="t-small" style={{ margin: 0 }}>
+              {crewLine}.
+            </p>
+            {events.length === 0 ? (
+              <p className="t-small muted" style={{ margin: 0 }}>
+                Changes since you opened Arcadia appear here.
+              </p>
+            ) : (
+              <ol aria-label="Recent activity">
+                {[...events].reverse().map((e) => (
+                  <li key={e.id}>
+                    <a className="ref" href={e.project ? href({ name: "project", slug: e.project, tab: "map", sheet: null }) : href({ name: "portfolio" })}>
+                      <StatusGlyph status={e.status} size="sm" />
+                      <span className="t-small">{e.text}</span>
+                      <time className="t-label" dateTime={e.at}>
+                        {new Date(e.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+                      </time>
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </details>
+      )}
+    </>
   );
 }

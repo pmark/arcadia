@@ -21,7 +21,7 @@ export function VoiceButtons({ readAloud = true }: { readAloud?: boolean }) {
         className="btn mic"
         data-state={state.toLowerCase()}
         aria-pressed={v.canListen ? v.listening : undefined}
-        onClick={v.canListen ? v.toggleListen : () => setUi({ dock: !uiNow().dock })}
+        onClick={v.canListen ? v.toggleListen : (e) => (uiNow().dock ? closeDock() : openDock(e.currentTarget))}
         title={v.canListen ? "Talk (Alt+V). Say help to hear what you can say." : "Voice input isn't available in this browser: type a command instead."}
         aria-label={v.canListen ? (v.listening ? "Stop listening" : "Talk") : "Type a command"}
       >
@@ -52,6 +52,21 @@ export function ReadAloudButton({ withLabel = false }: { withLabel?: boolean }) 
   );
 }
 
+/** Where focus returns when the command line closes: whatever opened it. */
+let dockOpener: HTMLElement | null = null;
+
+export function openDock(from: HTMLElement | null): void {
+  dockOpener = from;
+  setUi({ dock: true });
+}
+
+function closeDock(): void {
+  setUi({ dock: false });
+  const back = dockOpener;
+  dockOpener = null;
+  if (back?.isConnected) back.focus();
+}
+
 /** How long a caption stays on screen after it lands, when the command line is folded. */
 const CAPTION_LINGER_MS = 8000;
 
@@ -70,20 +85,24 @@ export function CaptionDock() {
   const [typed, setTyped] = useState("");
   const [fresh, setFresh] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const count = v?.captions.length ?? 0;
+  // Keyed on the latest caption's id: the list is capped, so its length stops changing.
+  const latest = v?.captions.at(-1)?.id ?? null;
   useEffect(() => {
-    if (count === 0) return;
+    if (latest === null) return;
     setFresh(true);
     const t = window.setTimeout(() => setFresh(false), CAPTION_LINGER_MS);
     return () => window.clearTimeout(t);
-  }, [count]);
+  }, [latest]);
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setUi({ dock: false });
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        closeDock();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -96,78 +115,82 @@ export function CaptionDock() {
     </div>
   );
   const strip = v.listening || !!v.interim || !!v.pending || fresh;
-  if (!open && !strip) return live;
   const shown = open ? v.captions : v.captions.slice(-1);
+  // The live region stays mounted in one place whatever shows, so no announcement is lost to a remount.
   return (
-    <section className="caption-dock panel" aria-label="Voice and captions" data-open={open ? "" : undefined}>
+    <>
       {live}
-      {open && (
-        <div className="spread">
-          <span className="t-label">Captions</span>
-          <button type="button" className="btn btn-quiet" onClick={() => setUi({ dock: false })} aria-label="Close the command line">
-            <CloseGlyph />
-          </button>
-        </div>
+      {(open || strip) && (
+        <section className="caption-dock panel" aria-label="Voice and captions" data-open={open ? "" : undefined}>
+          {open && (
+            <div className="spread">
+              <span className="t-label">Captions</span>
+              <button type="button" className="btn btn-quiet" onClick={closeDock} aria-label="Close the command line">
+                <CloseGlyph />
+              </button>
+            </div>
+          )}
+          <ol className="captions" aria-label="Recent captions">
+            {shown.map((c) => (
+              <li key={c.id} className="caption" data-who={c.who}>
+                <span className="t-label">{c.who === "you" ? "You" : c.who === "arcadia" ? "Arcadia" : c.who === "phone" ? "Phone" : "Screen"}</span>
+                <span>{c.text}</span>
+              </li>
+            ))}
+            {v.interim && (
+              <li className="caption" data-who="you" data-interim="">
+                <span className="t-label">Hearing</span>
+                <span>{v.interim}…</span>
+              </li>
+            )}
+            {v.listening && !v.interim && shown.length === 0 && (
+              <li className="caption muted">Listening…</li>
+            )}
+            {open && v.captions.length === 0 && !v.interim && <li className="caption muted">Try “what's new” or “read the card”.</li>}
+          </ol>
+          {v.pending && (
+            <div className="row confirm" role="group" aria-label="Waiting for your yes">
+              <StatusGlyph status="attention" size="md" label="Waiting for your yes" />
+              <span className="grow t-small">{pendingLine(v.pending)}</span>
+              <button type="button" className="btn btn-answer" onClick={() => void v.confirm()}>
+                Yes
+              </button>
+              <button type="button" className="btn" onClick={v.cancel}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {open && (
+            <form
+              className="command"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const t = typed;
+                setTyped("");
+                void v.run(t);
+              }}
+            >
+              <label className="sr-only" htmlFor="voice-command">
+                Command
+              </label>
+              <input
+                id="voice-command"
+                ref={input}
+                className="field"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder="Type a command"
+                autoComplete="off"
+                enterKeyHint="go"
+              />
+              <button type="submit" className="btn" disabled={!typed.trim()}>
+                Run
+              </button>
+            </form>
+          )}
+        </section>
       )}
-      <ol className="captions" aria-label="Recent captions">
-        {shown.map((c) => (
-          <li key={c.id} className="caption" data-who={c.who}>
-            <span className="t-label">{c.who === "you" ? "You" : c.who === "arcadia" ? "Arcadia" : c.who === "phone" ? "Phone" : "Screen"}</span>
-            <span>{c.text}</span>
-          </li>
-        ))}
-        {v.interim && (
-          <li className="caption" data-who="you" data-interim="">
-            <span className="t-label">Hearing</span>
-            <span>{v.interim}…</span>
-          </li>
-        )}
-        {v.listening && !v.interim && shown.length === 0 && (
-          <li className="caption muted">Listening…</li>
-        )}
-        {open && v.captions.length === 0 && !v.interim && <li className="caption muted">Try “what's new” or “read the card”.</li>}
-      </ol>
-      {v.pending && (
-        <div className="row confirm" role="group" aria-label="Waiting for your yes">
-          <StatusGlyph status="attention" size="md" label="Waiting for your yes" />
-          <span className="grow t-small">{pendingLine(v.pending)}</span>
-          <button type="button" className="btn btn-answer" onClick={() => void v.confirm()}>
-            Yes
-          </button>
-          <button type="button" className="btn" onClick={v.cancel}>
-            Cancel
-          </button>
-        </div>
-      )}
-      {open && (
-        <form
-          className="command"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const t = typed;
-            setTyped("");
-            void v.run(t);
-          }}
-        >
-          <label className="sr-only" htmlFor="voice-command">
-            Command
-          </label>
-          <input
-            id="voice-command"
-            ref={input}
-            className="field"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder="Type a command"
-            autoComplete="off"
-            enterKeyHint="go"
-          />
-          <button type="submit" className="btn" disabled={!typed.trim()}>
-            Run
-          </button>
-        </form>
-      )}
-    </section>
+    </>
   );
 }
 

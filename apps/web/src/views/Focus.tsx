@@ -61,8 +61,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {cards.state === "error" && !cards.data && <Failed error={new Error(`Cards waiting for you couldn't be read: ${cards.error.message}`)} />}
       {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read, so cards waiting for you can't be shown: ${portfolio.error.message}`)} />}
       {(cards.state === "reading" && !cards.data) || (portfolio.state === "reading" && !portfolio.data) ? <Reading what="cards waiting for you" /> : null}
-      {/* One quiet line, not a panel: the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
-      <header className="row focus-header">
+      {/* One quiet line, not a big panel (text never sits on the bare sky): the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
+      <header className="panel row focus-header">
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
@@ -397,13 +397,19 @@ function AsOf({ board }: { board: Board }) {
           {busy ? (
             "Reading GitHub…"
           ) : read ? (
-            <time dateTime={read} title={`${clock(read)}. ${sentence}`} aria-label={sentence}>
-              {ago(read)}
-            </time>
+            <>
+              <time dateTime={read} title={`${clock(read)}. ${sentence}`} aria-hidden="true">
+                {ago(read)}
+              </time>
+              <span className="sr-only">{sentence}</span>
+            </>
           ) : board.asOf ? (
-            <time dateTime={board.asOf} title={sentence} aria-label={sentence}>
-              {clock(board.asOf)}
-            </time>
+            <>
+              <time dateTime={board.asOf} title={sentence} aria-hidden="true">
+                {clock(board.asOf)}
+              </time>
+              <span className="sr-only">{sentence}</span>
+            </>
           ) : null}
         </span>
         {board.refresh.on && (
