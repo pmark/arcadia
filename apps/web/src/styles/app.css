@@ -3903,3 +3903,29 @@ span.learned-mark {
 .composer.note-edit {
   scroll-margin-bottom: calc(var(--size-target-min) * 3);
 }
+/* Each tool call in an opened run: its output folded under it, trimmed, scrolling inside its box. */
+.session-steps {
+  list-style: none;
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: var(--space-gap-related);
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.session-steps summary {
+  cursor: pointer;
+}
+.session-step-name {
+  overflow-wrap: anywhere;
+}
+.session-output {
+  margin: var(--space-gap-tight) 0 0;
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: calc(var(--type-small-size) * 0.9);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16lh;
+  overflow-y: auto;
+}

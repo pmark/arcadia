@@ -146,7 +146,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       { kind: "text", text: "I'll read how this part of the app works first, then make the smallest change that meets each criterion.", at },
       { kind: "tools", steps: [{ tool: "Read", target: "README.md" }, { tool: "Grep", target: "intake" }, { tool: "Read", target: "IntakePage.tsx" }], at },
       { kind: "text", text: "Found it. Making the change now, then running the checks.", at },
-      { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Edit", target: "useIntakeDraft.ts" }, { tool: "Bash", target: "Run the tests" }], at }
+      { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Edit", target: "useIntakeDraft.ts" }, { tool: "Bash", target: "Run the tests", output: "> vitest run\n\n ✓ IntakePage.test.tsx (6 tests)\n ✓ useIntakeDraft.test.ts (4 tests)\n\n Test Files  2 passed (2)\n      Tests  10 passed (10)" }], at }
     ];
     if (first.endedAt) {
       entries.push({ kind: "text", text: "That's everything the criteria ask for.", at: first.endedAt });

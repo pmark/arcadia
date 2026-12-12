@@ -93,11 +93,19 @@ export interface TaskAttempt {
 }
 
 /** One entry of a worker's session (copies src/loop/session.ts). */
+/** One tool call in a session: what it touched, and what it said back (trimmed), when it did. */
+export interface SessionStep {
+  tool: string;
+  target: string | null;
+  output?: string;
+  failed?: true;
+}
+
 export type SessionEntry =
   | { kind: "brief"; text: string; at: string | null }
   | { kind: "said"; text: string; at: string | null }
   | { kind: "text"; text: string; at: string | null }
-  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "tools"; steps: SessionStep[]; at: string | null }
   | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
 
 /**

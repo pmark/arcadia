@@ -385,13 +385,28 @@ function Entry({ entry, who, persona, people, read, runEnd = true }: { entry: Se
                 </span>
               ))}
             </summary>
-            <ul className="t-small" style={{ margin: 0 }}>
-              {entry.steps.map((step, i) => (
-                <li key={i}>
-                  {step.tool}
-                  {step.target ? `: ${step.target}` : ""}
-                </li>
-              ))}
+            <ul className="session-steps t-small">
+              {entry.steps.map((step, i) => {
+                const name = `${step.tool}${step.target ? `: ${step.target}` : ""}`;
+                return (
+                  <li key={i} data-failed={step.failed || undefined}>
+                    {step.output ? (
+                      <details>
+                        <summary>
+                          {step.failed && <StatusGlyph status="failed" size="sm" label="Failed" />}
+                          <span className="session-step-name">{name}</span>
+                        </summary>
+                        <pre className="session-output">{step.output}</pre>
+                      </details>
+                    ) : (
+                      <span className="row-tight">
+                        {step.failed && <StatusGlyph status="failed" size="sm" label="Failed" />}
+                        <span className="session-step-name">{name}</span>
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </details>
         </li>
