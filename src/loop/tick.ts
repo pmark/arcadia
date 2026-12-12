@@ -76,7 +76,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
-        closeOrphanAsks(deps.store, slug, now());
+        closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
         if (gate.state === "killed") {
           report.skipped = gate.reason;
@@ -202,9 +202,12 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       if (!card) continue;
       if (ask.answer === null) {
         if (card.answer) {
-          const delivered = writeAskAnswer(dir, ask.id, answerForOption(card.answer.optionId, card.answer.note));
+          const answer = card.answer.by === "arcadia"
+            ? { behavior: "deny" as const, message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" as const }
+            : answerForOption(card.answer.optionId, card.answer.note);
+          const delivered = writeAskAnswer(dir, ask.id, answer);
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
-          if (!delivered && card.answer.optionId !== "deny") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
+          if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
         } else if (ended) {
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
@@ -228,12 +231,23 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
  * answer: its task was reset or restarted under a new worker, say. The ask
  * itself needs no answer then; its worker is gone.
  */
-function closeOrphanAsks(store: LoopStore, slug: string, at: Date): void {
+function closeOrphanAsks(deps: TickDeps, slug: string, at: Date): void {
+  const store = deps.store;
   const project = store.requireProject(slug);
   const live = new Set(project.tasks.filter((task) => task.status === "running").map((task) => task.attempts.at(-1)?.workerId).filter((id): id is string => !!id));
   const orphans = store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.questionKey.startsWith("permit:")
     && !live.has(card.questionKey.split(":")[1] ?? ""));
-  for (const card of orphans) closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
+  for (const card of orphans) {
+    closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
+    // If that worker is somehow still waiting, tell it no now rather than at its deadline.
+    const [, workerId, askId] = card.questionKey.split(":");
+    const dir = workerId ? deps.launcher.asksDir?.({ id: workerId }) ?? null : null;
+    try {
+      if (dir && askId) writeAskAnswer(dir, askId, { behavior: "deny", message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" });
+    } catch {
+      // Its folder is gone: nothing is waiting.
+    }
+  }
 }
 
 function noteOnCard(store: LoopStore, cardId: string, note: string): void {
@@ -681,7 +695,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
-        closeOrphanAsks(deps.store, slug, now());
+        closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;

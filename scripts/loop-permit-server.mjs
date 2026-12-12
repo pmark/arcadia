@@ -171,11 +171,11 @@ async function handle(message) {
   if (method === "tools/call") {
     if (params?.name !== TOOL.name) return fail(id, -32602, `Unknown tool ${String(params?.name)}.`);
     try {
-      const result = await ask(params.arguments, id);
-      inFlight.delete(String(id));
-      return reply(id, result);
+      return reply(id, await ask(params.arguments, id));
     } catch (error) {
       return reply(id, decision("deny", params?.arguments?.input ?? {}, `Arcadia couldn't ask the operator: ${error instanceof Error ? error.message : String(error)}`));
+    } finally {
+      inFlight.delete(String(id));
     }
   }
   return fail(id, -32601, `Method not found: ${String(method)}`);
