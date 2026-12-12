@@ -818,7 +818,9 @@ function learningVerbs(store: LearnedStore, turn: ActionTurn, gated: Gate, selfS
       params: { id: { type: "string", description: "The learning's id, like L12." }, scope: SCOPE_PARAM, quote: QUOTE },
       run: gated("rescope_learning", async ({ id, scope }) => {
         const l = mine(idOf(id));
-        const to = scopeOf(scope, l.source.ref.project);
+        const to = scopeOf(scope, turn.slug);
+        // "Just here" pins a learning to this Project, which must be where it was learned; another Project's is never moved from here.
+        if (to !== "everywhere" && l.source.ref.project !== turn.slug) throw new Error(`${l.id} was learned in ${l.source.ref.project}; change it there, or forget it here.`);
         const changed = store.act({ id: l.id, act: "rescope", scope: to }, "rowan");
         turn.onLearned?.(markOf(changed, "changed"));
         return { done: `${changed.id} now applies ${to === "everywhere" ? "everywhere" : `to ${scopeWords(to)} only`}.`, noteText: `Moved a learning ${to === "everywhere" ? "to everywhere" : `to ${scopeWords(to)}`}`, quiet: true };

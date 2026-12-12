@@ -77,10 +77,15 @@ export interface CaptureResult {
 /** Words that would make a learning a permission. Refused whoever asks; permission changes go through their own settings. */
 const AUTHORITY =
   /\b(without (asking|approval|review|a card|my (ok|okay|word|say))|skip(ping)? (the )?(review|checks?|tests?|cards?|ci)|bypass|override|(you|rowan|workers?|arcadia) (may|can|are allowed to|is allowed to) (merge|deploy|spend|push|publish|delete|force)|auto-?merge|force[- ]push|no need to ask)\b/i;
-/** A secret stated as a value ("the API key is …", "password: …"); talking about secrets is fine. */
-const SECRET = /\b(passwords?|passphrases?|api[ _-]?keys?|secrets?|access tokens?|tokens?|credentials?|private keys?)\s*(is|are|=|:)\s*\S/i;
-/** Likely a real secret value: long unbroken runs of key-like characters. */
-const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}|[A-Za-z0-9+/_-]{40,}/;
+/** A secret stated as a value ("the API key is sk_…", "password: hunter22"); talking about secrets is fine. */
+const SECRET = /\b(passwords?|passphrases?|api[ _-]?keys?|secrets?|access tokens?|tokens?|credentials?|private keys?)\s*(is|are|=|:)\s*["'`]?(?=[^\s"'`]*\d)[^\s"'`]{8,}/i;
+/** Likely a real secret value: a known key prefix, or a long unbroken run of key-like characters. */
+const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}|\b[A-Za-z0-9_-]{40,}\b/;
+
+/** Evidence and quotes keep their words, with anything that looks like a secret value blanked. */
+export function redact(text: string): string {
+  return text.replace(new RegExp(SECRET_VALUE.source, "g"), "[redacted]").replace(new RegExp(SECRET.source, "gi"), (m) => m.replace(/["'`]?[^\s"'`]{8,}$/, "[redacted]"));
+}
 
 /** null when the words may be kept; otherwise why not, in plain words. */
 export function refusal(text: string, kind?: LearningKind): string | null {
@@ -133,6 +138,7 @@ export class LearnedStore {
         if (same.state === "proposed" && decided.state === "active") {
           same.state = "active";
           same.history.push({ at, by: input.by, change: "kept (asked again)" });
+          if (same.replaces) retire(f, same.replaces, "replaced", input.by, at);
           return { learning: same, outcome: "saved" as const };
         }
         return { learning: same, outcome: "existing" as const };
@@ -152,8 +158,8 @@ export class LearnedStore {
         source: {
           by: input.by,
           how: input.how,
-          ...(input.quote ? { quote: cleanText(input.quote).slice(0, 300) } : {}),
-          ...(input.evidence?.length ? { evidence: input.evidence.map((e) => cleanText(e).slice(0, 300)).filter(Boolean).slice(0, 5) } : {}),
+          ...(input.quote ? { quote: redact(cleanText(input.quote)).slice(0, 300) } : {}),
+          ...(input.evidence?.length ? { evidence: input.evidence.map((e) => redact(cleanText(e)).slice(0, 300)).filter(Boolean).slice(0, 5) } : {}),
           ref: input.ref,
           at
         },
@@ -195,8 +201,8 @@ export class LearnedStore {
           break;
         case "restore": {
           if (l.state !== "retired") throw new Error(`${l.id} is in force.`);
-          const back = [...l.history].reverse().find((h) => h.change.startsWith("retired"))?.before;
-          l.state = back === "proposed" ? "proposed" : "active";
+          // The operator's own hand bringing it back keeps it: a restored proposal is in force, not left to lapse again.
+          l.state = "active";
           delete l.retiredWhy;
           l.history.push({ at, by, change: "restored" });
           break;
@@ -379,12 +385,26 @@ export function learnedLines(learnings: Learning[], now: Date, audience: "rowan"
   return lines;
 }
 
-/** Citations like [L12] or [L12, L13] in a reply: the ids, and the words without them. */
+/**
+ * Citations like [L12] or [L12, L13] in a reply: the ids, and the words
+ * without them. Code spans and fenced blocks are left alone, a Markdown link
+ * like [L1](url) is not a citation, and only the space around each citation
+ * is tidied, so the rest of the reply is untouched.
+ */
 export function takeCitations(text: string): { text: string; ids: string[] } {
   const ids: string[] = [];
-  const stripped = text.replace(/\s?\[(L\d{1,6}(?:\s*,\s*L\d{1,6})*)\]/g, (_, list: string) => {
-    ids.push(...list.split(",").map((s) => s.trim()));
-    return "";
+  const pieces = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/);
+  const out = pieces.map((piece, i) => {
+    if (i % 2 === 1) return piece;
+    return piece.replace(/([ \t]?)\[(L\d{1,6}(?:\s*,\s*L\d{1,6})*)\](?!\()([ \t]?)/g, (match: string, lead: string, list: string, trail: string, offset: number, whole: string) => {
+      ids.push(...list.split(",").map((x) => x.trim()));
+      const next = whole[offset + match.length];
+      const prev = offset > 0 ? whole[offset - 1] : i > 0 ? pieces[i - 1].at(-1) : undefined;
+      // Before punctuation or a line end, and at a line start, nothing is left; between words, one space.
+      if (next === undefined || /[.,;:!?)\n]/.test(next)) return "";
+      if (prev === undefined || prev === "\n") return "";
+      return lead || trail ? " " : "";
+    });
   });
-  return { text: ids.length ? stripped.replace(/ +([.,;:!?])/g, "$1").replace(/[ \t]+\n/g, "\n") : text, ids: [...new Set(ids)] };
+  return { text: ids.length ? out.join("") : text, ids: [...new Set(ids)] };
 }

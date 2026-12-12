@@ -250,3 +250,48 @@ describe("learnings in a coordinator turn and over HTTP", () => {
     }
   });
 });
+
+describe("review round 1", () => {
+  it("leaves links, code, line breaks and paragraphs alone when taking citations", () => {
+    expect(takeCitations("See [L1](https://x/y) here.")).toEqual({ text: "See [L1](https://x/y) here.", ids: [] });
+    expect(takeCitations("Use `a ? b : c` [L2] now.\n```\nfoo : [L3]\n```").text).toBe("Use `a ? b : c` now.\n```\nfoo : [L3]\n```");
+    expect(takeCitations("hard  \nbreak [L1].").text).toBe("hard  \nbreak.");
+    expect(takeCitations("Line one.\n\n[L3] Next").text).toBe("Line one.\n\nNext");
+    expect(takeCitations("word [L1] next, and [L2]").text).toBe("word next, and");
+  });
+
+  it("keeps harmless words about secrets and redacts secret values in quotes and evidence", () => {
+    expect(refusal("Tokens are counted per turn.")).toBeNull();
+    expect(refusal("The API key is stored in the keychain.")).toBeNull();
+    expect(refusal("Logs live in /var/log/arcadia/workers/outbox/production/daily")).toBeNull();
+    expect(refusal("password: hunter22x")).toMatch(/secrets/);
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    const { learning } = store.capture({ text: "Use the staging URL for checks.", kind: "practice", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["curl -H 'Authorization: ghp_abcdefghijklmnopqrstuv' failed"], ref: { project: "ppn" } });
+    expect(learning.source.evidence![0]).toBe("curl -H 'Authorization: [redacted]' failed");
+  });
+
+  it("restores a lapsed proposal as kept, and keeping a replacement retires what it replaces", () => {
+    const c = clock("2026-12-01T00:00:00Z");
+    const store = new LearnedStore(join(dir(), "learned.json"), { now: c.now });
+    store.capture({ text: "Builds need Node 20.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    store.capture({ text: "Builds need Node 22.", kind: "fact", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["CI log"], replaces: "L1", ref: { project: "ppn" } });
+    store.capture({ text: "builds need node 22", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    expect(store.get("L1")).toMatchObject({ state: "retired", retiredWhy: "replaced" });
+    store.capture({ text: "An idea", kind: "practice", scope: "project:ppn", by: "rowan", how: "noticed", ref: { project: "ppn" } });
+    c.advance(20);
+    expect(store.get("L3")!.state).toBe("retired");
+    store.act({ id: "L3", act: "restore" });
+    expect(store.get("L3")!.state).toBe("active");
+  });
+});
+
+describe("rescoping from another Project", () => {
+  it("never pins a learning to a Project it wasn't learned in", async () => {
+    const d = dir();
+    const store = new LearnedStore(join(d, "learned.json"));
+    store.capture({ text: "Keep replies short.", kind: "preference", scope: "everywhere", by: "operator", how: "asked", ref: { project: "numbers" } });
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls: {} as never, reviews: {} as never, allowedRepos: async () => [], logFile: join(d, "log.jsonl"), learned: store })({ slug: "ppn", operatorWords: "just here" });
+    expect(await verbs.find((v) => v.name === "rescope_learning")!.run({ id: "L1", scope: "here", quote: "just here" })).toMatch(/learned in numbers/);
+    expect(store.get("L1")!.scope).toBe("everywhere");
+  });
+});
