@@ -26,6 +26,7 @@ import {
   type NewProjectRequest,
   type DocEntry,
   type LoopPlan,
+  type PlanDraft,
   type LoopProject,
   type LoopProposal,
   type LoopSettings,
@@ -44,7 +45,7 @@ import {
   type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
-import { startRefusal } from "../src/design/plans.ts";
+import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
@@ -68,6 +69,8 @@ export interface LoopApiLike {
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
@@ -236,7 +239,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             openCards: s.openCards,
             counts: s.counts,
             paused: p.settings.paused,
-            lastActivityAt: times.at(-1) ?? null
+            lastActivityAt: times.at(-1) ?? null,
+            plans: planCounts(p)
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -311,6 +315,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+
+    draftPlan: (slug, draft) =>
+      Promise.resolve().then(() => {
+        if (!api.draftPlan) throw new OperatorError("unavailable", "This loop can't draft plans yet; update the Arcadia checkout.");
+        project(slug);
+        return guard(() => api.draftPlan!(slug, draft));
+      }),
 
     startPlan: async (slug, id) => {
       const p = project(slug);

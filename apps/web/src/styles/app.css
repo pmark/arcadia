@@ -3765,3 +3765,29 @@ span.learned-mark {
   height: 0;
   flex: none;
 }
+/* A plan's "Done when": boxes, filled once the plan is done. */
+.plan-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+}
+.plan-checks li {
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: flex-start;
+}
+.plan-check {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  margin-top: 0.2em;
+  border-radius: var(--radius-bubble-tail);
+  border: 2px solid var(--color-line-strong);
+}
+.plan-checks li[data-done] .plan-check {
+  background: var(--color-status-done);
+  border-color: var(--color-status-done);
+}

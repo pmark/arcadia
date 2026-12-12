@@ -197,6 +197,26 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
       {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
       {from && <span className="t-small muted">{from}</span>}
+      {plan.acceptance && plan.acceptance.length > 0 && (
+        <section className="stack" aria-label="Done when">
+          <h3 className="t-label" style={{ margin: 0 }}>
+            Done when
+          </h3>
+          <ul className="plan-checks">
+            {plan.acceptance.map((check, i) => (
+              <li key={i} data-done={state === "done" ? "" : undefined}>
+                <span className="plan-check" aria-hidden="true" />
+                <span>{check}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {tasks.length > 0 && (
+        <h3 className="t-label" style={{ margin: 0 }}>
+          Steps
+        </h3>
+      )}
       <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
       <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
         {tasks.map((t) => (

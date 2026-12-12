@@ -82,6 +82,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
 
+      {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
+
       {b.projects.map((project) => (
         <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
@@ -333,6 +335,49 @@ function Stage({
         {foot}
       </section>
     </Scope>
+  );
+}
+
+/**
+ * Plans across projects: drafts waiting for the operator's Start, one line
+ * each (opening the plan's card in its room), and one quiet count of plans
+ * running. Nothing is drawn when there is nothing to say.
+ */
+function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
+  const drafts = portfolio.projects.flatMap((proj) => (proj.plans?.toStart ?? []).map((plan) => ({ plan, proj })));
+  const running = portfolio.projects.reduce((n, proj) => n + (proj.plans?.running ?? 0), 0);
+  if (drafts.length === 0 && running === 0) return null;
+  return (
+    <section className="panel stack index-section" aria-labelledby="plans-title">
+      <div className="row">
+        <StatusGlyph status={drafts.length > 0 ? "attention" : "working"} size="md" />
+        <h2 id="plans-title" className="t-heading grow">
+          Plans
+        </h2>
+        <span className="t-small muted">
+          {[drafts.length > 0 ? `${drafts.length} to start` : null, running > 0 ? `${running} running` : null].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      {drafts.length > 0 && (
+        <ul className="steps">
+          {drafts.map(({ plan, proj }) => (
+            <li key={`${proj.slug}/${plan.id}`} className="step-row compact">
+              <StatusGlyph status="attention" size="md" label="Draft" />
+              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`Draft plan: ${plan.title}, ${proj.title}. Open it to start.`}>
+                <span className="step-line">
+                  <Scope kind="project" brand={proj.brand}>
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                  </Scope>
+                  <span className="step-title">{plan.title}</span>
+                  <span className="t-small step-latest">Draft plan</span>
+                </span>
+              </a>
+              <span className="chevron" aria-hidden="true" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

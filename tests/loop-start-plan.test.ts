@@ -84,3 +84,24 @@ describe("Start on a plan card", () => {
     await expect(api.startPlan("arc", talk.task.planId, deps)).rejects.toThrow(/one step at a time/);
   });
 });
+
+describe("a drafted plan", () => {
+  it("keeps its Done when, chains its steps and refuses a twin", () => {
+    const { api } = setup();
+    const plan = api.draftPlan("arc", {
+      title: "Plans view",
+      outcome: "Plans are seen and started without asking.",
+      acceptance: ["A draft shows Start"],
+      steps: [
+        { title: "Build the view", acceptance: ["Renders"], persona: "ellis" },
+        { title: "Check it on a phone", acceptance: ["44px targets"], persona: "quinn" }
+      ]
+    });
+    expect(plan).toMatchObject({ status: "draft", acceptance: ["A draft shows Start"], source: { kind: "coordinator" } });
+    const tasks = api.getProject("arc").tasks.filter((t) => t.planId === plan.id);
+    expect(tasks[1].dependsOn).toEqual([tasks[0].id]);
+    expect(() => api.draftPlan("arc", { title: "plans view", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/already here/);
+    expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: [" "] }] })).toThrow(/acceptance criterion/);
+    expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: [], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/Done when/);
+  });
+});

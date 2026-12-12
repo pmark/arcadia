@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { nextStep, startRefusal } from "../design/plans.ts";
+import { nextStep, planCounts, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   artifactFiles,
@@ -15,6 +15,7 @@ import {
   type DecisionCard,
   type Brand,
   type ConversationMessage,
+  type LoopPlan,
   type LoopProject,
   type LoopSwitch,
   type OperatorSource,
@@ -193,7 +194,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       openCards: open.length,
       counts,
       paused: p.settings.paused,
-      lastActivityAt: times.sort().at(-1) ?? null
+      lastActivityAt: times.sort().at(-1) ?? null,
+      plans: planCounts(p)
     };
   }
 
@@ -337,6 +339,30 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (plan.status !== "draft" && plan.status !== "paused") throw new OperatorError("conflict", `Plan is ${plan.status}`);
       plan.status = "approved";
       plan.approvedAt = now();
+      return wait(plan);
+    },
+    draftPlan: (slug, draft) => {
+      const p = get(slug);
+      if (draft.steps.length === 0 || draft.acceptance.length === 0) throw new OperatorError("invalid", "A plan needs steps and a \"Done when\".");
+      const plan: LoopPlan = {
+        id: `plan-${p.plans.length + 1}`,
+        moduleId: null,
+        title: draft.title,
+        outcome: draft.outcome,
+        acceptance: draft.acceptance,
+        status: "draft",
+        proposalId: null,
+        priority: p.plans.length + 1,
+        approvedAt: null,
+        source: { kind: "coordinator" }
+      };
+      p.plans.push(plan);
+      let previous: string | null = null;
+      draft.steps.forEach((step, i) => {
+        const id = `${plan.id}-t${i + 1}`;
+        p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis", status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
+        previous = id;
+      });
       return wait(plan);
     },
     startPlan: (slug, planId) => {

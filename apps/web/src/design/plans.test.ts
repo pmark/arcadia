@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoopPlan, LoopTask, TaskStatus } from "../contract/operator.ts";
-import { canStart, groupPlans, nextStep, planLine, planState, startRefusal } from "./plans.ts";
+import { canStart, groupPlans, nextStep, planCounts, planLine, planState, startRefusal } from "./plans.ts";
 
 const plan = (id: string, over: Partial<LoopPlan> = {}): LoopPlan => ({
   id,
@@ -94,5 +94,13 @@ describe("grouping", () => {
     expect(g.running.map((x) => x.plan.id)).toEqual(["run", "talk-live"]);
     expect(g["up-next"].map((x) => x.plan.id)).toEqual(["next"]);
     expect(g.done.map((x) => x.plan.id)).toEqual(["old", "talk"]);
+  });
+});
+
+describe("Focus's plan lines", () => {
+  it("counts drafts waiting for Start and plans running", () => {
+    const plans = [plan("d", { status: "draft" }), plan("empty", { status: "draft" }), plan("r")];
+    const tasks = [task("d", 1, "ready"), task("r", 1, "running")];
+    expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1 });
   });
 });

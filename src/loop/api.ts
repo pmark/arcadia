@@ -12,6 +12,7 @@ import {
   addQuickTask,
   addTask,
   createProject,
+  draftPlan,
   nextReadyTask,
   nextReadyTaskIn,
   promoteProposal,
@@ -21,6 +22,7 @@ import {
   setPlanStatus,
   settlePlanIfComplete,
   type NewProjectInput,
+  type PlanDraftInput,
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
@@ -225,6 +227,11 @@ export class LoopApi {
 
   addPlan(slug: string, input: { title: string; outcome: string; module?: string | null; priority?: number }): LoopPlan {
     return this.mutate(slug, (project) => addPlan(project, input, this.clock()));
+  }
+
+  /** A whole draft plan with its steps (the coordinator's draft_plan). Nothing starts until the operator presses Start. */
+  draftPlan(slug: string, input: PlanDraftInput): LoopPlan {
+    return this.mutate(slug, (project) => draftPlan(project, input, this.clock()));
   }
 
   /** Approving is the operator's act: only approved plans feed the loop. */

@@ -148,3 +148,12 @@ export function groupPlans(plans: readonly LoopPlan[], tasks: readonly LoopTask[
   }
   return out;
 }
+
+/** Focus's plan lines for one project: drafts waiting for the operator's Start, and how many run now. */
+export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonly LoopTask[] }): { toStart: { id: string; title: string }[]; running: number } {
+  const groups = groupPlans(project.plans, project.tasks);
+  const toStart = groups["needs-you"]
+    .filter(({ plan, state }) => state === "draft" && canStart(plan, state, project.tasks))
+    .map(({ plan }) => ({ id: plan.id, title: plan.title }));
+  return { toStart, running: groups.running.length };
+}

@@ -116,7 +116,7 @@ function ppn(): LoopProject {
       { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
       { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
       { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
-      { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", status: "draft", proposalId: null, priority: 4, approvedAt: null }
+      { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", acceptance: ["A practitioner exports any note as a PDF from their phone", "The PDF carries the practice's name, never ours"], status: "draft", proposalId: null, priority: 4, approvedAt: null }
     ],
     tasks
   };
