@@ -339,6 +339,32 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       {
+        name: "tell_worker",
+        description:
+          "Pass the operator's words to a task's worker, when the operator's latest message asks you to tell it something (a correction, a hint, \"use pnpm\", \"stop after the tests\"). A running worker gets it as a note after its next step, without stopping; a worker that has stopped picks its session back up with it. Use the task id from the conversation. Never use it to start new work: that is start_task.",
+        params: {
+          taskId: { type: "string", description: "The task's id." },
+          message: { type: "string", description: "What to tell the worker, in the operator's words as far as possible (4000 characters or fewer)." },
+          quote: QUOTE
+        },
+        run: gated("tell_worker", async ({ taskId, message, quote }) => {
+          if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
+          if (typeof message !== "string" || !message.trim()) throw new Error("message is required.");
+          const words = String(quote ?? "").trim();
+          // The worker sees the operator's own words beside Rowan's, so nothing is lost in the retelling.
+          const text = message.includes(words) ? message.trim() : `${message.trim()}\n\n(The operator's words: “${words}”)`;
+          const before = (await opts.source.project(turn.slug)).tasks.find((t) => t.id === taskId.trim());
+          const task = await opts.source.resumeTask(turn.slug, taskId.trim(), text.slice(0, 4000));
+          const name = personaName(task.persona);
+          const asNote = before?.status === "running";
+          return {
+            done: asNote ? `Told ${name} on “${task.title}”; it picks this up after its next step.` : `${name} picked “${task.title}” back up with your words.`,
+            noteText: asNote ? `Told ${name} on “${task.title}”` : `Resumed “${task.title}” with ${name}`,
+            parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
+          };
+        })
+      },
+      {
         name: "raise_card",
         description:
           "Ask the operator a decision as a card pinned above the conversation, when something is theirs to decide and no open card already asks it (workers raise their own cards; never repeat one). Two to four options, each with what happens if chosen. Asking changes nothing; only their tap answers it. Needs no quote.",

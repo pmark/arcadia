@@ -525,6 +525,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const task = get(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
       const session = fixtureSession(slug, task);
+      if (task.status === "running") {
+        // A running worker takes the words as a note after its next step, as on a real host.
+        const extras = sessionExtras.get(task.id) ?? [];
+        extras.push({ kind: "said", text: message.trim(), at: now() });
+        sessionExtras.set(task.id, extras);
+        return wait(task);
+      }
       if (session.resumeRefusal) throw new OperatorError("conflict", session.resumeRefusal);
       const from = task.attempts.find((a) => a.id === session.attemptId)!;
       if (task.openCardId) {
