@@ -179,9 +179,15 @@ export function slugFrom(text: string): string {
   );
 }
 
+/**
+ * Settings a folder's own .git/config could use to run a program, turned off:
+ * browsing runs git inside folders the operator hasn't vetted yet.
+ */
+const SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"];
+
 function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 }, (error, stdout, stderr) => {
+    execFile("git", [...SAFE_GIT, "-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 }, (error, stdout, stderr) => {
       resolve({ ok: !error, out: (stdout ?? "").trim(), err: (stderr ?? "").trim() || (error ? error.message : "") });
     });
   });
