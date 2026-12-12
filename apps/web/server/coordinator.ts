@@ -180,8 +180,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
   /** The reply without its [L12] citations, and an "applied" mark for each cited learning in force here (counted as used). */
   const applied = (text: string, slug: string, messageId: string): { text: string; marks: LearnedMark[] } => {
+    // With learning off, a reply's words are left exactly as written.
+    if (!opts.learned) return { text, marks: [] };
     const cited = takeCitations(text);
-    if (!opts.learned || cited.ids.length === 0) return { text: cited.text, marks: [] };
+    if (cited.ids.length === 0) return { text: cited.text, marks: [] };
     try {
       const used = opts.learned.markUsed(cited.ids, { project: slug, messageId }, opts.selfSlug);
       return { text: cited.text, marks: used.map((l) => ({ id: l.id, change: "applied", text: l.text, scope: l.scope })) };

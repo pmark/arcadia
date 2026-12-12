@@ -213,6 +213,9 @@ export class LearnedStore {
           break;
         case "restore": {
           if (l.state !== "retired") throw new Error(`${l.id} is in force.`);
+          // A replaced learning stays retired while what replaced it is in force: two would contradict.
+          const successor = f.learnings.find((x) => x.replaces === l.id && inForce(x));
+          if (successor) throw new Error(`${l.id} was replaced by ${successor.id}; forget ${successor.id} first.`);
           assertRoom(f, l.scope);
           // The operator's own hand bringing it back keeps it: a restored proposal is in force, not left to lapse again.
           l.state = "active";
@@ -221,6 +224,7 @@ export class LearnedStore {
           break;
         }
         case "edit": {
+          if (l.state === "retired") throw new Error(`${l.id} is retired; restore it first.`);
           const text = cleanText(input.text ?? "");
           if (!text) throw new Error("Say the new words.");
           if (text.length > LEARNING_MAX) throw new Error(`Keep a learning under ${LEARNING_MAX} characters.`);

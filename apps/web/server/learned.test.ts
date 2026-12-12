@@ -342,3 +342,14 @@ describe("PR flow review notes", () => {
     expect(learnedLines(store.forProject("ppn"), new Date())).toEqual(before);
   });
 });
+
+describe("PR flow review notes at 83197bd", () => {
+  it("won't edit a retired learning or restore a replaced one while its successor is in force", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    store.capture({ text: "Node 20.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    store.capture({ text: "Node 22.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", replaces: "L1", ref: { project: "ppn" } });
+    expect(store.get("L1")!.state).toBe("retired");
+    expect(() => store.act({ id: "L1", act: "restore" })).toThrow(/replaced by L2/);
+    expect(() => store.act({ id: "L1", act: "edit", text: "Node 24." })).toThrow(/restore it first/);
+  });
+});
