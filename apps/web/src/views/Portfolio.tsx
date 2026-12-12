@@ -74,7 +74,7 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
       <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`${n} ${n === 1 ? "card needs" : "cards need"} you. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>
-        <span className="count">{n}</span>
+        <span className="count" aria-hidden="true">{n}</span>
         <span className="chevron" aria-hidden="true" />
       </a>
       {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}

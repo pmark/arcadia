@@ -346,8 +346,11 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
         <h2 id="waiting-title" className="t-heading grow">
           Needs <span className="t-accent">you</span>
         </h2>
-        <span className="count" aria-label={`${cards.length} cards`}>
+        <span className="count" aria-hidden="true">
           {cards.length}
+        </span>
+        <span className="sr-only">
+          {cards.length} {cards.length === 1 ? "card" : "cards"}
         </span>
       </div>
       <ul className="steps">

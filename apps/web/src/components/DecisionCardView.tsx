@@ -37,7 +37,7 @@ export function DecisionCardView({
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
   const sealed = !!card.answer;
-  const status = sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
+  const status = card.answer?.by === "arcadia" ? "idle" : sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
   // DESIGN.md §6.4: up to four options. If the loop sends more, keep the
   // recommended one in view; the rest stay reachable behind "More".
   const [more, setMore] = useState(false);
@@ -162,6 +162,22 @@ function Sealed({ card }: { card: DecisionCard }) {
   const answer = card.answer!;
   const option = answer.optionId ? card.options.find((o) => o.id === answer.optionId) : undefined;
   const when = new Date(answer.answeredAt);
+  const day = when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  // Arcadia closes a question nobody can act on any more; it chose nothing, so no option shows and its note is its reason.
+  if (answer.by === "arcadia") {
+    return (
+      <div className="seal" aria-label="Closed by Arcadia">
+        <StatusGlyph status="idle" size="md" label="Closed" />
+        <div className="grow">
+          <div className="option-label">Closed by Arcadia</div>
+          {answer.note && <div className="t-small">{answer.note}</div>}
+        </div>
+        <time className="t-label" dateTime={answer.answeredAt} title={when.toLocaleString()}>
+          Arcadia · {day}
+        </time>
+      </div>
+    );
+  }
   return (
     <div className="seal" aria-label="Answered">
       <StatusGlyph status="done" size="md" label="Answered" />
@@ -170,7 +186,7 @@ function Sealed({ card }: { card: DecisionCard }) {
         {answer.note && <div className="t-small">“{answer.note}”</div>}
       </div>
       <time className="t-label" dateTime={answer.answeredAt} title={when.toLocaleString()}>
-        You · {when.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+        You · {day}
       </time>
     </div>
   );

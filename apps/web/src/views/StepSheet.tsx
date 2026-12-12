@@ -183,7 +183,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
           </>
         ) : (
           <>
-            <span className="t-small">{allDone ? "That's every step." : ""}</span>
+            {allDone ? <span className="t-small">That's every step.</span> : <span aria-hidden="true" />}
             <button
               type="button"
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}

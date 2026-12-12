@@ -171,9 +171,9 @@ function Weather() {
   }
   const w = weather.data;
   return (
-    <span className="row-tight" title={[w.line, ...w.reasons].join("\n")}>
+    // The glyph alone: the Focus badge already counts what needs you, and the sentence is its name and tooltip.
+    <span className="row-tight weather" title={[w.line, ...w.reasons].join("\n")}>
       <StatusGlyph status={w.health} size="md" label={w.line} />
-      <span className="t-small weather-line">{w.line}</span>
     </span>
   );
 }
