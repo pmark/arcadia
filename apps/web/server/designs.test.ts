@@ -8,6 +8,11 @@ describe("designs from docs/design", () => {
     expect(d).toMatchObject({ title: "Give each Project its own coordinator", state: "choosing", summary: "The ask: one conversation per Project.", image: { project: "arcadia", key: "design/project-coordinator/1-room.jpg" } });
   });
 
+  it("drops link targets from the summary and reads front matter ending the file", () => {
+    expect(readDesign("r", "p", "# R\n\nMethod: [arcadia-design](../../x.md) at work.\n", null).summary).toBe("Method: arcadia-design at work.");
+    expect(readDesign("r", "p", "---\nstatus: built\n---", null).state).toBe("built");
+  });
+
   it("prefers front matter and refuses unsafe picture keys", () => {
     const md = "---\ntitle: Zen Mode\nstatus: built\nplan: plan-7\ndescription: A calm layer.\n---\n# Other\n\n![x](asset:arcadia/../secret.png)\n";
     expect(readDesign("zen", "docs/design/zen/design.md", md, "2026-12-12T00:00:00Z")).toMatchObject({ title: "Zen Mode", state: "built", planId: "plan-7", summary: "A calm layer.", image: null });
@@ -17,5 +22,8 @@ describe("designs from docs/design", () => {
     expect(designState("Chosen by the operator")).toBe("chosen");
     expect(designState("")).toBe("exploring");
     expect(designState("Shipped in #3469")).toBe("built");
+    // The real project-coordinator status: waiting on the operator, never "built".
+    expect(designState("design for the operator's review, 2026-12-11. Nothing is built from it until the operator approves. It grants no authority.")).toBe("choosing");
+    expect(designState("design, 2026-12-11. The operator chose Resume only. Writing to a running worker is not built.")).toBe("chosen");
   });
 });

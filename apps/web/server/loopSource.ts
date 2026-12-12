@@ -7,9 +7,9 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import {
   OperatorError,
   artifactPath,
@@ -47,6 +47,9 @@ import {
 import { projectHealth } from "../src/design/status.ts";
 import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
+import { safePath } from "./safePath.ts";
+
+export { safePath };
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
@@ -646,25 +649,6 @@ function normalizeRel(p: string): string {
 }
 
 /** Resolves a repo-relative Markdown path, refusing anything outside the repo. */
-export function safePath(repoPath: string, rel: string): string | null {
-  if (!rel || isAbsolute(rel) || extname(rel).toLowerCase() !== ".md") return null;
-  const root = resolve(repoPath);
-  const full = resolve(root, rel);
-  const inside = (r: string, f: string) => {
-    const d = relative(r, f);
-    return d !== "" && !d.startsWith("..") && !isAbsolute(d);
-  };
-  if (!inside(root, full)) return null;
-  if (existsSync(full)) {
-    // Follow links, then check again, so a symlink can't lead out of the repo.
-    try {
-      if (!inside(realpathSync(root), realpathSync(full))) return null;
-    } catch {
-      return null;
-    }
-  }
-  return full;
-}
 
 /** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
 export function readTheme(repoPath: string): Brand | null {

@@ -148,8 +148,6 @@ function BackGlyph() {
   );
 }
 
-/** Beta 1 leaves proposals out: a message that only pointed at one has nothing left to show. */
-
 /** A speech bubble with a tail: the way into the companion's composer. */
 export function ReplyGlyph() {
   return (

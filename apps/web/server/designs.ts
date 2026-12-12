@@ -8,16 +8,26 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DesignEntry, DesignState } from "../src/contract/operator.ts";
+import { safePath } from "./safePath.ts";
 
 const DOC_NAMES = ["design.md", "README.md", "brief.md"];
 const SAFE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
-/** Where a design stands, from its front matter `status:` or its "**Status:**" line. */
+const CHOOSING = /\b(review|choose|choices?|decide|decision|waiting|for the operator)\b/;
+
+/**
+ * Where a design stands, from its front matter `status:` or its "**Status:**"
+ * line. Its first sentence speaks first ("design for the operator's review"),
+ * and negated words never count ("nothing is built until …").
+ */
 export function designState(status: string): DesignState {
   const s = status.toLowerCase();
-  if (/\b(built|shipped|merged|live|done)\b/.test(s)) return "built";
-  if (/\b(chosen|approved|decided|accepted|building)\b/.test(s)) return "chosen";
-  if (/\b(review|choose|choice|choices|decide|decision|waiting|for the operator)\b/.test(s)) return "choosing";
+  const first = s.split(/\.(?:\s|$)/)[0] ?? "";
+  if (CHOOSING.test(first)) return "choosing";
+  const said = s.replace(/\b(?:not|nothing is|isn't|is not|never|not yet)\s+(?:yet\s+)?(?:built|shipped|merged|live|done|chosen|approved|decided)\b/g, " ");
+  if (/\b(built|shipped|merged|live|done)\b/.test(said)) return "built";
+  if (/\b(chosen|chose|approved|decided|accepted|building)\b/.test(said)) return "chosen";
+  if (CHOOSING.test(said)) return "choosing";
   return "exploring";
 }
 
@@ -25,7 +35,7 @@ export function designState(status: string): DesignState {
 export function readDesign(slug: string, path: string, markdown: string, updatedAt: string | null): DesignEntry {
   let body = markdown;
   const front: Record<string, string> = {};
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(markdown);
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
   if (fm) {
     for (const line of fm[1].split(/\r?\n/)) {
       const at = line.indexOf(":");
@@ -41,7 +51,7 @@ export function readDesign(slug: string, path: string, markdown: string, updated
     body
       .split(/\r?\n\s*\r?\n/)
       .map((block) => block.trim())
-      .find((block) => block && !block.startsWith("#") && !/^\*\*Status:\*\*/i.test(block) && !block.startsWith("|") && !block.startsWith("!") && !block.startsWith("<")) ||
+      .find((block) => block && !/^(?:#|\||!|<|>|```|~~~|---)/.test(block) && !/^\*\*Status:\*\*/i.test(block)) ||
     "";
   const asset = /asset:([a-z0-9][a-z0-9-]*)\/([^\s)"'`]+\.(?:png|jpe?g|webp|gif))/i.exec(body);
   const image = asset && SAFE_KEY.test(asset[2]) && !asset[2].split("/").includes("..") ? { project: asset[1], key: asset[2] } : null;
@@ -50,7 +60,11 @@ export function readDesign(slug: string, path: string, markdown: string, updated
     path,
     title,
     state: designState(status),
-    summary: summary.replace(/\s+/g, " ").replace(/[*_`]/g, "").slice(0, 200),
+    summary: summary
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\s+/g, " ")
+      .replace(/[*_`]/g, "")
+      .slice(0, 200),
     image,
     planId: front.plan || null,
     updatedAt
@@ -72,7 +86,9 @@ export function listDesigns(repoPath: string): DesignEntry[] {
     }
     const doc = DOC_NAMES.find((file) => existsSync(join(dir, file)));
     if (!doc) continue;
-    const file = join(dir, doc);
+    // Same rule as a doc sheet: a link can't lead out of the repo.
+    const file = safePath(repoPath, `docs/design/${name}/${doc}`);
+    if (!file) continue;
     try {
       out.push(readDesign(name, `docs/design/${name}/${doc}`, readFileSync(file, "utf8"), statSync(file).mtime.toISOString()));
     } catch {
