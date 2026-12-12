@@ -90,8 +90,14 @@ export function answerCard(file: CardsFile, cardId: string, input: { optionId?: 
 
 /** Puts every undelivered card into one batch. Returns null when there is nothing new. */
 export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch | null {
-  const pending = file.cards.filter((card) => card.batchId === null);
-  if (pending.length === 0) return null;
+  const waiting = file.cards.filter((card) => card.batchId === null);
+  // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
+  const closed = waiting.filter((card) => card.kind === "needs-you" && card.answer !== null);
+  const pending = waiting.filter((card) => !closed.includes(card));
+  if (pending.length === 0) {
+    for (const card of closed) card.batchId = "closed-before-delivery";
+    return null;
+  }
   const batch: CardBatch = { id: newId("batch"), createdAt: now.toISOString(), cardIds: pending.map((card) => card.id), headline: headline(pending) };
   for (const card of pending) card.batchId = batch.id;
   file.batches.push(batch);
