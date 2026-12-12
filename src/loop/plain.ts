@@ -236,12 +236,34 @@ const PHRASE: Partial<Record<Kind, string>> = {
   save: "save its work"
 };
 
+/** Pieces that go live, publish or ship: any one of them decides the card, whatever else the command does. */
+const GO_LIVE: Kind[] = ["live", "publish", "store"];
+
+/** What a risky piece alongside going live adds to the card's "what happens". */
+const ALSO: Partial<Record<Kind, string>> = {
+  message: "a message goes out",
+  delete: "files are deleted",
+  outside: "files outside its job change",
+  keys: "a password or key is used",
+  rules: "Arcadia's own rules change",
+  unknown: "it does something Arcadia can't explain"
+};
+
 function bashRow(command: string, context: PlainContext): PlainAsk {
   const pieces = splitCommand(command);
   if (!pieces || pieces.length === 0) return unknown();
   const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
   const classified = pieces.map((words) => classify(words, where));
   const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
+  // Going live comes first: "Not yet" is its safe pick whatever else is chained to it.
+  const live = classified.filter((piece) => GO_LIVE.includes(piece.kind));
+  if (live.length > 0) {
+    const row = goLiveRow(live.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst)).kind, context);
+    const extra = [...new Set(classified.flatMap((piece) => (ALSO[piece.kind] ? [ALSO[piece.kind]!] : [])))];
+    return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+  }
+  // Only a piece that matches a routine template exactly may be allowed for the whole job.
+  const templated = pieces.every((words) => routineTemplate(words));
   switch (gravest.kind) {
     case "unknown":
       return unknown();
@@ -255,36 +277,6 @@ function bashRow(command: string, context: PlainContext): PlainAsk {
       return classified.some((piece) => piece.kind === "delete" && !piece.own)
         ? outsideRow("delete")
         : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
-    case "live":
-      return {
-        sentence: `The builder wants to put ${whose(context, "the latest changes")} live.`,
-        happens: "The new version replaces what people use now",
-        undo: "Usually, by putting the old version back",
-        cost: "Usually nothing",
-        seenBy: "Everyone who visits",
-        tier: "always-ask",
-        safe: NOT_YET
-      };
-    case "publish":
-      return {
-        sentence: `The builder wants to publish ${context.project ? plainName(context.project) : "this project"} for anyone to download.`,
-        happens: "A new version goes out to the public",
-        undo: "Not fully: copies people already took stay out",
-        cost: "Usually nothing",
-        seenBy: "Everyone",
-        tier: "always-ask",
-        safe: NOT_YET
-      };
-    case "store":
-      return {
-        sentence: `The builder wants to send ${context.project ? plainName(context.project) : "the app"} to the app store.`,
-        happens: "A new version goes to the store for review, then to everyone",
-        undo: "Not once it's out",
-        cost: "Usually nothing",
-        seenBy: "The store's reviewers, then everyone",
-        tier: "always-ask",
-        safe: NOT_YET
-      };
     case "message":
       return {
         sentence: "The builder wants to post a message that other people will see.",
@@ -322,17 +314,23 @@ function bashRow(command: string, context: PlainContext): PlainAsk {
       // Reading a page alongside anything but looking around is more than one sentence can say plainly.
       const hosts = [...new Set(classified.flatMap((piece) => (piece.host ? [piece.host] : [])))];
       if (hosts.length !== 1 || classified.some((piece) => piece.kind !== "web" && piece.kind !== "look")) return unknown();
-      return webRow(hosts[0]);
+      const others = pieces.filter((_, index) => classified[index].kind !== "web");
+      return others.every((words) => routineTemplate(words)) ? webRow(hosts[0]) : { ...webRow(hosts[0]), tier: "check", safe: DONT_ALLOW };
     }
     case "files":
       return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
     default:
       break;
   }
-  // Every piece is routine: say what it does, in order, without the looking around.
+  // Every piece is one the table can name: say what it does, in order, without the looking around.
   const kinds = [...new Set(classified.map((piece) => piece.kind))].filter((kind) => ROUTINE_KINDS.has(kind));
   const doing = kinds.filter((kind) => kind !== "look");
-  if (doing.length === 0) return lookRow(context);
+  const plain = doing.length === 0 ? lookRow(context) : namedRow(doing, context);
+  // Outside the templates it is at most worth a look, and the safe pick is no.
+  return templated ? plain : { ...plain, tier: "check", safe: DONT_ALLOW };
+}
+
+function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
   const phrases = doing.map((kind) => PHRASE[kind]!).filter(Boolean);
   const merged = phrases.includes(PHRASE.test!) && phrases.includes(PHRASE.build!)
     ? phrases.filter((phrase) => phrase !== PHRASE.build).map((phrase) => (phrase === PHRASE.test ? "test and build its work" : phrase))
@@ -353,6 +351,40 @@ function bashRow(command: string, context: PlainContext): PlainAsk {
     seenBy: "Nobody",
     tier: "routine",
     safe: ALLOW_JOB
+  };
+}
+
+function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
+  if (kind === "store") {
+    return {
+      sentence: `The builder wants to send ${context.project ? plainName(context.project) : "the app"} to the app store.`,
+      happens: "A new version goes to the store for review, then to everyone",
+      undo: "Not once it's out",
+      cost: "Usually nothing",
+      seenBy: "The store's reviewers, then everyone",
+      tier: "always-ask",
+      safe: NOT_YET
+    };
+  }
+  if (kind === "publish") {
+    return {
+      sentence: `The builder wants to publish ${context.project ? plainName(context.project) : "this project"} for anyone to download.`,
+      happens: "A new version goes out to the public",
+      undo: "Not fully: copies people already took stay out",
+      cost: "Usually nothing",
+      seenBy: "Everyone",
+      tier: "always-ask",
+      safe: NOT_YET
+    };
+  }
+  return {
+    sentence: `The builder wants to put ${whose(context, "the latest changes")} live.`,
+    happens: "The new version replaces what people use now",
+    undo: "Usually, by putting the old version back",
+    cost: "Usually nothing",
+    seenBy: "Everyone who visits",
+    tier: "always-ask",
+    safe: NOT_YET
   };
 }
 
@@ -410,9 +442,10 @@ export function splitCommand(command: string): string[][] | null {
     // A lone & runs a job in the background (2>&1 is read with the redirects below).
     if (char === "&") return null;
     if (char === ">" || char === "<") {
-      // Only "2>&1" and output thrown away (">/dev/null", "2>/dev/null") are read; any other redirect writes or reads a file.
+      // Only "2>&1", ">&2" and output thrown away (">/dev/null", "2>/dev/null") are read, and only when the redirect ends
+      // there: ">&1foo" or ">/dev/nullfoo" writes a file. Any other redirect writes or reads a file.
       const rest = command.slice(index);
-      const match = /^(>&1|>&2|>\s*\/dev\/null|>&\d)/.exec(rest);
+      const match = /^(>&[12]|>\s*\/dev\/null)(?=$|[\s;&|])/.exec(rest);
       if (char === ">" && (word === "" || word === "2" || word === "1") && match) {
         index += match[0].length - 1;
         word = "";
@@ -515,7 +548,10 @@ function classify(raw: string[], where: Where): Piece {
   if (program === "cd") return cdPiece(args, where);
   const piece = classifyProgram(program, args, where);
   // Anything that would pass as harmless names only files inside its own copy: a config, a plugin or an output elsewhere runs or writes there.
-  if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message") && !argsStayInside(program, args, where)) return { kind: "unknown" };
+  if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message")) {
+    const reach = argsReach(program, args, where);
+    if (reach !== "inside") return { kind: reach === "keys" ? "keys" : "unknown" };
+  }
   return piece;
 }
 
@@ -558,11 +594,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "xcodebuild") return args.includes("archive") || args.includes("-exportArchive") ? { kind: "unknown" } : args.includes("test") ? { kind: "test" } : { kind: "build" };
   if (name === "python" || name === "python3") return args[0] === "-m" && args[1] === "pytest" ? { kind: "test" } : { kind: "unknown" };
   if (name === "wrangler") return wranglerPiece(args);
-  if (name === "vercel" || name === "netlify" || name === "firebase" || name === "fly" || name === "flyctl") {
-    if (args.includes("deploy") || args.includes("--prod")) return { kind: "live" };
-    if (args.includes("login") || args.includes("logout") || args.includes("env")) return { kind: "keys" };
-    return { kind: "unknown" };
-  }
+  if (HOSTING.has(name)) return hostingPiece(name, args);
   if (name === "twine" && args[0] === "upload") return { kind: "publish" };
   if (name === "docker" && args[0] === "push") return { kind: "publish" };
   if (name === "fastlane" || (name === "eas" && args[0] === "submit")) return { kind: "store" };
@@ -589,7 +621,8 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
   if (rule.paths === "pattern" && !flags.some((flag) => /^-[A-Za-z0-9]*[ef]/.test(flag) || /^--(regexp|file)\b/.test(flag))) files = plain.slice(1);
   if (rule.paths === "filter") {
     // jq can print the environment, where passwords and keys live.
-    if (plain.length > 0 && /\benv\b|\$ENV|\$__loc__|input_filename/.test(plain[0])) return { kind: "keys" };
+    // Any word may be the filter once --arg and --argjson take theirs, so every word is read for it.
+    if (plain.some((word) => /\benv\b|\$ENV|\$__loc__|input_filename/.test(word))) return { kind: "keys" };
     files = plain.slice(1);
   }
   return readPaths(files, where);
@@ -625,13 +658,14 @@ function splitArgs(args: string[]): { flags: string[]; plain: string[] } {
 }
 
 /**
- * Every argument that could name a file (a plain word, or a --flag=value's
- * value) stays inside its own copy. A commit's or pull request's message
- * is skipped: it is never a file.
+ * Every argument that could name a file (a plain word, a --flag=value's value
+ * or a short flag's attached value, as in -F/file or -C/) stays inside its own
+ * copy, and none is a secret. A commit's or pull request's message is skipped:
+ * it is never a file.
  */
-function argsStayInside(program: string, args: string[], where: Where): boolean {
+function argsReach(program: string, args: string[], where: Where): "inside" | "outside" | "keys" {
   // Programs that only read check their own files (a search pattern or a jq filter isn't one).
-  if (Object.hasOwn(LOOK, program) || program === "find" || program === "sed") return true;
+  if (Object.hasOwn(LOOK, program) || program === "find" || program === "sed") return "inside";
   const prose = program === "git" ? /^(-m|--message)$/ : program === "gh" ? /^(-b|--body|-t|--title)$/ : null;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -640,12 +674,14 @@ function argsStayInside(program: string, args: string[], where: Where): boolean 
       continue;
     }
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
-    const value = arg.startsWith("-") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg;
-    if (value === "" || value === "-" || /^https?:\/\//.test(value)) continue;
+    const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
+    if (value === "" || value === "-") continue;
+    if ((looksLikePath(value) || value.startsWith(".")) && secretFile(value)) return "keys";
+    if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
-    if (resolveAll(value, where) === null) return false;
+    if (resolveAll(value, where) === null) return "outside";
   }
-  return true;
+  return "inside";
 }
 
 /** A word that reaches outside if read as a path: absolute, from home, or climbing with "..". */
@@ -676,9 +712,10 @@ function gitPiece(args: string[]): Piece {
     case "remote":
       return rest.length === 0 || rest.every((arg) => arg === "-v" || arg === "show" || arg === "get-url" || /^[\w.-]+$/.test(arg)) && !rest.some((arg) => ["add", "remove", "rm", "set-url", "rename"].includes(arg)) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
-      return { kind: "catchup" };
+      // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
+      return remoteNamed(rest) ? { kind: "catchup" } : { kind: "unknown" };
     case "pull":
-      return flags.some((flag) => flag === "--force" || flag === "-f") ? { kind: "unknown" } : { kind: "catchup" };
+      return flags.some((flag) => flag === "--force" || flag === "-f") || !remoteNamed(rest) ? { kind: "unknown" } : { kind: "catchup" };
     case "rebase":
       return flags.some((flag) => /^(-[a-zA-Z]*[ix]|--interactive|--exec)/.test(flag)) ? { kind: "unknown" } : { kind: "catchup" };
     case "merge":
@@ -690,8 +727,12 @@ function gitPiece(args: string[]): Piece {
     case "stash":
       return rest[0] === "drop" || rest[0] === "clear" ? { kind: "delete", own: true } : { kind: "save" };
     case "switch":
-    case "checkout":
-      return flags.includes("-b") || flags.includes("-c") || flags.includes("-B") ? { kind: "save" } : { kind: "unknown" };
+    case "checkout": {
+      // A new work line; -B and -C reset one that may already exist, and the main line is never a new one.
+      const name = splitArgs(rest).plain[0] ?? "";
+      if (flags.some((flag) => /^-[BC]|^--force-create/.test(flag)) || MAIN_LINE.test(name)) return { kind: "unknown" };
+      return flags.length === 1 && (flags[0] === "-b" || flags[0] === "-c") ? { kind: "save" } : { kind: "unknown" };
+    }
     case "push":
       return pushPiece(rest);
     case "config":
@@ -705,24 +746,42 @@ function gitPiece(args: string[]): Piece {
   }
 }
 
+/** Main lines: never a work line to send or create. */
+const MAIN_LINE = /^(refs\/heads\/)?(main|master|trunk|develop|HEAD)$/;
+/** A remote by its name ("origin"), never a URL or a path. */
+const REMOTE_NAME = /^[A-Za-z][\w-]*$/;
+
+function remoteNamed(rest: string[]): boolean {
+  const remote = splitArgs(rest).plain[0];
+  return remote === undefined || REMOTE_NAME.test(remote);
+}
+
 /**
- * Sending saved work for review: a plain push of a work line. Tags publish;
- * forcing, deleting, mirroring, renaming on the way ("a:b") or naming the
- * main line is not something one sentence can make safe.
+ * Sending saved work for review: a plain push of a work line to a named remote.
+ * Tags and versions publish, release and production lines go live; forcing,
+ * deleting, mirroring, renaming on the way ("a:b"), a URL or naming the main
+ * line is not something one sentence can make safe.
  */
 function pushPiece(rest: string[]): Piece {
   const { flags, plain } = splitArgs(rest);
   if (flags.some((flag) => flag === "--tags" || flag === "--follow-tags")) return { kind: "publish" };
+  const targets = plain.slice(1).map((ref) => ref.replace(/^\+/, "").split(":").pop() ?? "");
+  if (targets.some((ref) => ref.startsWith("refs/tags/") || /^v?\d+(\.\d+)+([-+.][\w.-]*)?$/.test(ref))) return { kind: "publish" };
+  if (targets.some((ref) => /^(refs\/heads\/)?(release|releases|production|prod|live|gh-pages)([/_-]|$)/.test(ref))) return { kind: "live" };
   if (!flags.every((flag) => /^(-u|--set-upstream|-q|--quiet|-v|--verbose|--porcelain|--progress)$/.test(flag))) return { kind: "unknown" };
+  if (!remoteNamed(rest)) return { kind: "unknown" };
   const refs = plain.slice(1);
-  if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || /^(refs\/heads\/)?(main|master|trunk|develop|production|prod|release|gh-pages)$/.test(ref) || ref.startsWith("refs/tags/"))) return { kind: "unknown" };
+  if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || (MAIN_LINE.test(ref) && ref !== "HEAD") || ref.startsWith("refs/"))) return { kind: "unknown" };
   return { kind: "share" };
 }
 
 function ghPiece(args: string[]): Piece {
   const [group, verb] = args;
   if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
-  if (group === "release" && (verb === "create" || verb === "upload" || verb === "edit")) return { kind: "publish" };
+  if (group === "release") return verb === "view" || verb === "list" ? { kind: "look" } : { kind: "publish" };
+  // Running a workflow or merging a pull request is how most projects go live.
+  if (group === "workflow" && verb === "run") return { kind: "live" };
+  if (group === "pr" && verb === "merge") return { kind: "live" };
   if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look" };
   if (group === "run" && (verb === "view" || verb === "list" || verb === "watch")) return { kind: "look" };
   if (group === "pr" && verb === "create") return { kind: "share" };
@@ -768,11 +827,30 @@ function packagePiece(manager: string, args: string[]): Piece {
     return { kind: "add", names: names as string[] };
   }
   if (verb === "list" || verb === "ls" || verb === "outdated" || verb === "why" || verb === "view" || verb === "info") return { kind: "look" };
+  // "yarn wrangler deploy", "pnpm vercel": a tool by name, read as the tool.
+  return toolPiece(args.slice(args.indexOf(verb)));
+}
+
+/** Programs that put a site live. */
+const HOSTING = new Set(["vercel", "netlify", "firebase", "fly", "flyctl"]);
+
+function hostingPiece(name: string, args: string[]): Piece {
+  if (args.includes("login") || args.includes("logout") || args.includes("env") || args.includes("secrets")) return { kind: "keys" };
+  // A bare "vercel" deploys, and so does nearly everything else it is given.
+  if (name === "vercel" || args.includes("deploy") || args.includes("--prod")) return { kind: "live" };
   return { kind: "unknown" };
 }
 
+/**
+ * A tool run through npx, pnpm exec or a package manager. Anything in front of
+ * the tool's name that picks another package (--package, -p) or runs a command
+ * (--call, -c) means the name no longer says what runs.
+ */
 function toolPiece(args: string[]): Piece {
-  const words = args.filter((arg) => !arg.startsWith("-"));
+  const at = args.findIndex((arg) => !arg.startsWith("-"));
+  if (at === -1) return { kind: "unknown" };
+  if (!args.slice(0, at).every((flag) => /^(-y|--yes|--no|--no-install|-q|--quiet|--silent)$/.test(flag))) return { kind: "unknown" };
+  const words = args.slice(at).filter((arg) => !arg.startsWith("-"));
   const [tool, ...rest] = words;
   if (!tool) return { kind: "unknown" };
   if (TEST_TOOLS.has(tool)) return { kind: "test" };
@@ -780,7 +858,8 @@ function toolPiece(args: string[]): Piece {
   if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
   if (tool === "vite" && rest[0] === "build") return { kind: "build" };
   if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
-  if (tool === "vercel" || tool === "netlify" || tool === "firebase") return args.includes("deploy") || args.includes("--prod") ? { kind: "live" } : { kind: "unknown" };
+  if (HOSTING.has(tool)) return hostingPiece(tool, args.slice(args.indexOf(tool) + 1));
+  if (tool === "fastlane") return { kind: "store" };
   if (tool === "eas" && rest[0] === "submit") return { kind: "store" };
   return { kind: "unknown" };
 }
@@ -809,6 +888,164 @@ function fetchPiece(program: string, args: string[]): Piece {
   if (program === "wget" && !flags.some((flag) => flag === "-qO-" || flag === "-O-")) return { kind: "unknown" };
   const host = safeHost(urls[0]);
   return host ? { kind: "web", host } : { kind: "unknown" };
+}
+
+/* ---------- Routine templates ---------- */
+
+/**
+ * The only shell pieces that may be "routine" (safe pick: allow for this job).
+ * A positive list of exact shapes: a piece that doesn't match one is at most
+ * "check", however harmless the table thinks it is. In every template each
+ * flag is listed whole, with any value it carries ("-n5", "--filter=web"), a
+ * flag's separate value must match its own pattern, and every other word must
+ * stay inside the worker's own copy (see insideWord).
+ *
+ *   cd <dir>
+ *   npm|pnpm|yarn test|lint|typecheck|build [words]
+ *   npm|pnpm|yarn run <test|lint|typecheck|build|check|format[:name]> [words]
+ *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
+ *   npx|pnpm exec prettier --check [words]
+ *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
+ *   ls|cat|head|tail|wc [allowed flags] [words]; grep|rg [allowed flags] <pattern> [words]
+ */
+interface Template {
+  /** Flags allowed as written, value included. */
+  flags: RegExp;
+  /** Flags that take the next word as their value, and what that value may be. */
+  valued?: Record<string, RegExp>;
+  /** The first plain word is a search pattern, never opened as a file. */
+  pattern?: boolean;
+  /** At most this many plain words. */
+  max?: number;
+}
+
+/** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
+const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)/;
+const DIGITS = /^\d{1,6}$/;
+const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check|format)(:[a-z0-9-]+)?$/;
+
+const GIT_TEMPLATES: Record<string, Template> = {
+  status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },
+  diff: { flags: /^(--stat|--shortstat|--numstat|--name-only|--name-status|--cached|--staged|--check|--no-color|--color(=(always|never|auto))?|-w|--ignore-all-space|--quiet|--exit-code|-U\d{1,3}|--unified=\d{1,3}|--no-ext-diff)$/ },
+  log: {
+    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--abbrev-commit|--no-color|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
+    valued: { "-n": DIGITS }
+  },
+  show: { flags: /^(--stat|--shortstat|--name-only|--name-status|--oneline|--no-patch|-s|--quiet|--abbrev-commit|--no-color|--(format|pretty)=[\w%:()<>|.,\- ]{0,80})$/ },
+  branch: { flags: /^(-a|--all|-r|--remotes|-v|-vv|-av|-va|-avv|--list|--show-current|--no-color)$/, max: 0 }
+};
+
+const READ_TEMPLATES: Record<string, Template> = {
+  ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
+  cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
+  head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
+  tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
+  wc: { flags: /^-[lwmL]{1,4}$|^--(lines|words|chars)$/ },
+  grep: {
+    flags: /^-[rnilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(include|exclude|exclude-dir)=[\w*.-]{1,40}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|recursive|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
+    pattern: true
+  },
+  rg: {
+    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(glob|iglob)=!?[\w*.-][\w*./-]{0,60}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(hidden|line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-g": /^!?[\w*.-][\w*./-]{0,60}$/, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
+    pattern: true
+  }
+};
+
+const PM_TEMPLATE: Template = { flags: /^(--silent|-s|--if-present|-r|--recursive|--filter=[@\w.-][@\w./-]{0,60})$/, valued: { "--filter": /^[@\w.-][@\w./-]{0,60}$/ } };
+
+const TOOL_TEMPLATES: Record<string, Template> = {
+  vitest: { flags: /^(--run|--coverage|--passWithNoTests|--silent|--reporter=(default|verbose|dot|basic|json))$/ },
+  tsc: { flags: /^(--noEmit|--pretty|--pretty=(true|false)|--skipLibCheck)$/ },
+  eslint: { flags: /^(--quiet|--fix|--cache|--max-warnings=\d{1,5}|--format=(stylish|compact|json|unix)|--ext=[\w.,]{1,40})$/, valued: { "--max-warnings": DIGITS, "--ext": /^[\w.,]{1,40}$/ } },
+  prettier: { flags: /^(--check|--list-different|-l|--log-level=(silent|error|warn|log))$/ }
+};
+
+/** A plain word that stays inside its own copy wherever it is read: relative, never climbing, never home, a variable, a URL, Git's own files or a secret. */
+function insideWord(word: string): boolean {
+  if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\]|:\/\//.test(word)) return false;
+  if (word.split("/").some((part) => part === ".." || part === ".git" || /^\.[*?[]/.test(part))) return false;
+  return !secretFile(word);
+}
+
+/** The plain words of a piece once its flags pass the template, or null. */
+function matchTemplate(args: string[], template: Template): string[] | null {
+  const plain: string[] = [];
+  let ended = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!ended && arg === "--") {
+      ended = true;
+      continue;
+    }
+    if (!ended && arg.startsWith("-") && arg !== "-") {
+      if (BANNED_FLAG.test(arg)) return null;
+      if (template.valued && Object.hasOwn(template.valued, arg)) {
+        const value = args[index + 1];
+        if (value === undefined || !template.valued[arg].test(value) || !insideWord(value)) return null;
+        index += 1;
+        continue;
+      }
+      if (!template.flags.test(arg)) return null;
+      // An attached value ("--glob=x", "--filter=x") never reaches outside either.
+      const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "";
+      if (/^[/~$]/.test(value) || value.split("/").some((part) => part === "..")) return null;
+      continue;
+    }
+    plain.push(arg);
+  }
+  if (template.max !== undefined && plain.length > template.max) return null;
+  return plain;
+}
+
+function wordsInside(plain: string[] | null, pattern = false): boolean {
+  return plain !== null && plain.every((word, index) => (pattern && index === 0) || insideWord(word));
+}
+
+/** Whether one piece of a command matches a routine template exactly. */
+export function routineTemplate(raw: string[]): boolean {
+  let words = raw;
+  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
+    const [setting, value] = [words[0].slice(0, words[0].indexOf("=")), words[0].slice(words[0].indexOf("=") + 1)];
+    if (!SAFE_SETTINGS.has(setting) || !/^[\w.:-]{0,40}$/.test(value)) return false;
+    words = words.slice(1);
+  }
+  const [program, ...args] = words;
+  if (program === undefined) return false;
+  if (program === "cd") return args.length === 1 && insideWord(args[0]);
+  if (program === "npm" || program === "pnpm" || program === "yarn") return packageTemplate(program, args);
+  if (program === "npx") return toolTemplate(args);
+  if (program === "git") {
+    const [verb, ...rest] = args;
+    return verb !== undefined && Object.hasOwn(GIT_TEMPLATES, verb) && wordsInside(matchTemplate(rest, GIT_TEMPLATES[verb]));
+  }
+  if (Object.hasOwn(READ_TEMPLATES, program)) {
+    const template = READ_TEMPLATES[program];
+    return wordsInside(matchTemplate(args, template), template.pattern);
+  }
+  return false;
+}
+
+function packageTemplate(manager: string, args: string[]): boolean {
+  // "pnpm exec <tool>": nothing in front of exec.
+  if (manager === "pnpm" && args[0] === "exec") return toolTemplate(args.slice(1));
+  const plain = matchTemplate(args, manager === "pnpm" ? PM_TEMPLATE : { flags: /^(--silent|-s|--if-present)$/ });
+  if (plain === null || plain.length === 0) return false;
+  const [verb, ...rest] = plain;
+  if (verb === "test" || verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
+  if (verb === "run") {
+    const [script, ...more] = rest;
+    return script !== undefined && ROUTINE_SCRIPT.test(script) && !LIVE_WORDS.test(script) && wordsInside(more);
+  }
+  return false;
+}
+
+function toolTemplate(args: string[]): boolean {
+  const [tool, ...rest] = args;
+  if (tool === undefined || !Object.hasOwn(TOOL_TEMPLATES, tool)) return false;
+  if (tool === "prettier" && !rest.some((arg) => arg === "--check" || arg === "--list-different" || arg === "-l")) return false;
+  return wordsInside(matchTemplate(rest, TOOL_TEMPLATES[tool]));
 }
 
 /* ---------- Events that aren't tool asks ---------- */
@@ -914,13 +1151,21 @@ function joinWords(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** An https URL's host, if it is an ordinary public name. */
+/**
+ * An https URL's host, if it is an ordinary public name: never plain http, an
+ * IP address (or a name that spells one), a port, a sign-in in the URL, or a
+ * local, internal or cloud-metadata name.
+ */
 function safeHost(url: string): string | null {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
     const host = parsed.hostname.toLowerCase();
-    return /^[a-z0-9.-]{1,80}$/.test(host) && host.includes(".") ? host : null;
+    if (!/^[a-z0-9.-]{1,80}$/.test(host) || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(host)) return null;
+    if (/(^|[.-])\d{1,3}[.-]\d{1,3}[.-]\d{1,3}[.-]\d{1,3}([.-]|$)/.test(host)) return null;
+    if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|arpa|test|invalid|example|onion)$/.test(host)) return null;
+    if (/(^|\.)(metadata|instance-data)(\.|$)/.test(host)) return null;
+    return host;
   } catch {
     return null;
   }
