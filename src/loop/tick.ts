@@ -12,7 +12,7 @@
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
-import { writeNote } from "./notes.js";
+import { missedNotes, writeNote } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
@@ -149,6 +149,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       }
     }
     if (attempt?.workerId) serviceAsks(deps, slug, task, attempt.workerId, outcome !== null, now());
+    if (outcome && attempt?.workerId) outcome = withMissedNotes(deps, task, attempt.workerId, outcome);
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
     if (!outcome) continue;
     if (stalled && attempt && !attempt.afterStall) {
@@ -162,6 +163,29 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (stalled) markStalled(deps.store, slug, task.id, now());
     applyOutcome(deps.store, slug, task.id, outcome, now());
   }
+}
+
+/**
+ * A note the operator sent as the worker was finishing (after its last Stop
+ * hook) never reached it, though the operator was told it would. Say so in
+ * the attempt's summary, where the operator reads how it ended.
+ */
+function withMissedNotes(deps: TickDeps, task: LoopTask, workerId: string, outcome: WorkerOutcome): WorkerOutcome {
+  let dir: string | null;
+  try {
+    dir = deps.launcher.notesDir?.({ id: workerId }) ?? null;
+  } catch {
+    return outcome;
+  }
+  if (!dir) return outcome;
+  const missed = missedNotes(dir);
+  if (missed.length === 0) return outcome;
+  const who = PERSONAS[task.persona]?.name ?? "The worker";
+  const quoted = missed.map((text) => `"${text.length > 200 ? `${text.slice(0, 199)}…` : text}"`).join(", ");
+  const line = missed.length === 1
+    ? `${who} finished before it read your note (${quoted}), so it didn't act on it. Write again to pick its session back up.`
+    : `${who} finished before it read your ${missed.length} notes (${quoted}), so it didn't act on them. Write again to pick its session back up.`;
+  return { ...outcome, summary: outcome.summary ? `${outcome.summary} ${line}` : line };
 }
 
 /**

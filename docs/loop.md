@@ -126,7 +126,7 @@ A worker in print mode has no input channel, so each default worker gets two Cla
 - **PostToolUse:** after each tool call, any waiting note is added to the worker's context.
 - **Stop:** a note that arrives as the worker is about to finish keeps it going, with the note as the reason.
 
-Notes are files in `<run folder>/notes/`; the hook renames each to `.delivered` as it hands it over, so a note reaches the worker once. A note starts nothing, so no rail is involved, and the worker's allow and deny lists still apply. `ARCADIA_WORKER_NOTES=0` turns this off.
+Notes are files in `<run folder>/notes/`; the hook renames each to `.delivered` as it hands it over, so a note reaches the worker once. A note that arrives after the worker's last Stop hook never reaches it: when the attempt ends, the poll renames it to `.missed` and the attempt's summary says the worker finished before it read the note, so the operator can write again to resume. A note starts nothing, so no rail is involved, and the worker's allow and deny lists still apply. `ARCADIA_WORKER_NOTES=0` turns this off.
 
 ### Workers ask before they act
 

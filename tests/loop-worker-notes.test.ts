@@ -78,8 +78,9 @@ class NotingLauncher implements WorkerLauncher {
     this.started += 1;
     return { id: `w${this.started}`, sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566" };
   }
+  outcome: WorkerOutcome | null = null;
   async poll(): Promise<WorkerOutcome | null> {
-    return null;
+    return this.outcome;
   }
   notesDir(): string | null {
     return this.notes;
@@ -105,6 +106,20 @@ describe("telling a running worker", () => {
     expect(launcher.started).toBe(1);
     expect(waitingNotes(dir)).toHaveLength(1);
     expect(readFileSync(path.join(dir, waitingNotes(dir)[0]), "utf8")).toBe("Use the observability block from the docs.\n");
+  });
+
+  it("tells the operator when a note arrived after the worker finished", async () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    const { api, task, launcher, deps } = setup(dir);
+    await api.launchTask("ppn", task.id, deps);
+    await api.resumeTask("ppn", task.id, "Also check the preview deploy.", deps);
+    launcher.outcome = { kind: "done", summary: "Turned the logs back on." };
+    await api.pollWorkers(deps);
+    const attempt = api.getProject("ppn").tasks.find((item) => item.id === task.id)?.attempts.at(-1);
+    expect(attempt?.summary).toMatch(/^Turned the logs back on\. .+ finished before it read your note \("Also check the preview deploy\."\)/);
+    expect(waitingNotes(dir)).toEqual([]);
+    expect(readdirSync(dir).filter((name) => name.endsWith(".missed"))).toHaveLength(1);
   });
 
   it("says plainly when the worker can't take notes", async () => {
