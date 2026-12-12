@@ -65,6 +65,14 @@ export interface LoopPlan {
   updatedAt?: string;
 }
 
+/** What the plan card's Start did. */
+export interface PlanStart {
+  plan: LoopPlan;
+  /** The step that started now, or null with a note saying why none did. */
+  taskId: string | null;
+  note: string | null;
+}
+
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
 
 export interface TaskAttempt {
@@ -121,6 +129,8 @@ export interface LoopTask {
   openCardId: string | null;
   /** The operator's own words that asked for it, when it came from the Project conversation. */
   ask?: string;
+  /** Taken out of its plan (src/loop/types.ts): it never runs again. */
+  withdrawn?: boolean;
   /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
   pendingMerges?: string[];
   createdAt?: string;
@@ -589,6 +599,12 @@ export interface OperatorSource {
   addProposal(slug: string, draft: ProposalDraft): Promise<LoopProposal>;
   promoteProposal(slug: string, proposalId: string): Promise<LoopPlan>;
   approvePlan(slug: string, planId: string): Promise<LoopPlan>;
+  /**
+   * The plan card's Start: approves the plan and launches its next ready step
+   * now. The plan stays approved when a rail (OFF, pause, caps, spend) or a
+   * host without launching keeps the step from starting; the note says why.
+   */
+  startPlan(slug: string, planId: string): Promise<PlanStart>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
 
   /** The loop's own On/Off. */

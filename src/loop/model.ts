@@ -266,16 +266,23 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
     .filter((plan) => plan.status === "approved")
     .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
   for (const plan of plans) {
-    const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
-    for (const task of tasks) {
-      if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
-      // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
-      const blocked = task.dependsOn.some((dep) => {
-        const other = tasks.find((item) => item.id === dep);
-        return !(isSettled(other) || other?.status === "skipped");
-      });
-      if (!blocked) return { plan, task };
-    }
+    const task = nextReadyTaskIn(project, plan.id);
+    if (task) return { plan, task };
+  }
+  return null;
+}
+
+/** The first task of one plan that may start now: ready, with criteria, all dependencies done or skipped. */
+export function nextReadyTaskIn(project: LoopProject, planId: string): LoopTask | null {
+  const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
+  for (const task of tasks) {
+    if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
+    // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
+    const blocked = task.dependsOn.some((dep) => {
+      const other = tasks.find((item) => item.id === dep);
+      return !(isSettled(other) || other?.status === "skipped");
+    });
+    if (!blocked) return task;
   }
   return null;
 }

@@ -3,6 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
+import { nextStep, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   artifactFiles,
@@ -337,6 +338,34 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       plan.status = "approved";
       plan.approvedAt = now();
       return wait(plan);
+    },
+    startPlan: (slug, planId) => {
+      const p = get(slug);
+      const plan = p.plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      const refused = startRefusal(plan);
+      if (refused) throw new OperatorError("conflict", refused);
+      if (!p.tasks.some((t) => t.planId === planId)) throw new OperatorError("conflict", `Plan ${planId} has no tasks; add at least one before approving.`);
+      if (plan.status !== "approved") {
+        plan.status = "approved";
+        plan.approvedAt = now();
+      }
+      const tasks = p.tasks.filter((t) => t.planId === planId).sort((a, b) => a.order - b.order);
+      const next = nextStep(planId, p.tasks);
+      // The loop's notes when nothing can start (src/loop/api.ts nothingToStart).
+      if (!next) {
+        const note = tasks.some((t) => t.status === "running")
+          ? "A step is already running. The next one starts when it ends."
+          : tasks.some((t) => t.status === "needs-you")
+            ? "A step is waiting on you. Answer its card and the plan goes on."
+            : tasks.some((t) => t.status === "failed")
+              ? "A step failed. Open it to start it again or skip it."
+              : "No step is ready to start yet.";
+        return wait({ plan, taskId: null, note });
+      }
+      next.status = "running";
+      next.attempts.push({ id: `a${next.attempts.length + 1}`, persona: next.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator" });
+      return wait({ plan, taskId: next.id, note: null });
     },
     setPaused: (slug, paused) => {
       const p = get(slug);
