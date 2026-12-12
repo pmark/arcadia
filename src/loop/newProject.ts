@@ -439,12 +439,24 @@ function present(p: string): boolean {
  * next press can finish the folder.
  */
 export function dropMadeFolder(folder: string): boolean {
+  let mark: string;
   try {
     if (readdirSync(folder).some((n) => n !== MAKING_MARK)) return false;
+    mark = readFileSync(path.join(folder, MAKING_MARK), "utf8");
     unlinkSync(path.join(folder, MAKING_MARK));
+  } catch {
+    return false;
+  }
+  try {
     rmdirSync(folder);
     return true;
   } catch {
+    // The folder stays: put the mark back so the next press can finish it.
+    try {
+      writeFileSync(path.join(folder, MAKING_MARK), mark, "utf8");
+    } catch {
+      /* nothing more to do */
+    }
     return false;
   }
 }
