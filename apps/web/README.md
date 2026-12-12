@@ -198,6 +198,7 @@ The first slice of [the UX vision](../../docs/design/UX-VISION.md): talk to Arca
 | Switch | Where | What it turns on |
 |---|---|---|
 | `?voice=1` (remembered; `?voice=0` turns it off) | the browser | Talk button (Alt+V), read-aloud, captions dock with a typed command line, activity in the chrome, the Ctrl+K / Cmd+K switcher, and `#/remote` |
+| `?full=1` (remembered; `?full=0` turns it off) | the browser | Views left out of beta 1: proposals on the map, "New proposal", "Promote to plan", proposals in Go to |
 | `ARCADIA_OPERATOR_SESSION=1` | the host process | The shared session: the phone and the big screen see each other, follow "Show on the big screen", share captions and re-read at once when either one changes something |
 
 **Things to say** (or type): "what's new", "read the card", "next card", "option two" then "yes", "the recommended one", "go to NumberTrek", "how is PPN", "pause" then "undo", "add task Write release notes" then "yes", "tell Rowan what's blocking billing" then "yes", "repeat", "stop", "help". Anything that isn't a command, said inside a project, is offered to the coordinator and waits for your yes.

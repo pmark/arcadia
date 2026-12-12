@@ -7,6 +7,7 @@ import { normalize } from "../voice/grammar.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { setUi, useUi, uiNow } from "../client/ui.ts";
+import { FULL_SCOPE } from "../client/labs.ts";
 
 interface Item {
   id: string;
@@ -109,7 +110,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
       for (const task of p.tasks) {
         out.push({ id: `task-${task.id}`, label: task.title, where: `${p.title} · task`, status: taskStatus(task.status), place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "task", id: task.id } } });
       }
-      for (const pr of p.proposals) {
+      for (const pr of FULL_SCOPE ? p.proposals : []) {
         out.push({ id: `prop-${pr.id}`, label: pr.title, where: `${p.title} · proposal`, status: null, place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "proposal", id: pr.id } } });
       }
     }

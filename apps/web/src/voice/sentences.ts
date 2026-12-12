@@ -54,6 +54,7 @@ function projectsLine(projects: ProjectSummary[]): string {
 export function cardSentence(card: DecisionCard, projectTitle?: string): string {
   const where = projectTitle ? `${projectTitle}. ` : "";
   const head = `${where}${card.title.replace(/[.?!]?$/, card.options.length ? "?" : ".")}`.replace(/\?\?$/, "?");
+  if (card.answer?.by === "arcadia") return `${head} Closed by Arcadia${card.answer.note ? `: ${card.answer.note.replace(/\.?$/, "")}` : ""}.`;
   if (card.answer) {
     const chosen = card.options.find((o) => o.id === card.answer!.optionId);
     return `${head} Already answered${chosen ? `: ${chosen.label}` : ""}.`;
