@@ -35,7 +35,7 @@ Colours are sRGB with their hex, matching the site. Light is the base file; dark
 
 | Group | Roles | Use |
 |---|---|---|
-| `surface` | `canvas`, `panel`, `raised`, `sunken`, `scrim`, `bubble` | `canvas` is the fallback behind the sky. `panel` is translucent (80% light, 82% dark) and never blurred, so the sky and stars show through. `raised` is the near-solid version for sheets. `bubble` is the operator's own messages, in sunset blue |
+| `surface` | `canvas`, `panel`, `raised`, `sunken`, `scrim`, `bubble`, `featured` | `canvas` is the fallback behind the sky. `panel` is translucent (80% light, 82% dark) and never blurred, so the sky and stars show through. `raised` is the near-solid version for sheets. `bubble` is the operator's own messages, in sunset blue. `featured` is the one panel a screen puts forward (the Focus stage): a calm violet tint, near-solid, that stands apart without alarm; amber stays for needs-you |
 | `ink` | `primary`, `secondary`, `muted`, `inverse` | Text and glyphs on surfaces |
 | `line` | `subtle`, `strong`, `focus`, `bubble` | Hairlines, outlines, the blue focus ring, the bubble edge |
 | `status` | `done`, `working`, `waiting`, `attention`, `blocked`, `failed`, `idle`, `unknown` | State of an object. Never brand-tinted |

@@ -6,6 +6,7 @@
   --color-surface-sunken: rgb(23 19 15 / 0.045);
   --color-surface-scrim: rgb(12 15 29 / 0.45);
   --color-surface-bubble: rgb(232 241 252 / 0.9);
+  --color-surface-featured: rgb(240 239 251 / 0.96);
   --color-ink-primary: #17130f;
   --color-ink-secondary: #4a423b;
   --color-ink-muted: #5c534b;
@@ -116,6 +117,7 @@
   --color-surface-sunken: rgb(0 0 0 / 0.25);
   --color-surface-scrim: rgb(0 0 0 / 0.55);
   --color-surface-bubble: rgb(124 192 255 / 0.09);
+  --color-surface-featured: rgb(26 24 56 / 0.92);
   --color-ink-primary: #f4efe9;
   --color-ink-secondary: #c9c0b7;
   --color-ink-muted: #b0a79d;
@@ -149,6 +151,7 @@
     --color-surface-sunken: rgb(0 0 0 / 0.25);
     --color-surface-scrim: rgb(0 0 0 / 0.55);
     --color-surface-bubble: rgb(124 192 255 / 0.09);
+    --color-surface-featured: rgb(26 24 56 / 0.92);
     --color-ink-primary: #f4efe9;
     --color-ink-secondary: #c9c0b7;
     --color-ink-muted: #b0a79d;

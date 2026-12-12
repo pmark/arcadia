@@ -163,7 +163,7 @@ for (const [scheme, file] of [["light", light], ["dark", { ...light, color: deep
     return typeof val === "string" && val.startsWith("{") ? c(val.slice(1, -1)) : val;
   };
   const canvas = c("color.surface.canvas").components;
-  const surfaces = ["canvas", "panel", "raised", "sunken"].map((s) => [s, over(c(`color.surface.${s}`), canvas)]);
+  const surfaces = ["canvas", "panel", "raised", "sunken", "featured"].map((s) => [s, over(c(`color.surface.${s}`), canvas)]);
   const check = (fg, bgName, bg, min) => {
     const r = ratio(over(c(fg), bg), bg);
     if (r < min) failures.push(`${scheme}: ${fg} on ${bgName} = ${r.toFixed(2)} < ${min}`);

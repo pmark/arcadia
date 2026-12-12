@@ -60,6 +60,15 @@
           "hex": "#e8f1fc",
           "alpha": 0.9
         }
+      },
+      "featured": {
+        "$description": "The one featured panel on a screen (the Focus stage): a calm violet tint that stands apart without alarm. Never amber, which means needs-you.",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9412, 0.9373, 0.9843],
+          "hex": "#f0effb",
+          "alpha": 0.96
+        }
       }
     },
     "ink": {

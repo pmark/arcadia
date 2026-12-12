@@ -1243,6 +1243,8 @@ a.btn-answer {
 .next-up {
   border-width: 2px;
   border-color: var(--color-brand-accent);
+  /* The one featured panel: its own calm tint (DESIGN.md §2, surface.featured), never amber. */
+  background: var(--color-surface-featured);
 }
 .stand summary {
   cursor: pointer;
