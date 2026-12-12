@@ -522,11 +522,14 @@ describe("stop-production wording against the real guidance (Issue #2348)", () =
   // Recorded on main (7df775a17) before the change; these wordings must keep that first passage.
   const provider = "START_HERE.md#provider-capacity-gates-every-admission-unless-you-turn-the-gate-off";
   const mergeOnGreen = "docs/agent-guidance/pull-requests.md#merge-on-green";
+  // The loop verb list documents `notify <backend> <on|off>` and `discord <on|off>` (PR #3474),
+  // so notification and Discord switch-off wording now answers there, never at production Off.
+  const loopVerbs = "docs/COMMANDS.md#loop";
   it.each([
-    ["turn off notifications", { matched: false, address: provider }],
+    ["turn off notifications", { matched: true, address: loopVerbs }],
     ["how do I turn off the dashboard", { matched: true, address: provider }],
     ["turn off the gate", { matched: true, address: provider }],
-    ["switch off discord", { matched: true, address: productionOff }],
+    ["switch off discord", { matched: false, address: loopVerbs }],
     ["switch off auto merge", { matched: false, address: mergeOnGreen }],
     ["turn off auto-merge", { matched: false, address: mergeOnGreen }]
   ])("keeps the base first passage for non-production %j", (question, expected) => {
