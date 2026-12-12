@@ -376,6 +376,47 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
     if (el) el.scrollTop = el.scrollHeight;
   }, [tail]);
 
+  // In the Project's own room the room is the conversation: the panel is only its composer, never a second copy.
+  // On a phone with Map, Docs or Crew open, the conversation is out of view: then the panel keeps its thread.
+  const [talkShown, setTalkShown] = useState(true);
+  useEffect(() => {
+    const check = () => requestAnimationFrame(() => setTalkShown(!!document.querySelector(".project .convo")?.getClientRects().length));
+    check();
+    // The room's pane switch is its data-pane attribute.
+    const mo = new MutationObserver(check);
+    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-pane"] });
+    window.addEventListener("resize", check);
+    return () => {
+      mo.disconnect();
+      window.removeEventListener("resize", check);
+    };
+  }, [here]);
+  const inRoom = here === slug && !auto && talkShown;
+  const own = useRef<HTMLDivElement>(null);
+  const setRefs = useCallback(
+    (el: HTMLDivElement | null) => {
+      own.current = el;
+      if (typeof ref === "function") ref(el);
+      else if (ref) ref.current = el;
+    },
+    [ref]
+  );
+  useEffect(() => {
+    const el = own.current;
+    const root = document.documentElement;
+    if (!inRoom || !el) return;
+    // How much of the room the panel covers, so the room's newest words stay above it.
+    const measure = () => root.style.setProperty("--companion-cover", `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`);
+    measure();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.removeProperty("--companion-cover");
+    };
+  }, [inRoom]);
   const shown = (thread ?? []).filter((m) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id).slice(-RECENT);
   const firstNew = shown.find((m) => m.from.kind === "persona" && newSince && m.at > newSince)?.id;
   const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
@@ -383,9 +424,10 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
 
   return (
     <div
-      ref={ref}
+      ref={setRefs}
       id="companion-panel"
       className="companion-panel stack"
+      data-room={inRoom ? "" : undefined}
       role="dialog"
       aria-modal="false"
       aria-labelledby="companion-title"
@@ -463,7 +505,8 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
           </section>
         )}
 
-        <ol className="companion-thread" aria-label={`Latest in ${titleOf(slug)}`}>
+        {!inRoom && (
+          <ol className="companion-thread" aria-label={`Latest in ${titleOf(slug)}`}>
           {shown.length === 0 && !turn && <li className="t-small">Nothing here yet. Say what you need.</li>}
           {shown.map((m) => (
             <Line key={m.id} message={m} people={people} fresh={m.id === firstNew} cardTitle={cardTitle} />
@@ -485,7 +528,8 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
               ) : null}
             </li>
           )}
-        </ol>
+          </ol>
+        )}
         {here !== slug && (
           <a className="t-small" href={talkHref} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
             Open the whole conversation in {titleOf(slug)}

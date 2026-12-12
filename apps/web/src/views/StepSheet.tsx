@@ -130,9 +130,19 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
   const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
+  const list = useRef<HTMLOListElement>(null);
   const toggle = (i: number) => {
+    // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
+    const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
     void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i) })).then((updated) => {
-      if (updated) setTicks(ticksFromSave(updated.checked ?? []));
+      if (!updated) return;
+      setTicks(ticksFromSave(updated.checked ?? []));
+      if (fromDone)
+        requestAnimationFrame(() => {
+          const el = list.current;
+          const next = el?.querySelector<HTMLElement>(".instruction-next") ?? el?.querySelectorAll<HTMLElement>(".tick")[i];
+          next?.focus();
+        });
     });
   };
   return (
@@ -148,17 +158,17 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
         {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
         <p className="t-small" style={{ margin: 0 }}>
           {step.minutes ? `About ${step.minutes} min · ` : ""}
-          {allDone ? `All ${lines.length} done.` : `Step ${current + 1} of ${lines.length}`}
+          {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
         </p>
-        <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Step ${i + 1}` }))} label="Your steps" />
+        <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Part ${i + 1}` }))} label="Its parts" />
       </header>
 
       <ReadAloud step={step} index={current} />
 
-      <ol className="instructions" aria-label="Steps">
+      <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
-          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} busy={busy} onToggle={() => toggle(i)} />
+          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)} />
         ))}
       </ol>
 
@@ -209,6 +219,7 @@ function Instruction({
   index,
   checked,
   current,
+  last,
   busy,
   onToggle
 }: {
@@ -216,13 +227,17 @@ function Instruction({
   index: number;
   checked: boolean;
   current: boolean;
+  last: boolean;
   busy: boolean;
   onToggle: () => void;
 }) {
   const host = line.link ? safeHost(line.link) : null;
+  // One step at a time: the current one is featured with its own "Done" button; later ones wait, attenuated;
+  // finished ones fold to a ticked line (their copy and link stay one tap away on the tick).
+  const state = checked ? "done" : current ? "current" : "later";
   return (
-    <li className="instruction" data-checked={checked ? "" : undefined} aria-current={current ? "step" : undefined}>
-      <button type="button" className="tick" role="checkbox" aria-checked={checked} disabled={busy} onClick={onToggle} aria-label={`Step ${index + 1}: ${checked ? "done" : "not done"}`}>
+    <li className="instruction" data-state={state} data-checked={checked ? "" : undefined} aria-current={current ? "step" : undefined}>
+      <button type="button" className="tick" role="checkbox" aria-checked={checked} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: ${checked ? "done" : "not done"}`}>
         {checked ? (
           <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -233,12 +248,18 @@ function Instruction({
       </button>
       <div className="instruction-body stack" style={{ gap: "var(--space-gap-tight)" }}>
         <p className="instruction-text">{line.text}</p>
-        {line.command && <CopyBlock text={line.command} label={`step ${index + 1} command`} />}
-        {line.link && host && (
+        {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
+        {!checked && line.link && host && (
           <a className="btn instruction-link" href={line.link} target="_blank" rel="noreferrer">
             Open {host}
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
+        )}
+        {current && (
+          <button type="button" className="btn btn-primary instruction-next" disabled={busy} onClick={onToggle}>
+            {last ? "Done" : "Done, next part"}
+            <span className="sr-only">: tick part {index + 1}</span>
+          </button>
         )}
       </div>
     </li>
@@ -262,8 +283,8 @@ function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
   const lines = step.instructions ?? [];
   const line = index >= 0 ? lines[index] : undefined;
   const words = line
-    ? `Step ${index + 1} of ${lines.length}. ${line.text}${line.command ? ` The text to copy is: ${line.command}` : ""}`
-    : `${step.title}. Every step is ticked. Mark it done when you're happy.`;
+    ? `Part ${index + 1} of ${lines.length}. ${line.text}${line.command ? ` The text to copy is: ${line.command}` : ""}`
+    : `${step.title}. Every part is ticked. Mark it done when you're happy.`;
   const toggle = () => {
     const synth = window.speechSynthesis;
     if (speaking) {
@@ -286,7 +307,7 @@ function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
           {!speaking && <path d="M11 5.5 Q13 8 11 10.5 M12.5 3.5 Q16 8 12.5 12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
           {speaking && <path d="M11.5 5.5 L15 10.5 M15 5.5 L11.5 10.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
         </svg>
-        {speaking ? "Stop reading" : index >= 0 ? `Read step ${index + 1} aloud` : "Read aloud"}
+        {speaking ? "Stop reading" : index >= 0 ? `Read part ${index + 1} aloud` : "Read aloud"}
       </button>
     </div>
   );

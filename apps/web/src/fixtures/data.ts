@@ -372,6 +372,13 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
       ]),
       m("ppn-3", 48, rowan, [{ kind: "text", text: "Plan ready: four tasks, Ellis builds and Quinn verifies." }, { kind: "ref", ref: { kind: "plan", id: "intake-v2" } }]),
       m("ppn-4", 48, { kind: "operator" }, [{ kind: "text", text: "Approved. Go." }]),
+      m("ppn-5a", 14, { kind: "operator" }, [
+        { kind: "about", about: { kind: "step", code: "PPN-2", at: 1 } },
+        { kind: "text", text: "I'm on the outbox worker but there's no Logs tab, only Metrics and Settings. What now?" }
+      ]),
+      m("ppn-5b", 13.9, rowan, [
+        { kind: "text", text: "Logs are switched off for that worker, so last night's run left nothing to read. Turn on **Logs** under its Settings, and I'll move the check to tomorrow morning, after tonight's run. Then deploy the worker again:\n\n```\nwrangler deploy --env production\n```" }
+      ]),
       m("ppn-5", 6, { kind: "persona", persona: "mira" }, [
         { kind: "text", text: "The duplicate invoices come from Stripe retrying the webhook. I couldn't reproduce it in a test yet." },
         { kind: "ref", ref: { kind: "task", id: "billing-sync-t5" } }

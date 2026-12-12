@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 /**
  * A small, safe Markdown reader for Project docs and for what the coordinator
@@ -15,6 +15,50 @@ export function Markdown({ text, compact = false, className }: { text: string; c
   const lines = normalize(text).split("\n");
   const cls = ["md", compact ? "md-compact" : "", className ?? ""].filter(Boolean).join(" ");
   return <div className={cls}>{blocks(lines, compact)}</div>;
+}
+
+/** A fenced block with a copy button in its corner: one tap, no selecting. */
+function CodeBlock({ text }: { text: string }) {
+  const code = useRef<HTMLElement>(null);
+  const [said, setSaid] = useState("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaid("Copied");
+    } catch {
+      // No clipboard (an insecure origin): select it, so the system's own Copy takes it.
+      const range = document.createRange();
+      if (code.current) {
+        range.selectNodeContents(code.current);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+      }
+      setSaid("Selected: copy it now");
+    }
+    window.setTimeout(() => setSaid(""), 2_400);
+  };
+  return (
+    <div className="md-code-wrap">
+      <pre className="md-code">
+        <code ref={code}>{text}</code>
+      </pre>
+      <button type="button" className="btn btn-quiet md-copy" onClick={() => void copy()} aria-label="Copy code" title={said || "Copy code"}>
+        {said === "Copied" ? (
+          <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M11 3 V2.5 A0.5 0.5 0 0 0 10.5 2 H3 A1 1 0 0 0 2 3 V10.5 A0.5 0.5 0 0 0 2.5 11 H3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        )}
+      </button>
+      <span className="sr-only" aria-live="polite">
+        {said}
+      </span>
+    </div>
+  );
 }
 
 /** The words of a Markdown text with its marks taken out: for one-line peeks, live regions and speech. */
@@ -104,9 +148,7 @@ function blocks(lines: string[], compact: boolean): ReactNode[] {
       while (i < lines.length && !closesFence(lines[i], fence[1])) body.push(lines[i++]);
       i += 1;
       out.push(
-        <pre key={key++} className="md-code">
-          <code>{body.join("\n")}</code>
-        </pre>
+        <CodeBlock key={key++} text={body.join("\n")} />
       );
       continue;
     }

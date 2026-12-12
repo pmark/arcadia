@@ -30,6 +30,7 @@ export const TOKEN_NAMES = [
   "--color-status-working",
   "--color-surface-bubble",
   "--color-surface-canvas",
+  "--color-surface-featured",
   "--color-surface-panel",
   "--color-surface-raised",
   "--color-surface-scrim",

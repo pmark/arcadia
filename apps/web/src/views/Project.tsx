@@ -4,7 +4,7 @@ import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { DocGlyph } from "./Conversation.tsx";
-import { href, type Sheet, type Tab } from "../client/router.ts";
+import { go, href, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -34,24 +34,32 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     if (tab === "docs" || tab === "crew") setPane("map");
   }, [tab]);
-  // Opening a view moves focus to its tabs; closing it returns focus to the conversation's side.
-  const moved = useRef(false);
-  useEffect(() => {
-    if (!moved.current) return;
-    moved.current = false;
-    const sel = pane === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
-    document.querySelector<HTMLElement>(sel)?.focus();
-  }, [pane]);
+  // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
+  // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
+  // One pending focus move at a time, dropped if another choice or a navigation comes first.
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const show = (next: "talk" | "map") => {
-    moved.current = true;
     setPane(next);
+    const sel = next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(`.project[data-pane="${next}"] ${sel}`);
+        el?.focus();
+      });
+    });
   };
-  // The voice preview's "show the conversation" on a phone.
+  // Voice: "show the conversation" / "show the map". Going back to the conversation leaves Docs or Crew out of the address too.
   useEffect(() => {
-    const on = (e: Event) => setPane((e as CustomEvent<"talk" | "map">).detail === "talk" ? "talk" : "map");
+    const on = (e: Event) => {
+      const talk = (e as CustomEvent<"talk" | "map">).detail === "talk";
+      if (talk && (tab === "docs" || tab === "crew")) go({ name: "project", slug, tab: "map", sheet });
+      setPane(talk ? "talk" : "map");
+    };
     window.addEventListener("arcadia:pane", on);
     return () => window.removeEventListener("arcadia:pane", on);
-  }, []);
+  }, [tab, slug, sheet]);
 
   if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
   const p = project.data;
@@ -99,7 +107,12 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
                 </a>
               ))}
             </nav>
-            <button type="button" className="btn btn-quiet" onClick={() => show("talk")} aria-label="Close the views and go back to the conversation" title="Back to the conversation">
+            <button type="button" className="btn btn-quiet" onClick={() => {
+                // Leave Docs or Crew in the address and a reload would open them again.
+                if (tab !== "map") go({ name: "project", slug, tab: "map", sheet });
+                show("talk");
+              }}
+              aria-label="Close the views and go back to the conversation" title="Back to the conversation">
               <CloseGlyph />
             </button>
           </div>

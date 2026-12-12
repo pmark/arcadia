@@ -1,13 +1,16 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { PHONE_QUERY } from "./labs.ts";
+import type { About } from "../contract/operator.ts";
 
 /**
  * Small shared chrome state: whether the typed command dock is open and the
  * Ctrl+K switcher is showing. Lives outside React so the header's menu, the
  * mic and the dock can open each other without threading props through.
  */
-type Ui = { dock: boolean; switcher: boolean };
-let state: Ui = { dock: false, switcher: false };
+/** Where the operator came into a room from (a step's ask box), so the room can say so and lead back. */
+export type Arrival = { slug: string; about: About; label: string; back: string };
+type Ui = { dock: boolean; switcher: boolean; arrival: Arrival | null };
+let state: Ui = { dock: false, switcher: false, arrival: null };
 const subs = new Set<() => void>();
 
 export function setUi(next: Partial<Ui>): void {

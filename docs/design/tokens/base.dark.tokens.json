@@ -49,6 +49,14 @@
           "hex": "#7cc0ff",
           "alpha": 0.09
         }
+      },
+      "featured": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.102, 0.0941, 0.2196],
+          "hex": "#1a1838",
+          "alpha": 0.92
+        }
       }
     },
     "ink": {
