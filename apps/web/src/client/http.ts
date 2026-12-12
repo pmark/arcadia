@@ -63,6 +63,7 @@ export function createHttpSource(base = ""): OperatorSource {
     raiseCard: (slug, input) => call("raiseCard", { slug }, {}, input),
     restartTask: (slug, id) => call("restartTask", { slug, id }),
     resumeTask: (slug, id, message) => call("resumeTask", { slug, id }, {}, { message }),
+    changeTaskNote: (slug, id, note, text) => call("changeTaskNote", { slug, id, note }, {}, { text }),
     folders: (path) => call("folders", {}, { path }),
     createProject: (input) => call("createProject", {}, {}, input)
   };
