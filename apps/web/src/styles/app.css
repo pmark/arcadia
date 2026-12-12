@@ -2531,6 +2531,41 @@ main[data-labs] {
 .new-project-nav {
   flex-wrap: wrap;
 }
+/* When the two last buttons can't share a line, Talk with Rowan goes first, on top. */
+.new-project-done-nav {
+  flex-wrap: wrap-reverse;
+}
+.new-project .stack-tight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+/* The field and its Open button share one line and one height. */
+.path-row {
+  align-items: stretch;
+}
+/* A quiet text button that lines up with the text above it. */
+.new-project .btn-flush {
+  padding-inline: 0;
+  min-width: 0;
+}
+/* The folder icon and a checkbox sit on their text's first line, however many lines it wraps to. */
+.folder-head,
+.check-row {
+  align-items: flex-start;
+}
+.folder-head > .glyph {
+  flex: none;
+  margin-top: calc((1lh - 1em) / 2 + 2px);
+}
+.check-row > input {
+  flex: none;
+  margin-top: calc((1lh - 1em) / 2);
+}
+/* Colour and Mark read as two groups, not one run of controls. */
+.new-project fieldset + fieldset {
+  margin-top: var(--space-gap-group);
+}
 .folder-list {
   list-style: none;
   margin: 0;
@@ -2613,6 +2648,9 @@ main[data-labs] {
 }
 .mark-own {
   width: 5em;
+  min-height: 0;
+  height: calc(var(--size-target-min) + 4px);
+  padding-block: 0;
   font-size: 1.2rem;
   text-align: center;
 }
@@ -2655,6 +2693,11 @@ main[data-labs] {
 .did-list .row-tight {
   flex-wrap: nowrap;
   align-items: flex-start;
+}
+/* Each dot sits on its line's middle, not above it. */
+.did-list .row-tight > :first-child {
+  flex: none;
+  margin-top: calc((1lh - 10px) / 2);
 }
 .tile-new {
   border-top-style: dashed;
