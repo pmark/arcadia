@@ -947,7 +947,7 @@ const READ_TEMPLATES: Record<string, Template> = {
     pattern: true
   },
   rg: {
-    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(glob|iglob)=!?[\w*.-][\w*./-]{0,60}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(hidden|line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
+    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(glob|iglob)=!?[\w*.-][\w*./-]{0,60}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-g": /^!?[\w*.-][\w*./-]{0,60}$/, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
     pattern: true
   }
@@ -958,13 +958,14 @@ const PM_TEMPLATE: Template = { flags: /^(--silent|-s|--if-present|-r|--recursiv
 const TOOL_TEMPLATES: Record<string, Template> = {
   vitest: { flags: /^(--run|--coverage|--passWithNoTests|--silent|--reporter=(default|verbose|dot|basic|json))$/ },
   tsc: { flags: /^(--noEmit|--pretty|--pretty=(true|false)|--skipLibCheck)$/ },
-  eslint: { flags: /^(--quiet|--fix|--cache|--max-warnings=\d{1,5}|--format=(stylish|compact|json|unix)|--ext=[\w.,]{1,40})$/, valued: { "--max-warnings": DIGITS, "--ext": /^[\w.,]{1,40}$/ } },
+  eslint: { flags: /^(--quiet|--cache|--max-warnings=\d{1,5}|--format=(stylish|compact|json|unix)|--ext=[\w.,]{1,40})$/, valued: { "--max-warnings": DIGITS, "--ext": /^[\w.,]{1,40}$/ } },
   prettier: { flags: /^(--check|--list-different|-l|--log-level=(silent|error|warn|log))$/ }
 };
 
 /** A plain word that stays inside its own copy wherever it is read: relative, never climbing, never home, a variable, a URL, Git's own files or a secret. */
 function insideWord(word: string): boolean {
-  if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\]|:\/\//.test(word)) return false;
+  // Globs ("*", "?", "[") could match a secret file, and "rev:path" (git show HEAD:.env) reads one from history.
+  if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\*?[:]/.test(word)) return false;
   if (word.split("/").some((part) => part === ".." || part === ".git" || /^\.[*?[]/.test(part))) return false;
   return !secretFile(word);
 }
@@ -1230,7 +1231,8 @@ function rulesFile(file: string): boolean {
 
 /** Files that hold passwords or keys. */
 function secretFile(file: string): boolean {
-  const normal = file.replace(/\\/g, "/");
+  // Lower case: macOS file names ignore case, so ".ENV" opens ".env".
+  const normal = file.replace(/\\/g, "/").toLowerCase();
   const base = path.posix.basename(normal);
   return /^\.env(\..+)?$/.test(base) && base !== ".env.example"
     || /(^|\/)\.(ssh|aws|gnupg|docker|kube)(\/|$)/.test(normal)
