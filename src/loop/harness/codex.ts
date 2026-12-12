@@ -75,6 +75,15 @@ function gitCommonDir(cwd: string): string | null {
 
 const preflightCache = new Map<string, null>();
 
+/** The requirements file that sets allow_managed_hooks_only = true, or null. Checked on every launch: it can change. */
+export function managedHooksOnly(env: NodeJS.ProcessEnv): string | null {
+  for (const file of ["/etc/codex/requirements.toml", path.join(codexHome(env), "requirements.toml")]) {
+    const text = readHead(file, 256 * 1024);
+    if (/^\s*allow_managed_hooks_only\s*=\s*true\b/m.test(text)) return file;
+  }
+  return null;
+}
+
 /** Codex's thread ids are UUIDs; anything else is ignored. */
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -129,6 +138,9 @@ export const codexHarness: HarnessAdapter = {
   pinsSessionId: false,
 
   preflight(env: NodeJS.ProcessEnv): string | null {
+    // A managed policy that runs only managed hooks would drop Arcadia's guard: refuse before anything runs.
+    const managed = managedHooksOnly(env);
+    if (managed) return `Codex on this host runs only managed hooks (${managed}), which leaves out Arcadia's worker guard, so Codex workers can't run here.`;
     const key = env.PATH ?? "";
     if (preflightCache.has(key)) return null;
     const help = spawnSync("codex", ["exec", "--help"], { encoding: "utf8", env, timeout: 15_000 });

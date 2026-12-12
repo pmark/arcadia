@@ -259,6 +259,12 @@ describe("Codex adapter", () => {
     writeFileSync(path.join(runDir, "guard-seen"), "now\n");
     expect(codexHarness.guardFailure?.(runDir)).toBeNull();
   });
+
+  it("refuses a host whose Codex runs only managed hooks", () => {
+    const home = tempDir();
+    writeFileSync(path.join(home, "requirements.toml"), "allow_managed_hooks_only = true\n");
+    expect(codexHarness.preflight({ PATH: "", CODEX_HOME: home })).toMatch(/only managed hooks/);
+  });
 });
 
 describe("the launcher", () => {
@@ -288,6 +294,29 @@ describe("the launcher", () => {
     expect(claude.canResume({ sessionId: SESSION, workerId: "wrk_old" })).toBeNull();
   });
 
+  it("won't take the outcome of a Codex worker that ran a tool call its guard never saw, even one that finished before a poll", async () => {
+    const bin = tempDir();
+    writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.173.0"; exit 0; fi
+if [ "$2" = "--help" ]; then echo "--dangerously-bypass-hook-trust"; exit 0; fi
+last=""
+while [ $# -gt 0 ]; do if [ "$1" = "--output-last-message" ]; then last="$2"; fi; shift; done
+cat > /dev/null
+echo '{"type":"thread.started","thread_id":"${SESSION}"}'
+echo '{"type":"item.completed","item":{"id":"1","type":"command_execution","command":"git push"}}'
+printf '{"kind":"done","summary":"pushed","links":[]}\\n' > "$last"
+`);
+    chmodSync(path.join(bin, "codex"), 0o755);
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: tempDir() };
+    const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness: codexHarness, worktree: false, env, identity: null });
+    const handle = await launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_x", brief: "go" });
+    const end = Date.now() + 10_000;
+    while (!existsSync(path.join((launcher as unknown as { options: { runsDir: string } }).options.runsDir, handle.id, "exit")) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
+    const outcome = await launcher.poll(handle);
+    expect(outcome).toMatchObject({ kind: "failed", retryable: false });
+    expect((outcome as { summary: string }).summary).toMatch(/without Arcadia's worker guard/);
+  });
+
   it("runs a Codex worker end to end: session id read back, outcome from its last message", async () => {
     const bin = tempDir();
     // A stand-in codex: answers --help like a current build, and for a run prints thread.started and writes its last message.
@@ -302,7 +331,7 @@ printf 'Done.\\n{"kind":"done","summary":"Codex did it","links":[]}\\n' > "$last
 `);
     chmodSync(path.join(bin, "codex"), 0o755);
     const runs = tempDir();
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: tempDir() };
     const launcher = new CliWorkerLauncher({ runsDir: runs, harness: codexHarness, worktree: false, env, identity: null });
     const handle = await launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_9", brief: "do it" });
     expect(handle.sessionId).toBeNull();

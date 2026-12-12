@@ -332,6 +332,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
       }
       return null;
     }
+    // A worker that ran tool calls its guard never saw doesn't get its outcome taken, even if it finished before a poll.
+    const unguardedRun = this.options.command ? null : this.harnessOf(dir).guardFailure?.(dir) ?? null;
+    if (unguardedRun) return { kind: "failed", summary: unguardedRun, retryable: false };
     const code = Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10);
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
