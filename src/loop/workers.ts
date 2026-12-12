@@ -136,22 +136,26 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*netlify deploy*)",
   "Bash(*firebase deploy*)",
   "Bash(*fly deploy*)",
-  "Bash(npm publish*)",
-  "Bash(pnpm publish*)",
-  "Bash(yarn publish*)",
+  "Bash(*npm * publish*)",
+  "Bash(*npm publish*)",
+  "Bash(*yarn * publish*)",
+  "Bash(*yarn publish*)",
+  "Bash(*cargo publish*)",
+  "Bash(*twine upload*)",
+  "Bash(*docker push*)",
   "Bash(* run deploy*)",
-  "Bash(pnpm deploy*)",
-  "Bash(yarn deploy*)",
+  "Bash(*pnpm deploy*)",
+  "Bash(*yarn deploy*)",
   "Bash(*eas submit*)",
   "Bash(*fastlane *)",
   "Bash(*xcrun altool*)",
   "Bash(*gh release create*)",
-  "Bash(git push --tags*)",
-  "Bash(git push * --tags*)"
+  "Bash(*gh release upload*)",
+  "Bash(*git push*--tags*)"
 ];
 
 /** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */
-export function defaultWorkerCommand(extraAllow: readonly string[] = []): string[] {
+export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
   return [
     "claude",
     "-p",
@@ -162,7 +166,7 @@ export function defaultWorkerCommand(extraAllow: readonly string[] = []): string
     "--allowedTools",
     [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
     "--disallowedTools",
-    DEFAULT_WORKER_DENY.join(",")
+    [...DEFAULT_WORKER_DENY, ...extraDeny].join(",")
   ];
 }
 
@@ -206,9 +210,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
    * session id (fresh, or the one it resumes) so its transcript can be read
    * and resumed; a custom command gets no flags added.
    */
-  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = []): string[] {
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
     if (this.options.command) return this.options.command;
-    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools)), ...extra];
+    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools), extraDeny), ...extra];
     if (!session) return base;
     return [...base, session.resume ? "--resume" : "--session-id", session.id];
   }
@@ -291,16 +295,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
+    let alsoDeny: readonly string[] = [];
     if (!this.options.command) {
       try {
         // The operator's notes reach the worker while it runs (notes.ts), and deploys always ask (DEFAULT_WORKER_ASK).
         asks = [...asks, ...workerSettingsFlags(dir, DEFAULT_WORKER_ASK, base)];
       } catch {
-        // Couldn't write the settings: the worker still runs, notes are refused, and the always-ask commands are denied outright.
-        asks = [...asks, "--disallowedTools", DEFAULT_WORKER_ASK.join(",")];
+        // Couldn't write the settings: the worker still runs, notes are refused, and the always-ask commands join the one deny list.
+        alsoDeny = DEFAULT_WORKER_ASK;
       }
     }
-    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks).map(shellQuote).join(" ");
+    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks, alsoDeny).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
     const pictures: Record<string, string> = {};
