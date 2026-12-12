@@ -377,14 +377,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (!/^#[0-9a-f]{6}$/i.test(input.accent)) throw new OperatorError("invalid", "Pick a colour.");
       const did: string[] = [];
       let full = base;
-      if (input.makeFolder) {
-        full = `${base}/${input.makeFolder.trim()}`;
-        if (folders.has(full)) throw new OperatorError("conflict", `${input.makeFolder} already exists. Pick it instead, or use another name.`);
-      }
-      if (projects.has(input.slug)) throw new OperatorError("conflict", `There's already a project called ${titleOf(input.slug)} (${input.slug}). Pick another short name.`);
+      if (input.makeFolder) full = `${base}/${input.makeFolder.trim()}`;
+      // Like the loop: the same short name on the same folder finishes that project instead of refusing it.
+      const resuming = projects.get(input.slug)?.repoPath === full;
+      if (projects.has(input.slug) && !resuming) throw new OperatorError("conflict", `There's already a project called ${titleOf(input.slug)} (${input.slug}). Pick another short name.`);
       const here = folders.get(full)?.project;
-      if (here) throw new OperatorError("conflict", `That folder is already the project ${titleOf(here)}.`);
-      if (input.makeFolder) {
+      if (here && here !== input.slug) throw new OperatorError("conflict", `That folder is already the project ${titleOf(here)}.`);
+      if (input.makeFolder && folders.has(full) && !resuming) throw new OperatorError("conflict", `${input.makeFolder} already exists. Pick it instead, or use another name.`);
+      if (input.makeFolder && !folders.has(full)) {
         folders.set(full, {});
         did.push(`Made the folder ${full.replace(/^\/Users\/you/, "~")}.`);
       }
@@ -400,7 +400,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const title = input.title.trim();
       brands.set(input.slug, { name: title, accent: input.accent, tintAlpha: 0.06, mark: { kind: "emoji", value: input.mark || title.charAt(0) } });
       did.push("Saved its colour and mark in docs/design/theme.json.");
-      projects.set(input.slug, {
+      if (!resuming) projects.set(input.slug, {
         slug: input.slug,
         title,
         repoPath: full,
@@ -412,12 +412,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         tasks: []
       });
       facts.project = input.slug;
-      did.push(`Registered ${title} with Arcadia.`);
+      did.push(resuming ? `${title} was already registered with Arcadia.` : `Registered ${title} with Arcadia.`);
       did.push(facts.hasIndex ? "Kept its memory index, docs/INDEX.md." : "Started its memory index, docs/INDEX.md.");
       facts.hasIndex = true;
-      board.projects.push({ slug: input.slug, title, goal: input.goal.trim(), stand: [], registered: true, ...(facts.github ? { repo: facts.github } : {}) });
-      did.push("Put it on the Focus Board.");
-      conversations.set(input.slug, [{ id: id("msg"), project: input.slug, at: now(), from: { kind: "system" }, parts: [{ kind: "text", text: newProjectNote(title, input.goal) }] }]);
+      const onBoard = board.projects.some((p) => p.slug === input.slug);
+      if (!onBoard) board.projects.push({ slug: input.slug, title, goal: input.goal.trim(), stand: [], registered: true, ...(facts.github ? { repo: facts.github } : {}) });
+      did.push(onBoard ? "It was already on the Focus Board." : "Put it on the Focus Board.");
+      if (!conversations.get(input.slug)?.length) conversations.set(input.slug, [{ id: id("msg"), project: input.slug, at: now(), from: { kind: "system" }, parts: [{ kind: "text", text: newProjectNote(title, input.goal) }] }]);
       return wait({ slug: input.slug, title, path: full, did });
     },
     board: () => {

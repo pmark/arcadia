@@ -82,6 +82,10 @@ describe("New project flow", () => {
     expect((await s.portfolio()).projects.some((p) => p.slug === "garden-journal")).toBe(true);
     expect((await s.board()).projects.at(-1)).toMatchObject({ slug: "garden-journal", registered: true });
     expect((await s.conversation("garden-journal"))[0].parts[0]).toMatchObject({ kind: "text", text: expect.stringMatching(/^Garden Journal is new/) });
+    const again = await s.createProject!({ path: "~/Sites/garden-journal", title: "Garden Journal", slug: "garden-journal", accent: "#6f8a2a", mark: "🌿", goal: "Notes from the garden.", startGit: true, github: null });
+    expect(again.did).toContain("It was already on the Focus Board.");
+    expect((await s.board()).projects.filter((p) => p.slug === "garden-journal")).toHaveLength(1);
+    expect(await s.conversation("garden-journal")).toHaveLength(1);
     await expect(s.createProject!({ path: "~/Sites/garden-journal", title: "Again", slug: "again", accent: "#6f8a2a", mark: "", goal: "", startGit: false })).rejects.toThrow(/already the project/);
   });
 });

@@ -116,10 +116,10 @@ export const ROUTES = {
         title: str(b, "title", 80),
         slug: str(b, "slug", 63),
         accent: str(b, "accent", 7),
-        mark: optStr(b, "mark", 16) ?? "",
+        mark: optStr(b, "mark", 64) ?? "",
         goal: optStr(b, "goal", 500) ?? "",
         startGit: body.startGit,
-        github: optStr(b, "github", 201) ?? null
+        github: optStr(b, "github", 200) ?? null
       });
     }
   },

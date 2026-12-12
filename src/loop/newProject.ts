@@ -213,7 +213,8 @@ export async function folderGit(full: string): Promise<FolderGit> {
 
 function readTheme(full: string): FolderFacts["theme"] {
   const file = path.join(full, "docs", "design", "theme.json");
-  if (!existsSync(file)) return null;
+  // A theme reached through a link (docs/ pointing elsewhere) isn't this folder's: never read it.
+  if (!existsSync(file) || linkProblem(full, "docs/design/theme.json")) return null;
   try {
     const theme = JSON.parse(readFileSync(file, "utf8")) as {
       $extensions?: { "com.arcadia.brand"?: { mark?: unknown; name?: unknown } };
@@ -353,15 +354,9 @@ function check(req: NewProjectRequest): void {
   const markIssue = markProblem(req.mark);
   if (markIssue) throw new NewProjectError("invalid", markIssue);
   if (req.goal.length > 500) throw new NewProjectError("invalid", "Keep what it's for to a sentence or two.");
-  if (req.github && !REPO.test(req.github.trim())) throw new NewProjectError("invalid", "A GitHub repo reads owner/name, like octocat/hello-world.");
+  if (req.github && (!REPO.test(req.github.trim()) || req.github.trim().length > 200)) throw new NewProjectError("invalid", "A GitHub repo reads owner/name, like octocat/hello-world.");
 }
 
-/**
- * Makes the Project: the folder (if asked), git (if asked), the theme, the
- * registration, the memory index and the Focus Board entry. Checks everything
- * it can before the first write, and never overwrites a file other than the
- * theme the operator just chose.
- */
 /**
  * Refuses a write path that leaves the folder: any part of it, below the
  * folder, that already exists as a link (a repository's docs/ pointing
@@ -389,7 +384,36 @@ function linkProblem(folder: string, rel: string): string | null {
  * theme the operator just chose. Pressing again after a failure part way
  * finishes the same Project rather than refusing it.
  */
-export async function createProjectFromFolder(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv = process.env): Promise<NewProjectReport> {
+/** One make at a time in this process, so two presses can't both claim one folder between their checks and their writes. */
+let making: Promise<unknown> = Promise.resolve();
+
+export function createProjectFromFolder(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv = process.env): Promise<NewProjectReport> {
+  const run = making.then(() => makeProject(req, loop, env));
+  making = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * A folder this flow made on an earlier press that stopped before
+ * registering: it holds nothing but what the flow writes (.git, the theme,
+ * the memory index). Anyone else's folder with the same name is not this.
+ */
+function onlyOurs(folder: string): boolean {
+  const names = (dir: string) => readdirSync(dir).filter((n) => n !== ".DS_Store");
+  try {
+    if (lstatSync(folder).isSymbolicLink()) return false;
+    const top = names(folder);
+    if (top.length === 0 || !top.every((n) => n === ".git" || n === "docs")) return false;
+    if (!top.includes("docs")) return true;
+    const docs = names(path.join(folder, "docs"));
+    if (!docs.every((n) => n === "design" || n === "INDEX.md")) return false;
+    return !docs.includes("design") || names(path.join(folder, "docs", "design")).every((n) => n === "theme.json");
+  } catch {
+    return false;
+  }
+}
+
+async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv): Promise<NewProjectReport> {
   check(req);
   const root = projectsRoot(env);
   const base = resolveFolder(req.path, root);
@@ -420,7 +444,17 @@ export async function createProjectFromFolder(req: NewProjectRequest, loop: NewP
   if (taken && !resuming) throw new NewProjectError("conflict", `There's already a project called ${taken.title} (${req.slug}). Pick another short name.`);
   const here = registered.get(folder);
   if (here && here.slug !== req.slug) throw new NewProjectError("conflict", `That folder is already the project ${here.title}.`);
-  if (req.makeFolder && existsSync(folder) && !resuming) throw new NewProjectError("conflict", `${shownPath(folder)} already exists. Pick it instead, or use another name.`);
+  if (req.makeFolder && existsSync(folder)) {
+    // An existing folder is taken only as this flow's own, never through a link, and only inside the root.
+    let real: string | null;
+    try {
+      real = lstatSync(folder).isSymbolicLink() ? null : realpathSync(folder);
+    } catch {
+      real = null;
+    }
+    const ours = real !== null && real === folder && inside(root, real) && (resuming || (!here && onlyOurs(folder)));
+    if (!ours) throw new NewProjectError("conflict", `${shownPath(folder)} already exists. Pick it instead, or use another name.`);
+  }
   for (const rel of ["docs/design/theme.json", "docs/INDEX.md"]) {
     const problem = existsSync(folder) ? linkProblem(folder, rel) : null;
     if (problem) throw new NewProjectError("invalid", problem);

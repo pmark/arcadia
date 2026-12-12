@@ -52,10 +52,10 @@ export const GITHUB_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_-][A-Za
 
 /** owner/name from what the operator pasted: a github.com URL or owner/name. */
 export function githubFrom(text: string): string | null {
-  const t = text.trim().replace(/\.git$/, "").replace(/\/+$/, "");
+  const t = text.trim().replace(/\/+$/, "").replace(/\.git$/, "");
   const m = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(t) ?? /^git@github\.com:([^/\s]+\/[^/\s]+)$/i.exec(t);
   const repo = m ? m[1] : t;
-  return GITHUB_RE.test(repo) ? repo : null;
+  return GITHUB_RE.test(repo) && repo.length <= 200 ? repo : null;
 }
 
 /** The first note in a new Project's room. */

@@ -420,7 +420,8 @@ function EmptyBoard({ projects }: { projects: number }) {
     return (
       <section className="panel stack">
         <h2 className="t-heading">No steps yet</h2>
-        <p style={{ margin: 0 }}>Open a project below and tell Rowan what you want first. Its steps show up here.</p>
+        <p style={{ margin: 0 }}>Open a project below and tell Rowan what you want first; that work shows in the project's room. Board steps come from a board file, loaded on the Mac:</p>
+        <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
       </section>
     );
   }

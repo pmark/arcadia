@@ -117,7 +117,7 @@ export function plan(draft: Draft): string[] {
     ...(draft.makeFolder ? [`Make the folder ${where}.`] : []),
     ...(!repo && draft.startGit ? ["Start a git repository in it."] : []),
     ...((repo || draft.startGit) && !hasRemote && github ? [`Connect it to github.com/${github}.`] : []),
-    "Save its colour and mark in docs/design/theme.json.",
+    !draft.makeFolder && f.theme ? "Replace its colour and mark in docs/design/theme.json with your choice." : "Save its colour and mark in docs/design/theme.json.",
     `Register ${draft.title.trim()} with Arcadia.`,
     !draft.makeFolder && f.hasIndex ? "Keep its memory index, docs/INDEX.md." : "Start its memory index, docs/INDEX.md.",
     "Put it on the Focus Board.",
@@ -534,13 +534,15 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
   const repo = !draft.makeFolder && f.git.repo;
   const hasRemote = !draft.makeFolder && !!(f.git.github || f.git.remote);
   const github = githubFrom(draft.github);
-  const githubBad = !!draft.github.trim() && !github;
+  // Only a GitHub repo that will be used can hold up Make.
+  const githubUsed = (repo || draft.startGit) && !hasRemote;
+  const githubBad = githubUsed && !!draft.github.trim() && !github;
   const brand = previewBrand(draft);
   const where = draft.makeFolder ? `${f.shown}/${draft.makeFolder}` : f.shown;
 
   const make = async (e: FormEvent) => {
     e.preventDefault();
-    if (githubBad) return;
+    if (githubBad || write.busy) return;
     // run() keeps a refusal in write.error, shown below; the draft stays so the operator can change it and try again.
     const report = await write.run((s) => {
       if (!s.createProject) return Promise.reject(new Error("This app can't make projects here."));
@@ -553,7 +555,7 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
         mark: draft.mark,
         goal: draft.goal.trim(),
         startGit: draft.startGit,
-        github: (repo || draft.startGit) && !hasRemote ? github : null
+        github: githubUsed ? github : null
       });
     });
     if (report) onMade(report);
@@ -562,20 +564,20 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
   return (
     <form className="stack-group" onSubmit={(e) => void make(e)}>
       <dl className="panel summary-list">
-        <Row term="Folder" onChange={() => jump(0)}>
+        <Row term="Folder" busy={write.busy} onChange={() => jump(0)}>
           {where}
           {draft.makeFolder ? " (new)" : ""}
         </Row>
-        <Row term="Name" onChange={() => jump(1)}>
+        <Row term="Name" busy={write.busy} onChange={() => jump(1)}>
           {draft.title.trim()} <span className="t-small">({draft.slug})</span>
         </Row>
-        <Row term="Look" onChange={() => jump(2)}>
+        <Row term="Look" busy={write.busy} onChange={() => jump(2)}>
           <span className="row-tight">
             <Mark brand={brand} size="md" fallback={brand.name} />
             {BRAND_SWATCHES.find((s) => s.hex === draft.accent)?.name ?? draft.accent}
           </span>
         </Row>
-        <Row term="For" onChange={() => jump(3)}>
+        <Row term="For" busy={write.busy} onChange={() => jump(3)}>
           {draft.goal.trim() || <span className="t-small">Not said yet</span>}
         </Row>
       </dl>
@@ -630,7 +632,7 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
 
       {write.error && <Failed error={write.error} />}
       <div className="row new-project-nav">
-        <button type="button" className="btn btn-large" onClick={() => jump(3)}>
+        <button type="button" className="btn btn-large" onClick={() => jump(3)} disabled={write.busy}>
           Back
         </button>
         <span className="grow" />
@@ -642,14 +644,14 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
   );
 }
 
-function Row({ term, children, onChange }: { term: string; children: ReactNode; onChange: () => void }) {
+function Row({ term, children, onChange, busy }: { term: string; children: ReactNode; onChange: () => void; busy: boolean }) {
   return (
     <div className="row summary-row">
       <dt className="t-label">{term}</dt>
       <dd className="grow" style={{ margin: 0 }}>
         {children}
       </dd>
-      <button type="button" className="btn btn-quiet" onClick={onChange} aria-label={`Change ${term.toLowerCase()}`}>
+      <button type="button" className="btn btn-quiet" onClick={onChange} disabled={busy} aria-label={`Change ${term.toLowerCase()}`}>
         Change
       </button>
     </div>

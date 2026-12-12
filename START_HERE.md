@@ -16,7 +16,10 @@ up when you need it.
   app, signs you in, registers your projects and sets up phone notifications
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
-- **Adding a Project (including a client's).** Ask your agent to add it. For an
+- **Adding a Project (including a client's).** In the Operator app, press
+  Projects → **New project**: pick the folder, give it a name, a colour and a
+  mark, say what it's for, and press Make (details in `docs/loop.md`, "New
+  projects"). Or ask your agent to add it. For an
   existing repository the agent uses `arcadia project import`, then
   `arcadia project metadata` to link the repository, then
   `arcadia project setup-context` to add Arcadia's context files (the full steps

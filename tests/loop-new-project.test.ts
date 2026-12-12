@@ -197,6 +197,47 @@ describe("new project: review findings", () => {
     await expect(loop.createProjectFromFolder({ ...base, slug: "other", path: root, makeFolder: "kites", startGit: false })).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("never resumes through a link, and never reads a theme through one", async () => {
+    const { loop, root } = setup();
+    const outside = temp("loop-new-outside-");
+    mkdirSync(path.join(outside, "design"), { recursive: true });
+    writeFileSync(path.join(outside, "design", "theme.json"), JSON.stringify({ color: { brand: { accent: { $value: { hex: "#123456" } } } } }));
+    const site = path.join(root, "site");
+    mkdirSync(site);
+    symlinkSync(outside, path.join(site, "docs"));
+    expect((await loop.browseFolders(site)).folder.theme).toBeNull();
+    // A made folder swapped for a link out of the root is refused, even on a retry.
+    await loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: false });
+    const moved = path.join(outside, "kites");
+    execFileSync("mv", [path.join(root, "kites"), moved]);
+    symlinkSync(moved, path.join(root, "kites"));
+    await expect(loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: false })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("finishes a folder it made before registering, but not someone else's folder of the same name", async () => {
+    const { loop, root } = setup();
+    mkdirSync(path.join(root, "kites", "docs", "design"), { recursive: true });
+    writeFileSync(path.join(root, "kites", "docs", "design", "theme.json"), "{}");
+    const report = await loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: false });
+    expect(report.slug).toBe("kite-club");
+    mkdirSync(path.join(root, "notes"));
+    writeFileSync(path.join(root, "notes", "todo.txt"), "mine");
+    await expect(loop.createProjectFromFolder({ ...base, slug: "notes", path: root, makeFolder: "notes", startGit: false })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("makes one project when two presses race for the same folder", async () => {
+    const { loop, root } = setup();
+    const folder = path.join(root, "site");
+    mkdirSync(folder);
+    const results = await Promise.allSettled([
+      loop.createProjectFromFolder({ ...base, slug: "one", path: folder, startGit: true }),
+      loop.createProjectFromFolder({ ...base, slug: "two", path: folder, startGit: true })
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(loop.listProjects()).toHaveLength(1);
+    expect(loop.board().projects).toHaveLength(1);
+  });
+
   it("takes one emoji of any shape as a mark, and nothing else", async () => {
     const { markProblem } = await import("../src/loop/newProject.js");
     for (const ok of ["🚀", "🛰️", "👨‍💻", "🏳️‍🌈", "1️⃣", ""]) expect(markProblem(ok), ok).toBeNull();

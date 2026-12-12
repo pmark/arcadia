@@ -28,6 +28,7 @@ describe("new project choices", () => {
     expect(githubFrom("git@github.com:octocat/hello-world.git")).toBe("octocat/hello-world");
     expect(githubFrom("octocat/hello-world")).toBe("octocat/hello-world");
     expect(githubFrom("not a repo")).toBeNull();
+    expect(githubFrom("https://github.com/octocat/hello.git/")).toBe("octocat/hello");
   });
 
   it("checks marks and folder names the way the loop does", () => {

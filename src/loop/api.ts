@@ -479,6 +479,8 @@ export class LoopApi {
     const now = this.clock().toISOString();
     const board = readBoard(this.store.stateDir) ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now };
     if (board.projects.some((project) => project.slug === entry.slug)) return { added: false };
+    // A repo the board can't hold is left off rather than keeping the Project off the board.
+    if (entry.repo && entry.repo.length > 200) entry = { ...entry, repo: undefined };
     // Checked the way an import checks it, so a hand-made entry can't break the board.
     parseBoard({ projects: [{ slug: entry.slug, title: entry.title, goal: entry.goal, ...(entry.repo ? { repo: entry.repo } : {}) }], steps: [] });
     board.projects.push({ slug: entry.slug, title: entry.title, ...(entry.repo ? { repo: entry.repo } : {}), goal: entry.goal, stand: [] });
