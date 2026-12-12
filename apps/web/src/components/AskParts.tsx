@@ -7,7 +7,7 @@ type PicturePart = Extract<MessagePart, { kind: "picture" }>;
 
 /** A chip naming the item, opening it: the step over the board, the task's sheet. A card is pinned in its thread already. */
 export function AboutChip({ about, slug }: { about: About; slug: string }) {
-  const words = about.kind === "step" ? `${about.code}${about.at !== undefined ? ` · step ${about.at + 1}` : ""}` : about.kind === "task" ? "a task" : "a card";
+  const words = about.kind === "step" ? `${about.code}${about.at !== undefined ? ` · part ${about.at + 1}` : ""}` : about.kind === "task" ? "a task" : "a card";
   const to = about.kind === "step" ? href({ name: "board", step: about.code }) : about.kind === "task" ? href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: about.id } }) : null;
   const body = (
     <>

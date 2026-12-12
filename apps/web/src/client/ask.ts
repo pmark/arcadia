@@ -47,11 +47,11 @@ export function picturesIn(data: DataTransfer | null): File[] {
   return [...data.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).flatMap((i) => (i.getAsFile() ? [i.getAsFile()!] : []));
 }
 
-/** A short name for what a message is about, for its chip: "PPN-2 · step 2 of 4". */
+/** A short name for what a message is about, for its chip: "PPN-2 · part 2 of 4". */
 export function aboutLabel(about: About, look: { step?: BoardStep; card?: DecisionCard; task?: LoopTask } = {}): string {
   if (about.kind === "step") {
     const n = look.step?.instructions?.length ?? 0;
-    return n && about.at !== undefined ? `${about.code} · step ${about.at + 1} of ${n}` : about.code;
+    return n && about.at !== undefined ? `${about.code} · part ${about.at + 1} of ${n}` : about.code;
   }
   if (about.kind === "card") return look.card ? `Card: ${look.card.title}` : "A card";
   return look.task ? `Task: ${look.task.title}` : "A task";

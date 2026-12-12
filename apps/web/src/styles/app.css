@@ -3244,3 +3244,62 @@ main[data-labs] {
   max-height: calc(100dvh - var(--size-target-min) * 2);
   overflow-y: auto;
 }
+
+/* ---------- The ask box on a step or task (2026-12-12) ---------- */
+/* One row by default: the words sit on the same centre line as the picture and send buttons. */
+.ask-composer {
+  align-items: flex-end;
+}
+.ask-composer textarea {
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+  min-height: var(--size-target-min);
+}
+/* The "About PPN-2 · part 1 of 4" chip: the same inset all round. */
+.ask-about {
+  padding: var(--space-gap-tight) var(--space-inset-control);
+}
+.ask-about:has(.ask-x) {
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+.ask-close {
+  min-width: var(--size-target-min);
+  padding-inline: 0;
+  justify-content: center;
+}
+/* The last ask about this item: one line per message until More. */
+.ask-earlier {
+  gap: var(--space-gap-tight);
+}
+.ask-earlier-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.ask-earlier-lines li {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.ask-earlier-who {
+  flex: none;
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-primary);
+}
+.ask-earlier-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-earlier-pics {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space-gap-tight) / 2);
+}

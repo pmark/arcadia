@@ -18,7 +18,8 @@ import { AskBox } from "./AskBox.tsx";
 import { PictureStrip, picturesOf } from "./AskParts.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { BubbleWords } from "./Companion.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { Markdown, plainText } from "./Markdown.tsx";
+import { CloseGlyph } from "./VoiceDock.tsx";
 
 export function InlineAsk({ slug, projectTitle, registered, about, label, name, people }: { slug: string; projectTitle: string; registered: boolean; about: About; label: string; name: string; people: Persona[] }) {
   const [open, setOpen] = useState(false);
@@ -54,16 +55,17 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
     <section className="ask-inline panel-sunken stack" aria-label={`Ask ${name} about ${label}`}>
       <div className="spread">
         <span className="t-label">Ask {name} · {projectTitle}</span>
-        <button type="button" className="btn btn-quiet" onClick={() => setOpen(false)} aria-expanded="true">
-          Close
+        <button type="button" className="btn btn-quiet ask-close" onClick={() => setOpen(false)} aria-expanded="true" aria-label="Close" title="Close the ask box">
+          <CloseGlyph />
         </button>
       </div>
       {registered ? (
         <>
+          <Earlier slug={slug} about={about} since={since} people={people} />
           <Exchange slug={slug} since={since} onSaid={(at) => setSince((s) => (!s || at < s ? at : s))} people={people} />
-          <AskBox slug={slug} about={about} aboutLabel={label} name={name} projectTitle={projectTitle} placeholder="What's wrong? Paste a screenshot if it helps…" field={field} rows={3} />
+          <AskBox slug={slug} about={about} aboutLabel={label} name={name} projectTitle={projectTitle} placeholder="What's wrong?" field={field} rows={1} />
           <a className="t-small" href={href({ name: "project", slug, tab: "map", sheet: null })} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
-            Open the whole conversation in {projectTitle}
+            Open the conversation
           </a>
         </>
       ) : (
@@ -74,6 +76,81 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
     </section>
   );
 }
+
+const sameItem = (a: About, b: About) =>
+  a.kind === b.kind && (a.kind === "step" ? b.kind === "step" && a.code.toUpperCase() === b.code.toUpperCase() : a.kind === "task" ? b.kind === "task" && a.id === b.id : b.kind === "card" && a.id === b.id);
+
+/** The last ask about this item from before the box opened, with what came back: one line each until More. */
+export function lastExchangeAbout(messages: ConversationMessage[], about: About, before: string | null): ConversationMessage[] {
+  const upto = before ? messages.filter((m) => m.at < before) : messages;
+  let i = upto.length - 1;
+  while (i >= 0 && !(upto[i].from.kind === "operator" && upto[i].parts.some((p) => p.kind === "about" && sameItem(p.about, about)))) i--;
+  if (i < 0) return [];
+  const replies: ConversationMessage[] = [];
+  // Only the answer to it: the coordinator's next words, before anything else is said, within half an hour.
+  const by = Date.parse(upto[i].at) + 30 * 60_000;
+  for (const m of upto.slice(i + 1)) {
+    if (m.from.kind !== "persona" || Date.parse(m.at) > by) break;
+    replies.push(m);
+    if (replies.length === 2) break;
+  }
+  return [upto[i], ...replies];
+}
+
+function Earlier({ slug, about, since, people }: { slug: string; about: About; since: string | null; people: Persona[] }) {
+  // Further back than the live exchange: last night's ask about this step is often a hundred messages ago.
+  const thread = useRead(`conversation-history:${slug}`, (s) => s.conversation(slug, { limit: 300 }));
+  const [open, setOpen] = useState(false);
+  const shown = lastExchangeAbout(thread.data ?? [], about, since);
+  if (!shown.length) return null;
+  const when = new Date(shown[0].at);
+  const day = when.toDateString() === new Date().toDateString() ? when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : when.toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return (
+    <section className="ask-earlier stack" aria-label="Asked before">
+      <div className="spread">
+        <span className="t-label">Before · {day}</span>
+        <button type="button" className="btn btn-quiet btn-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Less" : "More"}
+        </button>
+      </div>
+      {open ? (
+        <ol className="companion-thread">
+          {shown.map((m) => (
+            <Line key={m.id} message={m} people={people} />
+          ))}
+        </ol>
+      ) : (
+        <ul className="ask-earlier-lines">
+          {shown.map((m) => {
+            const pics = picturesOf(m.parts).length;
+            const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" "));
+            return (
+              <li key={m.id} className="row-tight">
+                <span className="ask-earlier-who">{whoSaid(m, people)}</span>
+                <span className="ask-earlier-text">{words || (pics ? "A picture" : "")}</span>
+                {pics > 0 && (
+                  <span className="ask-earlier-pics" title={`${pics} picture${pics === 1 ? "" : "s"}`}>
+                    <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                      <circle cx="5.5" cy="6.5" r="1.3" fill="currentColor" />
+                    </svg>
+                    <span className="sr-only">, with {pics} picture{pics === 1 ? "" : "s"}</span>
+                    {pics > 1 && <span aria-hidden="true">{pics}</span>}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const whoSaid = (m: ConversationMessage, people: Persona[]) => {
+  const from = m.from;
+  return from.kind === "persona" ? (people.find((p) => p.id === from.persona)?.name ?? from.persona) : from.kind === "operator" ? "You" : "Arcadia";
+};
 
 /** What was said here since the box opened, and the reply as it streams. */
 function Exchange({ slug, since, onSaid, people }: { slug: string; since: string | null; onSaid: (at: string) => void; people: Persona[] }) {
@@ -114,7 +191,7 @@ function Exchange({ slug, since, onSaid, people }: { slug: string; since: string
 
 function Line({ message, people }: { message: ConversationMessage; people: Persona[] }) {
   const from = message.from;
-  const who = from.kind === "persona" ? (people.find((p) => p.id === from.persona)?.name ?? from.persona) : from.kind === "operator" ? "You" : "Arcadia";
+  const who = whoSaid(message, people);
   return (
     <li className="companion-line" data-from={from.kind}>
       <span className="sr-only">{who}: </span>
