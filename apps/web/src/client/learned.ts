@@ -72,6 +72,8 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
   }, [project]);
   const act = useCallback(async (input: LearnedAct) => {
     const done = await client.current.act(input);
+    // A read begun before the change would show the old state: every view reads afresh.
+    inflight.clear();
     window.dispatchEvent(new Event(CHANGED));
     return done;
   }, []);
@@ -79,4 +81,7 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
 }
 
 /** Tells every Learned view to read again (a reply brought a new mark). */
-export const learnedChanged = () => window.dispatchEvent(new Event(CHANGED));
+export const learnedChanged = () => {
+  inflight.clear();
+  window.dispatchEvent(new Event(CHANGED));
+};

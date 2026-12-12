@@ -100,13 +100,16 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 
 /* ---------- S1 + S2: marks on a reply ---------- */
 
+const proposedMissing = (marks: LearnedMark[], learnings: Learning[]) => marks.some((m) => m.change === "proposed" && !learnings.some((l) => l.id === m.id));
+
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
 export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
   const { view, state, act } = useLearned(slug);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);
-  const unread = state === "error" ? "Couldn't read what's been learned; try again in a moment." : state === "off" ? "Learning is off on this host." : null;
+  const missing = state === "ready" && proposedMissing(marks, view?.learnings ?? []);
+  const unread = state === "error" ? "Couldn't read what's been learned; try again in a moment." : state === "off" ? "Learning is off on this host." : missing ? "This proposal is no longer here; it may have been answered elsewhere." : null;
   const now = (id: string) => view?.learnings.find((l) => l.id === id);
   const saved = marks.filter((m) => m.change !== "applied" && m.change !== "proposed");
   const proposed = marks.filter((m) => m.change === "proposed");
