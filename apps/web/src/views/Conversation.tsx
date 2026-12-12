@@ -14,6 +14,7 @@ import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { FULL_SCOPE } from "../client/labs.ts";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -203,6 +204,8 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
       return <DecisionCardView key={card.id} card={card} compact />;
     }
     case "ref":
+      // Beta 1 leaves proposals out (labs.ts FULL_SCOPE): a reference to one is not drawn.
+      if (part.ref.kind === "proposal" && !FULL_SCOPE) return null;
       return <RefChip refTo={part.ref} project={project} />;
     case "link":
       return (

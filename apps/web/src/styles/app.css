@@ -3091,7 +3091,6 @@ main[data-labs] {
     display: none;
   }
 }
-/* Project room: on a phone, one row of four views, and the map's own tabs step aside. */
 /* The chrome's crumb already names the project with its mark: the room's head keeps status, memory and Pause. */
 .project-head-mark {
   display: none;

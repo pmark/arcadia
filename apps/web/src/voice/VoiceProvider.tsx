@@ -329,7 +329,11 @@ function Voice({ children }: { children: ReactNode }) {
         const slug = currentSlug();
         if (!slug) return say("Open a project first.", "refused");
         if (t.tab === "talk") window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
-        else go({ name: "project", slug, tab: t.tab, sheet: null });
+        else {
+          go({ name: "project", slug, tab: t.tab, sheet: null });
+          // The room shows the conversation alone until a view is asked for: open it, even on the route it's already on.
+          window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "map" }));
+        }
         return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Map." : t.tab === "docs" ? "Docs." : "Crew.");
       }
       case "ask-about": {
