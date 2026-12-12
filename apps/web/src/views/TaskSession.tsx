@@ -145,7 +145,7 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
       {session.truncated && <p className="t-small" style={{ margin: 0 }}>Earlier steps are left out; this shows the latest part.</p>}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} role="log" aria-label={`${who}'s session`}>
         {session.entries.map((entry, i) => (
-          <Entry key={i} entry={entry} who={who} persona={session.persona} people={people} read={i < lastReply} />
+          <Entry key={i} entry={entry} who={who} persona={session.persona} people={people} read={i < lastReply} runEnd={endsRun(session.entries, i)} />
         ))}
         {session.running && (
           <li className="msg" data-from="persona" aria-busy="true">
@@ -162,6 +162,15 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
   );
 }
 
+/** A run of the worker's own messages shows its name and time once, under the last one. */
+function endsRun(entries: SessionEntry[], i: number): boolean {
+  for (let j = i + 1; j < entries.length; j += 1) {
+    if (entries[j].kind === "tools") continue;
+    return entries[j].kind !== "text";
+  }
+  return true;
+}
+
 function lastIndex<T>(list: T[], test: (item: T) => boolean): number {
   for (let i = list.length - 1; i >= 0; i -= 1) if (test(list[i])) return i;
   return -1;
@@ -173,7 +182,7 @@ function clock(at: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-function Entry({ entry, who, persona, people, read }: { entry: SessionEntry; who: string; persona: TaskSession["persona"]; people: Persona[]; read: boolean }) {
+function Entry({ entry, who, persona, people, read, runEnd = true }: { entry: SessionEntry; who: string; persona: TaskSession["persona"]; people: Persona[]; read: boolean; runEnd?: boolean }) {
   const at = clock(entry.at);
   switch (entry.kind) {
     case "brief":
@@ -210,7 +219,11 @@ function Entry({ entry, who, persona, people, read }: { entry: SessionEntry; who
             <div className="bubble">
               <Markdown text={entry.text} compact />
             </div>
-            {at && <time className="t-label" dateTime={entry.at ?? undefined}>{who} · {at}</time>}
+            {at && (
+              <time className={runEnd ? "t-label" : "sr-only"} dateTime={entry.at ?? undefined}>
+                {who} · {at}
+              </time>
+            )}
           </div>
         </li>
       );

@@ -211,9 +211,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
             <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
               <StatusGlyph status={taskStatus(t.status)} size="md" />
               <span className="grow">{t.title}</span>
-              <span className="t-label" title={`${t.acceptance.length} acceptance criteria`}>
-                {t.acceptance.length}✓
-              </span>
+              <span className="sr-only">, {t.acceptance.length} acceptance criteria</span>
               <Insignia persona={t.persona} size="md" people={people} />
             </a>
           </li>
