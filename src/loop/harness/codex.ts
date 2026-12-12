@@ -86,8 +86,8 @@ export function managedHooksOnly(env: NodeJS.ProcessEnv, readManaged: (key: stri
   const encoded = readManaged(MANAGED_REQUIREMENTS_KEY);
   if (encoded) {
     const text = Buffer.from(encoded.trim(), "base64").toString("utf8");
-    // A value that won't decode to the key is still a managed policy Arcadia can't read: refuse.
-    if (requiresManagedHooks(text) || !text.includes("=")) return `managed preferences com.openai.codex ${MANAGED_REQUIREMENTS_KEY}`;
+    // A forced policy Arcadia can't parse might exclude the guard: refuse rather than guess.
+    if (requiresManagedHooks(text, true)) return `managed preferences com.openai.codex ${MANAGED_REQUIREMENTS_KEY}`;
   }
   return null;
 }
@@ -108,13 +108,16 @@ function macManagedPreference(key: string): string | null {
   return null;
 }
 
-/** True when the TOML sets allow_managed_hooks_only = true under any spelling (quoted, dotted, in a table). A file that won't parse counts when the key appears at all: refuse rather than guess. */
-function requiresManagedHooks(text: string): boolean {
+/**
+ * True when the TOML sets allow_managed_hooks_only = true under any spelling (quoted, dotted, in a table).
+ * TOML that won't parse counts when the key appears at all, or always when `strictOnError` (a forced MDM value).
+ */
+function requiresManagedHooks(text: string, strictOnError = false): boolean {
   let parsed: unknown;
   try {
     parsed = parseToml(text);
   } catch {
-    return /allow_managed_hooks_only/.test(text);
+    return strictOnError || /allow_managed_hooks_only/.test(text);
   }
   const seen = (value: unknown): boolean => {
     if (!value || typeof value !== "object") return false;

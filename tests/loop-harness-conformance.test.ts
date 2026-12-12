@@ -283,6 +283,8 @@ describe("Codex adapter", () => {
     expect(managedHooksOnly({ CODEX_HOME: home }, encoded("allow_managed_hooks_only = true\n"))).toMatch(/managed preferences/);
     expect(managedHooksOnly({ CODEX_HOME: home }, encoded("allow_managed_hooks_only = false\n"))).toBeNull();
     expect(managedHooksOnly({ CODEX_HOME: home }, () => null)).toBeNull();
+    expect(managedHooksOnly({ CODEX_HOME: home }, encoded("other = [\n"))).toMatch(/managed preferences/);
+    expect(managedHooksOnly({ CODEX_HOME: home }, () => "%%%not base64%%%")).toMatch(/managed preferences/);
   });
 
   it("lets a host through when managed-hooks-only is false", () => {
