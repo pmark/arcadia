@@ -17,11 +17,17 @@ import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
-import { notesDirOf, workerSettingsFlags } from "./notes.js";
-import { asksDirOf, permitFlags, readAsks } from "./permit.js";
-import { claudeConfigDir, findTranscript } from "./session.js";
+import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
+import { harnessById } from "./harness/index.js";
+import { cleanAllowTools } from "./harness/policy.js";
+import type { HarnessAdapter } from "./harness/types.js";
+import { notesDirOf } from "./notes.js";
+import { asksDirOf, readAsks } from "./permit.js";
 import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+
+export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
+export { defaultWorkerCommand } from "./harness/claude.js";
 
 /** A run folder with no pid file this long after it was made never started its process. */
 const START_GRACE_MS = 60_000;
@@ -65,127 +71,18 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
   return null;
 }
 
-/**
- * What a default worker may do without asking. Anything else becomes a
- * question on a needs-you card (permit.ts), or, with ARCADIA_WORKER_ASKS=0, is
- * refused. It covers the job the
- * brief gives: edit files in its own worktree, run the project's checks,
- * commit, push its branch and open one pull request.
- */
-export const DEFAULT_WORKER_ALLOW = [
-  "Read",
-  "Edit",
-  "Write",
-  "Glob",
-  "Grep",
-  "Bash(git:*)",
-  "Bash(gh pr create:*)",
-  "Bash(gh pr view:*)",
-  "Bash(gh pr list:*)",
-  "Bash(gh pr checks:*)",
-  "Bash(pnpm:*)",
-  "Bash(npm:*)",
-  "Bash(npx:*)",
-  "Bash(node:*)",
-  "Bash(ls:*)",
-  "Bash(cat:*)",
-  "Bash(head:*)",
-  "Bash(tail:*)",
-  "Bash(wc:*)",
-  "Bash(rg:*)",
-  "Bash(find:*)",
-  "Bash(mkdir:*)"
-];
-
-/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
-export const DEFAULT_WORKER_DENY = [
-  "Bash(gh pr merge:*)",
-  "Bash(git push --force:*)",
-  "Bash(git push -f:*)",
-  "Bash(git push --force-with-lease:*)",
-  // The same flags later in the command (Claude Code versions with mid-pattern wildcards), and +refspec force pushes.
-  "Bash(git push * --force*)",
-  "Bash(git push * -f*)",
-  "Bash(git push * +*)",
-  // -f run together with -u, the usual pairing (a wider "-*f*" would also catch ordinary branch names).
-  "Bash(git push -uf*)",
-  "Bash(git push -fu*)",
-  "Bash(git push * -uf*)",
-  "Bash(git push * -fu*)",
-  "Bash(git config:*)",
-  "Bash(git reset --hard:*)"
-];
-
-/**
- * Always asked, whatever the allow list says (a task's own allowTools too):
- * commands that ship to production or publish, which can't be undone by a
- * revert. Claude Code checks ask rules before allow rules, so each one comes
- * to the operator as a card (permit.ts) and runs only on their Allow; with
- * nobody to ask it is refused. A guard rail on the usual spellings, not a
- * sandbox: `sh -c` or an absolute path to the program isn't matched.
- */
-export const DEFAULT_WORKER_ASK = [
-  "Bash(*wrangler deploy*)",
-  "Bash(*wrangler@* deploy*)",
-  "Bash(*wrangler pages publish*)",
-  "Bash(*wrangler versions deploy*)",
-  "Bash(*wrangler publish*)",
-  "Bash(*wrangler rollback*)",
-  "Bash(*wrangler secret put*)",
-  "Bash(*wrangler pages deploy*)",
-  "Bash(*vercel deploy*)",
-  "Bash(*vercel --prod*)",
-  "Bash(*netlify deploy*)",
-  "Bash(*firebase deploy*)",
-  "Bash(*fly deploy*)",
-  "Bash(*npm * publish*)",
-  "Bash(*npm publish*)",
-  "Bash(*yarn * publish*)",
-  "Bash(*yarn publish*)",
-  "Bash(*cargo publish*)",
-  "Bash(*bun publish*)",
-  "Bash(*twine upload*)",
-  "Bash(*docker push*)",
-  "Bash(* run deploy*)",
-  "Bash(*pnpm deploy*)",
-  "Bash(*yarn deploy*)",
-  "Bash(*eas submit*)",
-  // Broad on purpose: lane names are the project's own, so any fastlane run may upload or submit.
-  "Bash(*fastlane *)",
-  "Bash(*xcrun altool*)",
-  "Bash(*gh release create*)",
-  "Bash(*gh release upload*)",
-  "Bash(*git push*--tags*)",
-  "Bash(*git push*--follow-tags*)"
-];
-
-/** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */
-export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
-  return [
-    "claude",
-    "-p",
-    "--output-format",
-    "text",
-    "--permission-mode",
-    "acceptEdits",
-    "--allowedTools",
-    [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
-    "--disallowedTools",
-    [...DEFAULT_WORKER_DENY, ...extraDeny].join(",")
-  ];
-}
-
-/** A task's extra permissions, refusing anything that isn't a plain tool rule. */
-export function cleanAllowTools(rules: readonly string[] | undefined): string[] {
-  return (rules ?? []).map((rule) => rule.trim()).filter((rule) => /^[A-Za-z]+(\([^(),]{1,200}\))?$/.test(rule));
-}
-
 export interface CliLauncherOptions {
   runsDir: string;
   /**
-   * The agent command; the brief arrives on stdin. Default:
-   * defaultWorkerCommand(), Claude Code in print mode with a fixed allow list
-   * plus the task's allowTools. A custom command gets no flags added.
+   * The coding-agent harness workers run on (src/loop/harness/). Default:
+   * Claude Code. Its adapter builds the command and enforces the worker
+   * policy; a run whose guard isn't in effect is refused.
+   */
+  harness?: HarnessAdapter;
+  /**
+   * A custom agent command instead of a harness; the brief arrives on stdin.
+   * It gets no flags added and no guard, asks, notes or resume. The CLI only
+   * passes one with ARCADIA_ALLOW_UNGUARDED_WORKER=1.
    */
   command?: string[];
   /** Create a git worktree per worker (default true). */
@@ -194,44 +91,49 @@ export interface CliLauncherOptions {
   /**
    * The Git author and committer the worker commits as, set on its process
    * tree (docs/agent-guidance/git-identity.md), so its commits never carry the
-   * operator's name. Default: the claude builder identity at the heavy tier.
-   * null sets nothing.
+   * operator's name. Default: the harness's builder identity at the heavy
+   * tier (Claude Code: Claudia Atlas; Codex: Cody Atlas). null sets nothing.
    */
   identity?: { agent: string; tier: string } | null;
 }
 
 export class CliWorkerLauncher implements WorkerLauncher {
   readonly name = "cli";
+  readonly harness: HarnessAdapter;
   private readonly identityEnv: Record<string, string>;
 
   constructor(private readonly options: CliLauncherOptions) {
-    const identity = options.identity === undefined ? { agent: "claude", tier: "heavy" } : options.identity;
+    this.harness = options.harness ?? claudeHarness;
+    const identity = options.identity === undefined ? { agent: this.harness.identityAgent, tier: "heavy" } : options.identity;
     // Resolved up front: an unknown identity refuses the launcher instead of falling back to the operator's.
     this.identityEnv = identity ? agentIdentityEnvironment(resolveAgentIdentity(identity.agent, identity.tier)) : {};
   }
 
+  /** The provider the spend guard checks for these workers. */
+  get spendProvider(): string {
+    return this.harness.spendProvider;
+  }
+
   /**
-   * The command a task's worker runs. The default command is pinned to a
-   * session id (fresh, or the one it resumes) so its transcript can be read
-   * and resumed; a custom command gets no flags added.
+   * The Claude Code command a task's worker runs, pinned to a session id
+   * (fresh, or the one it resumes); a custom command gets no flags added.
+   * Kept for callers and tests that read the Claude command directly.
    */
   commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
     if (this.options.command) return this.options.command;
-    const base = [...defaultWorkerCommand(cleanAllowTools(task.allowTools), extraDeny), ...extra];
-    if (!session) return base;
-    return [...base, session.resume ? "--resume" : "--session-id", session.id];
+    return claudeWorkerCommand(cleanAllowTools(task.allowTools), session ?? null, extra, extraDeny);
   }
 
   /** The folder a running worker takes the operator's notes from (notes.ts), or null when it can't take notes. */
   notesDir(handle: WorkerHandle): string | null {
-    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    if (this.options.command || !this.harness.capabilities.notes || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
     const dir = notesDirOf(path.join(this.options.runsDir, handle.id));
     return existsSync(dir) ? dir : null;
   }
 
   /** The folder a worker's permission questions are written to (permit.ts), or null when it has none. */
   asksDir(handle: WorkerHandle): string | null {
-    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    if (this.options.command || !this.harness.capabilities.asks || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
     const dir = asksDirOf(path.join(this.options.runsDir, handle.id));
     return existsSync(dir) ? dir : null;
   }
@@ -252,27 +154,52 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
   canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {
     if (this.options.command) return "This host runs a custom worker command, which can't resume a session.";
+    if (!this.harness.capabilities.resume) return `${this.harness.label} workers can't resume a session.`;
+    if (resume.workerId && /^[A-Za-z0-9_-]+$/.test(resume.workerId) && existsSync(path.join(this.options.runsDir, resume.workerId))) {
+      // A session belongs to the harness that ran it.
+      const earlier = this.harnessOf(path.join(this.options.runsDir, resume.workerId));
+      if (earlier.id !== this.harness.id) return `That session ran on ${earlier.label}, and this host runs ${this.harness.label} workers.`;
+    }
     if (this.options.worktree !== false && !(resume.workerId && this.worktreeOf(resume.workerId))) return "The earlier worker's folder is gone, so its session can't be resumed.";
     return null;
+  }
+
+  /** The session a worker's harness named for itself (Codex), once it has started; the pinned id otherwise. */
+  sessionOf(handle: WorkerHandle): string | null {
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    const dir = path.join(this.options.runsDir, handle.id);
+    const pinned = readMeta(dir)?.sessionId;
+    if (typeof pinned === "string") return pinned;
+    return this.harness.sessionIdOf?.(dir) ?? null;
   }
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     const resume = request.resume;
     if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
-    // Resuming runs where the session ran: Claude Code keeps sessions per working folder.
+    const base = this.options.env ?? process.env;
+    if (!this.options.command) {
+      const refusal = this.harness.preflight(base);
+      if (refusal) throw new Error(refusal);
+      if (resume) {
+        const why = this.canResume(resume);
+        if (why) throw new Error(why);
+      }
+    }
+    // Resuming runs where the session ran: harnesses keep sessions per working folder.
     let resumeCwd: string | null = null;
     if (resume && this.options.worktree !== false) {
       resumeCwd = resume.workerId ? this.worktreeOf(resume.workerId) : null;
       if (!resumeCwd) throw new Error("The earlier worker's folder is gone, so its session can't be resumed.");
     }
-    const sessionId = this.options.command ? null : (resume?.sessionId ?? randomUUID());
+    // The launcher pins a fresh session id when the harness takes one; otherwise the harness names it (sessionOf).
+    const sessionId = this.options.command ? null : (resume?.sessionId ?? (this.harness.pinsSessionId ? randomUUID() : null));
     const id = newId("wrk");
     const dir = path.join(this.options.runsDir, id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(this.options.command ? {} : { harness: this.harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
@@ -289,28 +216,26 @@ export class CliWorkerLauncher implements WorkerLauncher {
       if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [])}\n`, "utf8");
     }
 
-    // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
-    const base = this.options.env ?? process.env;
-    // Anything outside the allow list becomes a question on a card instead of a quiet refusal (permit.ts).
     const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
     const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
-    let asks: string[] = [];
-    try {
-      asks = this.options.command ? [] : permitFlags(dir, base, process.execPath, deadline);
-    } catch {
-      // Couldn't set up asking: the worker still runs, and is refused quietly as before.
+    let argv: string[];
+    if (this.options.command) {
+      argv = this.options.command;
+    } else {
+      const launch = this.harness.launch({
+        runDir: dir,
+        cwd,
+        allowTools: cleanAllowTools(request.task.allowTools),
+        session: sessionId ? { id: sessionId, resume: !!resume } : null,
+        deadline,
+        env: base,
+        nodePath: process.execPath
+      });
+      // Every harness runs under the worker policy, or not at all.
+      if (!launch.guard) throw new Error(`${this.harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
+      argv = launch.argv;
     }
-    let alsoDeny: readonly string[] = [];
-    if (!this.options.command) {
-      try {
-        // The operator's notes reach the worker while it runs (notes.ts), and deploys always ask (DEFAULT_WORKER_ASK).
-        asks = [...asks, ...workerSettingsFlags(dir, DEFAULT_WORKER_ASK, base)];
-      } catch {
-        // Couldn't write the settings: the worker still runs, notes are refused, and the always-ask commands join the one deny list.
-        alsoDeny = DEFAULT_WORKER_ASK;
-      }
-    }
-    const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks, alsoDeny).map(shellQuote).join(" ");
+    const quoted = argv.map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
     const pictures: Record<string, string> = {};
@@ -318,6 +243,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
       mkdirSync(path.join(dir, "artifacts"), { recursive: true });
       pictures[WORKER_ARTIFACTS_DIR_ENV] = path.join(dir, "artifacts");
     }
+    // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const env = { ...base, ...this.identityEnv, ...pictures };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
@@ -354,19 +280,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
         // Not there (yet).
       }
     };
-    // out.log moves only when a custom command writes as it goes; Claude Code's
-    // transcript moves with every message and tool result, headless runs included.
+    // out.log moves when the harness writes as it goes (Codex's event log, a custom command);
+    // a harness transcript moves with every message and tool result, headless runs included.
     for (const name of ["meta.json", "pid", "out.log"]) consider(path.join(dir, name));
-    // A question waiting on the operator is kept fresh by the permit server: waiting isn't going quiet.
+    // A question waiting on the operator is kept fresh by whoever asks: waiting isn't going quiet.
     for (const ask of readAsks(asksDirOf(dir))) if (ask.answer === null) consider(path.join(asksDirOf(dir), `${ask.id}.json`));
-    const sessionId = readMeta(dir)?.sessionId;
-    const transcript = typeof sessionId === "string" ? findTranscript(sessionId, claudeConfigDir(this.options.env ?? process.env)) : null;
+    if (this.options.command) return latest > 0 ? new Date(latest) : null;
+    const sessionId = this.sessionOf(handle);
+    const env = this.options.env ?? process.env;
+    const transcript = sessionId ? this.harness.transcriptOf?.(sessionId, env) ?? null : null;
     consider(transcript);
-    // A subagent the worker started writes its own transcript under <session id>/ beside the main one.
-    if (transcript) {
-      const sub = path.join(path.dirname(transcript), String(sessionId));
-      for (const file of listFiles(sub, 3)) consider(file);
-    }
+    if (transcript && sessionId) for (const file of this.harness.activityFiles?.(sessionId, transcript) ?? []) consider(file);
     return latest > 0 ? new Date(latest) : null;
   }
 
@@ -375,7 +299,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     for (const entry of readdirSync(this.options.runsDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const meta = readMeta(path.join(this.options.runsDir, entry.name));
-      if (meta?.attempt === attemptId) return { id: entry.name, sessionId: typeof meta.sessionId === "string" ? meta.sessionId : null };
+      if (meta?.attempt === attemptId) return { id: entry.name, sessionId: typeof meta.sessionId === "string" ? meta.sessionId : this.sessionOf({ id: entry.name }) };
     }
     return null;
   }
@@ -402,10 +326,23 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const code = Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10);
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
-    const outcome = parseWorkerOutcome(output);
+    const outcome = parseWorkerOutcome(this.options.command ? output : this.harnessOf(dir).outcomeText(dir));
     if (outcome) return outcome.artifacts ? { ...outcome, artifactsDir: path.join(dir, "artifacts") } : outcome;
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
+  }
+
+  /** The harness a run folder's worker ran on (meta.json), so a host that switched harness still reads earlier runs right. */
+  private harnessOf(dir: string): HarnessAdapter {
+    const ranOn = readMeta(dir)?.harness;
+    // meta.json without a harness is from before adapters, when every worker was Claude Code.
+    if (typeof ranOn !== "string") return claudeHarness;
+    if (ranOn === this.harness.id) return this.harness;
+    try {
+      return harnessById(ranOn);
+    } catch {
+      return this.harness;
+    }
   }
 }
 
@@ -454,22 +391,6 @@ function groupAlive(pid: number): boolean {
   }
 }
 
-/** Files under dir, at most depth folders down; empty when it isn't there. */
-function listFiles(dir: string, depth: number): string[] {
-  if (depth < 0 || !existsSync(dir)) return [];
-  const out: string[] = [];
-  try {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...listFiles(full, depth - 1));
-      else if (entry.isFile()) out.push(full);
-    }
-  } catch {
-    // Gone meanwhile.
-  }
-  return out;
-}
-
 function neverStarted(dir: string): boolean {
   try {
     return Date.now() - statSync(dir).mtimeMs > START_GRACE_MS;
@@ -478,9 +399,9 @@ function neverStarted(dir: string): boolean {
   }
 }
 
-function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown } | null {
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown } | null {
   try {
-    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown };
+    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown };
   } catch {
     return null;
   }

@@ -1,0 +1,376 @@
+/**
+ * The harness conformance suite: every adapter in the registry must enforce
+ * the worker policy, wire asks and notes, resume a session, name its session
+ * and yield the outcome line. A new harness adds an adapter, a registry entry
+ * and one `effective` reader below (how to read back what it will enforce).
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
+import { guardHookPath, inlineToml } from "../src/loop/harness/codex.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
+import { notesDirOf } from "../src/loop/notes.js";
+import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
+import { CliWorkerLauncher, parseWorkerOutcome } from "../src/loop/workers.js";
+import type { LoopPlan, LoopProject, LoopTask } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-harness-"));
+  temporary.push(dir);
+  return dir;
+}
+
+function gitRepo(): string {
+  const dir = tempDir();
+  spawnSync("git", ["init", "-q", "-b", "main", dir]);
+  spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+  return dir;
+}
+
+/** What a launched worker will enforce, read back from the run in the harness's own terms. */
+interface Effective {
+  allow: string[];
+  deny: string[];
+  ask: string[];
+  asksDir: string | null;
+  notesDir: string | null;
+}
+
+function claudeEffective(argv: string[], runDir: string): Effective {
+  const flag = (name: string) => {
+    const at = argv.indexOf(name);
+    return at === -1 ? null : argv[at + 1];
+  };
+  const settingsFile = flag("--settings");
+  const settings = settingsFile ? JSON.parse(readFileSync(settingsFile, "utf8")) : {};
+  const mcpFile = flag("--mcp-config");
+  const mcp = mcpFile ? JSON.parse(readFileSync(mcpFile, "utf8")) : null;
+  const notesCommand: string | undefined = settings.hooks?.PostToolUse?.[0]?.hooks?.[0]?.command;
+  return {
+    allow: (flag("--allowedTools") ?? "").split(",").filter(Boolean),
+    deny: (flag("--disallowedTools") ?? "").split(",").filter(Boolean),
+    ask: settings.permissions?.ask ?? [],
+    asksDir: flag("--permission-prompt-tool") === PERMIT_TOOL ? mcp?.mcpServers?.arcadia?.env?.ARCADIA_PERMIT_DIR ?? null : null,
+    notesDir: notesCommand && settings.hooks?.Stop ? notesDirOf(runDir) : null
+  };
+}
+
+function codexEffective(argv: string[], runDir: string): Effective {
+  const config = argv.filter((_, i) => argv[i - 1] === "-c");
+  const pre = config.find((item) => item.startsWith("hooks.PreToolUse="));
+  const post = config.find((item) => item.startsWith("hooks.PostToolUse="));
+  const stop = config.find((item) => item.startsWith("hooks.Stop="));
+  const guardFile = path.join(runDir, "guard.json");
+  const guard = pre && pre.includes(guardFile) && pre.includes('onFailure = "block"') && existsSync(guardFile) ? JSON.parse(readFileSync(guardFile, "utf8")) : null;
+  return {
+    allow: guard?.allow ?? [],
+    deny: guard?.deny ?? [],
+    ask: guard?.ask ?? [],
+    asksDir: guard?.asksDir ?? null,
+    notesDir: post && stop && post.includes(notesDirOf(runDir)) ? notesDirOf(runDir) : null
+  };
+}
+
+const EFFECTIVE: Record<string, (argv: string[], runDir: string) => Effective> = { claude: claudeEffective, codex: codexEffective };
+
+/** A finished run's output, as each harness writes it. */
+function writeFinishedRun(harness: HarnessAdapter, runDir: string, outcomeLine: string, sessionId: string): void {
+  if (harness.id === "claude") {
+    writeFileSync(path.join(runDir, "out.log"), `Working...\nDone.\n${outcomeLine}\n`);
+  } else if (harness.id === "codex") {
+    writeFileSync(path.join(runDir, "out.log"), [
+      JSON.stringify({ type: "thread.started", thread_id: sessionId }),
+      JSON.stringify({ type: "item.completed", item: { id: "1", type: "agent_message", text: `All done.\n${outcomeLine}` } })
+    ].join("\n"));
+    writeFileSync(path.join(runDir, "last-message.txt"), `All done.\n${outcomeLine}\n`);
+  } else {
+    throw new Error(`No finished-run fixture for ${harness.id}: add one with the adapter.`);
+  }
+}
+
+function context(runDir: string, cwd: string, env: NodeJS.ProcessEnv = {}, session: { id: string; resume: boolean } | null = null) {
+  return { runDir, cwd, allowTools: ["Bash(make:*)"], session, deadline: new Date(Date.now() + 60 * 60_000), env, nodePath: process.execPath };
+}
+
+const SESSION = "0b6a3c1e-1d2f-4a5b-9c8d-7e6f5a4b3c2d";
+
+describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harness %s", (id, harness) => {
+  const effective = EFFECTIVE[id];
+
+  it("has a conformance reader and a guard", () => {
+    expect(effective, `add an Effective reader for ${id}`).toBeTypeOf("function");
+    expect(harness.capabilities.guard).toBe(true);
+    expect(harnessById(id)).toBe(harness);
+    expect(harness.spendProvider).toMatch(/^(claude|codex|opencode)$/);
+  });
+
+  it("enforces the whole worker policy: deny rules, always-ask deploys, the allow list and the task's extras", () => {
+    const runDir = tempDir();
+    const launch = harness.launch(context(runDir, gitRepo()));
+    expect(launch.guard).toBe(true);
+    const seen = effective(launch.argv, runDir);
+    for (const rule of DEFAULT_WORKER_DENY) expect(seen.deny).toContain(rule);
+    for (const rule of DEFAULT_WORKER_ASK) expect([...seen.ask, ...seen.deny]).toContain(rule);
+    for (const rule of DEFAULT_WORKER_ALLOW) expect(seen.allow).toContain(rule);
+    expect(seen.allow).toContain("Bash(make:*)");
+  });
+
+  it("wires mid-run asks to the run's asks folder, and drops them when asking is off", () => {
+    const runDir = tempDir();
+    const on = harness.launch(context(runDir, gitRepo()));
+    expect(on.asks).toBe(true);
+    expect(effective(on.argv, runDir).asksDir).toBe(asksDirOf(runDir));
+    expect(existsSync(asksDirOf(runDir))).toBe(true);
+
+    const quiet = tempDir();
+    const off = harness.launch(context(quiet, gitRepo(), { ARCADIA_WORKER_ASKS: "0" }));
+    expect(off.asks).toBe(false);
+    expect(off.guard).toBe(true);
+    expect(effective(off.argv, quiet).asksDir).toBeNull();
+    // The deploy guard holds with nobody to ask.
+    for (const rule of DEFAULT_WORKER_ASK) expect([...effective(off.argv, quiet).ask, ...effective(off.argv, quiet).deny]).toContain(rule);
+  });
+
+  it("wires the operator's notes, and drops them when notes are off", () => {
+    const runDir = tempDir();
+    const on = harness.launch(context(runDir, gitRepo()));
+    expect(on.notes).toBe(true);
+    expect(effective(on.argv, runDir).notesDir).toBe(notesDirOf(runDir));
+    expect(existsSync(notesDirOf(runDir))).toBe(true);
+
+    const quiet = tempDir();
+    const off = harness.launch(context(quiet, gitRepo(), { ARCADIA_WORKER_NOTES: "0" }));
+    expect(off.notes).toBe(false);
+    expect(effective(off.argv, quiet).notesDir).toBeNull();
+  });
+
+  it("resumes a session by id", () => {
+    const runDir = tempDir();
+    const launch = harness.launch(context(runDir, gitRepo(), {}, { id: SESSION, resume: true }));
+    expect(harness.capabilities.resume).toBe(true);
+    const at = launch.argv.indexOf(SESSION);
+    expect(at).toBeGreaterThan(0);
+    expect(["--resume", "resume"]).toContain(launch.argv[at - 1]);
+  });
+
+  it("names its session, pinned up front or read back from the run", () => {
+    const runDir = tempDir();
+    if (harness.pinsSessionId) {
+      const launch = harness.launch(context(runDir, gitRepo(), {}, { id: SESSION, resume: false }));
+      expect(launch.argv).toContain(SESSION);
+    } else {
+      expect(harness.sessionIdOf?.(runDir) ?? null).toBeNull();
+      writeFinishedRun(harness, runDir, "{}", SESSION);
+      expect(harness.sessionIdOf?.(runDir)).toBe(SESSION);
+    }
+  });
+
+  it("yields the worker's outcome line", () => {
+    const runDir = tempDir();
+    const line = JSON.stringify({ kind: "done", summary: "Fixed it", links: ["https://github.com/o/r/pull/1"] });
+    writeFinishedRun(harness, runDir, line, SESSION);
+    expect(parseWorkerOutcome(harness.outcomeText(runDir))).toEqual({ kind: "done", summary: "Fixed it", links: ["https://github.com/o/r/pull/1"] });
+  });
+
+  it("commits as its own agent, never the operator", () => {
+    const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness });
+    expect(launcher.spendProvider).toBe(harness.spendProvider);
+    expect(harness.identityAgent).toBe(id);
+  });
+});
+
+describe("Claude Code adapter", () => {
+  it("keeps today's command exactly", () => {
+    const runDir = tempDir();
+    const launch = claudeHarness.launch(context(runDir, gitRepo(), {}, { id: SESSION, resume: false }));
+    expect(launch.argv.slice(0, 6)).toEqual(["claude", "-p", "--output-format", "text", "--permission-mode", "acceptEdits"]);
+    expect(launch.argv.slice(-2)).toEqual(["--session-id", SESSION]);
+    expect(launch.argv).toContain("--permission-prompt-tool");
+    expect(launch.argv).toContain("--settings");
+  });
+});
+
+describe("Codex adapter", () => {
+  it("runs codex exec headless with the brief on stdin, sandboxed, hooks trusted for this run only", () => {
+    const runDir = tempDir();
+    const repo = gitRepo();
+    const { argv } = codexHarness.launch(context(runDir, repo));
+    expect(argv.slice(0, 3)).toEqual(["codex", "exec", "--json"]);
+    expect(argv.at(-1)).toBe("-");
+    expect(argv).toContain("--dangerously-bypass-hook-trust");
+    expect(argv[argv.indexOf("--sandbox") + 1]).toBe("workspace-write");
+    expect(argv).toContain("sandbox_workspace_write.network_access=true");
+    // A worktree commits into the main repository's .git: the sandbox must let it.
+    expect(argv[argv.indexOf("--add-dir") + 1]).toBe(path.join(spawnSync("git", ["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).stdout.trim()));
+    expect(argv).not.toContain("--dangerously-bypass-approvals-and-sandbox");
+  });
+
+  it("puts resume after the options, and runs unsandboxed only when asked", () => {
+    const { argv } = codexHarness.launch(context(tempDir(), gitRepo(), { ARCADIA_CODEX_SANDBOX: "off" }, { id: SESSION, resume: true }));
+    expect(argv.slice(-3)).toEqual(["resume", SESSION, "-"]);
+    expect(argv).toContain("--dangerously-bypass-approvals-and-sandbox");
+    expect(argv).not.toContain("--sandbox");
+  });
+
+  it("writes hooks as inline TOML", () => {
+    expect(inlineToml([{ matcher: "*", hooks: [{ type: "command", command: "'node' 'a \"b\"'", timeout: 10, onFailure: "block" }] }]))
+      .toBe('[{ matcher = "*", hooks = [{ type = "command", command = "\'node\' \'a \\"b\\"\'", timeout = 10, onFailure = "block" }] }]');
+  });
+
+  it("refuses a host without codex, or with one too old for session hooks", () => {
+    expect(codexHarness.preflight({ PATH: tempDir() })).toMatch(/isn't installed/);
+    const bin = tempDir();
+    writeFileSync(path.join(bin, "codex"), "#!/bin/sh\necho 'Usage: codex exec [OPTIONS]'\n");
+    chmodSync(path.join(bin, "codex"), 0o755);
+    expect(codexHarness.preflight({ PATH: `${bin}:/usr/bin:/bin` })).toMatch(/too old/);
+  });
+});
+
+describe("the launcher", () => {
+  const project = (repoPath: string) => ({ slug: "demo", repoPath, settings: { maxRunMinutes: 30 } }) as unknown as LoopProject;
+  const task = { id: "task_1", allowTools: [] } as unknown as LoopTask;
+  const plan = {} as LoopPlan;
+
+  it("refuses to start a harness whose guard isn't in effect", async () => {
+    const unguarded: HarnessAdapter = { ...claudeHarness, id: "claude", launch: (ctx) => ({ ...claudeHarness.launch(ctx), guard: false }) };
+    const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness: unguarded, worktree: false, identity: null });
+    await expect(launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_1", brief: "hi" })).rejects.toThrow(/worker guard/);
+  });
+
+  it("refuses to start a harness the host can't run", async () => {
+    const missing: HarnessAdapter = { ...codexHarness, preflight: () => "Codex isn't installed on this host (no codex on PATH)." };
+    const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness: missing, worktree: false, identity: null });
+    await expect(launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_1", brief: "hi" })).rejects.toThrow(/isn't installed/);
+  });
+
+  it("authors Codex commits as Cody, and won't resume a session another harness ran", () => {
+    const runs = tempDir();
+    mkdirSync(path.join(runs, "wrk_old"), { recursive: true });
+    writeFileSync(path.join(runs, "wrk_old", "meta.json"), JSON.stringify({ attempt: "att_0", sessionId: SESSION }));
+    const codex = new CliWorkerLauncher({ runsDir: runs, harness: codexHarness, worktree: false });
+    expect(codex.canResume({ sessionId: SESSION, workerId: "wrk_old" })).toMatch(/ran on Claude Code/);
+    const claude = new CliWorkerLauncher({ runsDir: runs, worktree: false });
+    expect(claude.canResume({ sessionId: SESSION, workerId: "wrk_old" })).toBeNull();
+  });
+
+  it("runs a Codex worker end to end: session id read back, outcome from its last message", async () => {
+    const bin = tempDir();
+    // A stand-in codex: answers --help like a current build, and for a run prints thread.started and writes its last message.
+    writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+if [ "$2" = "--help" ]; then echo "--dangerously-bypass-hook-trust"; exit 0; fi
+last=""
+while [ $# -gt 0 ]; do if [ "$1" = "--output-last-message" ]; then last="$2"; fi; shift; done
+cat > /dev/null
+echo '{"type":"thread.started","thread_id":"${SESSION}"}'
+printf 'Done.\\n{"kind":"done","summary":"Codex did it","links":[]}\\n' > "$last"
+`);
+    chmodSync(path.join(bin, "codex"), 0o755);
+    const runs = tempDir();
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const launcher = new CliWorkerLauncher({ runsDir: runs, harness: codexHarness, worktree: false, env, identity: null });
+    const handle = await launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_9", brief: "do it" });
+    expect(handle.sessionId).toBeNull();
+    const end = Date.now() + 10_000;
+    let outcome = await launcher.poll(handle);
+    while (!outcome && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      outcome = await launcher.poll(handle);
+    }
+    expect(outcome).toEqual({ kind: "done", summary: "Codex did it", links: [] });
+    expect(launcher.sessionOf(handle)).toBe(SESSION);
+    expect(launcher.findByAttempt("att_9")).toEqual({ id: handle.id, sessionId: SESSION });
+    expect(JSON.parse(readFileSync(path.join(runs, handle.id, "meta.json"), "utf8")).harness).toBe("codex");
+  });
+});
+
+describe("choosing a harness", () => {
+  it("takes the flag, then ARCADIA_WORKER_HARNESS, else Claude Code, and refuses unknown names", () => {
+    expect(resolveHarness(undefined, {})).toBe(claudeHarness);
+    expect(resolveHarness(undefined, { ARCADIA_WORKER_HARNESS: "codex" })).toBe(codexHarness);
+    expect(resolveHarness("claude", { ARCADIA_WORKER_HARNESS: "codex" })).toBe(claudeHarness);
+    expect(() => resolveHarness("robot", {})).toThrow(/Unknown worker harness "robot".*claude, codex/);
+  });
+});
+
+describe("guard hook", () => {
+  const load = async () => await import(pathToFileURL(guardHookPath()!).href) as {
+    judge: (policy: object, tool: string, input: object) => string;
+    splitCommand: (line: string) => string[];
+    guard: (policy: object, input: object) => Promise<object | null>;
+  };
+  const policy = { allow: [...DEFAULT_WORKER_ALLOW], deny: [...DEFAULT_WORKER_DENY], ask: [...DEFAULT_WORKER_ASK] };
+
+  it("judges commands the way Claude Code's rules would", async () => {
+    const { judge } = await load();
+    const bash = (command: string) => judge(policy, "Bash", { command });
+    expect(bash("git status")).toBe("allow");
+    expect(bash("pnpm test 2>&1 | tail -20")).toBe("allow");
+    expect(bash("CI=1 pnpm test && git add -A && git commit -m 'x; y'")).toBe("allow");
+    expect(bash("gh pr create --fill")).toBe("allow");
+    expect(bash("git push --force origin main")).toBe("deny");
+    expect(bash("git add . && gh pr merge 12 --squash")).toBe("deny");
+    expect(bash("git config user.email me@example.com")).toBe("deny");
+    expect(bash("npx wrangler deploy")).toBe("ask");
+    expect(bash("cd app && npm publish")).toBe("ask");
+    expect(bash("git push --tags")).toBe("ask");
+    expect(bash("curl https://example.com")).toBe("ask");
+    expect(bash("rm -rf build")).toBe("ask");
+    expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");
+    expect(judge(policy, "update_plan", {})).toBe("allow");
+    expect(judge(policy, "mcp__github__merge_pull_request", {})).toBe("ask");
+    expect(judge({ ...policy, allow: [...policy.allow, "Bash(make:*)"] }, "Bash", { command: "make build" })).toBe("allow");
+  });
+
+  it("splits shell lines on separators but not inside quotes or redirections", async () => {
+    const { splitCommand } = await load();
+    expect(splitCommand("a && b || c; d | e\nf & g")).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+    expect(splitCommand("echo 'a && b' \"c; d\" 2>&1")).toEqual(["echo 'a && b' \"c; d\" 2>&1"]);
+    expect(splitCommand("FOO=1 BAR='x y' pnpm test")).toEqual(["pnpm test"]);
+  });
+
+  it("asks the operator through the asks folder and honors the answer", async () => {
+    const { guard } = await load();
+    const asksDir = tempDir();
+    const running = guard({ ...policy, asksDir, pollMs: 20, alwaysFile: path.join(asksDir, "..", `always-${Date.now()}.json`) }, { tool_name: "Bash", tool_input: { command: "npx wrangler deploy" } });
+    let question: string | undefined;
+    for (let i = 0; i < 100 && !question; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      question = (await import("node:fs")).readdirSync(asksDir).find((name) => name.endsWith(".json") && !name.endsWith(".answer.json"));
+    }
+    expect(question).toBeDefined();
+    writeFileSync(path.join(asksDir, question!.replace(/\.json$/, ".answer.json")), JSON.stringify({ behavior: "deny", by: "operator", message: "Not today." }));
+    expect(await running).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Not today." } });
+  });
+
+  it("refuses what it can't ask about, and lets allowed calls through silently", async () => {
+    const { guard } = await load();
+    expect(await guard(policy, { tool_name: "Bash", tool_input: { command: "git status" } })).toBeNull();
+    const refused = await guard(policy, { tool_name: "Bash", tool_input: { command: "fly deploy" } }) as { hookSpecificOutput: { permissionDecision: string } };
+    expect(refused.hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+
+  it("runs as a hook: reads stdin, prints a refusal, and refuses everything when its rules are missing", async () => {
+    const script = guardHookPath()!;
+    const policyFile = path.join(tempDir(), "guard.json");
+    writeFileSync(policyFile, JSON.stringify(policy));
+    const run = (file: string, input: object) => new Promise<string>((resolve) => {
+      const child = spawn(process.execPath, [script, file]);
+      let out = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.on("close", () => resolve(out.trim()));
+      child.stdin.end(JSON.stringify(input));
+    });
+    expect(JSON.parse(await run(policyFile, { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push -f" } })).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(await run(policyFile, { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git status" } })).toBe("");
+    expect(JSON.parse(await run(path.join(tempDir(), "missing.json"), { tool_name: "Bash", tool_input: { command: "git status" } })).hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+});

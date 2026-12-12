@@ -1,0 +1,221 @@
+/**
+ * Codex, the second harness adapter. Codex runs headless with `codex exec`;
+ * Arcadia's worker policy reaches it as a PreToolUse hook
+ * (scripts/loop-guard-hook.mjs) because Codex has no allow/deny/ask rule
+ * flags of Claude Code's kind. The hooks are passed as session config
+ * (`-c hooks.<Event>=...`), so nothing is written to the operator's ~/.codex.
+ * The notes hook is the one Claude Code workers use: Codex's PostToolUse and
+ * Stop hooks take the same output.
+ *
+ * Checked against openai/codex main on 2026-12-12 (codex-rs/hooks,
+ * codex-rs/exec). See docs/design/harness-adapters.md.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { notesDirOf, notesHookPath, workerNotesEnabled } from "../notes.js";
+import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
+import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
+
+/** ARCADIA_CODEX_SANDBOX=off runs Codex without its own sandbox (the guard hook still holds). Default: workspace-write. */
+export const CODEX_SANDBOX_ENV = "ARCADIA_CODEX_SANDBOX";
+/** The flag a Codex needs for session-config hooks to run headless; older builds lack it and are refused. */
+export const CODEX_HOOK_TRUST_FLAG = "--dangerously-bypass-hook-trust";
+export const CODEX_LAST_MESSAGE = "last-message.txt";
+
+/** The guard hook script, from the source tree (tsx) or the built dist/ tree; null when neither is there. */
+export function guardHookPath(): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [path.join(here, "..", "..", "..", "scripts", "loop-guard-hook.mjs"), path.join(here, "..", "..", "scripts", "loop-guard-hook.mjs")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** A value as inline TOML, for `-c key=value`. JSON string escapes are valid TOML basic-string escapes. */
+export function inlineToml(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.map(inlineToml).join(", ")}]`;
+  if (value && typeof value === "object") {
+    return `{ ${Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)} = ${inlineToml(item)}`).join(", ")} }`;
+  }
+  throw new Error(`Can't write ${String(value)} as TOML.`);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The repository's shared Git folder: a worktree commits into it, so the sandbox must let the worker write there. */
+function gitCommonDir(cwd: string): string | null {
+  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
+  const dir = result.status === 0 ? result.stdout.trim() : "";
+  return dir ? dir : null;
+}
+
+const preflightCache = new Map<string, string | null>();
+
+/** Codex's thread ids are UUIDs; anything else is ignored. */
+const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function readHead(file: string, limit: number): string {
+  try {
+    const text = readFileSync(file, "utf8");
+    return text.length > limit ? text.slice(0, limit) : text;
+  } catch {
+    return "";
+  }
+}
+
+/** The agent's messages from `codex exec --json` output, oldest first. */
+export function codexAgentMessages(jsonl: string): string[] {
+  const texts: string[] = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.includes("agent_message")) continue;
+    try {
+      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: unknown } };
+      if (event.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string") texts.push(event.item.text);
+    } catch {
+      // Not an event line.
+    }
+  }
+  return texts;
+}
+
+function codexHome(env: NodeJS.ProcessEnv): string {
+  return env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+}
+
+function sortedDirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().reverse();
+  } catch {
+    return [];
+  }
+}
+
+export const codexHarness: HarnessAdapter = {
+  id: "codex",
+  label: "Codex",
+  spendProvider: "codex",
+  identityAgent: "codex",
+  capabilities: { guard: true, asks: true, notes: true, resume: true, transcript: true },
+  pinsSessionId: false,
+
+  preflight(env: NodeJS.ProcessEnv): string | null {
+    const key = env.PATH ?? "";
+    if (preflightCache.has(key)) return preflightCache.get(key)!;
+    const help = spawnSync("codex", ["exec", "--help"], { encoding: "utf8", env, timeout: 15_000 });
+    let refusal: string | null = null;
+    if (help.error && (help.error as NodeJS.ErrnoException).code === "ENOENT") refusal = "Codex isn't installed on this host (no codex on PATH).";
+    else if (help.status !== 0) refusal = `Codex didn't answer \`codex exec --help\` (${(help.stderr || help.stdout || String(help.error ?? "")).trim().slice(0, 200)}).`;
+    else if (!`${help.stdout}${help.stderr}`.includes(CODEX_HOOK_TRUST_FLAG)) refusal = "This Codex is too old to run Arcadia's worker guard (no session hooks). Update Codex, then try again.";
+    preflightCache.set(key, refusal);
+    return refusal;
+  },
+
+  launch(context: HarnessLaunchContext): HarnessLaunch {
+    const node = shellQuote(context.nodePath);
+    const guardScript = guardHookPath();
+    let guard = false;
+    let asks = false;
+    const hooks: Record<string, unknown[]> = {};
+    if (guardScript) {
+      asks = workerAsksEnabled(context.env);
+      const asksDir = asks ? asksDirOf(context.runDir) : null;
+      if (asksDir) mkdirSync(asksDir, { recursive: true });
+      const wait = Number.parseInt(context.env[PERMIT_WAIT_ENV] ?? "", 10);
+      const waitMinutes = wait > 0 && wait < 10_000 ? wait : DEFAULT_PERMIT_WAIT_MINUTES;
+      const policy = {
+        allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
+        deny: [...DEFAULT_WORKER_DENY],
+        ask: [...DEFAULT_WORKER_ASK],
+        asksDir,
+        alwaysFile: path.join(context.runDir, "guard-always.json"),
+        waitMinutes,
+        deadline: context.deadline.toISOString()
+      };
+      const policyFile = path.join(context.runDir, "guard.json");
+      writeFileSync(policyFile, `${JSON.stringify(policy, null, 2)}\n`, "utf8");
+      // The hook may wait on the operator; it answers by the run's deadline, so give it until then and a little.
+      const timeout = Math.max(60, Math.ceil((context.deadline.getTime() - Date.now()) / 1000) + 120);
+      // onFailure "block": a hook that crashes or times out refuses the call instead of letting it through.
+      hooks.PreToolUse = [{ matcher: "*", hooks: [{ type: "command", command: [node, shellQuote(guardScript), shellQuote(policyFile)].join(" "), timeout, onFailure: "block" }] }];
+      guard = true;
+    }
+    const notesScript = notesHookPath();
+    const notes = notesScript !== null && workerNotesEnabled(context.env);
+    if (notes) {
+      const dir = notesDirOf(context.runDir);
+      mkdirSync(dir, { recursive: true });
+      const command = [node, shellQuote(notesScript), shellQuote(dir)].join(" ");
+      hooks.PostToolUse = [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }];
+      hooks.Stop = [{ hooks: [{ type: "command", command, timeout: 10 }] }];
+    }
+
+    const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
+    const commonDir = sandboxOff ? null : gitCommonDir(context.cwd);
+    const argv = [
+      "codex",
+      "exec",
+      "--json",
+      "--output-last-message",
+      path.join(context.runDir, CODEX_LAST_MESSAGE),
+      ...(sandboxOff
+        ? ["--dangerously-bypass-approvals-and-sandbox"]
+        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : [])]),
+      ...Object.entries(hooks).flatMap(([event, groups]) => ["-c", `hooks.${event}=${inlineToml(groups)}`]),
+      CODEX_HOOK_TRUST_FLAG,
+      ...(context.session?.resume ? ["resume", context.session.id] : []),
+      "-"
+    ];
+    return { argv, guard, asks: guard && asks, notes };
+  },
+
+  sessionIdOf(runDir: string): string | null {
+    // thread.started is the first event `codex exec --json` prints.
+    for (const line of readHead(path.join(runDir, "out.log"), 256 * 1024).split("\n")) {
+      if (!line.includes("thread.started")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; thread_id?: unknown };
+        if (event.type === "thread.started" && typeof event.thread_id === "string" && THREAD_ID.test(event.thread_id)) return event.thread_id;
+      } catch {
+        // Not an event line.
+      }
+    }
+    return null;
+  },
+
+  outcomeText(runDir: string): string {
+    // The last message file is the agent's final answer; the event log's messages are the fallback when it's missing.
+    const last = readHead(path.join(runDir, CODEX_LAST_MESSAGE), 1024 * 1024);
+    if (last.trim()) return last;
+    return codexAgentMessages(readHead(path.join(runDir, "out.log"), 64 * 1024 * 1024)).join("\n");
+  },
+
+  transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
+    if (!THREAD_ID.test(sessionId)) return null;
+    // $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl; newest days first, the last 60 at most.
+    const root = path.join(codexHome(env), "sessions");
+    let days = 0;
+    for (const year of sortedDirs(root)) {
+      for (const month of sortedDirs(path.join(root, year))) {
+        for (const day of sortedDirs(path.join(root, year, month))) {
+          if ((days += 1) > 60) return null;
+          const dir = path.join(root, year, month, day);
+          try {
+            const file = readdirSync(dir).find((name) => name.endsWith(`-${sessionId}.jsonl`));
+            if (file) return path.join(dir, file);
+          } catch {
+            // Gone meanwhile.
+          }
+        }
+      }
+    }
+    return null;
+  }
+};
