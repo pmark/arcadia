@@ -25,6 +25,7 @@ import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type Co
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
+import { preferencesPath } from "./preferences.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
@@ -119,7 +120,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           reviews: opts.reviews ?? reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
           allowedRepos: projectRepos(opts.source, (env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")),
           logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl"),
-          preferencesFile: joinPath(opts.stateDir, "operator-preferences.md")
+          preferencesFile: preferencesPath(opts.stateDir)
         })
       : undefined;
   return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures });

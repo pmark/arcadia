@@ -126,6 +126,8 @@ export const DEFAULT_WORKER_DENY = [
  */
 export const DEFAULT_WORKER_ASK = [
   "Bash(*wrangler deploy*)",
+  "Bash(*wrangler@* deploy*)",
+  "Bash(*wrangler pages publish*)",
   "Bash(*wrangler versions deploy*)",
   "Bash(*wrangler publish*)",
   "Bash(*wrangler rollback*)",
@@ -141,12 +143,14 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*yarn * publish*)",
   "Bash(*yarn publish*)",
   "Bash(*cargo publish*)",
+  "Bash(*bun publish*)",
   "Bash(*twine upload*)",
   "Bash(*docker push*)",
   "Bash(* run deploy*)",
   "Bash(*pnpm deploy*)",
   "Bash(*yarn deploy*)",
   "Bash(*eas submit*)",
+  // Broad on purpose: lane names are the project's own, so any fastlane run may upload or submit.
   "Bash(*fastlane *)",
   "Bash(*xcrun altool*)",
   "Bash(*gh release create*)",
