@@ -3359,3 +3359,28 @@ body:has(.companion-panel[data-room]) .convo-reply {
 .convo-end {
   scroll-margin-bottom: calc(var(--companion-cover, 0px) + var(--space-gap-related));
 }
+/* Code in a message copies with one tap: a quiet button in the block's corner. */
+.md-code-wrap {
+  position: relative;
+}
+.md-code-wrap .md-code {
+  padding-inline-end: calc(var(--size-target-min) + var(--space-gap-tight));
+}
+.md-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-ink-secondary);
+}
+.md-copy:hover {
+  color: var(--color-ink-primary);
+}
+/* Inside a block, the code is the block: no inline-code chip on each wrapped line. */
+.md-code code {
+  background: none;
+  padding: 0;
+  box-shadow: none;
+}

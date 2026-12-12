@@ -377,7 +377,7 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
         { kind: "text", text: "I'm on the outbox worker but there's no Logs tab, only Metrics and Settings. What now?" }
       ]),
       m("ppn-5b", 13.9, rowan, [
-        { kind: "text", text: "Logs are switched off for that worker, so last night's run left nothing to read. Turn on **Logs** under its Settings, and I'll move the check to tomorrow morning, after tonight's run." }
+        { kind: "text", text: "Logs are switched off for that worker, so last night's run left nothing to read. Turn on **Logs** under its Settings, and I'll move the check to tomorrow morning, after tonight's run. Then deploy the worker again:\n\n```\nwrangler deploy --env production\n```" }
       ]),
       m("ppn-5", 6, { kind: "persona", persona: "mira" }, [
         { kind: "text", text: "The duplicate invoices come from Stripe retrying the webhook. I couldn't reproduce it in a test yet." },
