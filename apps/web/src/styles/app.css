@@ -3175,7 +3175,8 @@ main[data-labs] {
 /* ---------- Quinn's phone check (2026-12-12) ---------- */
 /* Overlays the eye reads through: an opaque base under the raised surface (a blurred parent stops their own blur). */
 .more-panel,
-.switcher {
+.switcher,
+.arrival {
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
 }
 /* Go to: the place sits under its title, so a long place never squeezes the title on a phone. */
@@ -3302,4 +3303,37 @@ main[data-labs] {
   display: inline-flex;
   align-items: center;
   gap: calc(var(--space-gap-tight) / 2);
+}
+/* Came here from a step: a slim way back, above the work. */
+/* Anchor jumps land below the sticky chrome (its height: a target plus its padding and edge). */
+html {
+  scroll-padding-top: calc(var(--size-target-min) + 3 * var(--space-gap-related));
+}
+.arrival {
+  position: sticky;
+  top: calc(var(--size-target-min) + 2 * var(--space-gap-related) + var(--space-gap-tight));
+  z-index: var(--elevation-view-z);
+  margin: 0;
+  padding-block: 0;
+  padding-inline-end: 0;
+  justify-content: space-between;
+}
+.arrival a {
+  min-height: var(--size-target-min);
+  min-width: 0;
+  color: var(--color-ink-primary);
+  text-decoration: none;
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+/* Each day's messages open with its date, so old words look old. */
+.msgs-day {
+  display: flex;
+  justify-content: center;
+}
+.msgs-day .on-sky {
+  align-self: center;
+}
+.convo:has(.arrival) .msg {
+  scroll-margin-top: calc(2 * var(--size-target-min) + 4 * var(--space-gap-related));
 }

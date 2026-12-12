@@ -13,6 +13,8 @@ import type { About, ConversationMessage, Persona } from "../contract/operator.t
 import { useRead } from "../client/data.tsx";
 import { useTurn } from "../client/talk.tsx";
 import { href } from "../client/router.ts";
+import { setUi } from "../client/ui.ts";
+import { sameItem } from "../client/ask.ts";
 import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { PictureStrip, picturesOf } from "./AskParts.tsx";
@@ -64,7 +66,10 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
           <Earlier slug={slug} about={about} since={since} people={people} />
           <Exchange slug={slug} since={since} onSaid={(at) => setSince((s) => (!s || at < s ? at : s))} people={people} />
           <AskBox slug={slug} about={about} aboutLabel={label} name={name} projectTitle={projectTitle} placeholder="What's wrong?" field={field} rows={1} />
-          <a className="t-small" href={href({ name: "project", slug, tab: "map", sheet: null })} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
+          <a className="t-small" href={href({ name: "project", slug, tab: "map", sheet: null })} onClick={() => {
+              setUi({ arrival: { slug, about, label, back: window.location.hash || "#/" } });
+              window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
+            }}>
             Open the conversation
           </a>
         </>
@@ -76,9 +81,6 @@ export function InlineAsk({ slug, projectTitle, registered, about, label, name, 
     </section>
   );
 }
-
-const sameItem = (a: About, b: About) =>
-  a.kind === b.kind && (a.kind === "step" ? b.kind === "step" && a.code.toUpperCase() === b.code.toUpperCase() : a.kind === "task" ? b.kind === "task" && a.id === b.id : b.kind === "card" && a.id === b.id);
 
 /** The last ask about this item from before the box opened, with what came back: one line each until More. */
 export function lastExchangeAbout(messages: ConversationMessage[], about: About, before: string | null): ConversationMessage[] {

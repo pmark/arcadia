@@ -121,7 +121,8 @@ export function TaskRow({ slug, task, people, from = "conversation" }: { slug: s
 
 /** The few tasks this conversation started that aren't settled yet, above the thread. */
 export function WorkList({ project, people }: { project: Pick<LoopProject, "slug" | "plans" | "tasks">; people: Persona[] }) {
-  const live = liveConversationTasks(project);
+  // Under way means a worker is on it now; waiting and needs-you tasks have their own rows and cards.
+  const live = liveConversationTasks(project).filter((t) => t.status === "running");
   if (live.length === 0) return null;
   return (
     <section className="panel stack work-list" aria-labelledby={`work-${project.slug}`}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type PersonaId, type RecordRef } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -15,6 +15,9 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { FULL_SCOPE } from "../client/labs.ts";
+import { setUi, useUi } from "../client/ui.ts";
+import { sameItem } from "../client/ask.ts";
+import { CloseGlyph } from "../components/VoiceDock.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -35,6 +38,28 @@ export function Conversation({ project, people }: { project: FullProject; people
   const end = useRef<HTMLDivElement>(null);
   const count = (messages.data?.length ?? 0) + (pending ? 1 + Math.floor(pending.text.length / 200) : 0);
 
+  const { arrival } = useUi();
+  const here = arrival?.slug === slug ? arrival : null;
+  // Arriving from a step's ask box: open at the last exchange about it (or the newest words), not wherever the page was.
+  const landed = useRef(false);
+  // The way back is for this visit: leaving the room drops it.
+  // (Deferred, so a development remount of the same room keeps it.)
+  useEffect(() => {
+    window.clearTimeout(leaving);
+    return () => {
+      leaving = window.setTimeout(() => setUi({ arrival: null }), 0);
+    };
+  }, []);
+  const list = messages.data;
+  useEffect(() => {
+    if (landed.current || !list) return;
+    landed.current = true;
+    if (!here) return;
+    const target = [...list].reverse().find((m) => m.parts.some((p) => p.kind === "about" && sameItem(p.about, here.about)));
+    const el = (target && document.getElementById(`msg-${target.id}`)) || end.current;
+    el?.scrollIntoView({ block: target ? "start" : "end" });
+  }, [list, here]);
+
   const seen = useRef(0);
   useEffect(() => {
     // Follow new messages, but don't yank the page on first arrival.
@@ -51,6 +76,20 @@ export function Conversation({ project, people }: { project: FullProject; people
 
   return (
     <div className="convo">
+      {here && (
+        <p className="arrival row-tight panel">
+          <a className="row-tight grow" href={here.back} onClick={() => setUi({ arrival: null })}>
+            <BackGlyph />
+            <span>
+              <span className="sr-only">Back to </span>
+              {here.label}
+            </span>
+          </a>
+          <button type="button" className="btn btn-quiet" aria-label="Dismiss" title="Stay here" onClick={() => setUi({ arrival: null })}>
+            <CloseGlyph />
+          </button>
+        </p>
+      )}
       <WorkList project={project} people={people} />
       {pinned && (
         <div id={`pinned-${pinned.id}`} tabIndex={-1}>
@@ -60,8 +99,15 @@ export function Conversation({ project, people }: { project: FullProject; people
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data
           .filter((m) => m.id !== pending?.said?.id && m.id !== replyId && !onlyHidden(m))
-          .map((m) => (
-            <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
+          .map((m, i, all) => (
+            <Fragment key={m.id}>
+              {dayOf(m.at) !== (i > 0 ? dayOf(all[i - 1].at) : null) && (
+                <li className="msgs-day">
+                  <span className="t-label on-sky">{dayWords(m.at)}</span>
+                </li>
+              )}
+              <Message message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
+            </Fragment>
           ))}
         {pending?.said && <Message message={pending.said} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
         {pending?.reply && <Message message={pending.reply} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
@@ -79,6 +125,26 @@ export function Conversation({ project, people }: { project: FullProject; people
 }
 
 /** A speech bubble with a tail: the way into the companion's composer. */
+let leaving = 0;
+const dayOf = (at: string) => new Date(at).toDateString();
+/** "Today", "Yesterday", or "Wed, Dec 10": old words look old. */
+export function dayWords(at: string, now = new Date()): string {
+  const d = new Date(at);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+
+function BackGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** Beta 1 leaves proposals out: a message that only pointed at one has nothing left to show. */
 const onlyHidden = (m: ConversationMessage) => !FULL_SCOPE && m.parts.length > 0 && m.parts.every((p) => p.kind === "ref" && p.ref.kind === "proposal");
 
@@ -146,7 +212,7 @@ function Message({
   const rest = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture");
   const pictures = picturesOf(message.parts);
   return (
-    <li className="msg" data-from={from.kind}>
+    <li className="msg" id={`msg-${message.id}`} data-from={from.kind}>
       {from.kind === "persona" && (
         <span title={who ? `${who.name}, ${who.title}` : from.persona}>
           <Insignia persona={from.persona} size="lg" plate people={people} />
