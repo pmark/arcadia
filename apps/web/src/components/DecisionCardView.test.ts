@@ -33,6 +33,15 @@ describe("DecisionCardView with everyday words", () => {
     // Nothing is preselected: Answer stays disabled until the operator picks.
     expect(html).not.toContain('aria-checked="true"');
     expect(html).toMatch(/<button[^>]*class="btn btn-answer"[^>]*disabled=""/);
+    // The card's own recommendation never stands beside the safe pick.
+    const both = render({ ...permit, recommended: "deny" });
+    expect(both.match(/data-recommended=""/g)).toHaveLength(1);
+    expect(both).not.toContain("★ Recommended");
+  });
+
+  it("names a safe pick that no button carries", () => {
+    const html = render({ ...permit, plain: { ...permit.plain!, tier: "never-routine", safe: { label: "Don't allow", optionId: null } } });
+    expect(html).toContain('<dt class="t-label">Safe pick</dt><dd>Don');
   });
 
   it("says Always ask on asks that are never routine, and names a safe pick worded apart from its button", () => {

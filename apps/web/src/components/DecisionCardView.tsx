@@ -105,7 +105,7 @@ export function DecisionCardView({
                 role="radio"
                 aria-checked={choice === o.id}
                 aria-pressed={choice === o.id}
-                data-recommended={card.recommended === o.id || safe === o.id ? "" : undefined}
+                data-recommended={(plain ? safe === o.id : card.recommended === o.id) ? "" : undefined}
                 onClick={() => setChoice(o.id)}
               >
                 <span className="option-dot" aria-hidden="true" />
@@ -116,7 +116,7 @@ export function DecisionCardView({
                       <span aria-hidden="true">★ </span>Safe pick{plain && plain.safe.label !== o.label ? `: ${plain.safe.label}` : ""}<span className="sr-only">, recommended</span>
                     </span>
                   ) : (
-                    card.recommended === o.id && (
+                    !plain && card.recommended === o.id && (
                       <span className="t-label recommend" title="Recommended">
                         ★ Recommended
                       </span>
@@ -211,6 +211,12 @@ function PlainFacts({ plain }: { plain: PlainAsk }) {
         <div className="plain-fact">
           <dt className="t-label">Rule</dt>
           <dd>Always ask</dd>
+        </div>
+      )}
+      {plain.safe.optionId === null && (
+        <div className="plain-fact">
+          <dt className="t-label">Safe pick</dt>
+          <dd>{plain.safe.label}</dd>
         </div>
       )}
     </dl>
