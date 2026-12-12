@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findCheckouts, originRepo, searchCheckouts } from "../src/loop/setUpBoard.js";
+import { findCheckouts, originRepo, searchCheckouts, setUpBoardProject } from "../src/loop/setUpBoard.js";
 import { notesHookPath } from "../src/loop/notes.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -131,7 +131,15 @@ describe("set-up edge cases", () => {
     const other = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
     other.importBoard(board("pmark/elsewhere"));
     expect(() => other.setUpBoardProject("trek", wt)).toThrow(/worktree/);
-    expect(() => other.setUpBoardProject("trek", bare)).toThrow(/no GitHub origin/);
+    // No GitHub origin (an SSH alias, a mirror, none yet): the operator's pick stands.
+    expect(other.setUpBoardProject("trek", bare)).toMatchObject({ state: "registered", path: bare });
+
+    // A search cut short never registers its one find on its own.
+    const cut = new LoopApi(tempDir(), { ARCADIA_PROJECTS_ROOT: root }, () => new Date("2026-12-12T12:00:00Z"));
+    const short = setUpBoardProject({ slug: "trek", title: "Number Trek", repo: "pmark/trek" }, cut, { env: { ARCADIA_PROJECTS_ROOT: root }, budget: 3 });
+    expect(short.state).toBe("choose");
+    if (short.state === "choose") expect(short.reason).toMatch(/stopped before it looked everywhere/);
+    expect(setUpBoardProject({ slug: "trek", title: "Number Trek", repo: "pmark/trek" }, cut, { env: { ARCADIA_PROJECTS_ROOT: root } })).toMatchObject({ state: "registered", path: only });
   });
 });
 
@@ -142,5 +150,16 @@ describe("tool log", () => {
     for (const secret of ["ghp_abc", "abc.def", "hunter2", "s3cret", "k123", "sk-ant-abc"]) expect(out).not.toContain(secret);
     expect(out).toContain("NODE_ENV=test");
     expect(out).toContain("curl");
+    // JSON keys, '@' inside a URL password, and names that only look like secrets.
+    const json = redact('{"api_key":"k-9z","nested":{"client_secret":"s\\"q"},"name":"ok"}');
+    expect(json).not.toMatch(/k-9z|s\\"q/);
+    expect(json).toContain('"name":"ok"');
+    expect(redact("git clone https://me:p@ss@host/x")).toBe("git clone https://me:[redacted]@host/x");
+    expect(redact("GIT_AUTHOR_NAME=Claudia PWD=/w git commit --no-auth --verbose")).toBe("GIT_AUTHOR_NAME=Claudia PWD=/w git commit --no-auth --verbose");
+    expect(redact("npm login --auth-token abc")).not.toContain("abc");
+    // Linear on hostile input: a long run of hyphens finishes at once.
+    const start = Date.now();
+    redact(`-${"-a".repeat(20_000)} x`);
+    expect(Date.now() - start).toBeLessThan(500);
   });
 });

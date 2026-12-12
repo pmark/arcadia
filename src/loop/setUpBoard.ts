@@ -71,8 +71,8 @@ export function searchCheckouts(repo: string, root: string, options: { cached?: 
   const cached = options.cached ? recent.get(key) : undefined;
   if (cached && Date.now() - cached.at < SEARCH_CACHE_MS) return cached.search;
   const search = walk(repo, root, depth, budget);
-  // Only a full search that found something is remembered: a copy cloned a moment later is never hidden by an empty answer.
-  if (search.complete && search.found.length > 0) recent.set(key, { at: Date.now(), search });
+  // Every search is remembered for automatic set-up; an operator's press never reads it, so a fresh clone is found at once.
+  recent.set(key, { at: Date.now(), search });
   return search;
 }
 
@@ -141,7 +141,7 @@ function realOrSame(p: string): string {
 export function setUpBoardProject(
   entry: { slug: string; title: string; repo?: string },
   loop: SetUpLoop,
-  options: { folder?: string | null; env?: NodeJS.ProcessEnv; cached?: boolean } = {}
+  options: { folder?: string | null; env?: NodeJS.ProcessEnv; cached?: boolean; budget?: number } = {}
 ): SetUpResult {
   const { slug, title } = entry;
   if (loop.listProjects().some((item) => item.slug === slug)) {
@@ -167,14 +167,15 @@ export function setUpBoardProject(
     // A worktree (.git is a file) belongs to another checkout: only a repository's own folder can be a Project's.
     if (!own) throw new Error(`${shownPath(folder)} isn't a git repository of its own (or is a worktree of one), so pick the repository's main folder.`);
     const origin = originRepo(folder);
-    if (entry.repo && origin?.toLowerCase() !== entry.repo.toLowerCase()) {
-      throw new Error(origin ? `${shownPath(folder)} is a checkout of ${origin}, not ${entry.repo}.` : `${shownPath(folder)} has no GitHub origin, so it isn't a checkout of ${entry.repo}.`);
+    // A GitHub origin must be the board's repo; a clone with another kind of origin (an SSH alias, a mirror) is the operator's call.
+    if (entry.repo && origin && origin.toLowerCase() !== entry.repo.toLowerCase()) {
+      throw new Error(`${shownPath(folder)} is a checkout of ${origin}, not ${entry.repo}.`);
     }
     return register(folder);
   }
   if (!entry.repo) return { state: "choose", slug, title, repo: null, candidates: [], reason: `The board doesn't say which repository ${title} lives in, so pick its folder.` };
   const seen = new Set<string>();
-  const search = searchCheckouts(entry.repo, root, { cached: options.cached });
+  const search = searchCheckouts(entry.repo, root, { cached: options.cached, budget: options.budget });
   const candidates = search.found.filter((c) => {
     const key = realOrSame(c.path);
     if (seen.has(key) || taken.has(key)) return false;
