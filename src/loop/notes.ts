@@ -181,9 +181,26 @@ export function editNote(notesDir: string, noteId: string, text: string): void {
   const body = text.trim();
   if (!body) throw new Error("Say something for the worker to pick up, or delete the note.");
   if (body.length > NOTE_MAX) throw new Error(`Keep the note under ${NOTE_MAX} characters.`);
-  const held = claimQueued(notesDir, noteId, "editing");
-  writeFileSync(held, `${body}\n`, "utf8");
-  renameSync(held, path.join(notesDir, `${noteId}.md`));
+  if (!NOTE_ID.test(noteId)) throw new Error("No such note.");
+  // The new words are on disk first, so the note is out of the worker's reach only between two renames.
+  const fresh = path.join(notesDir, `.${noteId}.new`);
+  writeFileSync(fresh, `${body}\n`, "utf8");
+  let held: string;
+  try {
+    held = claimQueued(notesDir, noteId, "editing");
+  } catch (error) {
+    rmSync(fresh, { force: true });
+    throw error;
+  }
+  try {
+    renameSync(fresh, path.join(notesDir, `${noteId}.md`));
+  } catch (error) {
+    // Put the old words back rather than lose the note.
+    renameSync(held, path.join(notesDir, `${noteId}.md`));
+    rmSync(fresh, { force: true });
+    throw error;
+  }
+  rmSync(held, { force: true });
 }
 
 /** Drops a note the worker hasn't read yet. Kept on disk as .withdrawn, out of every list. */

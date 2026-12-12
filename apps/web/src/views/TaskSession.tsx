@@ -145,7 +145,9 @@ export function timeline(entries: SessionEntry[], notes: TaskNote[]): Item[] {
   const items: Item[] = [];
   const pending = notes.filter((n) => n.state !== "queued").sort((a, b) => a.at.localeCompare(b.at));
   entries.forEach((entry, i) => {
-    while (pending.length && entry.at && Date.parse(pending[0].at) < Date.parse(entry.at)) items.push({ kind: "note", note: pending.shift()! });
+    // An entry without a readable time can't place a note; the next timed entry does.
+    const when = entry.at ? Date.parse(entry.at) : Number.NaN;
+    while (pending.length && Number.isFinite(when) && Date.parse(pending[0].at) < when) items.push({ kind: "note", note: pending.shift()! });
     items.push({ kind: "entry", entry, i });
   });
   for (const note of pending) items.push({ kind: "note", note });
@@ -165,7 +167,16 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
   const notes = session.notes ?? [];
   const items = timeline(session.entries, notes);
   const hidden = all ? 0 : Math.max(0, items.length - RECENT);
-  const queued = notes.filter((n) => n.state === "queued");
+  // An edit in progress outlives its note's queue: if the worker reads the note first, the words aren't lost.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const queued = notes.filter((n) => n.state === "queued" || drafts[n.id] !== undefined);
+  const draftFor = (noteId: string) => (text: string | null) =>
+    setDrafts((all) => {
+      const next = { ...all };
+      if (text === null) delete next[noteId];
+      else next[noteId] = text;
+      return next;
+    });
   return (
     <>
       {(hidden > 0 || all) && (
@@ -192,7 +203,7 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
           </li>
         )}
         {queued.map((note) => (
-          <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} />
+          <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} draft={drafts[note.id] ?? null} setDraft={draftFor(note.id)} />
         ))}
       </ol>
       <Resume slug={slug} task={task} who={who} session={session} />
@@ -221,9 +232,10 @@ function NoteBubble({ note, who }: { note: TaskNote; who: string }) {
 }
 
 /** A note still waiting for the worker: marked Queued, with Edit and Delete until the worker takes it. */
-function QueuedNote({ note, who, slug, taskId }: { note: TaskNote; who: string; slug: string; taskId: string }) {
+function QueuedNote({ note, who, slug, taskId, draft, setDraft }: { note: TaskNote; who: string; slug: string; taskId: string; draft: string | null; setDraft: (text: string | null) => void }) {
   const { run, busy, error } = useWrite();
-  const [draft, setDraft] = useState<string | null>(null);
+  // The worker read the note while it was being edited: the edit can still go, as a new note.
+  const taken = note.state !== "queued";
   const self = useRef<HTMLLIElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
   // A note just sent is always in view, above the field.
@@ -233,8 +245,9 @@ function QueuedNote({ note, who, slug, taskId }: { note: TaskNote; who: string; 
   const save = async () => {
     const t = draft?.trim();
     if (!t || busy) return;
-    if (t === note.text) return setDraft(null);
-    if (await run((s) => s.changeTaskNote(slug, taskId, note.id, t))) {
+    if (t === note.text && !taken) return setDraft(null);
+    const ok = taken ? await run((s) => s.resumeTask(slug, taskId, t)) : await run((s) => s.changeTaskNote(slug, taskId, note.id, t));
+    if (ok) {
       setDraft(null);
       requestAnimationFrame(() => edit.current?.focus());
     }
@@ -281,15 +294,21 @@ function QueuedNote({ note, who, slug, taskId }: { note: TaskNote; who: string; 
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim()}>
-              Save
+              {taken ? "Send as a new note" : "Save"}
             </button>
           </form>
         )}
         <span className="row-tight note-actions" style={{ alignSelf: "flex-end" }}>
-          <span className="t-label row-tight" title={`${who} reads it after the current step`}>
-            <StatusGlyph status="waiting" size="sm" label="Queued" />
-            Queued{clock(note.at) ? ` · ${clock(note.at)}` : ""}
-          </span>
+          {taken ? (
+            <span className="t-label" role="status">
+              {who} read the first version
+            </span>
+          ) : (
+            <span className="t-label row-tight" title={`${who} reads it after the current step`}>
+              <StatusGlyph status="waiting" size="sm" label="Queued" />
+              Queued{clock(note.at) ? ` · ${clock(note.at)}` : ""}
+            </span>
+          )}
           {draft === null && (
             <>
               <button ref={edit} type="button" className="btn btn-quiet btn-small" disabled={busy} aria-label={`Edit note: ${snippet}`} onClick={() => setDraft(note.text)}>

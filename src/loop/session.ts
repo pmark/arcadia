@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { LoopTask, PersonaId, WorkerOutcome } from "./types.js";
 import { parseWorkerOutcome } from "./workers.js";
+import { redactSecrets, sanitizeOutput } from "../sessions/validationEvidence.js";
 
 export type SessionEntry =
   /** The worker's first instructions (the persona brief). */
@@ -42,8 +43,29 @@ export function trimOutput(text: string): string {
   if (body.length <= OUTPUT_HEAD + OUTPUT_TAIL) return body;
   const head = body.slice(0, OUTPUT_HEAD);
   const tail = body.slice(-OUTPUT_TAIL);
-  const lines = body.slice(OUTPUT_HEAD, -OUTPUT_TAIL).split("\n").length;
+  // Line breaks inside the gap: the lines that were left out, whole or in part.
+  const lines = (body.slice(OUTPUT_HEAD, -OUTPUT_TAIL).match(/\n/g)?.length ?? 0) + 1;
   return `${head}\n… ${lines} ${lines === 1 ? "line" : "lines"} left out …\n${tail}`;
+}
+
+/** True when a tool call's own input names an .env file (a path, a command, a pattern). */
+export function readsEnvFile(input: unknown): boolean {
+  if (!input || typeof input !== "object") return false;
+  return Object.values(input as Record<string, unknown>).some((value) => typeof value === "string" && ENV_FILE.test(value));
+}
+
+/** A step that read an environment file: its output is never shown, only that it was hidden. */
+const ENV_FILE = /(?:^|[\s/"'=])\.env(?:rc)?(?:\.[\w.-]+)?(?=$|[\s"';|&)])/;
+export const HIDDEN_ENV_OUTPUT = "[Hidden: this read an environment file, which holds keys.]";
+
+/**
+ * What the operator app may show of a tool's output: terminal escapes and odd
+ * characters removed, well-known key shapes masked, and nothing at all from a
+ * step that read an .env file. Defence in depth, not a guarantee.
+ */
+export function shownOutput(input: unknown, raw: string): string {
+  if (readsEnvFile(input)) return HIDDEN_ENV_OUTPUT;
+  return trimOutput(redactSecrets(sanitizeOutput(raw)));
 }
 
 function resultText(content: unknown): string | null {
@@ -150,10 +172,11 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
   const entries: SessionEntry[] = [];
   let sawBrief = false;
   // Tool calls by id, so each result lands on its own step.
-  const byId = new Map<string, SessionStep>();
-  const pushTool = (tool: string, target: string | null, at: string | null, id: unknown) => {
-    const step: SessionStep = { tool, target };
-    if (typeof id === "string") byId.set(id, step);
+  const byId = new Map<string, { step: SessionStep; input: unknown }>();
+  const pushTool = (tool: string, input: unknown, at: string | null, id: unknown) => {
+    const shown = toolTarget(input);
+    const step: SessionStep = { tool, target: shown === null ? null : redactSecrets(shown) };
+    if (typeof id === "string") byId.set(id, { step, input });
     const last = entries.at(-1);
     if (last?.kind === "tools") last.steps.push(step);
     else entries.push({ kind: "tools", steps: [step], at });
@@ -174,10 +197,11 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
         for (const part of content) {
           const r = part as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown } | null;
           if (!r || r.type !== "tool_result" || typeof r.tool_use_id !== "string") continue;
-          const step = byId.get(r.tool_use_id);
+          const call = byId.get(r.tool_use_id);
           const out = resultText(r.content);
-          if (!step) continue;
-          if (out && out.trim()) step.output = trimOutput(out);
+          if (!call) continue;
+          const step = call.step;
+          if (out && out.trim()) step.output = shownOutput(call.input, out);
           if (r.is_error === true) step.failed = true;
         }
       }
@@ -200,7 +224,7 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
           if (prose) entries.push({ kind: "text", text: clip(prose), at });
           if (outcome) entries.push({ kind: "outcome", outcome, at });
         } else if (p.type === "tool_use" && typeof p.name === "string") {
-          pushTool(p.name, toolTarget(p.input), at, p.id);
+          pushTool(p.name, p.input, at, p.id);
         }
       }
     }
