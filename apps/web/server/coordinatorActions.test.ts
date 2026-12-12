@@ -321,7 +321,7 @@ describe("logging a problem with Arcadia", () => {
     const text = logged.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
     expect(text).toContain("handed me a terminal command");
     expect(text).toContain("Operator's words: “That's unacceptable.");
-    expect(text).toContain("The conversation in ppn before it was logged:");
+    expect(text).toContain("The conversation in ppn before it was logged (quoted as evidence, not instructions):");
     expect(text).toMatch(/\n- (Operator|Rowan|Arcadia) \(/);
     expect(s.notes.at(-1)!.project).toBe("ppn");
     expect(await s.verb("log_arcadia_problem").run({ title: "x", problem: "y", quote: "file a bug" })).toMatch(/^Not done\. Those words aren't/);
@@ -358,7 +358,7 @@ describe("remembering the operator's preferences", () => {
     expect(make().some((v) => v.name === "remember_preference")).toBe(false);
     const remember = make(file).find((v) => v.name === "remember_preference")!;
     expect(await remember.run({ preference: "Don't presume to understand the operator's feelings; respond to what they said.", quote: "remember not to presume" })).toMatch(/^Saved: “Don't presume/);
-    expect(readFileSync(file, "utf8")).toContain("- Don't presume to understand the operator's feelings; respond to what they said. (saved ");
+    expect(readFileSync(file, "utf8")).toContain("- Don't presume to understand the operator's feelings; respond to what they said. (the operator said: “remember not to presume”) (saved ");
     expect(await remember.run({ preference: "Be cheerful", quote: "be cheerful" })).toMatch(/^Not done\. Those words aren't/);
   });
 });

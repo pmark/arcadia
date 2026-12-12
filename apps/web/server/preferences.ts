@@ -6,6 +6,7 @@
  * file in the host's web state folder, one preference per line; nothing
  * leaves the machine.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -18,15 +19,19 @@ export function preferencesPath(stateDir: string): string {
   return join(stateDir, PREFERENCES_FILE);
 }
 
+function parse(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2).trim())
+    .filter(Boolean);
+}
+
 /** The saved preferences, oldest first; empty when there are none or the file can't be read. */
 export function readPreferences(file: string): string[] {
   if (!existsSync(file)) return [];
   try {
-    return readFileSync(file, "utf8")
-      .split("\n")
-      .filter((line) => line.startsWith("- "))
-      .map((line) => line.slice(2).trim())
-      .filter(Boolean);
+    return parse(readFileSync(file, "utf8"));
   } catch {
     return [];
   }
@@ -38,13 +43,14 @@ export function addPreference(file: string, text: string, at: Date): string[] {
   if (!clean) throw new Error("Say the preference in a few words.");
   if (clean.length > PREFERENCE_MAX) throw new Error(`Keep a preference under ${PREFERENCE_MAX} characters.`);
   const day = at.toISOString().slice(0, 10);
-  const existing = readPreferences(file);
+  // A file that exists but can't be read refuses the save, so it can't be overwritten with one line.
+  const existing = existsSync(file) ? parse(readFileSync(file, "utf8")) : [];
   const bare = (line: string) => line.replace(/ \(saved \d{4}-\d{2}-\d{2}\)$/, "").toLowerCase();
   const kept = existing.filter((line) => bare(line) !== clean.toLowerCase());
   const next = [...kept, `${clean} (saved ${day})`].slice(-MAX_PREFERENCES);
   mkdirSync(dirname(file), { recursive: true });
   const body = ["# Operator preferences", "", "Saved by the coordinator on the operator's word. Every coordinator session reads these.", "", ...next.map((line) => `- ${line}`), ""].join("\n");
-  const temp = `${file}.tmp`;
+  const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(temp, body, "utf8");
   renameSync(temp, file);
   return next;
