@@ -628,7 +628,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "gh") return ghPiece(args);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
-  if (TEST_TOOLS.has(name)) return { kind: "test" };
+  if (TEST_TOOLS.has(name)) return testPiece(args);
   if (CHECK_TOOLS.has(name)) return checkToolPiece(name, args);
   if (name === "curl" || name === "wget") return fetchPiece(name, args);
   if (name === "go") return args[0] === "test" ? { kind: "test" } : args[0] === "build" || args[0] === "vet" ? { kind: "build" } : { kind: "unknown" };
@@ -877,8 +877,10 @@ function packagePiece(manager: string, args: string[]): Piece {
   // Going live is read first, so a script named "build:deploy" or "test:release" is never routine.
   if (verb === "publish") return { kind: "publish" };
   if (LIVE_WORDS.test(verb)) return { kind: "live" };
-  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return { kind: "test" };
-  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, rest);
+  // The verb's own flags stay with it: "pnpm eslint --fix src", "pnpm test -u".
+  const after = args.slice(args.indexOf(verb) + 1);
+  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return testPiece(after);
+  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, after);
   if (CHECK_SCRIPTS.test(verb)) return { kind: "check" };
   if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
   if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
@@ -919,8 +921,8 @@ function toolPiece(args: string[]): Piece {
   const words = args.slice(at).filter((arg) => !arg.startsWith("-"));
   const [tool, ...rest] = words;
   if (!tool) return { kind: "unknown" };
-  if (TEST_TOOLS.has(tool)) return { kind: "test" };
-  if (tool === "playwright" && rest[0] === "test") return { kind: "test" };
+  if (TEST_TOOLS.has(tool)) return testPiece(args.slice(args.indexOf(tool) + 1));
+  if (tool === "playwright" && rest[0] === "test") return testPiece(args.slice(args.indexOf(tool) + 1));
   if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
   if (tool === "vite" && rest[0] === "build") return { kind: "build" };
   if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
@@ -928,6 +930,12 @@ function toolPiece(args: string[]): Piece {
   if (tool === "fastlane") return { kind: "store" };
   if (tool === "eas" && rest[0] === "submit") return { kind: "store" };
   return { kind: "unknown" };
+}
+
+/** A test run that also rewrites snapshots or files isn't "nothing changes". */
+function testPiece(args: string[]): Piece {
+  if (args.some((arg) => /^(-u|--update|--updateSnapshot|--update-snapshots|--snapshot-update|--fix|--write|-w)$|^--update[-=]|^--updateSnapshot=|^--update-snapshots=|^--snapshot-update=/.test(arg))) return { kind: "unknown" };
+  return { kind: "test" };
 }
 
 function checkToolPiece(tool: string, args: string[]): Piece {
@@ -971,7 +979,7 @@ function fetchPiece(program: string, args: string[]): Piece {
  *
  *   cd <dir>
  *   npm|pnpm|yarn test|lint|typecheck|build [words]
- *   npm|pnpm|yarn run <test|lint|typecheck|build|check|format[:name]> [words]
+ *   npm|pnpm|yarn run <test|lint|typecheck|build|check[:name]|format:check> [words]
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
@@ -991,7 +999,7 @@ interface Template {
 /** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
 const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)(=|$)/;
 const DIGITS = /^\d{1,6}$/;
-const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check|format)(:[a-z0-9-]+)?$/;
+const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check)(:[a-z0-9-]+)?$|^format:check$/;
 
 const GIT_TEMPLATES: Record<string, Template> = {
   status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },

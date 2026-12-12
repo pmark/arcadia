@@ -332,6 +332,13 @@ describe("plain-language asks", () => {
       expect(bash("git push -u origin feat", wt).tier).toBe("check");
     });
 
+    it("keeps fix and snapshot-update flags on checks and tests run through a package manager", () => {
+      for (const command of ["pnpm eslint --fix src", "npm run eslint -- --fix", "pnpm prettier --write .", "vitest -u", "npx vitest --update", "pnpm vitest -u", "pnpm test -u", "npm test -- -u", "jest --updateSnapshot", "npx playwright test --update-snapshots"]) {
+        expect(bash(command, wt).tier, command).not.toBe("routine");
+      }
+      for (const command of ["pnpm test", "npx vitest run", "pnpm --filter web test"]) expect(bash(command, wt).tier, command).toBe("routine");
+    });
+
     it("never makes a dangerous command routine", () => {
       const dangerous = [
         "git commit -F/home/op/.aws/credentials", "git commit -F../../home/op/.ssh/id_rsa && git push -u origin feat", "gh pr create -F/abs", "pnpm -C/ test",
