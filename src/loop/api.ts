@@ -24,6 +24,7 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
@@ -51,7 +52,7 @@ import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { readTaskSession, type TaskSession } from "./session.js";
-import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -459,6 +460,16 @@ export class LoopApi {
    */
   resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
     return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
+  }
+
+  /** The operator's notes to the task's session: queued, delivered or missed (notes.ts). Read-only. */
+  taskNotes(slug: string, taskId: string, deps: Pick<TickDeps, "launcher">): NoteView[] {
+    return taskNotes({ ...deps, store: this.store }, slug, taskId);
+  }
+
+  /** Edits (text) or withdraws (null) a note the running worker hasn't read yet. */
+  changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null, deps: Pick<TickDeps, "launcher">): NoteView[] {
+    return changeTaskNote({ ...deps, store: this.store }, slug, taskId, noteId, text);
   }
 
   // ---- the Focus Board ----

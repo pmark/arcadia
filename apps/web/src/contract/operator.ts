@@ -99,12 +99,33 @@ export interface TaskAttempt {
 }
 
 /** One entry of a worker's session (copies src/loop/session.ts). */
+/** One tool call in a session: what it touched, and what it said back (trimmed), when it did. */
+export interface SessionStep {
+  tool: string;
+  target: string | null;
+  output?: string;
+  failed?: true;
+}
+
 export type SessionEntry =
   | { kind: "brief"; text: string; at: string | null }
   | { kind: "said"; text: string; at: string | null }
   | { kind: "text"; text: string; at: string | null }
-  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "tools"; steps: SessionStep[]; at: string | null }
   | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
+
+/**
+ * The operator's words to a running worker (src/loop/notes.ts): queued until
+ * the worker reads them after its next step, then delivered; missed when the
+ * worker ended first. Only a queued note can be edited or deleted.
+ */
+export interface TaskNote {
+  id: string;
+  text: string;
+  /** When it was sent. */
+  at: string;
+  state: "queued" | "delivered" | "missed";
+}
 
 /** A task's worker session, read from the agent's own transcript. */
 export interface TaskSession {
@@ -120,6 +141,8 @@ export interface TaskSession {
   truncated: boolean;
   /** Why Resume is refused right now, or null when it would start. */
   resumeRefusal: string | null;
+  /** Notes the operator sent while the worker ran. Absent on a host that can't list them. */
+  notes?: TaskNote[];
 }
 
 export interface LoopTask {
@@ -700,6 +723,8 @@ export interface OperatorSource {
    * continues its latest session with them, as a new attempt, under the loop's rails.
    */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  /** Edits (text) or deletes (null) a note the running worker hasn't read yet. */
+  changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */

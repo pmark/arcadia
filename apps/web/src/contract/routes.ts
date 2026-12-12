@@ -223,6 +223,12 @@ export const ROUTES = {
     path: "/projects/:slug/tasks/:id/resume",
     call: (s, pr, _q, b) => s.resumeTask(p(pr, "slug"), p(pr, "id"), str(b, "message", 4000))
   },
+  changeTaskNote: {
+    method: "POST",
+    path: "/projects/:slug/tasks/:id/notes/:note",
+    // { text } edits the queued note; { text: null } deletes it.
+    call: (s, pr, _q, b) => s.changeTaskNote(p(pr, "slug"), p(pr, "id"), p(pr, "note"), (b as { text?: unknown } | null)?.text === null ? null : str(b, "text", 4000))
+  },
   docs: { method: "GET", path: "/projects/:slug/docs", call: (s, pr) => s.docs(p(pr, "slug")) },
   doc: {
     method: "GET",
