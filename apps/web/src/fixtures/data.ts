@@ -287,7 +287,7 @@ export function fixtureCards(): DecisionCard[] {
         cost: "Free",
         seenBy: "Nobody",
         tier: "routine",
-        safe: { label: "Allow for this run", optionId: "always" }
+        safe: { label: "Allow once", optionId: "allow" }
       },
       createdAt: t(0.5),
       batchId: null,

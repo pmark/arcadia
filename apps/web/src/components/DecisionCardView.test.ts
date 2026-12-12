@@ -12,23 +12,23 @@ const render = (card: DecisionCard) =>
 const permit = fixtureCards().find((c) => c.id === "card-ppn-permit")!;
 
 describe("DecisionCardView with everyday words", () => {
-  it("leads with the plain sentence and the four facts, and keeps the request behind Details", () => {
+  it("leads with the plain sentence and the four facts, with the exact command in view and the record behind Details", () => {
     const html = render(permit);
     expect(html).toMatch(/<h3[^>]*>The builder wants to test and build its work on Private Practice Now\.<\/h3>/);
     for (const term of ["Happens", "Undo", "Costs", "Seen by"]) expect(html).toContain(`<dt class="t-label">${term}</dt>`);
-    // The raw command is still reachable, inside the Details fold, after the options.
+    // The exact command sits above the options; the worker's record waits inside the Details fold, after them.
     const details = html.indexOf("<summary class=\"t-small\">Details</summary>");
     expect(details).toBeGreaterThan(html.indexOf('role="radiogroup"'));
-    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeGreaterThan(details);
+    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(html.indexOf('role="radiogroup"'));
     expect(html.indexOf("Ellis wants to run a shell command")).toBeGreaterThan(details);
   });
 
   it("marks the safe pick in words, announced as recommended, without choosing it", () => {
     const html = render(permit);
-    const always = /<button[^>]*aria-checked="false"[^>]*data-recommended=""[^>]*>.*?<\/button>/.exec(html)?.[0] ?? "";
-    expect(always).toContain("Allow for this run");
-    expect(always).toContain("Safe pick");
-    expect(always).toContain('<span class="sr-only">, recommended</span>');
+    const safe = /<button[^>]*aria-checked="false"[^>]*data-recommended=""[^>]*>.*?<\/button>/.exec(html)?.[0] ?? "";
+    expect(safe).toContain("Allow once");
+    expect(safe).toContain("Safe pick");
+    expect(safe).toContain('<span class="sr-only">, recommended</span>');
     expect(html.match(/Safe pick/g)).toHaveLength(1);
     // Nothing is preselected: Answer stays disabled until the operator picks.
     expect(html).not.toContain('aria-checked="true"');
@@ -42,14 +42,13 @@ describe("DecisionCardView with everyday words", () => {
     expect(render(permit)).not.toContain("Always ask");
   });
 
-  it("keeps the exact command in view above the options on every ask but a routine one", () => {
+  it("keeps the exact command in view above the options on every ask, routine too", () => {
     const command = '<code class="plain-command t-small">cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build</code>';
-    for (const tier of ["check", "always-ask", "never-routine"] as const) {
+    for (const tier of ["routine", "check", "always-ask", "never-routine"] as const) {
       const html = render({ ...permit, plain: { ...permit.plain!, tier } });
       expect(html, tier).toContain(command);
       expect(html.indexOf(command), tier).toBeLessThan(html.indexOf('role="radiogroup"'));
     }
-    expect(render(permit)).not.toContain("plain-command");
     // Sealed, the request waits behind Details again.
     expect(render({ ...permit, plain: { ...permit.plain!, tier: "never-routine" }, answer: { optionId: "deny", note: null, by: "operator", answeredAt: permit.createdAt } })).not.toContain("plain-command");
   });

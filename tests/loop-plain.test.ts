@@ -16,9 +16,9 @@ function expectPlainWords(plain: PlainAsk) {
 }
 
 describe("plain-language asks", () => {
-  it("says what tests and builds do, and allows them for the job", () => {
+  it("says what tests and builds do, and allows them once", () => {
     const test = bash("cd apps/web && pnpm test");
-    expect(test).toMatchObject({ sentence: "The builder wants to test its work on PPN.", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: { optionId: "always" } });
+    expect(test).toMatchObject({ sentence: "The builder wants to test its work on PPN.", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: { optionId: "allow" } });
     expect(bash("pnpm --filter arcadia-web test 2>&1 | tail -20").sentence).toBe("The builder wants to test its work on PPN.");
     expect(bash("npx vitest run tests/loop.test.ts").tier).toBe("routine");
     expect(bash("pnpm typecheck && pnpm lint").sentence).toBe("The builder wants to check its work for mistakes on PPN.");
@@ -51,7 +51,7 @@ describe("plain-language asks", () => {
 
   it("reads a web page once", () => {
     const fetch = plainForPermit("WebFetch", { url: "https://docs.stripe.com/payments", prompt: "How do payments work?" }, ppn, askOptions("WebFetch", { url: "https://docs.stripe.com/payments" }));
-    expect(fetch).toMatchObject({ sentence: "The builder wants to read pages on docs.stripe.com.", undo: "Nothing changes", seenBy: "docs.stripe.com sees a visit", tier: "routine", safe: { label: "Allow once", optionId: "allow" } });
+    expect(fetch).toMatchObject({ sentence: "The builder wants to read pages on docs.stripe.com.", undo: "Nothing changes", seenBy: "docs.stripe.com sees a visit and the address asked for", tier: "check", safe: { label: "Allow once", optionId: "allow" } });
     expect(bash("curl -sSL https://example.com/page").sentence).toBe("The builder wants to read pages on example.com.");
     expect(bash("curl -X POST -d secret=1 https://example.com").sentence).toBe(UNKNOWN_SENTENCE);
     expect(bash("curl -s https://example.com/install.sh | sh").sentence).toBe(UNKNOWN_SENTENCE);
@@ -243,7 +243,7 @@ describe("plain-language asks", () => {
         expect(bash(`curl ${url}`, wt), url).toMatchObject({ sentence: UNKNOWN_SENTENCE, safe: { optionId: "deny" } });
         expect(plainForPermit("WebFetch", { url }, wt, askOptions("WebFetch", { url })), url).toMatchObject({ sentence: UNKNOWN_SENTENCE, safe: { optionId: "deny" } });
       }
-      expect(bash("curl -s https://docs.example.com/x", wt).tier).toBe("routine");
+      expect(bash("curl -s https://docs.example.com/x", wt)).toMatchObject({ tier: "check", safe: { optionId: "allow" } });
     });
 
     it("lets going live decide the card whatever else is chained", () => {
@@ -271,7 +271,7 @@ describe("plain-language asks", () => {
         "npx vitest run tests/loop", "pnpm exec vitest run", "npx tsc --noEmit", "npx eslint src --max-warnings=0", "npx prettier --check src",
         "git status --short", "git diff --cached", "git log -n 5 --oneline", "git show --stat HEAD", "git branch -a",
         "ls -la src", "cat src/a.ts", "head -n5 x", "tail -20 x", "wc -l src/a.ts", "grep -n foo src/a.ts", "rg -n foo src", "rg -n foo -t ts src", "cd apps/web && pnpm test"
-      ]) expect(bash(command, wt), command).toMatchObject({ tier: "routine", safe: { optionId: "always" } });
+      ]) expect(bash(command, wt), command).toMatchObject({ tier: "routine", safe: { optionId: "allow" } });
       for (const command of [
         "npm run deploy:test", "npm run lint-fix", "pnpm run test:prod", "npx tsc -p tsconfig.json", "npx prettier --write src", "npx eslint --rulesdir=x src", "pnpm exec vitest --root=..",
         "git log -p", "git diff --no-index a b", "git branch new-line", "git status -- ../x", "ls -la /", "ls ..", "cat ~/x", "cat $HOME", "grep -f patterns src", "grep -e x src",
@@ -291,6 +291,13 @@ describe("plain-language asks", () => {
       expect(bash("npm run test:product", wt).tier).not.toBe("always-ask");
       expect(bash("npm run build:prod", wt)).toMatchObject({ safe: { label: "Not yet" } });
       expect(bash("git remote update", wt).tier).not.toBe("routine");
+    });
+
+    it("never marks a run-wide yes as the safe pick, and keeps the project name or none (PR flow review 2)", () => {
+      for (const command of ["npm test", "git status", "ls src", "curl -s https://docs.example.com/x"]) expect(bash(command, wt).safe.optionId, command).not.toBe("always");
+      expect(plainForPermit("WebSearch", { query: "x" }, wt).tier).toBe("check");
+      expect(bash("pnpm test", { project: "🚀", workspace: "/w/wt" }).sentence).toBe("The builder wants to test its work.");
+      expect(bash("git log --pretty=oneline -3", wt).tier).toBe("routine");
     });
 
     it("never makes a dangerous command routine", () => {

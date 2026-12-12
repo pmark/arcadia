@@ -52,7 +52,6 @@ export interface PlainContext {
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
 /** "Allow for this run" on today's cards (askOptions); it covers this exact request until the worker ends. */
-const ALLOW_JOB = { label: "Allow for this job", optionId: "always" };
 const DONT_ALLOW = { label: "Don't allow", optionId: "deny" };
 const NOT_YET = { label: "Not yet", optionId: "deny" };
 
@@ -92,7 +91,7 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
       undo: "Nothing changes",
       cost: "Free",
       seenBy: "The search site sees the search",
-      tier: "routine",
+      tier: "check",
       safe: ALLOW_ONCE
     };
   }
@@ -139,14 +138,15 @@ function webRow(host: string): PlainAsk {
     happens: "It reads a web page and changes nothing",
     undo: "Nothing changes",
     cost: "Free",
-    seenBy: `${host} sees a visit`,
-    tier: "routine",
+    seenBy: `${host} sees a visit and the address asked for`,
+    // The address itself can carry data out, so the exact request stays on the card and it is never routine.
+    tier: "check",
     safe: ALLOW_ONCE
   };
 }
 
 function lookRow(context: PlainContext): PlainAsk {
-  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_JOB };
+  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
 }
 
 function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
@@ -312,7 +312,7 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk {
       const names = [...new Set(classified.flatMap((piece) => piece.names ?? []))];
       const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " and more" : "");
       return {
-        sentence: `The builder wants to add ${names.length === 1 ? "a ready-made building block" : "ready-made building blocks"} (${shown}) to ${context.project ? plainName(context.project) : "the project"}.`,
+        sentence: `The builder wants to add ${names.length === 1 ? "a ready-made building block" : "ready-made building blocks"} (${shown}) to ${(context.project && plainName(context.project)) || "the project"}.`,
         happens: "Code written by others joins the project",
         undo: "Yes, until it goes live",
         cost: "Free",
@@ -371,14 +371,14 @@ function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
     cost: "Free",
     seenBy: "Nobody",
     tier: "routine",
-    safe: ALLOW_JOB
+    safe: ALLOW_ONCE
   };
 }
 
 function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
   if (kind === "store") {
     return {
-      sentence: `The builder wants to send ${context.project ? plainName(context.project) : "the app"} to the app store.`,
+      sentence: `The builder wants to send ${(context.project && plainName(context.project)) || "the app"} to the app store.`,
       happens: "A new version goes to the store for review, then to everyone",
       undo: "Not once it's out",
       cost: "Usually nothing",
@@ -389,7 +389,7 @@ function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
   }
   if (kind === "publish") {
     return {
-      sentence: `The builder wants to publish ${context.project ? plainName(context.project) : "this project"} for anyone to download.`,
+      sentence: `The builder wants to publish ${(context.project && plainName(context.project)) || "this project"} for anyone to download.`,
       happens: "A new version goes out to the public",
       undo: "Not fully: copies people already took stay out",
       cost: "Usually nothing",
@@ -943,7 +943,7 @@ interface Template {
 }
 
 /** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
-const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)/;
+const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)(=|$)/;
 const DIGITS = /^\d{1,6}$/;
 const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check|format)(:[a-z0-9-]+)?$/;
 
@@ -1106,7 +1106,7 @@ export function plainForEvent(event: PlainEvent, context: PlainContext = {}): Pl
       const what = plainName(event.what) || "a paid service";
       const amount = plainName(event.amount) || "money";
       return {
-        sentence: `${context.project ? plainName(context.project) : "This project"} needs ${what}: ${amount}.`,
+        sentence: `${(context.project && plainName(context.project)) || "This project"} needs ${what}: ${amount}.`,
         happens: `You pay ${amount}`,
         undo: event.refundable ? "It can be refunded" : "No refund",
         cost: amount,
@@ -1119,7 +1119,7 @@ export function plainForEvent(event: PlainEvent, context: PlainContext = {}): Pl
       const service = plainName(event.service) || "an account";
       const minutes = typeof event.minutes === "number" && event.minutes > 0 ? Math.round(event.minutes) : null;
       return {
-        sentence: `${context.project ? plainName(context.project) : "This project"} needs you to sign in to ${service} once.${minutes ? ` It takes about ${minutes} minute${minutes === 1 ? "" : "s"}.` : ""}`,
+        sentence: `${(context.project && plainName(context.project)) || "This project"} needs you to sign in to ${service} once.${minutes ? ` It takes about ${minutes} minute${minutes === 1 ? "" : "s"}.` : ""}`,
         happens: `You sign in to ${service} yourself, and Arcadia never sees the password`,
         undo: "Yes",
         cost: "Free",
@@ -1154,11 +1154,12 @@ export function foldPlain(plain: PlainAsk, count: number): PlainAsk {
 /* ---------- Helpers ---------- */
 
 function on(context: PlainContext): string {
-  return context.project ? ` on ${plainName(context.project)}` : "";
+  const name = context.project ? plainName(context.project) : "";
+  return name ? ` on ${name}` : "";
 }
 
 function whose(context: PlainContext, thing: string): string {
-  return context.project ? `${plainName(context.project)}'s ${thing.replace(/^the /, "")}` : thing;
+  return context.project && plainName(context.project) ? `${plainName(context.project)}'s ${thing.replace(/^the /, "")}` : thing;
 }
 
 /** Words fit for a sentence: letters, digits, spaces and a little punctuation, at most 80 characters. */
