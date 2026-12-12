@@ -79,7 +79,7 @@ The site's "Quiet engineering" pack, self-hosted as variable woff2 files, so the
 | Public Sans | `font.text` | Everything read at length |
 | JetBrains Mono | `font.mono` | Labels, status words and ids, uppercase and tracked |
 
-Six sizes, named by job: `type.display` (fluid, 30 to 48 px), `type.title` (fluid, 22 to 28 px), `type.heading`, `type.body` (17 px, line height 1.6), `type.small` and `type.label` (11 px mono, uppercase). Line height and tracking belong to the token. No other sizes. A heading may set one phrase in `brand.accent-text`, the site's two-tone heading, and never more than one.
+Six sizes, named by job: `type.display` (fluid, 30 to 48 px), `type.title` (fluid, 22 to 28 px), `type.heading`, `type.body` (17 px, line height 1.6), `type.small` and `type.label` (11 px mono, uppercase). On phones (700 px and narrower) the same six are set a step smaller: display 26, title 20, heading 16, body 16 (line height 1.45), small 14; labels stay 11, the floor. Line height and tracking belong to the token. No other sizes. A heading may set one phrase in `brand.accent-text`, the site's two-tone heading, and never more than one.
 
 ### Space, size and radius
 

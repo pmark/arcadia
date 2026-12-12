@@ -91,6 +91,17 @@ function emit(path, token) {
 // Fluid sizes, per DESIGN.md §3 (display 30-48, title 22-28).
 const fluid = { "--type-display-size": "clamp(30px, 4vw + 14px, 48px)", "--type-title-size": "clamp(22px, 1.5vw + 16px, 28px)" };
 
+// Phone sizes for the same type roles. Labels keep 11 px: that is the floor.
+const phoneType = [
+  ["--type-display-size", "26px"],
+  ["--type-title-size", "20px"],
+  ["--type-heading-size", "16px"],
+  ["--type-body-size", "16px"],
+  ["--type-body-line-height", "1.45"],
+  ["--type-small-size", "14px"],
+  ["--type-small-line-height", "1.4"]
+];
+
 const lightVars = flatten(light).flatMap(([p, t]) => emit(p, t));
 const darkVars = flatten(dark).flatMap(([p, t]) => emit(p, t));
 for (const pair of lightVars) if (fluid[pair[0]]) pair[1] = fluid[pair[0]];
@@ -109,6 +120,12 @@ ${block(darkVars)}
   :root:not([data-scheme="light"]) {
 ${block(darkVars).replace(/^/gm, "  ")}
     color-scheme: dark;
+  }
+}
+/* Phones (DESIGN.md §3): the same six sizes, set a step smaller so a phone shows more and wraps less. */
+@media (max-width: 700px) {
+  :root {
+${block(phoneType).replace(/^/gm, "  ")}
   }
 }
 `;

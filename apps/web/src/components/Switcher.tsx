@@ -6,6 +6,7 @@ import { planStatus, taskStatus } from "../design/status.ts";
 import { normalize } from "../voice/grammar.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { setUi, useUi, uiNow } from "../client/ui.ts";
 
 interface Item {
   id: string;
@@ -23,8 +24,9 @@ interface Item {
  * A combobox with a listbox, so screen readers and the keyboard get the same
  * thing the eye does.
  */
-export function Switcher() {
-  const [open, setOpen] = useState(false);
+export function Switcher({ button = true }: { button?: boolean }) {
+  const { switcher: open } = useUi();
+  const setOpen = (o: boolean | ((o: boolean) => boolean)) => setUi({ switcher: typeof o === "function" ? o(uiNow().switcher) : o });
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -37,29 +39,42 @@ export function Switcher() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Opened from elsewhere (the header's menu): return focus to whatever had it.
+  useEffect(() => {
+    if (open && !opener.current) opener.current = document.activeElement as HTMLElement | null;
+  }, [open]);
   const close = () => {
     setOpen(false);
     opener.current?.focus?.();
+    opener.current = null;
   };
   return (
     <>
-      <button
-        type="button"
-        className="btn btn-quiet"
-        onClick={(e) => {
-          opener.current = e.currentTarget;
-          setOpen(true);
-        }}
-        aria-label="Go to (Ctrl+K)"
-        title="Go to (Ctrl+K or Cmd+K)"
-      >
-        <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          <path d="M10.5 10.5 L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
-      </button>
+      {button && (
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={(e) => {
+            opener.current = e.currentTarget;
+            setOpen(true);
+          }}
+          aria-label="Go to (Ctrl+K)"
+          title="Go to (Ctrl+K or Cmd+K)"
+        >
+          <SearchGlyph />
+        </button>
+      )}
       {open && <SwitcherDialog onClose={close} />}
     </>
+  );
+}
+
+export function SearchGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M10.5 10.5 L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }
 

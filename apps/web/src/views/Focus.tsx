@@ -15,6 +15,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { Clamp } from "../components/Clamp.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -60,14 +61,12 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {cards.state === "error" && !cards.data && <Failed error={new Error(`Cards waiting for you couldn't be read: ${cards.error.message}`)} />}
       {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read, so cards waiting for you can't be shown: ${portfolio.error.message}`)} />}
       {(cards.state === "reading" && !cards.data) || (portfolio.state === "reading" && !portfolio.data) ? <Reading what="cards waiting for you" /> : null}
-      <header className="panel row focus-header">
-        <h1 className="t-title">
-          <span className="t-accent">Focus</span>
-        </h1>
-        <p className="t-small grow" style={{ margin: 0 }}>
-          {b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}
-        </p>
+      {/* One quiet line, not a panel: the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
+      <header className="row focus-header">
+        <h1 className="sr-only">Focus</h1>
+        <p className="sr-only">{b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
+        <span className="grow" />
         <AsOf board={b} />
       </header>
 
@@ -305,7 +304,11 @@ function Stage({
               {step.title}
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
-            {step.detail && !card && !done && <Markdown text={step.detail} compact />}
+            {step.detail && !card && !done && (
+              <Clamp lines={2}>
+                <Markdown text={step.detail} compact />
+              </Clamp>
+            )}
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
               <span className="t-label step-code">{step.code}</span>
               <KindTag step={step} />
@@ -377,29 +380,38 @@ function clock(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
-/** When the board's status was last read, and a Refresh button where this host refreshes. */
+/** When the board's status was last read, short ("13 min ago"), with a Refresh button where this host refreshes. The full sentence is the button's name. */
 function AsOf({ board }: { board: Board }) {
   const { run, busy, error } = useWrite();
   const read = board.refreshedAt;
   const every = board.refresh.everyMinutes;
+  const sentence = read
+    ? `Status as of ${ago(read)}${board.refresh.on && every ? `, checked every ${every} min` : ""}.`
+    : board.asOf
+      ? `Status as of ${clock(board.asOf)}, read by hand.`
+      : "";
   return (
     <div className="as-of">
       <span className="row-tight">
-        <span className="t-small" role="status" aria-live="polite">
+        <span className="t-small muted" role="status" aria-live="polite">
           {busy ? (
             "Reading GitHub…"
           ) : read ? (
-            <>
-              Status as of <time dateTime={read} title={clock(read)}>{ago(read)}</time>
-              {board.refresh.on && every ? `, checked every ${every} min` : ""}.
-            </>
+            <time dateTime={read} title={`${clock(read)}. ${sentence}`} aria-label={sentence}>
+              {ago(read)}
+            </time>
           ) : board.asOf ? (
-            <>Status as of {clock(board.asOf)}, read by hand.</>
+            <time dateTime={board.asOf} title={sentence} aria-label={sentence}>
+              {clock(board.asOf)}
+            </time>
           ) : null}
         </span>
         {board.refresh.on && (
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())}>
-            Refresh
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title="Refresh">
+            <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8 A5 5 0 1 1 11.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <path d="M12 1.5 V5 H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
         )}
       </span>

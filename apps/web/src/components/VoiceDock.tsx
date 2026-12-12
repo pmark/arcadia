@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useVoice } from "../voice/VoiceProvider.tsx";
-import { PHONE_QUERY } from "../client/labs.ts";
+import { setUi, uiNow, useUi } from "../client/ui.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 /**
  * The voice controls in the chrome: talk (push to talk, Alt+V), read-back on
  * or off, and a glyph that shows whether Arcadia is listening, thinking or
  * speaking. Each state has a shape and a word, never colour or sound alone.
+ * On a phone the read-back switch lives in the header's menu instead.
+ * Where the browser can't listen, the mic opens the typed command line.
  */
-export function VoiceButtons() {
+export function VoiceButtons({ readAloud = true }: { readAloud?: boolean }) {
   const v = useVoice();
   if (!v) return null;
   const state = v.listening ? "Listening" : v.speaking ? "Speaking" : v.working ? "Working" : "Ready";
@@ -18,107 +20,162 @@ export function VoiceButtons() {
         type="button"
         className="btn mic"
         data-state={state.toLowerCase()}
-        aria-pressed={v.listening}
-        onClick={v.toggleListen}
-        title={v.canListen ? "Talk (Alt+V). Say help to hear what you can say." : "Voice input isn't available in this browser. Type a command below."}
-        aria-label={v.listening ? "Stop listening" : "Talk"}
+        aria-pressed={v.canListen ? v.listening : undefined}
+        onClick={v.canListen ? v.toggleListen : () => setUi({ dock: !uiNow().dock })}
+        title={v.canListen ? "Talk (Alt+V). Say help to hear what you can say." : "Voice input isn't available in this browser: type a command instead."}
+        aria-label={v.canListen ? (v.listening ? "Stop listening" : "Talk") : "Type a command"}
       >
         <MicGlyph />
         <span className="t-label">{state}</span>
       </button>
-      <button
-        type="button"
-        className="btn btn-quiet"
-        aria-pressed={v.readBack}
-        onClick={() => v.setReadBack(!v.readBack)}
-        title={v.canSpeak ? "Read answers aloud" : "Speech isn't available in this browser; answers are captioned"}
-        aria-label={`Read aloud: ${v.readBack ? "on" : "off"}`}
-      >
-        <SpeakerGlyph on={v.readBack} />
-      </button>
+      {readAloud && <ReadAloudButton />}
     </div>
   );
 }
 
+export function ReadAloudButton({ withLabel = false }: { withLabel?: boolean }) {
+  const v = useVoice();
+  if (!v) return null;
+  return (
+    <button
+      type="button"
+      className={withLabel ? "btn btn-quiet menu-item" : "btn btn-quiet"}
+      aria-pressed={v.readBack}
+      onClick={() => v.setReadBack(!v.readBack)}
+      title={v.canSpeak ? "Read answers aloud" : "Speech isn't available in this browser; answers are captioned"}
+      aria-label={withLabel ? undefined : `Read aloud: ${v.readBack ? "on" : "off"}`}
+    >
+      <SpeakerGlyph on={v.readBack} />
+      {withLabel && <span className="grow">Read answers aloud</span>}
+      {withLabel && <span className="t-label">{v.readBack ? "On" : "Off"}</span>}
+    </button>
+  );
+}
+
+/** How long a caption stays on screen after it lands, when the command line is folded. */
+const CAPTION_LINGER_MS = 8000;
+
 /**
- * Captions and the command line, docked at the bottom. Everything Arcadia
- * says or hears is written here (the sound-off test). A pending yes/no shows
- * as two buttons, so a confirmation never depends on the voice.
+ * Captions and the command line. Folded by default, so nothing covers the
+ * page: a caption strip appears while Arcadia is listening or speaking, or a
+ * yes/no is waiting, then folds itself away. The header's menu (or the mic,
+ * where the browser can't listen) opens the full dock with the typed command
+ * line. Everything Arcadia says or hears still reaches the live region (the
+ * sound-off test), and a pending yes/no always shows as two buttons, so a
+ * confirmation never depends on the voice.
  */
 export function CaptionDock() {
   const v = useVoice();
+  const { dock: open } = useUi();
   const [typed, setTyped] = useState("");
-  // On a phone the captions start folded, so the dock doesn't cover the remote.
-  const [open, setOpen] = useState(() => !window.matchMedia?.(PHONE_QUERY).matches);
+  const [fresh, setFresh] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const count = v?.captions.length ?? 0;
+  useEffect(() => {
+    if (count === 0) return;
+    setFresh(true);
+    const t = window.setTimeout(() => setFresh(false), CAPTION_LINGER_MS);
+    return () => window.clearTimeout(t);
+  }, [count]);
+  useEffect(() => {
+    if (open) input.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUi({ dock: false });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   if (!v) return null;
+  const live = (
+    // Screen readers already speak; only announce here when Arcadia isn't speaking itself.
+    <div className="sr-only" aria-live="polite" aria-atomic="true">
+      {v.readBack ? "" : v.announcement}
+    </div>
+  );
+  const strip = v.listening || !!v.interim || !!v.pending || fresh;
+  if (!open && !strip) return live;
+  const shown = open ? v.captions : v.captions.slice(-1);
   return (
     <section className="caption-dock panel" aria-label="Voice and captions" data-open={open ? "" : undefined}>
-      {/* Screen readers already speak; only announce here when Arcadia isn't speaking itself. */}
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {v.readBack ? "" : v.announcement}
-      </div>
-      <div className="spread">
-        <span className="t-label">Captions</span>
-        <button type="button" className="btn btn-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Hide" : "Show"}
-        </button>
-      </div>
+      {live}
       {open && (
-        <>
-          <ol className="captions" aria-label="Recent captions">
-            {v.captions.map((c) => (
-              <li key={c.id} className="caption" data-who={c.who}>
-                <span className="t-label">{c.who === "you" ? "You" : c.who === "arcadia" ? "Arcadia" : c.who === "phone" ? "Phone" : "Screen"}</span>
-                <span>{c.text}</span>
-              </li>
-            ))}
-            {v.interim && (
-              <li className="caption" data-who="you" data-interim="">
-                <span className="t-label">Hearing</span>
-                <span>{v.interim}…</span>
-              </li>
-            )}
-            {v.captions.length === 0 && !v.interim && <li className="caption muted">Press Talk or Alt+V and say “what's new”, or type it below.</li>}
-          </ol>
-          {v.pending && (
-            <div className="row confirm" role="group" aria-label="Waiting for your yes">
-              <StatusGlyph status="attention" size="md" label="Waiting for your yes" />
-              <span className="grow t-small">{pendingLine(v.pending)}</span>
-              <button type="button" className="btn btn-answer" onClick={() => void v.confirm()}>
-                Yes
-              </button>
-              <button type="button" className="btn" onClick={v.cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
-        </>
+        <div className="spread">
+          <span className="t-label">Captions</span>
+          <button type="button" className="btn btn-quiet" onClick={() => setUi({ dock: false })} aria-label="Close the command line">
+            <CloseGlyph />
+          </button>
+        </div>
       )}
-      <form
-        className="command"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const t = typed;
-          setTyped("");
-          void v.run(t);
-        }}
-      >
-        <label className="sr-only" htmlFor="voice-command">
-          Command
-        </label>
-        <input
-          id="voice-command"
-          className="field"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          placeholder="Type a command: what's new, read the card, option 2, go to …"
-          autoComplete="off"
-        />
-        <button type="submit" className="btn" disabled={!typed.trim()}>
-          Run
-        </button>
-      </form>
+      <ol className="captions" aria-label="Recent captions">
+        {shown.map((c) => (
+          <li key={c.id} className="caption" data-who={c.who}>
+            <span className="t-label">{c.who === "you" ? "You" : c.who === "arcadia" ? "Arcadia" : c.who === "phone" ? "Phone" : "Screen"}</span>
+            <span>{c.text}</span>
+          </li>
+        ))}
+        {v.interim && (
+          <li className="caption" data-who="you" data-interim="">
+            <span className="t-label">Hearing</span>
+            <span>{v.interim}…</span>
+          </li>
+        )}
+        {v.listening && !v.interim && shown.length === 0 && (
+          <li className="caption muted">Listening…</li>
+        )}
+        {open && v.captions.length === 0 && !v.interim && <li className="caption muted">Try “what's new” or “read the card”.</li>}
+      </ol>
+      {v.pending && (
+        <div className="row confirm" role="group" aria-label="Waiting for your yes">
+          <StatusGlyph status="attention" size="md" label="Waiting for your yes" />
+          <span className="grow t-small">{pendingLine(v.pending)}</span>
+          <button type="button" className="btn btn-answer" onClick={() => void v.confirm()}>
+            Yes
+          </button>
+          <button type="button" className="btn" onClick={v.cancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {open && (
+        <form
+          className="command"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = typed;
+            setTyped("");
+            void v.run(t);
+          }}
+        >
+          <label className="sr-only" htmlFor="voice-command">
+            Command
+          </label>
+          <input
+            id="voice-command"
+            ref={input}
+            className="field"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Type a command"
+            autoComplete="off"
+            enterKeyHint="go"
+          />
+          <button type="submit" className="btn" disabled={!typed.trim()}>
+            Run
+          </button>
+        </form>
+      )}
     </section>
+  );
+}
+
+export function CloseGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -138,7 +195,7 @@ export function MicGlyph() {
   );
 }
 
-function SpeakerGlyph({ on }: { on: boolean }) {
+export function SpeakerGlyph({ on }: { on: boolean }) {
   return (
     <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2 6 H5 L9 2.5 V13.5 L5 10 H2 Z" fill="currentColor" />

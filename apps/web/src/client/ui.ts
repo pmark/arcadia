@@ -1,0 +1,45 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { PHONE_QUERY } from "./labs.ts";
+
+/**
+ * Small shared chrome state: whether the typed command dock is open and the
+ * Ctrl+K switcher is showing. Lives outside React so the header's menu, the
+ * mic and the dock can open each other without threading props through.
+ */
+type Ui = { dock: boolean; switcher: boolean };
+let state: Ui = { dock: false, switcher: false };
+const subs = new Set<() => void>();
+
+export function setUi(next: Partial<Ui>): void {
+  state = { ...state, ...next };
+  subs.forEach((f) => f());
+}
+
+/** The current state, read outside render (event handlers). */
+export function uiNow(): Ui {
+  return state;
+}
+
+export function useUi(): Ui {
+  return useSyncExternalStore(
+    (f) => {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+    () => state
+  );
+}
+
+/** True on a phone-width screen; follows rotation and resizing. */
+export function usePhone(): boolean {
+  const query = () => window.matchMedia?.(PHONE_QUERY);
+  const [phone, setPhone] = useState(() => !!query()?.matches);
+  useEffect(() => {
+    const mq = query();
+    if (!mq) return;
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return phone;
+}

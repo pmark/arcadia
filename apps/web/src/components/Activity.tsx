@@ -13,7 +13,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
  * announced politely, ten at a time as one sentence, and a new Card gets one
  * soft earcon: never unprompted speech.
  */
-export function ActivityTicker() {
+export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const voice = useVoice();
@@ -38,6 +38,14 @@ export function ActivityTicker() {
   const latest = events[events.length - 1];
   const crewLine = working ? `${working} ${working === 1 ? "task" : "tasks"} being worked on` : "No work running";
 
+  const politely = (
+    <div className="sr-only" aria-live="polite" aria-atomic="true">
+      {announce}
+    </div>
+  );
+  // Zero is never drawn: with nothing running and nothing new, only the live region stays.
+  // `quiet` (a phone header) keeps the announcements and earcons and leaves the drawing to the menu.
+  if (quiet || (working === 0 && !latest)) return politely;
   return (
     <details className="activity">
       <summary className="btn btn-quiet" aria-label={`Activity. ${crewLine}.${latest ? ` Latest: ${latest.text}.` : ""}`}>
@@ -76,9 +84,7 @@ export function ActivityTicker() {
           </ol>
         )}
       </div>
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {announce}
-      </div>
+      {politely}
     </details>
   );
 }
