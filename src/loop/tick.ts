@@ -12,7 +12,7 @@
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
-import { missedNotes, writeNote } from "./notes.js";
+import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
@@ -924,6 +924,39 @@ export function noteToWorker(deps: Pick<TickDeps, "store" | "launcher" | "now">,
   if (!dir) throw new Error(`"${task.title}" is running, and this worker can't take notes while it runs. Once it stops, write again to pick its session back up.`);
   writeNote(dir, message, now());
   return { taskId: task.id, attemptId: attempt.id, persona: task.persona };
+}
+
+/**
+ * The operator's notes to this task's session, oldest first: every attempt
+ * that shares the latest session's id, so a resumed session keeps its notes.
+ * A note left queued by an attempt that has ended reads as missed.
+ */
+export function taskNotes(deps: Pick<TickDeps, "store" | "launcher">, slug: string, taskId: string): NoteView[] {
+  const task = deps.store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+  const sessionId = [...task.attempts].reverse().find((a) => a.sessionId)?.sessionId ?? null;
+  const attempts = task.attempts.filter((a) => a.workerId && (sessionId === null ? a === task.attempts.at(-1) : a.sessionId === sessionId));
+  const notes: NoteView[] = [];
+  for (const attempt of attempts) {
+    const dir = deps.launcher.notesDir?.({ id: attempt.workerId! }) ?? null;
+    if (!dir) continue;
+    const live = task.status === "running" && attempt.endedAt === null;
+    for (const note of listNotes(dir)) notes.push(note.state === "queued" && !live ? { ...note, state: "missed" } : note);
+  }
+  return notes.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Changes (text) or drops (null) a note the running worker hasn't read yet. */
+export function changeTaskNote(deps: Pick<TickDeps, "store" | "launcher">, slug: string, taskId: string, noteId: string, text: string | null): NoteView[] {
+  const task = deps.store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+  const attempt = task.attempts.at(-1);
+  if (task.status !== "running" || !attempt || attempt.endedAt !== null || !attempt.workerId) throw new Error(`"${task.title}" isn't running any more, so its notes can't be changed.`);
+  const dir = deps.launcher.notesDir?.({ id: attempt.workerId }) ?? null;
+  if (!dir) throw new Error("This worker doesn't take notes.");
+  if (text === null) withdrawNote(dir, noteId);
+  else editNote(dir, noteId, text);
+  return taskNotes(deps, slug, taskId);
 }
 
 function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {

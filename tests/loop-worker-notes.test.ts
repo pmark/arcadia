@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { notesFlags, notesHookPath, waitingNotes, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
+import { editNote, listNotes, notesFlags, notesHookPath, waitingNotes, withdrawNote, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
 import { DEFAULT_WORKER_ASK } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -141,5 +141,41 @@ describe("telling a running worker", () => {
     const { api, task, deps } = setup(null);
     await api.launchTask("ppn", task.id, deps);
     await expect(api.resumeTask("ppn", task.id, "hello", deps)).rejects.toThrow(/can't take notes while it runs/);
+  });
+
+  it("lists, edits and withdraws a queued note until the worker takes it", async () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    const { api, task, deps } = setup(dir);
+    await api.launchTask("ppn", task.id, deps);
+    await api.resumeTask("ppn", task.id, "Use pnpm.", deps);
+    await api.resumeTask("ppn", task.id, "Skip the preview.", deps);
+    // The test clock stands still, so both notes carry the same time: find them by their words.
+    const notes = api.taskNotes("ppn", task.id, deps);
+    const first = notes.find((n) => n.text === "Use pnpm.")!;
+    const second = notes.find((n) => n.text === "Skip the preview.")!;
+    expect([first.state, second.state, first.at]).toEqual(["queued", "queued", "2026-12-12T08:00:00.000Z"]);
+
+    const edited = api.changeTaskNote("ppn", task.id, first.id, "Use pnpm, not npm.", deps);
+    expect(edited.map((n) => n.text).sort()).toEqual(["Skip the preview.", "Use pnpm, not npm."]);
+    expect(api.changeTaskNote("ppn", task.id, second.id, null, deps).map((n) => n.id)).toEqual([first.id]);
+
+    runHook(dir, "PostToolUse");
+    expect(api.taskNotes("ppn", task.id, deps)).toEqual([{ ...first, text: "Use pnpm, not npm.", state: "delivered" }]);
+    expect(() => api.changeTaskNote("ppn", task.id, first.id, "too late", deps)).toThrow(/already has this note/);
+    expect(() => api.changeTaskNote("ppn", task.id, "../x", null, deps)).toThrow(/No such note/);
+  });
+});
+
+describe("notes folder", () => {
+  it("never lets the hook and an edit both have one note", () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    writeNote(dir, "One", new Date("2026-12-12T08:00:00Z"));
+    const [note] = listNotes(dir);
+    withdrawNote(dir, note.id);
+    expect(listNotes(dir)).toEqual([]);
+    expect(runHook(dir, "PostToolUse")).toBeNull();
+    expect(() => editNote(dir, note.id, "Two")).toThrow(/already has this note/);
   });
 });

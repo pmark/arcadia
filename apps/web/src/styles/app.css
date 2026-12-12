@@ -3872,3 +3872,34 @@ span.learned-mark {
   text-align: center;
   color: var(--color-ink-secondary);
 }
+
+/* ---------- Session: queued notes above the field, latest steps first ---------- */
+.msg[data-note="queued"] .bubble {
+  border-style: dashed;
+}
+.note-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+}
+.btn-small {
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-gap-related);
+}
+.composer.note-edit {
+  position: static;
+  flex-wrap: wrap;
+  box-shadow: none;
+  z-index: auto;
+}
+.composer.note-edit textarea {
+  flex-basis: 100%;
+}
+.session-more {
+  align-self: center;
+}
+/* Clear of the sticky field below when it scrolls into view. */
+.msg[data-note="queued"],
+.composer.note-edit {
+  scroll-margin-bottom: calc(var(--size-target-min) * 3);
+}

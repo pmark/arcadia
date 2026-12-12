@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { OperatorError, type LoopTask, type Persona, type SessionEntry, type TaskSession } from "../contract/operator.ts";
+import { useEffect, useRef, useState } from "react";
+import { OperatorError, type LoopTask, type Persona, type SessionEntry, type TaskNote, type TaskSession } from "../contract/operator.ts";
 import { useRead, useRefreshEvery, useWrite, type Read } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { taskStatus } from "../design/status.ts";
@@ -131,7 +131,29 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
   );
 }
 
+/** How many of the latest entries the session shows before "Show the whole session". */
+const RECENT = 6;
+
+type Item = { kind: "entry"; entry: SessionEntry; i: number } | { kind: "note"; note: TaskNote };
+
+/**
+ * The transcript with the operator's delivered and missed notes in it, each
+ * before the first entry that came after it. Queued notes are left out: they
+ * wait above the field, where they can still be changed.
+ */
+export function timeline(entries: SessionEntry[], notes: TaskNote[]): Item[] {
+  const items: Item[] = [];
+  const pending = notes.filter((n) => n.state !== "queued").sort((a, b) => a.at.localeCompare(b.at));
+  entries.forEach((entry, i) => {
+    while (pending.length && entry.at && Date.parse(pending[0].at) < Date.parse(entry.at)) items.push({ kind: "note", note: pending.shift()! });
+    items.push({ kind: "entry", entry, i });
+  });
+  for (const note of pending) items.push({ kind: "note", note });
+  return items;
+}
+
 function SessionBody({ session, who, people, slug, task }: { session: TaskSession; who: string; people: Persona[]; slug: string; task: LoopTask }) {
+  const [all, setAll] = useState(false);
   if (!session.found) {
     return (
       <p className="t-small" style={{ margin: 0 }}>
@@ -140,13 +162,26 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
     );
   }
   const lastReply = lastIndex(session.entries, (e) => e.kind === "text" || e.kind === "tools" || e.kind === "outcome");
+  const notes = session.notes ?? [];
+  const items = timeline(session.entries, notes);
+  const hidden = all ? 0 : Math.max(0, items.length - RECENT);
+  const queued = notes.filter((n) => n.state === "queued");
   return (
     <>
-      {session.truncated && <p className="t-small" style={{ margin: 0 }}>Earlier steps are left out; this shows the latest part.</p>}
+      {(hidden > 0 || all) && (
+        <button type="button" className="btn btn-quiet session-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show the latest only" : `Show the whole session · ${hidden} earlier`}
+        </button>
+      )}
+      {all && session.truncated && <p className="t-small" style={{ margin: 0 }}>The very first steps are too long ago to show.</p>}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} role="log" aria-label={`${who}'s session`}>
-        {session.entries.map((entry, i) => (
-          <Entry key={i} entry={entry} who={who} persona={session.persona} people={people} read={i < lastReply} runEnd={endsRun(session.entries, i)} />
-        ))}
+        {items.slice(hidden).map((item) =>
+          item.kind === "note" ? (
+            <NoteBubble key={item.note.id} note={item.note} who={who} />
+          ) : (
+            <Entry key={item.i} entry={item.entry} who={who} persona={session.persona} people={people} read={item.i < lastReply} runEnd={endsRun(session.entries, item.i)} />
+          )
+        )}
         {session.running && (
           <li className="msg" data-from="persona" aria-busy="true">
             <Insignia persona={session.persona} size="lg" plate people={people} />
@@ -156,9 +191,119 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
             </span>
           </li>
         )}
+        {queued.map((note) => (
+          <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} />
+        ))}
       </ol>
       <Resume slug={slug} task={task} who={who} session={session} />
     </>
+  );
+}
+
+/** A note the worker has read, or missed because it ended first. */
+function NoteBubble({ note, who }: { note: TaskNote; who: string }) {
+  const at = clock(note.at);
+  const missed = note.state === "missed";
+  return (
+    <li className="msg" data-from="operator" data-note={note.state}>
+      <div className="stack">
+        <div className="bubble">
+          <p>{note.text}</p>
+        </div>
+        <span className="t-label row-tight" style={{ alignSelf: "flex-end" }}>
+          <StatusGlyph status={missed ? "idle" : "done"} size="sm" label={missed ? "Not read" : "Read"} />
+          {missed ? `${who} ended before reading this` : `${who} has this`}
+          {at ? ` · ${at}` : ""}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+/** A note still waiting for the worker: marked Queued, with Edit and Delete until the worker takes it. */
+function QueuedNote({ note, who, slug, taskId }: { note: TaskNote; who: string; slug: string; taskId: string }) {
+  const { run, busy, error } = useWrite();
+  const [draft, setDraft] = useState<string | null>(null);
+  const self = useRef<HTMLLIElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
+  // A note just sent is always in view, above the field.
+  useEffect(() => {
+    self.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  const save = async () => {
+    const t = draft?.trim();
+    if (!t || busy) return;
+    if (t === note.text) return setDraft(null);
+    if (await run((s) => s.changeTaskNote(slug, taskId, note.id, t))) {
+      setDraft(null);
+      requestAnimationFrame(() => edit.current?.focus());
+    }
+  };
+  const id = `note-${note.id}`;
+  const snippet = note.text.length > 40 ? `${note.text.slice(0, 39)}…` : note.text;
+  return (
+    <li ref={self} className="msg" data-from="operator" data-note="queued">
+      <div className="stack">
+        {draft === null ? (
+          <div className="bubble">
+            <p>{note.text}</p>
+          </div>
+        ) : (
+          <form
+            ref={(form) => form?.scrollIntoView({ block: "nearest" })}
+            className="composer note-edit"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <label className="sr-only" htmlFor={id}>
+              Edit your note to {who}
+            </label>
+            <textarea
+              id={id}
+              rows={2}
+              value={draft}
+              maxLength={4000}
+              autoFocus
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDraft(null);
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void save();
+                }
+              }}
+            />
+            <button type="button" className="btn btn-quiet" onClick={() => setDraft(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim()}>
+              Save
+            </button>
+          </form>
+        )}
+        <span className="row-tight note-actions" style={{ alignSelf: "flex-end" }}>
+          <span className="t-label row-tight" title={`${who} reads it after the current step`}>
+            <StatusGlyph status="waiting" size="sm" label="Queued" />
+            Queued{clock(note.at) ? ` · ${clock(note.at)}` : ""}
+          </span>
+          {draft === null && (
+            <>
+              <button ref={edit} type="button" className="btn btn-quiet btn-small" disabled={busy} aria-label={`Edit note: ${snippet}`} onClick={() => setDraft(note.text)}>
+                Edit
+              </button>
+              <button type="button" className="btn btn-quiet btn-small" disabled={busy} aria-label={`Delete note: ${snippet}`} onClick={() => void run((s) => s.changeTaskNote(slug, taskId, note.id, null))}>
+                Delete
+              </button>
+            </>
+          )}
+        </span>
+        {error && <Failed error={error instanceof OperatorError ? error : new Error(error.message)} />}
+      </div>
+    </li>
   );
 }
 
@@ -332,7 +477,9 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
     setSent(null);
     const ok = await run((s) => s.resumeTask(slug, task.id, t));
     if (!ok) setText(t);
-    else if (live) setSent(`Sent. ${who} gets this after the next step.`);
+    // The note itself shows above the field, marked Queued; on a host that can't list notes, say so in words.
+    else if (live && !session.notes) setSent(`Sent. ${who} gets this after the next step.`);
+    else if (live) setSent(`Queued for ${who}.`);
   };
   const id = `resume-${task.id}`;
   const label = live ? `Tell ${who}` : `Ask ${who} to keep going`;
@@ -370,8 +517,8 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
           {live ? "Send" : "Resume"}
         </button>
       </form>
-      <p id={`${id}-hint`} className="t-small" style={{ margin: 0 }}>
-        {sent ?? (live ? `${who} is working and gets this after the next step.` : "Sending starts a new attempt that picks up this same session.")}
+      <p id={`${id}-hint`} className={live && session.notes ? "sr-only" : "t-small"} style={{ margin: 0 }}>
+        {(live && session.notes ? null : sent) ?? (live ? `${who} is working and gets this after the next step.` : "Sending starts a new attempt that picks up this same session.")}
       </p>
       <p className="sr-only" role="status">
         {sent}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { href, parse } from "../client/router.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { duration, nowLine, toolLines } from "./TaskSession.tsx";
+import type { SessionEntry, TaskNote } from "../contract/operator.ts";
+import { duration, nowLine, timeline, toolLines } from "./TaskSession.tsx";
 
 describe("task session view", () => {
   it("routes to a task's session and back", () => {
@@ -39,7 +40,11 @@ describe("task session view", () => {
     const attempts = running.attempts.length;
     await source.resumeTask("ppn", running.id, "Use pnpm.");
     expect((await source.project("ppn")).tasks.find((t) => t.id === running.id)?.attempts).toHaveLength(attempts);
-    expect((await source.taskSession("ppn", running.id)).entries.find((e) => e.kind === "said")).toMatchObject({ text: "Use pnpm." });
+    // The note waits above the field, marked queued, and can be changed or taken back until the worker reads it.
+    const [note] = (await source.taskSession("ppn", running.id)).notes!;
+    expect(note).toMatchObject({ text: "Use pnpm.", state: "queued" });
+    expect(await source.changeTaskNote("ppn", running.id, note.id, "Use pnpm, not npm.")).toMatchObject([{ text: "Use pnpm, not npm.", state: "queued" }]);
+    expect(await source.changeTaskNote("ppn", running.id, note.id, null)).toEqual([]);
     const done = project.tasks.find((t) => t.status === "done")!;
     const before = await source.taskSession("ppn", done.id);
     expect(before.resumeRefusal).toBeNull();
@@ -47,5 +52,20 @@ describe("task session view", () => {
     const after = await source.taskSession("ppn", done.id);
     expect(after.running).toBe(true);
     expect(after.entries.find((e) => e.kind === "said")).toMatchObject({ text: "Add a test for the empty case." });
+  });
+});
+
+describe("session timeline", () => {
+  it("puts read notes in time order and leaves queued ones for above the field", () => {
+    const entries: SessionEntry[] = [
+      { kind: "brief", text: "b", at: "2026-12-12T08:00:00.000Z" },
+      { kind: "text", text: "t", at: "2026-12-12T08:05:00.000Z" }
+    ];
+    const notes: TaskNote[] = [
+      { id: "a", text: "read", at: "2026-12-12T08:02:00.000Z", state: "delivered" },
+      { id: "b", text: "waiting", at: "2026-12-12T08:03:00.000Z", state: "queued" },
+      { id: "c", text: "late", at: "2026-12-12T08:09:00.000Z", state: "missed" }
+    ];
+    expect(timeline(entries, notes).map((i) => (i.kind === "note" ? i.note.id : i.entry.kind))).toEqual(["brief", "a", "text", "c"]);
   });
 });

@@ -21,6 +21,7 @@ import {
   type LoopTask,
   type ProjectSummary,
   type SessionEntry,
+  type TaskNote,
   type TaskSession,
   type TaskStatus
 } from "../contract/operator.ts";
@@ -106,6 +107,19 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
   /** Each task's fixture session: a canned transcript, plus whatever Resume added. */
   const sessionExtras = new Map<string, SessionEntry[]>();
+  // Notes to a running worker; the fixture worker reads one about half a minute after it is sent.
+  const sessionNotes = new Map<string, TaskNote[]>();
+  const NOTE_READ_MS = 30_000;
+  function notesOf(task: LoopTask): TaskNote[] {
+    const list = sessionNotes.get(task.id) ?? [];
+    const running = task.status === "running";
+    for (const note of list) {
+      if (note.state !== "queued") continue;
+      if (!running) note.state = "missed";
+      else if (Date.now() - Date.parse(note.at) > NOTE_READ_MS) note.state = "delivered";
+    }
+    return list.map((n) => ({ ...n }));
+  }
 
   /** A resumed fixture worker answers the operator and finishes after FIXTURE_WORK_MS. */
   function settleResumed(task: LoopTask): void {
@@ -147,7 +161,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       : task.status === "skipped" ? `"${task.title}" is skipped, so there's nothing to resume.`
       : task.openCardId && cards.some((c) => c.id === task.openCardId && isOpenCard(c) && c.kind === "needs-you") ? `"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`
       : null;
-    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal };
+    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal, notes: notesOf(task) };
   }
 
   function stepView(step: Omit<BoardStep, "task">): BoardStep {
@@ -556,9 +570,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const session = fixtureSession(slug, task);
       if (task.status === "running") {
         // A running worker takes the words as a note after its next step, as on a real host.
-        const extras = sessionExtras.get(task.id) ?? [];
-        extras.push({ kind: "said", text: message.trim(), at: now() });
-        sessionExtras.set(task.id, extras);
+        const list = sessionNotes.get(task.id) ?? [];
+        list.push({ id: id("note"), text: message.trim(), at: now(), state: "queued" });
+        sessionNotes.set(task.id, list);
         return wait(task);
       }
       if (session.resumeRefusal) throw new OperatorError("conflict", session.resumeRefusal);
@@ -574,6 +588,17 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       extras.push({ kind: "said", text: message.trim(), at: now() }, { kind: "text", text: "Got it. Picking this up from where I stopped.", at: now() }, { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Bash", target: "Run the tests" }], at: now() });
       sessionExtras.set(task.id, extras);
       return wait(task);
+    },
+    changeTaskNote: async (slug, taskId, noteId, text) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      notesOf(task);
+      const list = sessionNotes.get(task.id) ?? [];
+      const note = list.find((n) => n.id === noteId);
+      if (!note || note.state !== "queued") throw new OperatorError("conflict", "The worker already has this note, so it can't be changed now.");
+      if (text === null) list.splice(list.indexOf(note), 1);
+      else note.text = text.trim();
+      return wait(notesOf(task));
     },
     markStep: (code, patch) => {
       const step = findStep(code);

@@ -39,6 +39,7 @@ import {
   type ProjectSummary,
   type RaisedCard,
   type Status,
+  type TaskNote,
   type TaskSession,
   type TaskStatus,
   type StepRevisionInput
@@ -91,6 +92,12 @@ export type PlanStarter = (slug: string, planId: string) => Promise<{ plan: Loop
 /** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
 export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
 
+/** The operator's notes to a running worker (LoopApi.taskNotes / changeTaskNote with the host's launcher). */
+export interface SessionNotes {
+  list(slug: string, taskId: string): TaskNote[];
+  change(slug: string, taskId: string, noteId: string, text: string | null): TaskNote[];
+}
+
 /**
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
  * launcher). Present only when the host turned launching on.
@@ -125,6 +132,8 @@ export interface LoopSourceOptions {
   sessions?: boolean;
   /** Present only when sessions and launching are both on. */
   resume?: SessionResumer;
+  /** Present with resume, on a loop that can list notes: queued notes show in the session and can be edited or deleted. */
+  notes?: SessionNotes;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -426,7 +435,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     taskSession: (slug, taskId, attemptId) =>
       Promise.resolve().then((): TaskSession => {
         if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
-        const session = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        const read = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        // A note list that can't be read leaves the session as it was, without notes.
+        let notes: TaskNote[] | undefined;
+        try {
+          notes = opts.notes?.list(slug, taskId);
+        } catch {
+          notes = undefined;
+        }
+        const session = notes ? { ...read, notes } : read;
         // Resume starts a worker, so it also needs the host's launcher.
         return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
       }),
@@ -487,6 +504,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }
       return project(slug).tasks.find((t) => t.id === taskId) ?? task;
     },
+
+    changeTaskNote: (slug, taskId, noteId, text) =>
+      Promise.resolve().then(() => {
+        if (!opts.notes) throw new OperatorError("unavailable", RESUME_OFF_REASON);
+        if (!project(slug).tasks.some((t) => t.id === taskId)) throw new OperatorError("not_found", `No task ${taskId}`);
+        try {
+          return opts.notes.change(slug, taskId, noteId, text);
+        } catch (error) {
+          // Already read by the worker, or the worker stopped: the operator's to read, word for word.
+          throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        }
+      }),
 
     docs: (slug) =>
       Promise.resolve().then(() => {
