@@ -483,7 +483,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   const id = `board-${project.slug}`;
   const attention = [...attentionWords(steps), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
   const hasFocus = focused !== null && steps.some((s) => s.code === focused);
-  // The one number a folded project shows: what waits on the operator (steps and cards), else what failed or runs.
+  // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards) in amber, else what runs, quiet.
   const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
   const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (

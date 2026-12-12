@@ -25,7 +25,7 @@ export function DocsList({ slug }: { slug: string }) {
                 <DocGlyph />
                 <span className="grow stack" style={{ gap: 0 }}>
                   <span>{e.title}</span>
-                  <span className="t-small clip-line">{e.description}</span>
+                  <span className="t-small clip-line" title={e.description}>{e.description}</span>
                 </span>
               </a>
             ))}

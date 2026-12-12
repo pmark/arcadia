@@ -3138,12 +3138,14 @@ main[data-labs] {
 .seg .seg-item {
   min-height: var(--size-target-min);
 }
-.tile-new,
+.tile-new {
+  min-height: var(--size-target-min);
+}
+/* Folds keep the browser's own disclosure triangle (list-item), padded to a full target. */
 .record > summary,
 .msg[data-from="system"] details > summary {
-  min-height: var(--size-target-min);
-  display: flex;
-  align-items: center;
+  display: list-item;
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
 }
 /* A paused tile dims its marks and bar, never its words (opacity on text failed contrast). */
 .tile[data-paused] {
