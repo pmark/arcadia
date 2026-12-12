@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Brand, FolderEntry, FolderFacts, NewProjectReport } from "../contract/operator.ts";
-import { BRAND_SWATCHES, MARK_CHOICES, SLUG_RE, githubFrom, slugFrom } from "../contract/newProject.ts";
+import { BRAND_SWATCHES, MARK_CHOICES, SLUG_RE, folderNameIssue, githubFrom, markIssue, slugFrom } from "../contract/newProject.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { go, href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -34,6 +34,10 @@ export interface Draft {
   slug: string;
   /** The operator changed the short name by hand: it stops following the name. */
   slugEdited: boolean;
+  /** The operator typed the name: picking another folder keeps it. */
+  titleEdited: boolean;
+  /** The operator chose a colour or mark: picking another folder keeps them. */
+  lookEdited: boolean;
   accent: string;
   mark: string;
   goal: string;
@@ -47,6 +51,8 @@ export const EMPTY_DRAFT: Draft = {
   title: "",
   slug: "",
   slugEdited: false,
+  titleEdited: false,
+  lookEdited: false,
   accent: BRAND_SWATCHES[4].hex,
   mark: MARK_CHOICES[0].mark,
   goal: "",
@@ -54,21 +60,25 @@ export const EMPTY_DRAFT: Draft = {
   github: ""
 };
 
-/** The draft once a folder is picked: its own name, theme and short name, unless the operator already chose. */
+/**
+ * The draft once a folder is picked: its own name, short name and theme fill
+ * whatever the operator hasn't chosen yet. Going back to change the folder
+ * keeps every choice they made.
+ */
 export function pickFolder(draft: Draft, folder: FolderFacts, makeFolder: string | null): Draft {
   const name = makeFolder ?? folder.name;
-  const title = makeFolder ? titleFrom(makeFolder) : (folder.theme?.name ?? folder.suggestion.title);
+  const title = draft.titleEdited ? draft.title : makeFolder ? titleFrom(makeFolder) : (folder.theme?.name ?? folder.suggestion.title);
+  const theme = !makeFolder ? folder.theme : null;
+  const hasRemote = !makeFolder && !!(folder.git.github || folder.git.remote);
   return {
     ...draft,
     folder,
     makeFolder,
     title,
-    slug: slugFrom(name),
-    slugEdited: false,
-    accent: !makeFolder && folder.theme ? folder.theme.accent : draft.accent,
-    mark: !makeFolder && folder.theme?.mark && [...folder.theme.mark].length <= 2 ? folder.theme.mark : draft.mark,
-    startGit: true,
-    github: ""
+    slug: draft.slugEdited ? draft.slug : draft.titleEdited ? slugFrom(title) : slugFrom(name),
+    accent: draft.lookEdited || !theme ? draft.accent : theme.accent,
+    mark: !draft.lookEdited && theme?.mark && markIssue(theme.mark) === null ? theme.mark : draft.mark,
+    github: hasRemote ? "" : draft.github
   };
 }
 
@@ -215,11 +225,26 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
     return s.folders(path || undefined);
   });
   const l = listing.data;
-  const nameIssue = making && newName.trim() ? folderNameIssue(newName, l?.folders ?? []) : null;
+  const nameIssue = making ? newFolderIssue(newName, l?.folders ?? []) : null;
+  // Opening a folder replaces the list under the pressed button: move focus to the folder's name so
+  // a keyboard or screen reader user stays in place and hears where they are.
+  const pathHeading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  const goTo = (next: string) => {
+    moved.current = true;
+    setMaking(false);
+    setPath(next);
+  };
+  useEffect(() => {
+    if (moved.current && l && listing.state !== "reading") {
+      moved.current = false;
+      pathHeading.current?.focus();
+    }
+  }, [l, listing.state]);
 
   const open = (e: FormEvent) => {
     e.preventDefault();
-    if (typed.trim()) setPath(typed.trim());
+    if (typed.trim()) goTo(typed.trim());
   };
 
   return (
@@ -244,7 +269,9 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
           <div className="row">
             <FolderGlyph git={l.folder.git.repo} />
             <div className="grow">
-              <div className="t-heading new-project-path">{l.folder.shown}</div>
+              <h2 className="t-heading new-project-path" ref={pathHeading} tabIndex={-1} aria-live="polite" style={{ margin: 0 }}>
+                {l.folder.shown}
+              </h2>
               <FolderFactsLine folder={l.folder} />
             </div>
           </div>
@@ -253,7 +280,7 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
               Use this folder
             </button>
             {l.parent && (
-              <button type="button" className="btn btn-large" onClick={() => setPath(l.parent!)}>
+              <button type="button" className="btn btn-large" onClick={() => goTo(l.parent!)}>
                 Up to {l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}
               </button>
             )}
@@ -286,7 +313,7 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
             <ul className="folder-list" aria-label={`Folders in ${l.folder.name}`}>
               {l.folders.map((f) => (
                 <li key={f.path}>
-                  <button type="button" className="folder-row" onClick={() => setPath(f.path)} aria-label={folderLabel(f)}>
+                  <button type="button" className="folder-row" onClick={() => goTo(f.path)} aria-label={folderLabel(f)}>
                     <FolderGlyph git={f.git} />
                     <span className="grow">{f.name}</span>
                     {f.project && <span className="t-label">project</span>}
@@ -306,11 +333,11 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
   );
 }
 
-export function folderNameIssue(name: string, siblings: FolderEntry[]): string | null {
+export function newFolderIssue(name: string, siblings: FolderEntry[]): string | null {
   const n = name.trim();
-  if (n.startsWith(".")) return "A folder name can't start with a dot.";
-  if (/[/\\:]/.test(n)) return "A folder name can't have / \\ or : in it.";
-  if (n.length > 100) return "That folder name is too long.";
+  if (!n) return null;
+  const issue = folderNameIssue(n);
+  if (issue) return issue;
   if (siblings.some((f) => f.name.toLowerCase() === n.toLowerCase())) return `${n} is already here. Open it instead.`;
   return null;
 }
@@ -351,7 +378,7 @@ function NameStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
           data-autofocus
           onChange={(e) => {
             const title = e.target.value;
-            setDraft((d) => ({ ...d, title, slug: d.slugEdited ? d.slug : slugFrom(title) }));
+            setDraft((d) => ({ ...d, title, titleEdited: true, slug: d.slugEdited ? d.slug : slugFrom(title) }));
           }}
           aria-invalid={(tried && !!problem) || undefined}
           aria-describedby="name-help"
@@ -389,7 +416,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
   const offered = MARK_CHOICES.some((m) => m.mark === draft.mark);
   const [own, setOwn] = useState(offered ? "" : draft.mark);
   const brand = previewBrand(draft);
-  const ownOk = !own.trim() || ([...own.trim()].length <= 2 && !/[./\\\s]/.test(own.trim()));
+  const ownOk = markIssue(own) === null;
   return (
     <form
       className="stack-group"
@@ -404,7 +431,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
           <div className="swatches">
             {BRAND_SWATCHES.map((s) => (
               <label key={s.hex} className="swatch" style={{ ["--swatch" as string]: s.hex }}>
-                <input type="radio" name="accent" value={s.hex} checked={draft.accent === s.hex} onChange={() => setDraft((d) => ({ ...d, accent: s.hex }))} />
+                <input type="radio" name="accent" value={s.hex} checked={draft.accent === s.hex} onChange={() => setDraft((d) => ({ ...d, accent: s.hex, lookEdited: true }))} />
                 <span className="swatch-dot" aria-hidden="true" />
                 <span className="t-small">{s.name}</span>
               </label>
@@ -423,7 +450,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
                   checked={draft.mark === m.mark}
                   onChange={() => {
                     setOwn("");
-                    setDraft((d) => ({ ...d, mark: m.mark }));
+                    setDraft((d) => ({ ...d, mark: m.mark, lookEdited: true }));
                   }}
                   aria-label={m.name}
                 />
@@ -438,7 +465,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
                 checked={draft.mark === ""}
                 onChange={() => {
                   setOwn("");
-                  setDraft((d) => ({ ...d, mark: "" }));
+                  setDraft((d) => ({ ...d, mark: "", lookEdited: true }));
                 }}
                 aria-label="first letter of the name"
               />
@@ -454,8 +481,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
               onChange={(e) => {
                 const value = e.target.value;
                 setOwn(value);
-                const ok = value.trim() && [...value.trim()].length <= 2 && !/[./\\\s]/.test(value.trim());
-                if (ok) setDraft((d) => ({ ...d, mark: value.trim() }));
+                if (value.trim() && markIssue(value) === null) setDraft((d) => ({ ...d, mark: value.trim(), lookEdited: true }));
               }}
               aria-invalid={!ownOk || undefined}
               aria-describedby="mark-help"

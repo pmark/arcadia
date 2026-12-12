@@ -59,8 +59,14 @@ describe("New project over HTTP", () => {
       const made = await post("/projects", { path: join(root, "kites"), title: "Kites", slug: "kites", accent: "#2f8f8a", mark: "🪁", goal: "Fly.", startGit: false });
       expect(made.status).toBe(200);
       expect((await made.json()).did).toContain("Put it on the Focus Board.");
-      const again = await post("/projects", { path: join(root, "kites"), title: "Kites", slug: "kites", accent: "#2f8f8a", mark: "", goal: "", startGit: false });
-      expect(again.status).toBe(409);
+      // Pressing again on the same folder and short name finishes the same project; another short name is refused.
+      const again = await post("/projects", { path: join(root, "kites"), title: "Kites", slug: "kites", accent: "#2f8f8a", mark: "🪁", goal: "Fly.", startGit: false });
+      expect(again.status).toBe(200);
+      expect((await again.json()).did).toContain("Kites was already registered with Arcadia.");
+      const other = await post("/projects", { path: join(root, "kites"), title: "Kites 2", slug: "kites-two", accent: "#2f8f8a", mark: "", goal: "", startGit: false });
+      expect(other.status).toBe(409);
+      const home = await post("/projects", { path: root, title: "Home", slug: "home", accent: "#2f8f8a", mark: "", goal: "", startGit: false });
+      expect(home.status).toBe(400);
       const portfolio = await (await fetch(`${served.url}api/v1/portfolio`)).json();
       expect(portfolio.projects).toEqual([expect.objectContaining({ slug: "kites", brand: expect.objectContaining({ accent: "#2f8f8a", mark: { kind: "emoji", value: "🪁" } }) })]);
       const room = await (await fetch(`${served.url}api/v1/projects/kites/conversation`)).json();

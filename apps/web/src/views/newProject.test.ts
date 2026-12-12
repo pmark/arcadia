@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_DRAFT, folderNameIssue, nameProblem, pickFolder, plan, previewBrand } from "./NewProject.tsx";
+import { EMPTY_DRAFT, newFolderIssue, nameProblem, pickFolder, plan, previewBrand } from "./NewProject.tsx";
 import { parse, href } from "../client/router.ts";
 import { parse as parseVoice } from "../voice/grammar.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
@@ -33,15 +33,24 @@ describe("New project flow", () => {
     expect(fresh).toMatchObject({ title: "Harbor Cafe.com", slug: "harbor-cafe-com", makeFolder: "harbor-cafe.com" });
   });
 
+  it("keeps the operator's choices when they go back and pick another folder", () => {
+    let d = pickFolder(EMPTY_DRAFT, folder(), null);
+    d = { ...d, title: "Rover Club", titleEdited: true, slug: "rover-club", accent: "#a43fa0", mark: "🚀", lookEdited: true, github: "octocat/rover" };
+    const again = pickFolder(d, folder({ path: "/Users/you/Sites/other", name: "other", theme: { accent: "#3a6fd8", mark: "🪁", name: "Other" } }), null);
+    expect(again).toMatchObject({ title: "Rover Club", slug: "rover-club", accent: "#a43fa0", mark: "🚀", github: "octocat/rover" });
+    const onGithub = pickFolder(d, folder({ git: { repo: true, github: "octocat/kite", remote: null } }), null);
+    expect(onGithub.github).toBe("");
+  });
+
   it("explains what stops the name screen", () => {
     const d = pickFolder(EMPTY_DRAFT, folder(), null);
     expect(nameProblem(d, [])).toBeNull();
     expect(nameProblem({ ...d, title: " " }, [])).toMatch(/name/);
     expect(nameProblem({ ...d, slug: "Kite Club" }, [])).toMatch(/small letters/);
     expect(nameProblem(d, [{ slug: "kite-club", title: "Kites" }])).toMatch(/Kites already uses/);
-    expect(folderNameIssue(".hidden", [])).toMatch(/dot/);
-    expect(folderNameIssue("a/b", [])).toMatch(/can't have/);
-    expect(folderNameIssue("Kite-Club", [{ name: "kite-club", path: "", git: false, project: null }])).toMatch(/already here/);
+    expect(newFolderIssue(".hidden", [])).toMatch(/dot/);
+    expect(newFolderIssue("a/b", [])).toMatch(/can't have/);
+    expect(newFolderIssue("Kite-Club", [{ name: "kite-club", path: "", git: false, project: null }])).toMatch(/already here/);
   });
 
   it("says what the last press will do, git and GitHub included", () => {

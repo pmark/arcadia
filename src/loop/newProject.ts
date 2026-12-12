@@ -8,7 +8,7 @@
  * the memory index). Every git call runs without a shell.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -135,7 +135,7 @@ export function shownPath(full: string): string {
 
 function inside(root: string, full: string): boolean {
   const rel = path.relative(root, full);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 /**
@@ -194,8 +194,16 @@ export function githubOf(remote: string): string | null {
 }
 
 export async function folderGit(full: string): Promise<FolderGit> {
-  const inRepo = await git(full, ["rev-parse", "--is-inside-work-tree"]);
-  if (!inRepo.ok || inRepo.out !== "true") return { repo: false, github: null, remote: null };
+  // Only a repository whose top is this folder counts: a folder inside another repository (a dotfiles
+  // home, a monorepo) is not its own, so git init still runs and origin is never read from or added to the parent.
+  const top = await git(full, ["rev-parse", "--show-toplevel"]);
+  let own: boolean;
+  try {
+    own = top.ok && !!top.out && realpathSync(top.out) === realpathSync(full);
+  } catch {
+    own = false;
+  }
+  if (!own) return { repo: false, github: null, remote: null };
   const origin = await git(full, ["remote", "get-url", "origin"]);
   if (!origin.ok || !origin.out) return { repo: true, github: null, remote: null };
   const github = githubOf(origin.out);
@@ -323,11 +331,16 @@ export function themeFile(input: { accent: string; mark: string; name: string; t
   return `${JSON.stringify(theme, null, 2)}\n`;
 }
 
+/** How many characters a person sees (a family emoji or a flag is one). */
+export function graphemes(text: string): number {
+  return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].length;
+}
+
 /** A mark is one emoji (or none): up to two code points, no letters a path could hide in. */
 export function markProblem(mark: string): string | null {
   const m = mark.trim();
   if (!m) return null;
-  if ([...m].length > 2 || /[./\\\s]/.test(m)) return "A mark is one emoji.";
+  if (graphemes(m) !== 1 || [...m].length > 12 || /[./\\\s]/.test(m) || /^[\p{L}\p{N}]$/u.test(m)) return "A mark is one emoji.";
   return null;
 }
 
@@ -349,6 +362,33 @@ function check(req: NewProjectRequest): void {
  * it can before the first write, and never overwrites a file other than the
  * theme the operator just chose.
  */
+/**
+ * Refuses a write path that leaves the folder: any part of it, below the
+ * folder, that already exists as a link (a repository's docs/ pointing
+ * elsewhere) is refused, so nothing is written outside the folder.
+ */
+function linkProblem(folder: string, rel: string): string | null {
+  let at = folder;
+  for (const part of rel.split("/")) {
+    at = path.join(at, part);
+    let stat;
+    try {
+      stat = lstatSync(at);
+    } catch {
+      return null; // nothing there yet: it will be made as a plain folder or file
+    }
+    if (stat.isSymbolicLink()) return `${path.relative(folder, at)} in that folder is a link, so Arcadia won't write through it.`;
+  }
+  return null;
+}
+
+/**
+ * Makes the Project: the folder (if asked), git (if asked), the theme, the
+ * registration, the memory index and the Focus Board entry. Checks everything
+ * it can before the first write, and never overwrites a file other than the
+ * theme the operator just chose. Pressing again after a failure part way
+ * finishes the same Project rather than refusing it.
+ */
 export async function createProjectFromFolder(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv = process.env): Promise<NewProjectReport> {
   check(req);
   const root = projectsRoot(env);
@@ -361,23 +401,52 @@ export async function createProjectFromFolder(req: NewProjectRequest, loop: NewP
     const problem = folderNameProblem(req.makeFolder);
     if (problem) throw new NewProjectError("invalid", problem);
     folder = path.join(base, req.makeFolder.trim());
-    if (existsSync(folder)) throw new NewProjectError("conflict", `${shownPath(folder)} already exists. Pick it instead, or use another name.`);
+  } else if (base === root) {
+    throw new NewProjectError("invalid", `${shownPath(root)} itself can't be a project. Pick the folder inside it that holds the project.`);
   }
 
+  const registered = registeredAt(loop);
   const taken = loop.listProjects().find((p) => p.slug === req.slug);
-  if (taken) throw new NewProjectError("conflict", `There's already a project called ${taken.title} (${req.slug}). Pick another short name.`);
-  const here = registeredAt(loop).get(folder);
-  if (here) throw new NewProjectError("conflict", `That folder is already the project ${here.title}.`);
+  let takenAt: string | null = null;
+  if (taken) {
+    try {
+      takenAt = path.resolve(loop.getProject(taken.slug).repoPath);
+    } catch {
+      takenAt = null;
+    }
+  }
+  // The same short name on the same folder is this Project, made part way before: finish it.
+  const resuming = !!taken && takenAt !== null && (takenAt === folder || registered.get(folder)?.slug === taken.slug);
+  if (taken && !resuming) throw new NewProjectError("conflict", `There's already a project called ${taken.title} (${req.slug}). Pick another short name.`);
+  const here = registered.get(folder);
+  if (here && here.slug !== req.slug) throw new NewProjectError("conflict", `That folder is already the project ${here.title}.`);
+  if (req.makeFolder && existsSync(folder) && !resuming) throw new NewProjectError("conflict", `${shownPath(folder)} already exists. Pick it instead, or use another name.`);
+  for (const rel of ["docs/design/theme.json", "docs/INDEX.md"]) {
+    const problem = existsSync(folder) ? linkProblem(folder, rel) : null;
+    if (problem) throw new NewProjectError("invalid", problem);
+  }
 
-  if (req.makeFolder) {
+  let made = false;
+  if (req.makeFolder && !existsSync(folder)) {
     mkdirSync(folder);
+    made = true;
     did.push(`Made the folder ${shownPath(folder)}.`);
   }
 
   let gitFacts = await folderGit(folder);
   if (!gitFacts.repo && req.startGit) {
     const init = await git(folder, ["init"]);
-    if (!init.ok) throw new NewProjectError("invalid", `git couldn't start a repository there: ${init.err}`);
+    if (!init.ok) {
+      // Leave nothing behind for a retry to trip over.
+      if (made) {
+        try {
+          rmdirSync(folder);
+        } catch {
+          /* not empty: git wrote something; the retry resumes it */
+        }
+      }
+      throw new NewProjectError("invalid", `git couldn't start a repository there: ${init.err}`);
+    }
     did.push("Started a git repository.");
     gitFacts = { repo: true, github: null, remote: null };
   }
@@ -397,14 +466,14 @@ export async function createProjectFromFolder(req: NewProjectRequest, loop: NewP
   writeFileSync(themePath, themeFile({ accent: req.accent, mark: req.mark.trim(), name: title }), "utf8");
   did.push("Saved its colour and mark in docs/design/theme.json.");
 
-  const project = loop.registerProject({ slug: req.slug, title, repoPath: folder });
-  did.push(`Registered ${title} with Arcadia.`);
+  const slug = resuming ? taken.slug : loop.registerProject({ slug: req.slug, title, repoPath: folder }).slug;
+  did.push(resuming ? `${title} was already registered with Arcadia.` : `Registered ${title} with Arcadia.`);
 
-  const index = loop.ensureMemoryIndex(project.slug);
+  const index = loop.ensureMemoryIndex(slug);
   did.push(index.created ? "Started its memory index, docs/INDEX.md." : "Kept its memory index, docs/INDEX.md.");
 
-  const board = loop.addBoardProject({ slug: project.slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
+  const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");
 
-  return { slug: project.slug, title, path: folder, did };
+  return { slug, title, path: folder, did };
 }

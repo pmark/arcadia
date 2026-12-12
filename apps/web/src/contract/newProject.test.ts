@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { statusHueClash, deriveBrand, contrast, hexToRgb } from "../design/brand.ts";
-import { BRAND_SWATCHES, MARK_CHOICES, githubFrom, newProjectNote, slugFrom } from "./newProject.ts";
+import { BRAND_SWATCHES, MARK_CHOICES, folderNameIssue, githubFrom, markIssue, newProjectNote, slugFrom } from "./newProject.ts";
 
 describe("new project choices", () => {
   it("offers only colours that never look like a status", () => {
@@ -28,6 +28,14 @@ describe("new project choices", () => {
     expect(githubFrom("git@github.com:octocat/hello-world.git")).toBe("octocat/hello-world");
     expect(githubFrom("octocat/hello-world")).toBe("octocat/hello-world");
     expect(githubFrom("not a repo")).toBeNull();
+  });
+
+  it("checks marks and folder names the way the loop does", () => {
+    for (const m of MARK_CHOICES) expect(markIssue(m.mark), m.name).toBeNull();
+    for (const ok of ["👨‍💻", "🏳️‍🌈", "1️⃣", ""]) expect(markIssue(ok), ok).toBeNull();
+    for (const bad of ["K", "🚀🚀", "a.svg"]) expect(markIssue(bad), bad).not.toBeNull();
+    expect(folderNameIssue("kites")).toBeNull();
+    expect(folderNameIssue("../kites")).not.toBeNull();
   });
 
   it("opens the room with what it's for and who to talk to", () => {

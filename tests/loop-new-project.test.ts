@@ -148,6 +148,62 @@ describe("new project: making it", () => {
   });
 });
 
+describe("new project: review findings", () => {
+  it("treats a folder inside another repository as not yet its own, and never touches the parent's origin", async () => {
+    const { loop, root } = setup();
+    execFileSync("git", ["-C", root, "init", "-q"]);
+    const folder = path.join(root, "site");
+    mkdirSync(folder);
+    expect((await loop.browseFolders(folder)).folder.git.repo).toBe(false);
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, github: "octocat/kite-club" });
+    expect(report.did).toContain("Started a git repository.");
+    expect(existsSync(path.join(folder, ".git"))).toBe(true);
+    expect(() => execFileSync("git", ["-C", root, "remote", "get-url", "origin"], { stdio: "pipe" })).toThrow();
+    expect(execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8" }).trim()).toBe("https://github.com/octocat/kite-club.git");
+  });
+
+  it("refuses the projects root itself", async () => {
+    const { loop, root } = setup();
+    await expect(loop.createProjectFromFolder({ ...base, path: root, startGit: false })).rejects.toMatchObject({ code: "invalid" });
+    await expect(loop.createProjectFromFolder({ ...base, path: "", startGit: false })).rejects.toMatchObject({ code: "invalid" });
+    expect(existsSync(path.join(root, "docs"))).toBe(false);
+  });
+
+  it("won't write through a linked docs folder", async () => {
+    const { loop, root } = setup();
+    const outside = temp("loop-new-outside-");
+    const folder = path.join(root, "site");
+    mkdirSync(folder);
+    symlinkSync(outside, path.join(folder, "docs"));
+    await expect(loop.createProjectFromFolder({ ...base, path: folder, startGit: false })).rejects.toMatchObject({ code: "invalid", message: expect.stringMatching(/link/) });
+    expect(existsSync(path.join(outside, "design"))).toBe(false);
+    expect(loop.listProjects()).toEqual([]);
+  });
+
+  it("finishes a project made part way when pressed again, and only then", async () => {
+    const { loop, root } = setup();
+    const folder = path.join(root, "site");
+    mkdirSync(folder);
+    // As if the first press stopped after registering: no index, no board entry.
+    loop.registerProject({ slug: "kite-club", title: "Kite Club", repoPath: folder });
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
+    expect(report.did).toContain("Kite Club was already registered with Arcadia.");
+    expect(report.did).toContain("Put it on the Focus Board.");
+    expect(existsSync(path.join(folder, "docs", "INDEX.md"))).toBe(true);
+    // A new folder made before is resumed too.
+    const made = await loop.createProjectFromFolder({ ...base, slug: "kites", path: root, makeFolder: "kites", startGit: false });
+    const again = await loop.createProjectFromFolder({ ...base, slug: "kites", path: root, makeFolder: "kites", startGit: false });
+    expect(again.path).toBe(made.path);
+    await expect(loop.createProjectFromFolder({ ...base, slug: "other", path: root, makeFolder: "kites", startGit: false })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("takes one emoji of any shape as a mark, and nothing else", async () => {
+    const { markProblem } = await import("../src/loop/newProject.js");
+    for (const ok of ["🚀", "🛰️", "👨‍💻", "🏳️‍🌈", "1️⃣", ""]) expect(markProblem(ok), ok).toBeNull();
+    for (const bad of ["K", "ab", "🚀🚀", "../x", "a.svg"]) expect(markProblem(bad), bad).not.toBeNull();
+  });
+});
+
 describe("new project helpers", () => {
   it("names things from folder names", () => {
     expect(titleFromFolder("martianrover-com3")).toBe("Martianrover Com3");

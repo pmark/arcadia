@@ -63,3 +63,26 @@ export function newProjectNote(title: string, goal: string): string {
   const what = goal.trim() ? ` It's for: ${goal.trim()}` : "";
   return `${title} is new.${what} This is its room. Tell Rowan what you want first, and Rowan will plan it with you. Nothing starts until you say so.`;
 }
+
+/** How many characters a person sees (a family emoji or a flag is one). */
+export function graphemes(text: string): number {
+  return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].length;
+}
+
+/** Why a typed mark isn't one emoji, or null (empty is fine: the name's first letter). Mirrors src/loop/newProject.ts markProblem. */
+export function markIssue(mark: string): string | null {
+  const m = mark.trim();
+  if (!m) return null;
+  if (graphemes(m) !== 1 || [...m].length > 12 || /[./\\\s]/.test(m) || /^[\p{L}\p{N}]$/u.test(m)) return "Just one emoji, please.";
+  return null;
+}
+
+/** Why a new folder's name won't do, or null. Mirrors src/loop/newProject.ts folderNameProblem. */
+export function folderNameIssue(name: string): string | null {
+  const n = name.trim();
+  if (!n) return "Give the new folder a name.";
+  if (n.startsWith(".")) return "A folder name can't start with a dot.";
+  if (/[/\\:\0]/.test(n)) return "A folder name can't have / \\ or : in it.";
+  if (n.length > 100) return "That folder name is too long.";
+  return null;
+}

@@ -39,7 +39,7 @@ import {
 import { fixtureBoard } from "./board.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
-import { newProjectNote } from "../contract/newProject.ts";
+import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
 
 /** A fixture worker finishes this long after its launch, so the board can be seen moving. */
 const FIXTURE_WORK_MS = 8_000;
@@ -368,6 +368,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const base = fixtureResolve(folders, input.path);
       if (!base) throw new OperatorError("not_found", `There's no folder at ${input.path}.`);
       if (!input.title.trim()) throw new OperatorError("invalid", "Give the project a name.");
+      if (input.title.trim().length > 80) throw new OperatorError("invalid", "That name is too long; keep it under 80 letters.");
+      if (markIssue(input.mark)) throw new OperatorError("invalid", "A mark is one emoji.");
+      if (!input.makeFolder && base === "/Users/you") throw new OperatorError("invalid", "~ itself can't be a project. Pick the folder inside it that holds the project.");
+      const folderIssue = input.makeFolder ? folderNameIssue(input.makeFolder) : null;
+      if (folderIssue) throw new OperatorError("invalid", folderIssue);
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.slug)) throw new OperatorError("invalid", "The short name can use only small letters, numbers and dashes.");
       if (!/^#[0-9a-f]{6}$/i.test(input.accent)) throw new OperatorError("invalid", "Pick a colour.");
       const did: string[] = [];

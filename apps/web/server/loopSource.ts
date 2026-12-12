@@ -181,7 +181,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     if (!api.createProjectFromFolder) throw new OperatorError("unavailable", "This loop can't make projects; update the Arcadia checkout.");
     const report = await guardAsync(() => api.createProjectFromFolder!(input));
     try {
-      conversations.append({
+      // A press that finished a project made part way before doesn't greet it twice.
+      if (conversations.read(report.slug).length === 0) conversations.append({
         id: `new-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         project: report.slug,
         at: now().toISOString(),
@@ -500,6 +501,11 @@ function guard<T>(fn: () => T): T {
   }
 }
 
+/** One character as a person sees it (a family emoji or a flag counts as one), and not a letter. */
+function isOneEmoji(text: string): boolean {
+  return [...text].length <= 12 && [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].length === 1;
+}
+
 /** guard for async loop calls; an error carrying a code (NewProjectError) keeps it. */
 async function guardAsync<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -639,7 +645,7 @@ export function readTheme(repoPath: string): Brand | null {
       accent,
       tintAlpha: theme.color?.brand?.tint?.$value?.alpha,
       // An SVG file path isn't inlined yet; a short non-path string is an emoji.
-      mark: mark && !mark.includes(".") && [...mark].length <= 2 ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
+      mark: mark && !mark.includes(".") && isOneEmoji(mark) ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
     };
   } catch {
     return null;
