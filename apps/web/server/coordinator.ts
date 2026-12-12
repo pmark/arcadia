@@ -147,7 +147,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     // The Project's memory: its docs index (and, for a fresh session, where the work stands).
     const docs = await opts.source.docs(slug).catch(() => null);
     // With learning off after the old file was imported (and renamed), its words are still read.
-    const preferences = !opts.learned && opts.stateDir ? (readPreferences(preferencesPath(opts.stateDir)).length ? readPreferences(preferencesPath(opts.stateDir)) : readPreferences(`${preferencesPath(opts.stateDir)}.imported`)) : [];
+    // With learning off after the old file was imported (and renamed), both files are read, the same words once.
+    const preferences = !opts.learned && opts.stateDir ? [...new Set([...readPreferences(`${preferencesPath(opts.stateDir)}.imported`), ...readPreferences(preferencesPath(opts.stateDir))])] : [];
     // A store that can't be read leaves the block out for this turn rather than failing the conversation.
     let learned: string[] | undefined;
     if (opts.learned) {
@@ -180,8 +181,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
   /** The reply without its [L12] citations, and an "applied" mark for each cited learning in force here (counted as used). */
   const applied = (text: string, slug: string, messageId: string): { text: string; marks: LearnedMark[] } => {
+    // With learning off, a reply's words are left exactly as written.
+    if (!opts.learned) return { text, marks: [] };
     const cited = takeCitations(text);
-    if (!opts.learned || cited.ids.length === 0) return { text: cited.text, marks: [] };
+    if (cited.ids.length === 0) return { text: cited.text, marks: [] };
     try {
       const used = opts.learned.markUsed(cited.ids, { project: slug, messageId }, opts.selfSlug);
       return { text: cited.text, marks: used.map((l) => ({ id: l.id, change: "applied", text: l.text, scope: l.scope })) };

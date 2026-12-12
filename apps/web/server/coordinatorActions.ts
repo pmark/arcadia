@@ -18,7 +18,7 @@
  */
 import { plainRefusal } from "./refusals.ts";
 import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
-import { LEARNING_MAX, type LearnedStore } from "./learned.ts";
+import { LEARNING_MAX, redact, type LearnedStore } from "./learned.ts";
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -169,30 +169,33 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
     const gated =
       (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean }>) =>
       async (args: Record<string, unknown>): Promise<string> => {
-        const { quote, ...rest } = args;
+        const { quote, ...raw } = args;
+        // The log never keeps a secret-looking value, whatever the verb (a refused learn included).
+        const rest = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? redact(v) : v]));
+        const logQuote = typeof quote === "string" ? redact(quote) : quote;
         const refused = checkQuote(quote, turn.operatorWords);
         if (refused) {
-          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "refused", reason: refused });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "refused", reason: refused });
           return `Not done. ${refused}`;
         }
         // The attempt is on record before anything changes; if it can't be written, nothing runs.
         try {
-          record({ project: turn.slug, verb: name, args: rest, quote, outcome: "attempt" });
+          record({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "attempt" });
         } catch (error) {
           return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
         }
         let result: { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean };
         try {
           // The body sees the operator's quote too (tell_worker and remember_preference keep their words); the log keeps it apart.
-          result = await body({ ...rest, quote });
+          result = await body({ ...raw, quote });
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
-          safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "failed", reason });
+          safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "failed", reason });
           return notDone(name, reason);
         }
         // From here the action happened: a log or note failure is reported beside it, never as "not done".
         const problems: string[] = [];
-        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
+        if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
           // A quiet verb's mark rides on the coordinator's reply instead of a note of its own.
           if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`, result.parts);
@@ -775,7 +778,7 @@ function learningVerbs(store: LearnedStore, turn: ActionTurn, gated: Gate, selfS
       params: {
         text: { type: "string", description: `What to keep, as a short instruction or fact in the operator's words as far as possible (${LEARNING_MAX} characters or fewer).` },
         kind: KIND_PARAM,
-        scope: SCOPE_PARAM,
+        scope: { ...SCOPE_PARAM, description: `${SCOPE_PARAM.description} Leave out for a preference to keep it everywhere.`, optional: true },
         quote: QUOTE
       },
       run: gated("learn", async ({ text, kind, scope, quote }) => {

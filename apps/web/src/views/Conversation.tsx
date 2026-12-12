@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
+import { LearnedMarks } from "./Learned.tsx";
 import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type PersonaId, type RecordRef } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -288,6 +289,8 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
       );
     case "about":
       return <AboutChip about={part.about} slug={project.slug} />;
+    case "learned":
+      return <LearnedMarks marks={part.marks} slug={project.slug} />;
     default:
       return null;
   }

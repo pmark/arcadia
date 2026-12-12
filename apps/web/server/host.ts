@@ -137,7 +137,7 @@ export const LEARNED_ENV = "ARCADIA_LEARNED";
 /** The host's Learned store, in its web state folder beside the old preferences file it imports once; absent when off or stateless. */
 export function learnedFromEnv(stateDir: string | undefined, env: NodeJS.ProcessEnv = process.env): LearnedStore | undefined {
   if (!stateDir || env[LEARNED_ENV] === "0") return undefined;
-  return new LearnedStore(learnedPath(stateDir), { preferencesFile: preferencesPath(stateDir) });
+  return new LearnedStore(learnedPath(stateDir), { preferencesFile: preferencesPath(stateDir), selfSlug: (env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia" });
 }
 
 /**
