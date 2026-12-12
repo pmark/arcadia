@@ -8,7 +8,7 @@
  * One expanded thing at a time; rows are one line until opened. Never amber:
  * nothing here needs the operator.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { inForce, isQuiet, scopeProject, scopeWords, type LearnedMark, type Learning, type LearningScope } from "../contract/learned.ts";
 import { learnedChanged, useLearned } from "../client/learned.ts";
 import { useRead } from "../client/data.tsx";
@@ -102,16 +102,22 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 
 const proposedMissing = (marks: LearnedMark[], learnings: Learning[]) => marks.some((m) => m.change === "proposed" && !learnings.some((l) => l.id === m.id));
 
+/** Learnings already asked for: however many marks bring one, it causes one read (and none again if it never shows up). */
+const askedFor = new Set<string>();
+/** True when a mark names a learning the view doesn't have yet and hasn't already been read again for. */
+export function refreshFor(marks: LearnedMark[], learnings: Learning[]): boolean {
+  const fresh = marks.filter((m) => !askedFor.has(m.id) && !learnings.some((l) => l.id === m.id));
+  for (const m of fresh) askedFor.add(m.id);
+  return fresh.length > 0;
+}
+
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
-export function LearnedMarks({ marks, slug, at }: { marks: LearnedMark[]; slug: string; at?: string }) {
+export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
   const { view, state, act } = useLearned(slug);
-  // A reply newer than what was read brought a change: the tab, the chip and the portfolio read again, once.
-  const refreshed = useRef(false);
+  // A reply that brings a learning the last read hasn't got: the tab, the chip and the portfolio read again, once per learning.
   useEffect(() => {
-    if (refreshed.current || !at || !view || Date.parse(at) <= Date.parse(view.at)) return;
-    refreshed.current = true;
-    learnedChanged();
-  }, [at, view]);
+    if (view && refreshFor(marks, view.learnings)) learnedChanged();
+  }, [marks, view]);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);
