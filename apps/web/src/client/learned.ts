@@ -1,0 +1,72 @@
+/** Browser side of what Arcadia has learned (src/contract/learned.ts, server/learned.ts). */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
+import { LEARNED_ACT_PATH, LEARNED_PATH, type LearnedAct, type LearnedView, type Learning } from "../contract/learned.ts";
+import { createFixtureLearned } from "../fixtures/learned.ts";
+import { useOverHttp } from "./data.tsx";
+
+export interface LearnedClient {
+  /** null when the host keeps no learnings (off, or an older host). */
+  view(project?: string): Promise<LearnedView | null>;
+  act(input: LearnedAct): Promise<Learning>;
+}
+
+export function httpLearned(base = ""): LearnedClient {
+  return {
+    async view(project) {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${LEARNED_PATH}${project ? `?project=${encodeURIComponent(project)}` : ""}`);
+      if (res.status === 404 || res.status === 503) return null;
+      if (!res.ok) throw new Error(res.statusText);
+      return (await res.json()) as LearnedView;
+    },
+    async act(input) {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${LEARNED_ACT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+      const json = (await res.json().catch(() => ({}))) as Partial<Learning> & { message?: string };
+      if (!res.ok || !json.id) throw new Error(json.message ?? res.statusText);
+      return json as Learning;
+    }
+  };
+}
+
+let fixture: LearnedClient | null = null;
+const CHANGED = "arcadia:learned";
+
+/**
+ * What has been learned, for one Project (what applies there) or the whole
+ * portfolio. Every view on the page reads again when any of them changes one,
+ * and when the conversation brings a new mark.
+ */
+export function useLearned(project?: string): { view: LearnedView | null; state: "reading" | "ready" | "off" | "error"; act: (input: LearnedAct) => Promise<Learning> } {
+  const overHttp = useOverHttp();
+  const client = useRef<LearnedClient>(overHttp ? httpLearned() : (fixture ??= createFixtureLearned()));
+  const [view, setView] = useState<LearnedView | null>(null);
+  const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      void client.current
+        .view(project)
+        .then((v) => {
+          if (!live) return;
+          setView(v);
+          setState(v ? "ready" : "off");
+        })
+        .catch(() => live && setState((s) => (s === "ready" ? s : "error")));
+    };
+    read();
+    window.addEventListener(CHANGED, read);
+    return () => {
+      live = false;
+      window.removeEventListener(CHANGED, read);
+    };
+  }, [project]);
+  const act = useCallback(async (input: LearnedAct) => {
+    const done = await client.current.act(input);
+    window.dispatchEvent(new Event(CHANGED));
+    return done;
+  }, []);
+  return { view, state, act };
+}
+
+/** Tells every Learned view to read again (a reply brought a new mark). */
+export const learnedChanged = () => window.dispatchEvent(new Event(CHANGED));

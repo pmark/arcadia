@@ -3407,3 +3407,254 @@ body:has(.companion-panel[data-room]) .convo-reply {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* ---------- Learned (views/Learned.tsx): ✦ learned, ↺ applied. Ink only, never amber: nothing here needs the operator. ---------- */
+.learned-marks {
+  align-self: flex-start;
+  gap: var(--space-gap-tight);
+  max-width: 100%;
+}
+.learned-mark-row {
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  align-items: flex-start;
+}
+.learned-mark-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-width: 100%;
+}
+.learned-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-subtle);
+  /* On a panel of its own: the sky behind the conversation is too dark for text. */
+  background: var(--color-surface-raised);
+  color: var(--color-ink-secondary);
+  font: inherit;
+  font-size: var(--type-small-size);
+  cursor: pointer;
+  align-self: flex-start;
+}
+span.learned-mark {
+  cursor: default;
+}
+.learned-mark[aria-expanded="true"] {
+  border-color: var(--color-line-strong);
+  color: var(--color-ink-primary);
+}
+.learned-spark {
+  color: var(--color-ink-secondary);
+}
+.learned-detail {
+  gap: var(--space-gap-tight);
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-subtle);
+  font-size: var(--type-small-size);
+}
+.learned-detail q {
+  color: var(--color-ink-primary);
+}
+.learned-applied-line {
+  gap: var(--space-gap-tight);
+  align-items: baseline;
+}
+.learned-actions {
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  align-items: center;
+}
+.learned-proposal {
+  gap: var(--space-gap-tight);
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border: 1px dashed var(--color-line-strong);
+  background: var(--color-surface-raised);
+}
+.learned-ask {
+  margin: 0;
+}
+.learned-ask .glyph {
+  vertical-align: -2px;
+}
+.learned-scope {
+  align-self: flex-start;
+}
+.learned-scope .seg-item {
+  min-height: var(--size-target-min);
+  white-space: nowrap;
+}
+.learned-error {
+  margin: 0;
+  color: var(--color-status-failed);
+}
+.memory-learned {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  color: var(--color-ink-secondary);
+}
+@media (max-width: 700px) {
+  .memory-confirm {
+    display: none;
+  }
+}
+
+/* The Learned views: one-line rows that open in place, one at a time. */
+.learned {
+  gap: 0;
+}
+.learned-section-head {
+  margin: 0;
+  font: inherit;
+}
+.learned-section-head button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-gap-tight);
+  border: 0;
+  border-bottom: 1px solid var(--color-line-subtle);
+  background: none;
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  text-align: left;
+  cursor: pointer;
+}
+.learned-section-count {
+  font-family: var(--font-text);
+  font-weight: 400;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-muted);
+}
+.learned-chevron {
+  color: var(--color-ink-muted);
+  transition: transform var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.learned-section-head button[aria-expanded="true"] .learned-chevron {
+  transform: rotate(90deg);
+}
+.learned-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.learned-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-gap-tight);
+  border: 0;
+  border-bottom: 1px solid var(--color-line-subtle);
+  background: none;
+  color: var(--color-ink-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.learned-kind {
+  flex: none;
+  color: var(--color-ink-secondary);
+}
+.learned-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.learned-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.learned-doubt {
+  font-weight: 700;
+  color: var(--color-ink-secondary);
+  margin-right: var(--space-gap-tight);
+}
+.learned-open {
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-tight) 0 var(--space-gap-related);
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-featured, var(--color-surface-raised));
+}
+.learned-open p {
+  margin: 0;
+}
+.learned-edit {
+  width: 100%;
+  font: inherit;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  resize: vertical;
+}
+.learned-kindline,
+.learned-source,
+.learned-use {
+  color: var(--color-ink-secondary);
+}
+.learned-kindline .glyph,
+.learned-use .glyph {
+  vertical-align: -2px;
+}
+.learned-history ul {
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: var(--space-gap-group);
+  color: var(--color-ink-secondary);
+}
+.learned-empty {
+  padding: var(--space-inset-card);
+  color: var(--color-ink-secondary);
+}
+.learned-page {
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  padding: var(--space-gap-related);
+  gap: var(--space-gap-related);
+}
+.learned-page > .panel {
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+}
+.learned-page-head {
+  align-items: center;
+  gap: var(--space-gap-related);
+}
+.learned-page-head h1 {
+  margin: 0;
+}
+.learned-week {
+  display: inline-flex;
+  gap: var(--space-gap-related);
+  align-items: center;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.learned-week > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
