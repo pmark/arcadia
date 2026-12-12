@@ -48,7 +48,9 @@ export function DecisionCardView({
   const qid = `card-q-${card.id}`;
   const artifacts = card.artifacts ?? [];
   // DESIGN.md §5: one plain sentence on screen; a worker's longer record waits behind a fold.
-  const recordOnly = !sealed && (artifacts.length > 0 || card.body.length > SHORT_BODY);
+  // A permission card ("permit:…") shows the worker's exact command right above Allow, so it is never folded.
+  const permit = card.questionKey.startsWith("permit:");
+  const recordOnly = !sealed && !permit && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
 
@@ -62,7 +64,7 @@ export function DecisionCardView({
         </h3>
       </div>
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && !compact && !recordOnly && <Markdown text={card.body} compact className="t-small" />}
+      {card.body && (!compact || permit) && !recordOnly && <Markdown text={card.body} compact className="t-small" />}
 
       {sealed ? (
         <Sealed card={card} />
