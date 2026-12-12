@@ -94,8 +94,9 @@ export function createFixtureLearned(): LearnedClient {
           if (l.state === "doubted") l.state = "active";
           break;
         case "rescope":
-          if (inForce(l) && input.scope !== l.scope) room(input.scope!);
-          scopeTo(input.scope!);
+          if (!input.scope) throw new Error("Say where it applies: here or everywhere.");
+          if (inForce(l) && input.scope !== l.scope) room(input.scope);
+          scopeTo(input.scope);
           break;
       }
       l.history.push({ at, by: "operator", change: input.act });

@@ -8,7 +8,7 @@
  * One expanded thing at a time; rows are one line until opened. Never amber:
  * nothing here needs the operator.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { inForce, isQuiet, scopeProject, scopeWords, type LearnedMark, type Learning, type LearningScope } from "../contract/learned.ts";
 import { learnedChanged, useLearned } from "../client/learned.ts";
 import { useRead } from "../client/data.tsx";
@@ -102,16 +102,30 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 
 const proposedMissing = (marks: LearnedMark[], learnings: Learning[]) => marks.some((m) => m.change === "proposed" && !learnings.some((l) => l.id === m.id));
 
+/**
+ * Marks this page has already read again for. A mark is one change to one
+ * learning (noted, proposed, changed, forgotten, applied), so a new reply's
+ * marks always bring a read, and a mark seen again (remount, scrolling back)
+ * doesn't. Calls on one page coalesce into one read (client/learned.ts).
+ */
+const seenMarks = new Set<string>();
+const SEEN_MAX = 500;
+const markKey = (m: LearnedMark) => `${m.id}\u0000${m.change}\u0000${m.text}\u0000${m.scope}`;
+/** True when a reply carries a mark this page hasn't read again for yet. */
+export function refreshFor(marks: LearnedMark[]): boolean {
+  const fresh = marks.map(markKey).filter((k) => !seenMarks.has(k));
+  if (seenMarks.size + fresh.length > SEEN_MAX) seenMarks.clear();
+  for (const k of fresh) seenMarks.add(k);
+  return fresh.length > 0;
+}
+
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
-export function LearnedMarks({ marks, slug, at }: { marks: LearnedMark[]; slug: string; at?: string }) {
+export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
   const { view, state, act } = useLearned(slug);
-  // A reply newer than what was read brought a change: the tab, the chip and the portfolio read again, once.
-  const refreshed = useRef(false);
+  // A reply's marks change what's learned: the tab, the chip and the portfolio read again (once per mark, coalesced).
   useEffect(() => {
-    if (refreshed.current || !at || !view || Date.parse(at) <= Date.parse(view.at)) return;
-    refreshed.current = true;
-    learnedChanged();
-  }, [at, view]);
+    if (refreshFor(marks)) learnedChanged();
+  }, [marks]);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);

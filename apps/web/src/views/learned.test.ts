@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { href, parse } from "../client/router.ts";
 import { createFixtureLearned, fixtureLearnings } from "../fixtures/learned.ts";
+import { refreshFor } from "./Learned.tsx";
 import { fixtureConversation } from "../fixtures/data.ts";
 import { appliesIn, isQuiet } from "../contract/learned.ts";
 
@@ -25,6 +26,15 @@ describe("the fixture Learned store", () => {
     const marks = fixtureConversation("ppn").flatMap((m) => m.parts.flatMap((p) => (p.kind === "learned" ? p.marks : [])));
     expect(marks.length).toBeGreaterThan(0);
     for (const m of marks) expect(ids.has(m.id)).toBe(true);
+  });
+
+  it("reads again for each new change a reply brings, once", () => {
+    const mark = { id: "L99", change: "noted" as const, text: "New.", scope: "project:ppn" as const };
+    expect(refreshFor([mark])).toBe(true);
+    expect(refreshFor([mark])).toBe(false);
+    // The same learning changed again (edited, forgotten) is a new mark.
+    expect(refreshFor([{ ...mark, change: "changed", text: "Newer." }])).toBe(true);
+    expect(refreshFor([{ ...mark, change: "forgotten" }])).toBe(true);
   });
 
   it("keeps the store's guards and hands out copies", async () => {
