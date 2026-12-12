@@ -89,10 +89,10 @@ const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0
 /** A password written out after a colon or equals sign, digits or not ("password: hunter2"). */
 const PASSWORD = /\b(passwords?|passphrases?)\s*[:=]\s*(?=\S*[\d!@#$%^&*+=~])\S{4,}/i;
 
-/** Evidence and quotes keep their words, with anything that looks like a secret value blanked. */
 /** The Project that is Arcadia itself on this host (ARCADIA_SELF_PROJECT, default "arcadia"). */
 export const selfProject = (env: NodeJS.ProcessEnv = process.env): string => (env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
 
+/** Evidence and quotes keep their words, with anything that looks like a secret value blanked. */
 export function redact(text: string): string {
   return text.replace(new RegExp(SECRET_VALUE.source, "g"), "[redacted]").replace(new RegExp(PASSWORD.source, "gi"), (m) => m.replace(/\S{4,}$/, "[redacted]")).replace(new RegExp(SECRET.source, "gi"), (m) => m.replace(/["'`]?[^\s"'`]{8,}$/, "[redacted]"));
 }

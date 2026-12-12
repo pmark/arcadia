@@ -94,5 +94,14 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
   return { view, state, act };
 }
 
+let pending = false;
 /** Tells every Learned view to read again (a reply brought a new mark). */
-export const learnedChanged = changed;
+export const learnedChanged = (): void => {
+  // Many marks mounting together ask once.
+  if (pending) return;
+  pending = true;
+  queueMicrotask(() => {
+    pending = false;
+    changed();
+  });
+};

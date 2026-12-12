@@ -767,7 +767,7 @@ function learningVerbs(store: LearnedStore, turn: ActionTurn, gated: Gate, selfS
   /** A learning this Project may change: its own, or one for everywhere. */
   const mine = (id: string): Learning => {
     const l = store.get(id);
-    if (!l || (l.scope !== "everywhere" && l.scope !== `project:${turn.slug}` && !(l.scope === "arcadia" && turn.slug === (selfSlug ?? "arcadia")))) throw new Error(`No learning ${id} applies here.`);
+    if (!l || (l.scope !== "everywhere" && l.scope !== `project:${turn.slug}` && !(l.scope === "arcadia" && turn.slug === (selfSlug ?? selfProject())))) throw new Error(`No learning ${id} applies here.`);
     return l;
   };
   return [

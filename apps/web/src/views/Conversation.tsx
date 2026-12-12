@@ -16,6 +16,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { FULL_SCOPE } from "../client/labs.ts";
+import { JumpToEnd } from "../components/JumpToEnd.tsx";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { sameItem } from "../client/ask.ts";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
@@ -117,6 +118,7 @@ export function Conversation({ project, people }: { project: FullProject; people
         {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
       <div ref={end} className="convo-end" />
+      <JumpToEnd end={end} className="jump-end-page" />
       {/* The composer lives in the floating companion (components/Companion.tsx), folded until it's wanted. */}
       <button type="button" className="btn convo-reply" onClick={() => openCompanion({ open: true, slug })}>
         <ReplyGlyph />
@@ -237,7 +239,7 @@ function Message({
         )}
         <PictureStrip pictures={pictures} />
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} at={message.at} />
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -248,7 +250,7 @@ function Message({
   );
 }
 
-function Part({ part, project, cards, pinnedId, people, at }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[]; at?: string }) {
+function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
   // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
   if (part.kind === "ref" && part.ref.kind === "task") {
     const id = part.ref.id;
@@ -290,7 +292,7 @@ function Part({ part, project, cards, pinnedId, people, at }: { part: MessagePar
     case "about":
       return <AboutChip about={part.about} slug={project.slug} />;
     case "learned":
-      return <LearnedMarks marks={part.marks} slug={project.slug} at={at} />;
+      return <LearnedMarks marks={part.marks} slug={project.slug} />;
     default:
       return null;
   }
