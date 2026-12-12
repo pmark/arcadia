@@ -276,6 +276,18 @@ describe("starting work from the conversation", () => {
     expect((await s.source.project("ppn")).tasks.find((t) => t.id === task.id)?.status).toBe("skipped");
   });
 
+  it("tells a running worker the operator's words as a note", async () => {
+    const s = setup("Tell Ellis to use pnpm, not npm");
+    await s.verb("start_task").run({ title: "Fix the reminder email", acceptance: "The email names the practice", persona: "ellis", quote: "Tell Ellis" });
+    const task = (await s.source.project("ppn")).tasks.find((t) => t.title === "Fix the reminder email")!;
+    const attempts = task.attempts.length;
+    expect(await s.verb("tell_worker").run({ taskId: task.id, message: "Use pnpm, not npm.", quote: "use pnpm, not npm" })).toBe("Told Ellis on “Fix the reminder email”; it picks this up after its next step.");
+    const after = (await s.source.project("ppn")).tasks.find((t) => t.id === task.id)!;
+    expect(after.status).toBe("running");
+    expect(after.attempts).toHaveLength(attempts);
+    expect(await s.verb("tell_worker").run({ taskId: task.id, message: "Delete the repo", quote: "delete the repo" })).toMatch(/^Not done\. Those words aren't/);
+  });
+
   it("refuses without the operator's word, criteria, or a worker persona", async () => {
     const s = setup(WORDS);
     expect(await s.verb("start_task").run({ title: "Rewrite billing", acceptance: "Done", quote: "rewrite billing" })).toMatch(/^Not done\. Those words aren't/);

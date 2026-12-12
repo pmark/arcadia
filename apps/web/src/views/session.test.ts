@@ -31,12 +31,15 @@ describe("task session view", () => {
     expect([duration(1), duration(45), duration(1459)]).toEqual(["1 minute", "45 minutes", "24 hours"]);
   });
 
-  it("resumes a finished fixture session and refuses a running one", async () => {
+  it("resumes a finished fixture session and takes a note for a running one", async () => {
     const source = createFixtureSource();
     const project = await source.project("ppn");
     const running = project.tasks.find((t) => t.status === "running")!;
     expect((await source.taskSession("ppn", running.id)).resumeRefusal).toMatch(/running/);
-    await expect(source.resumeTask("ppn", running.id, "more")).rejects.toMatchObject({ code: "conflict" });
+    const attempts = running.attempts.length;
+    await source.resumeTask("ppn", running.id, "Use pnpm.");
+    expect((await source.project("ppn")).tasks.find((t) => t.id === running.id)?.attempts).toHaveLength(attempts);
+    expect((await source.taskSession("ppn", running.id)).entries.find((e) => e.kind === "said")).toMatchObject({ text: "Use pnpm." });
     const done = project.tasks.find((t) => t.status === "done")!;
     const before = await source.taskSession("ppn", done.id);
     expect(before.resumeRefusal).toBeNull();

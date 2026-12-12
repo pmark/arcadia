@@ -1,0 +1,115 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { notesFlags, notesHookPath, waitingNotes, writeNote } from "../src/loop/notes.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-notes-"));
+  temporary.push(dir);
+  return dir;
+}
+
+/** Runs the hook the way Claude Code does: the event as JSON on stdin, the notes folder as its argument. */
+function runHook(dir: string, event: string): unknown {
+  const result = spawnSync(process.execPath, [notesHookPath() ?? "", dir], { input: JSON.stringify({ hook_event_name: event, session_id: "s1" }), encoding: "utf8" });
+  expect(result.status).toBe(0);
+  return result.stdout.trim() ? JSON.parse(result.stdout) : null;
+}
+
+describe("notes hook", () => {
+  it("hands each note over once, after a step or before the worker stops", () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    expect(runHook(dir, "PostToolUse")).toBeNull();
+
+    writeNote(dir, "Use pnpm, not npm.", new Date("2026-12-12T08:00:00Z"));
+    const after = runHook(dir, "PostToolUse") as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
+    expect(after.hookSpecificOutput.hookEventName).toBe("PostToolUse");
+    expect(after.hookSpecificOutput.additionalContext).toContain("The operator sent you a note while you work:\n\nUse pnpm, not npm.");
+    expect(waitingNotes(dir)).toEqual([]);
+    expect(runHook(dir, "PostToolUse")).toBeNull();
+
+    writeNote(dir, "Stop after the tests pass.", new Date("2026-12-12T08:01:00Z"));
+    writeNote(dir, "And open the PR as a draft.", new Date("2026-12-12T08:02:00Z"));
+    const stop = runHook(dir, "Stop") as { decision: string; reason: string };
+    expect(stop.decision).toBe("block");
+    expect(stop.reason).toContain("- Stop after the tests pass.\n- And open the PR as a draft.");
+    expect(runHook(dir, "Stop")).toBeNull();
+    expect(readdirSync(dir).filter((name) => name.endsWith(".delivered"))).toHaveLength(3);
+  });
+
+  it("is importable without running, and refuses empty or long notes", async () => {
+    const hook = (await import(pathToFileURL(notesHookPath() ?? "").href)) as { hookOutput: (event: string, notes: string[]) => unknown };
+    expect(hook.hookOutput("PostToolUse", [])).toBeNull();
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    expect(() => writeNote(dir, "  ")).toThrow(/Say something/);
+    expect(() => writeNote(dir, "x".repeat(4001))).toThrow(/under 4000/);
+    expect(() => writeNote(path.join(dir, "missing"), "hi")).toThrow(/can't take notes/);
+  });
+
+  it("configures both hooks in the worker's settings", () => {
+    const run = tempDir();
+    expect(notesFlags(run, {}, "/usr/bin/node")).toEqual(["--settings", path.join(run, "settings.json")]);
+    const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
+    expect(Object.keys(settings.hooks)).toEqual(["PostToolUse", "Stop"]);
+    expect(settings.hooks.PostToolUse[0].matcher).toBe("*");
+    expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes'$/);
+    expect(existsSync(path.join(run, "notes"))).toBe(true);
+    expect(notesFlags(tempDir(), { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+  });
+});
+
+class NotingLauncher implements WorkerLauncher {
+  readonly name = "noting";
+  started = 0;
+  constructor(readonly notes: string | null) {}
+  async start(_request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.started += 1;
+    return { id: `w${this.started}`, sessionId: "0f9e6c1a-3b2d-4c5e-8f70-112233445566" };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return null;
+  }
+  notesDir(): string | null {
+    return this.notes;
+  }
+}
+
+describe("telling a running worker", () => {
+  function setup(notes: string | null) {
+    const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new NotingLauncher(notes);
+    return { api, task, launcher, deps: { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) } };
+  }
+
+  it("leaves a note instead of starting a second worker", async () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    const { api, task, launcher, deps } = setup(dir);
+    const launched = await api.launchTask("ppn", task.id, deps);
+    const result = await api.resumeTask("ppn", task.id, "Use the observability block from the docs.", deps);
+    expect(result.attemptId).toBe(launched.attemptId);
+    expect(launcher.started).toBe(1);
+    expect(waitingNotes(dir)).toHaveLength(1);
+    expect(readFileSync(path.join(dir, waitingNotes(dir)[0]), "utf8")).toBe("Use the observability block from the docs.\n");
+  });
+
+  it("says plainly when the worker can't take notes", async () => {
+    const { api, task, deps } = setup(null);
+    await api.launchTask("ppn", task.id, deps);
+    await expect(api.resumeTask("ppn", task.id, "hello", deps)).rejects.toThrow(/can't take notes while it runs/);
+  });
+});

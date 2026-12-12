@@ -1,0 +1,89 @@
+/**
+ * Notes to a running worker. The operator (or Rowan, on the operator's word)
+ * can say something to a worker while it works, the way a Claude Project
+ * thread takes a message mid-task. A worker runs Claude Code in print mode
+ * with no input channel, so the note travels through two Claude Code hooks
+ * configured in the worker's run folder (settings.json, passed with
+ * --settings):
+ *
+ *   PostToolUse  after each tool call, any waiting note is added to the
+ *                worker's context (additionalContext)
+ *   Stop         a note that arrives as the worker is about to finish keeps
+ *                it going, with the note as the reason
+ *
+ * Files, in <run folder>/notes/: <time>-<id>.md is a waiting note; the hook
+ * renames it to .delivered when the worker has it. See
+ * scripts/loop-notes-hook.mjs.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const NOTE_MAX = 4000;
+/** ARCADIA_WORKER_NOTES=0 turns notes off: running workers can't be written to, as before. */
+export const WORKER_NOTES_ENV = "ARCADIA_WORKER_NOTES";
+
+export function workerNotesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[WORKER_NOTES_ENV] !== "0";
+}
+
+export function notesDirOf(runDir: string): string {
+  return path.join(runDir, "notes");
+}
+
+/** The hook script, from the source tree (tsx) or the built dist/ tree; null when neither is there. */
+export function notesHookPath(): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [path.join(here, "..", "..", "scripts", "loop-notes-hook.mjs"), path.join(here, "..", "scripts", "loop-notes-hook.mjs")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Writes <run folder>/settings.json with the two hooks and returns the Claude
+ * Code flags that load it. Empty when notes are off or the hook can't be
+ * found, so the worker still starts.
+ */
+export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
+  const hook = notesHookPath();
+  if (!hook || !workerNotesEnabled(env)) return [];
+  const dir = notesDirOf(runDir);
+  mkdirSync(dir, { recursive: true });
+  const command = [nodePath, hook, dir].map(shellQuote).join(" ");
+  const settings = {
+    hooks: {
+      PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }],
+      Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }]
+    }
+  };
+  const file = path.join(runDir, "settings.json");
+  writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  return ["--settings", file];
+}
+
+/** Leaves a note for a running worker. Returns the note's file name. */
+export function writeNote(notesDir: string, text: string, now: Date = new Date()): string {
+  const body = text.trim();
+  if (!body) throw new Error("Say something for the worker to pick up.");
+  if (body.length > NOTE_MAX) throw new Error(`Keep the note under ${NOTE_MAX} characters.`);
+  if (!existsSync(notesDir)) throw new Error("This worker can't take notes while it runs.");
+  const name = `${now.getTime().toString().padStart(15, "0")}-${randomUUID().slice(0, 8)}.md`;
+  const temp = path.join(notesDir, `.${name}.tmp`);
+  writeFileSync(temp, `${body}\n`, "utf8");
+  // Appears whole or not at all: the hook never reads half a note.
+  linkSync(temp, path.join(notesDir, name));
+  rmSync(temp, { force: true });
+  return name;
+}
+
+/** Notes still waiting for the worker, oldest first. */
+export function waitingNotes(notesDir: string): string[] {
+  if (!existsSync(notesDir)) return [];
+  return readdirSync(notesDir).filter((name) => /^\d{15}-[0-9a-f]{8}\.md$/.test(name)).sort();
+}

@@ -12,6 +12,7 @@
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
+import { writeNote } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
@@ -789,6 +790,9 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
   const text = message.trim();
   if (!text) throw new Error("Say something for the worker to pick up.");
   if (text.length > RESUME_MESSAGE_MAX) throw new Error(`Keep the message under ${RESUME_MESSAGE_MAX} characters.`);
+  // A worker that is still running takes the words as a note, mid-task, instead of a new attempt.
+  const current = deps.store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  if (current?.status === "running") return noteToWorker(deps, slug, taskId, text);
   return withLaunchLock(deps, async () => {
     const project = deps.store.requireProject(slug);
     const task = project.tasks.find((item) => item.id === taskId);
@@ -835,6 +839,24 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     recordHandle(deps.store, slug, task.id, attemptId, { id: handle.id, sessionId: handle.sessionId ?? from.sessionId }, at);
     return { taskId: task.id, attemptId, persona: task.persona };
   }, lockWaitMs);
+}
+
+/**
+ * The operator's words to a worker that is running: left as a note it picks
+ * up after its next step, or before it finishes (notes.ts). Starts nothing,
+ * so no rail is involved; the worker's own allow and deny lists still apply.
+ */
+export function noteToWorker(deps: Pick<TickDeps, "store" | "launcher" | "now">, slug: string, taskId: string, message: string): LaunchResult {
+  const now = deps.now ?? (() => new Date());
+  const task = deps.store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
+  const attempt = task.attempts.at(-1);
+  if (task.status !== "running" || !attempt || attempt.endedAt !== null) throw new Error(`"${task.title}" isn't running, so there's no worker to tell.`);
+  if (!attempt.workerId) throw new Error(`"${task.title}" is still starting; try again in a moment.`);
+  const dir = deps.launcher.notesDir?.({ id: attempt.workerId }) ?? null;
+  if (!dir) throw new Error(`"${task.title}" is running, and this worker can't take notes while it runs. Once it stops, write again to pick its session back up.`);
+  writeNote(dir, message, now());
+  return { taskId: task.id, attemptId: attempt.id, persona: task.persona };
 }
 
 function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {
