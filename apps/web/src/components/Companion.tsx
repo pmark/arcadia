@@ -27,6 +27,7 @@ import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { Failed } from "./Reading.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 
 const SEEN_KEY = "arcadia.companion.seen";
@@ -370,6 +371,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
 
   // Keep the newest line in view as the thread grows or the reply streams in.
   const body = useRef<HTMLDivElement>(null);
+  const bodyEnd = useRef<HTMLDivElement>(null);
   const tail = `${slug}:${thread?.length ?? 0}:${turn?.text.length ?? 0}:${turn?.reply ? 1 : 0}`;
   useEffect(() => {
     const el = body.current;
@@ -519,6 +521,8 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
             Open the whole conversation in {titleOf(slug)}
           </a>
         )}
+        <div ref={bodyEnd} className="companion-body-end" />
+        <JumpToEnd end={bodyEnd} root={body} className="jump-end-panel" />
       </div>
 
       <AskBox
