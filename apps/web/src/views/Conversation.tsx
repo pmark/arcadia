@@ -237,7 +237,7 @@ function Message({
         )}
         <PictureStrip pictures={pictures} />
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
+          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} at={message.at} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -248,7 +248,7 @@ function Message({
   );
 }
 
-function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
+function Part({ part, project, cards, pinnedId, people, at }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[]; at?: string }) {
   // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
   if (part.kind === "ref" && part.ref.kind === "task") {
     const id = part.ref.id;
@@ -290,7 +290,7 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
     case "about":
       return <AboutChip about={part.about} slug={project.slug} />;
     case "learned":
-      return <LearnedMarks marks={part.marks} slug={project.slug} />;
+      return <LearnedMarks marks={part.marks} slug={project.slug} at={at} />;
     default:
       return null;
   }

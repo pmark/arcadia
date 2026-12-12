@@ -22,6 +22,7 @@ import { withFileLock, writeJsonAtomic } from "../../../src/loop/store.ts";
 import {
   appliesIn,
   inForce,
+  MAX_ACTIVE_PER_SCOPE,
   isQuiet,
   scopeProject,
   scopeWords,
@@ -34,7 +35,7 @@ import {
 
 export const LEARNED_FILE = "learned.json";
 export const LEARNING_MAX = 300;
-export const MAX_ACTIVE_PER_SCOPE = 200;
+export { MAX_ACTIVE_PER_SCOPE };
 export const MAX_OPEN_PROPOSALS = 3;
 export const PROPOSAL_LAPSE_DAYS = 14;
 /** What a coordinator turn gets: at most this many lines and bytes; the rest are counted and found with recall_learnings. */
@@ -89,6 +90,9 @@ const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0
 const PASSWORD = /\b(passwords?|passphrases?)\s*[:=]\s*(?=\S*[\d!@#$%^&*+=~])\S{4,}/i;
 
 /** Evidence and quotes keep their words, with anything that looks like a secret value blanked. */
+/** The Project that is Arcadia itself on this host (ARCADIA_SELF_PROJECT, default "arcadia"). */
+export const selfProject = (env: NodeJS.ProcessEnv = process.env): string => (env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+
 export function redact(text: string): string {
   return text.replace(new RegExp(SECRET_VALUE.source, "g"), "[redacted]").replace(new RegExp(PASSWORD.source, "gi"), (m) => m.replace(/\S{4,}$/, "[redacted]")).replace(new RegExp(SECRET.source, "gi"), (m) => m.replace(/["'`]?[^\s"'`]{8,}$/, "[redacted]"));
 }
@@ -216,13 +220,14 @@ export class LearnedStore {
           // A replaced learning stays retired while what replaced it is in force: two would contradict.
           const successor = f.learnings.find((x) => x.replaces === l.id && inForce(x));
           if (successor) throw new Error(`${l.id} was replaced by ${successor.id}; forget ${successor.id} first.`);
-          assertRoom(f, l.scope);
+          // What it replaces leaves as it comes back: in the same scope the pair needs no new room.
+          assertRoom(f, l.scope, l.replaces);
           // The operator's own hand bringing it back keeps it: a restored proposal is in force, not left to lapse again.
           l.state = "active";
           delete l.retiredWhy;
           l.history.push({ at, by, change: "restored" });
           // Restored, a replacement replaces again.
-          if (l.replaces) retire(f, l.replaces, "replaced", by, at);
+          if (l.replaces) retire(f, l.replaces, "replaced", by, at, `${l.id} restored`);
           break;
         }
         case "edit": {
@@ -350,8 +355,8 @@ export function decide(input: Pick<CaptureInput, "kind" | "scope" | "by" | "how"
 }
 
 /** At most MAX_ACTIVE_PER_SCOPE in force per scope, however a learning comes into force. */
-function assertRoom(f: LearnedFile, scope: LearningScope): void {
-  if (f.learnings.filter((l) => l.scope === scope && inForce(l)).length >= MAX_ACTIVE_PER_SCOPE) throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
+function assertRoom(f: LearnedFile, scope: LearningScope, leaving?: string): void {
+  if (f.learnings.filter((l) => l.scope === scope && inForce(l) && l.id !== leaving).length >= MAX_ACTIVE_PER_SCOPE) throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
 }
 
 function setScope(l: Learning, scope: LearningScope, selfSlug = "arcadia"): void {
@@ -361,10 +366,10 @@ function setScope(l: Learning, scope: LearningScope, selfSlug = "arcadia"): void
   l.scope = scope;
 }
 
-function retire(f: LearnedFile, id: string, why: NonNullable<Learning["retiredWhy"]>, by: string, at: string): void {
+function retire(f: LearnedFile, id: string, why: NonNullable<Learning["retiredWhy"]>, by: string, at: string, because?: string): void {
   const l = f.learnings.find((x) => x.id === id);
   if (!l || l.state === "retired") return;
-  l.history.push({ at, by, change: `retired: ${why}`, before: l.state });
+  l.history.push({ at, by, change: `retired: ${why}${because ? ` (${because})` : ""}`, before: l.state });
   l.state = "retired";
   l.retiredWhy = why;
 }

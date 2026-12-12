@@ -6,7 +6,7 @@ import type { ConversationMessage } from "../src/contract/operator.ts";
 import type { LearnedMark } from "../src/contract/learned.ts";
 import { checkLearnedAct } from "../src/contract/learned.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import { LearnedStore, decide, learnedLines, refusal, takeCitations } from "./learned.ts";
+import { LearnedStore, MAX_ACTIVE_PER_SCOPE, decide, learnedLines, refusal, selfProject, takeCitations } from "./learned.ts";
 import { createCoordinatorActions, type CoordinatorAction } from "./coordinatorActions.ts";
 import { memoryForTurn } from "./memory.ts";
 
@@ -365,6 +365,25 @@ describe("CodeRabbit notes on #3467", () => {
     expect(store.get("L2")!.retiredWhy).toBe("lapsed");
     store.act({ id: "L2", act: "restore" });
     expect(store.get("L1")).toMatchObject({ state: "retired", retiredWhy: "replaced" });
+  });
+
+  it("restores a replacement at the cap (the pair needs no new room) and says why the original left", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    for (let i = 0; i < MAX_ACTIVE_PER_SCOPE - 2; i++) store.capture({ text: `Fact ${i}.`, kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    const old = store.capture({ text: "Node 20.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } }).learning;
+    const next = store.capture({ text: "Node 22.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", replaces: old.id, ref: { project: "ppn" } }).learning;
+    store.act({ id: next.id, act: "forget" });
+    store.act({ id: old.id, act: "restore" });
+    store.capture({ text: "One more fact.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    expect(store.forProject("ppn").filter((l) => l.state === "active")).toHaveLength(MAX_ACTIVE_PER_SCOPE);
+    expect(store.act({ id: next.id, act: "restore" })).toMatchObject({ state: "active" });
+    expect(store.get(old.id)!.history.at(-1)!.change).toBe(`retired: replaced (${next.id} restored)`);
+  });
+
+  it("reads the Arcadia Project's slug from one place", () => {
+    expect(selfProject({})).toBe("arcadia");
+    expect(selfProject({ ARCADIA_SELF_PROJECT: " me " })).toBe("me");
+    expect(selfProject({ ARCADIA_SELF_PROJECT: " " })).toBe("arcadia");
   });
 
   it("keeps the whole block within its UTF-8 byte budget", () => {

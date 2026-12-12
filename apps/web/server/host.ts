@@ -26,7 +26,7 @@ import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type PullRequests } from "./coordinatorActions.ts";
 import { preferencesPath } from "./preferences.ts";
-import { LearnedStore, learnedPath } from "./learned.ts";
+import { LearnedStore, learnedPath, selfProject } from "./learned.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
 import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
@@ -113,7 +113,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
         : null;
   if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
   const learned = opts.learned ?? learnedFromEnv(opts.stateDir, env);
-  const selfSlug = (env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+  const selfSlug = selfProject(env);
   const actions =
     env[COORDINATOR_ACTIONS_ENV] === "1" && opts.stateDir
       ? createCoordinatorActions({
@@ -137,7 +137,7 @@ export const LEARNED_ENV = "ARCADIA_LEARNED";
 /** The host's Learned store, in its web state folder beside the old preferences file it imports once; absent when off or stateless. */
 export function learnedFromEnv(stateDir: string | undefined, env: NodeJS.ProcessEnv = process.env): LearnedStore | undefined {
   if (!stateDir || env[LEARNED_ENV] === "0") return undefined;
-  return new LearnedStore(learnedPath(stateDir), { preferencesFile: preferencesPath(stateDir), selfSlug: (env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia" });
+  return new LearnedStore(learnedPath(stateDir), { preferencesFile: preferencesPath(stateDir), selfSlug: selfProject(env) });
 }
 
 /**

@@ -18,7 +18,7 @@
  */
 import { plainRefusal } from "./refusals.ts";
 import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
-import { LEARNING_MAX, redact, type LearnedStore } from "./learned.ts";
+import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.ts";
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -198,7 +198,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
           // A quiet verb's mark rides on the coordinator's reply instead of a note of its own.
-          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(quote).trim()}”)`, result.parts);
+          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
@@ -450,7 +450,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("log_arcadia_problem", async ({ title, problem }) => {
           if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
           if (typeof problem !== "string" || !problem.trim()) throw new Error("problem is required.");
-          const self = (process.env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+          const self = opts.selfSlug ?? selfProject();
           const projects = (await opts.source.portfolio()).projects;
           if (!projects.some((p) => p.slug === self)) throw new Error(`Arcadia isn't registered as a Project on this machine (no "${self}" Project), so there is nowhere to log it. Tell the operator in one sentence; don't hand them a command.`);
           // One line in the quick-task syntax (model.ts parseQuickTask): a "plan: title -- criterion" with nothing in the words read as syntax.

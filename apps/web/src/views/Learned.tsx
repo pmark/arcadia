@@ -8,9 +8,9 @@
  * One expanded thing at a time; rows are one line until opened. Never amber:
  * nothing here needs the operator.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { inForce, isQuiet, scopeProject, scopeWords, type LearnedMark, type Learning, type LearningScope } from "../contract/learned.ts";
-import { useLearned } from "../client/learned.ts";
+import { learnedChanged, useLearned } from "../client/learned.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
@@ -103,8 +103,15 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 const proposedMissing = (marks: LearnedMark[], learnings: Learning[]) => marks.some((m) => m.change === "proposed" && !learnings.some((l) => l.id === m.id));
 
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
-export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
+export function LearnedMarks({ marks, slug, at }: { marks: LearnedMark[]; slug: string; at?: string }) {
   const { view, state, act } = useLearned(slug);
+  // A reply newer than what was read brought a change: the tab, the chip and the portfolio read again, once.
+  const refreshed = useRef(false);
+  useEffect(() => {
+    if (refreshed.current || !at || !view || Date.parse(at) <= Date.parse(view.at)) return;
+    refreshed.current = true;
+    learnedChanged();
+  }, [at, view]);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);
@@ -470,7 +477,7 @@ export function LearnedPortfolio() {
   const usedThisWeek = all.filter((l) => l.use.lastAt && Date.parse(l.use.lastAt) >= week).length;
   const toConfirm = live.filter((l) => l.state === "proposed");
   const everywhere = live.filter((l) => l.scope === "everywhere" && l.state !== "proposed");
-  const problems = live.filter((l) => l.scope === "arcadia");
+  const problems = live.filter((l) => l.scope === "arcadia" && l.state !== "proposed");
   const projects = [...new Set(live.map((l) => scopeProject(l.scope)).filter((s): s is string => !!s))].sort((a, b) => title(a).localeCompare(title(b)));
   const row = (l: Learning) => <LearningRow key={`${l.id}:${l.text}`} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} />;
   const summary = [newThisWeek ? `${newThisWeek} learned` : "", usedThisWeek ? `${usedThisWeek} used` : ""].filter(Boolean).join(", ");
