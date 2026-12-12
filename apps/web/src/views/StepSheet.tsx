@@ -130,9 +130,19 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
   const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
+  const list = useRef<HTMLOListElement>(null);
   const toggle = (i: number) => {
+    // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
+    const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
     void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i) })).then((updated) => {
-      if (updated) setTicks(ticksFromSave(updated.checked ?? []));
+      if (!updated) return;
+      setTicks(ticksFromSave(updated.checked ?? []));
+      if (fromDone)
+        requestAnimationFrame(() => {
+          const el = list.current;
+          const next = el?.querySelector<HTMLElement>(".instruction-next") ?? el?.querySelectorAll<HTMLElement>(".tick")[i];
+          next?.focus();
+        });
     });
   };
   return (
@@ -156,7 +166,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
 
       <ReadAloud step={step} index={current} />
 
-      <ol className="instructions" aria-label="Parts">
+      <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
           <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)} />
         ))}
@@ -238,7 +248,7 @@ function Instruction({
       </button>
       <div className="instruction-body stack" style={{ gap: "var(--space-gap-tight)" }}>
         <p className="instruction-text">{line.text}</p>
-        {!checked && line.command && <CopyBlock text={line.command} label={`step ${index + 1} command`} />}
+        {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
         {!checked && line.link && host && (
           <a className="btn instruction-link" href={line.link} target="_blank" rel="noreferrer">
             Open {host}
@@ -274,7 +284,7 @@ function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
   const line = index >= 0 ? lines[index] : undefined;
   const words = line
     ? `Part ${index + 1} of ${lines.length}. ${line.text}${line.command ? ` The text to copy is: ${line.command}` : ""}`
-    : `${step.title}. Every step is ticked. Mark it done when you're happy.`;
+    : `${step.title}. Every part is ticked. Mark it done when you're happy.`;
   const toggle = () => {
     const synth = window.speechSynthesis;
     if (speaking) {

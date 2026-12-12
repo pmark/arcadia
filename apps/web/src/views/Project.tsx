@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
 import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -36,17 +36,30 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   }, [tab]);
   // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
   // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
+  // One pending focus move at a time, dropped if another choice or a navigation comes first.
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const show = (next: "talk" | "map") => {
     setPane(next);
     const sel = next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
-    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(sel)?.focus()));
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(`.project[data-pane="${next}"] ${sel}`);
+        el?.focus();
+      });
+    });
   };
-  // The voice preview's "show the conversation" on a phone.
+  // Voice: "show the conversation" / "show the map". Going back to the conversation leaves Docs or Crew out of the address too.
   useEffect(() => {
-    const on = (e: Event) => setPane((e as CustomEvent<"talk" | "map">).detail === "talk" ? "talk" : "map");
+    const on = (e: Event) => {
+      const talk = (e as CustomEvent<"talk" | "map">).detail === "talk";
+      if (talk && (tab === "docs" || tab === "crew")) go({ name: "project", slug, tab: "map", sheet });
+      setPane(talk ? "talk" : "map");
+    };
     window.addEventListener("arcadia:pane", on);
     return () => window.removeEventListener("arcadia:pane", on);
-  }, []);
+  }, [tab, slug, sheet]);
 
   if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
   const p = project.data;

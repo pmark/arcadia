@@ -59,7 +59,7 @@ export function Conversation({ project, people }: { project: FullProject; people
       )}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data
-          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId)
+          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId && !onlyHidden(m))
           .map((m) => (
             <Message key={m.id} message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
           ))}
@@ -79,6 +79,9 @@ export function Conversation({ project, people }: { project: FullProject; people
 }
 
 /** A speech bubble with a tail: the way into the companion's composer. */
+/** Beta 1 leaves proposals out: a message that only pointed at one has nothing left to show. */
+const onlyHidden = (m: ConversationMessage) => !FULL_SCOPE && m.parts.length > 0 && m.parts.every((p) => p.kind === "ref" && p.ref.kind === "proposal");
+
 export function ReplyGlyph() {
   return (
     <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">

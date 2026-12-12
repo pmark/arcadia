@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { OperatorError, type LoopTask, type Persona, type SessionEntry, type TaskSession } from "../contract/operator.ts";
 import { useRead, useRefreshEvery, useWrite, type Read } from "../client/data.tsx";
 import { href } from "../client/router.ts";
@@ -315,6 +315,8 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
   const [text, setText] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const live = session.running;
+  // "Sent" belongs to the running worker: once it stops, the Resume form's own hint returns.
+  useEffect(() => setSent(null), [live]);
   // A running task's refusal still reads "running": check running first.
   if (!live && session.resumeRefusal) {
     return (
@@ -368,8 +370,11 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
           {live ? "Send" : "Resume"}
         </button>
       </form>
-      <p id={`${id}-hint`} className="t-small" style={{ margin: 0 }} role="status">
+      <p id={`${id}-hint`} className="t-small" style={{ margin: 0 }}>
         {sent ?? (live ? `${who} is working and gets this after the next step.` : "Sending starts a new attempt that picks up this same session.")}
+      </p>
+      <p className="sr-only" role="status">
+        {sent}
       </p>
       {error && <Failed error={error instanceof OperatorError ? error : new Error(error.message)} />}
     </>
