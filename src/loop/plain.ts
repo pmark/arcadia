@@ -100,6 +100,17 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     if (!file) return unknown();
     if (rulesFile(file)) return rulesRow();
     if (secretFile(file)) return keysRow();
+    if (inside(file, context.workspace) && buildFile(file)) {
+      return {
+        sentence: `The builder wants to change how ${(context.project && plainName(context.project)) || "the project"} builds or checks itself.`,
+        happens: "The steps that build and check the project change",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: DONT_ALLOW
+      };
+    }
     if (inside(file, context.workspace)) {
       const name = nameOf(file);
       return {
@@ -652,6 +663,8 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
 /** Reading files: a secret is a key, anything outside its own copy is more than one sentence can say. */
 function readPaths(files: string[], where: Where): Piece {
   if (files.some((file) => secretFile(file))) return { kind: "keys" };
+  // A glob or a git "rev:path" can reach a secret no plain name shows.
+  if (files.some((file) => /[*?[{:]/.test(file))) return { kind: "unknown" };
   return files.every((file) => resolveAll(file, where) !== null) ? { kind: "look" } : { kind: "unknown" };
 }
 
@@ -729,11 +742,12 @@ function gitPiece(args: string[]): Piece {
     case "merge-base":
       return { kind: "look" };
     case "branch":
-      return flags.some((flag) => /^-(d|D|m|M|c|C|f)$|^--(delete|move|copy|force)/.test(flag)) ? { kind: "unknown" } : { kind: "look" };
+      // Only listing is looking: a name, -u or any other flag writes refs or config.
+      return rest.every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--verbose|--show-current|--no-color)$/.test(arg)) ? { kind: "look" } : { kind: "unknown" };
     case "remote":
       // "update" and "prune" reach the network and rewrite remote-tracking refs: catching up, not looking.
-      if (rest.some((arg) => arg === "update" || arg === "prune")) return remoteNamed(rest.filter((arg) => arg !== "update" && arg !== "prune")) || rest.length === 1 ? { kind: "catchup" } : { kind: "unknown" };
-      return rest.length === 0 || rest.every((arg) => arg === "-v" || arg === "show" || arg === "get-url" || /^[\w.-]+$/.test(arg)) && !rest.some((arg) => ["add", "remove", "rm", "set-url", "rename"].includes(arg)) ? { kind: "look" } : { kind: "unknown" };
+      if ((rest[0] === "update" || rest[0] === "prune") && rest.slice(1).every((arg) => /^[\w.-]+$/.test(arg))) return { kind: "catchup" };
+      return rest.length === 0 || (rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1])) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
       return remoteNamed(rest) ? { kind: "catchup" } : { kind: "unknown" };
@@ -746,7 +760,8 @@ function gitPiece(args: string[]): Piece {
       return rest.includes("--abort") || rest.includes("--continue") || rest.some((arg) => /^(origin|upstream)\//.test(arg)) ? { kind: "catchup" } : { kind: "unknown" };
     case "add":
     case "commit":
-      return rest.some((arg) => arg.startsWith("-") && /no-verify|^-n$/.test(arg)) ? { kind: "unknown" } : { kind: "save" };
+      // -n (skip the checks) hides in a cluster too: -anm.
+      return rest.some((arg) => /^--no-verify$|^-[a-zA-Z]*n[a-zA-Z]*$/.test(arg)) ? { kind: "unknown" } : { kind: "save" };
     case "stash":
       return rest[0] === "drop" || rest[0] === "clear" ? { kind: "delete", own: true } : { kind: "save" };
     case "switch":
@@ -1242,6 +1257,15 @@ function ownPath(target: string, where: Where): boolean {
   if (/[*?[\]]/.test(target)) return false;
   const reached = resolveAll(target, where);
   return reached !== null && reached.every((place) => place !== "");
+}
+
+/** Files that decide what runs when the project is built, checked or saved: scripts, CI and hooks. */
+function buildFile(file: string): boolean {
+  const normal = file.replace(/\\/g, "/").toLowerCase();
+  const base = path.posix.basename(normal);
+  return ["package.json", "makefile", "justfile", ".gitlab-ci.yml", "lefthook.yml", ".pre-commit-config.yaml", "vite.config.ts", "vitest.config.ts"].includes(base)
+    || /(^|\/)\.(github|husky|circleci|githooks)(\/|$)/.test(normal)
+    || /(^|\/)\.git\//.test(normal);
 }
 
 /** Files that hold Arcadia's own rules or an agent's permissions. */

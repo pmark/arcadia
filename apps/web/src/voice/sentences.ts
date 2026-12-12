@@ -69,7 +69,8 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
   }
   const options = card.options.map((o, i) => `Option ${i + 1}, ${o.label}: ${o.consequence.replace(/\.?$/, ".")}`);
   if (plain) {
-    const facts = `It happens: ${dot(plain.happens)} Undo: ${dot(plain.undo)} Costs: ${dot(plain.cost)} Seen by: ${dot(plain.seenBy)}`;
+    // The technical title names the programs, so a listener knows what they are approving.
+    const facts = `It happens: ${dot(plain.happens)} Undo: ${dot(plain.undo)} Costs: ${dot(plain.cost)} Seen by: ${dot(plain.seenBy)} In technical words: ${dot(card.title)}`;
     const safe = card.options.findIndex((o) => o.id === plain.safe.optionId);
     const tail = ` Safe pick: ${plain.safe.label}${safe >= 0 ? `, option ${safe + 1}` : ""}.`;
     return `${head} ${facts} ${options.join(" ")}${tail}`;

@@ -106,7 +106,7 @@ describe("sentences", () => {
     expect(confirmSentence(card, 1)).toBe("Option 2, Detailed. Line items and tax. Say yes to answer, or cancel.");
   });
 
-  it("reads a card with everyday words by its sentence, facts and safe pick, never its command", () => {
+  it("reads a card with everyday words by its sentence, facts, technical title and safe pick", () => {
     const permit = {
       ...card,
       title: "Ellis wants to run a shell command (cd, pnpm)",
@@ -118,7 +118,7 @@ describe("sentences", () => {
       plain: { sentence: "The builder wants to put PPN live", happens: "The new version replaces the old", undo: "Usually", cost: "Usually nothing", seenBy: "Everyone who visits", tier: "always-ask" as const, safe: { label: "Not yet", optionId: "deny" } }
     };
     expect(cardSentence(permit, "PPN")).toBe(
-      "PPN. The builder wants to put PPN live. It happens: The new version replaces the old. Undo: Usually. Costs: Usually nothing. Seen by: Everyone who visits. Option 1, Allow once: The worker may run it this once. Option 2, Don't allow: The worker is told no. Safe pick: Not yet, option 2."
+      "PPN. The builder wants to put PPN live. It happens: The new version replaces the old. Undo: Usually. Costs: Usually nothing. Seen by: Everyone who visits. In technical words: Ellis wants to run a shell command (cd, pnpm). Option 1, Allow once: The worker may run it this once. Option 2, Don't allow: The worker is told no. Safe pick: Not yet, option 2."
     );
     expect(cardSentence({ ...permit, answer: { optionId: "deny", note: null, answeredAt: "2026-12-12T00:00:00Z", by: "operator" as const } })).toBe("The builder wants to put PPN live. Already answered: Don't allow.");
   });

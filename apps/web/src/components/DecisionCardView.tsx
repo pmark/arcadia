@@ -57,7 +57,9 @@ export function DecisionCardView({
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
   // The exact request always stays in view, one compact line above the options: the sentence explains it, never replaces it.
-  const exact = plain && !sealed ? firstFence(card.body) : null;
+  const fenced = plain && !sealed ? firstFence(card.body) : null;
+  // A long request (a whole file to write) shows its start; the rest is under Details.
+  const exact = fenced && fenced.length > EXACT_MAX ? `${fenced.slice(0, EXACT_MAX)}…` : fenced;
 
   // The technical request stays one tap away: the card's own title and the worker's exact words.
   const details = plain && (
@@ -189,6 +191,8 @@ export function DecisionCardView({
 }
 
 /** The first fenced block of a card's body: a permission card's exact command, file or address (src/loop/permit.ts describeAsk). */
+const EXACT_MAX = 400;
+
 export function firstFence(body: string): string | null {
   const match = /(?:^|\n)(`{3,})[^\n`]*\n([\s\S]*?)\n\1(?:\n|$)/.exec(body);
   return match && match[2].trim() ? match[2] : null;

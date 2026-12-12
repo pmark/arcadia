@@ -300,6 +300,16 @@ describe("plain-language asks", () => {
       expect(bash("git log --pretty=oneline -3", wt).tier).toBe("routine");
     });
 
+    it("keeps writing git commands, build files and clustered -n out of looking and saving (PR flow review 3)", () => {
+      for (const command of ["git branch feat", "git branch -u origin/x", "git remote set-head origin main", "git remote set-branches origin x", "cat .e*", "head id_*", "git commit -anm x"]) {
+        expect(["look", "save"].includes(bash(command, wt).tier) || bash(command, wt).tier === "routine", command).toBe(false);
+      }
+      expect(bash("git branch -a", wt).tier).toBe("routine");
+      for (const file of ["/w/wt/package.json", "/w/wt/.github/workflows/ci.yml", "/w/wt/.husky/pre-commit", "/w/wt/.git/hooks/pre-push"]) {
+        expect(plainForPermit("Write", { file_path: file }, wt), file).toMatchObject({ tier: "check", safe: { optionId: "deny" } });
+      }
+    });
+
     it("never makes a dangerous command routine", () => {
       const dangerous = [
         "git commit -F/home/op/.aws/credentials", "git commit -F../../home/op/.ssh/id_rsa && git push -u origin feat", "gh pr create -F/abs", "pnpm -C/ test",

@@ -14,7 +14,7 @@ import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js"
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { missedNotes, writeNote } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, writeAskAnswer, type PermitAsk } from "./permit.js";
-import { plainForPermit, type PlainAsk } from "./plain.js";
+import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
@@ -220,6 +220,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const who = PERSONAS[task.persona]?.name ?? "The worker";
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, { project: projectTitle(deps, slug), workspace: worktreeFor(deps, workerId) }, options));
+        // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
+        const offered = plain && neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,
@@ -227,7 +229,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           questionKey: `permit:${workerId}:${ask.id}`,
           title: `${who} wants to ${action}`.slice(0, 200),
           body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
-          options,
+          options: offered,
           recommended: null,
           plain
         }, at));

@@ -209,7 +209,8 @@ describe("the loop and a worker's questions", () => {
     const [card] = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
     expect(card.title).toBe("Ellis wants to run wrangler");
     expect(card.body).toContain("```\nwrangler deploy --dry-run\n```");
-    expect(card.options.map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    // Going live is always asked: the card offers no run-wide yes.
+    expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
     // The card carries the ask in everyday words; they change no option and preselect nothing.
     expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Not yet", optionId: "deny" } });
     expect(card.recommended).toBeNull();
@@ -219,9 +220,10 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(1);
 
-    api.answerCard(card.id, { optionId: "always" });
+    api.answerCard(card.id, { optionId: "allow" });
     await api.pollWorkers(deps);
-    expect(readAsks(asks)[0].answer).toEqual({ behavior: "allow", always: true, by: "operator" });
+    expect(readAsks(asks)[0].answer).toMatchObject({ behavior: "allow", by: "operator" });
+    expect(readAsks(asks)[0].answer).not.toHaveProperty("always", true);
     expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
 
     // The worker ends while a second question is still open: its card is closed, nothing allowed.
