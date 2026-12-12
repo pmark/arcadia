@@ -1355,14 +1355,43 @@ a.btn-answer {
   border: 1px solid var(--color-line-subtle);
   background: var(--color-surface-panel);
 }
-.instruction[aria-current="step"] {
-  border: 2px solid var(--color-brand-accent);
+/* The step you're on: the featured surface (not the brand's colour, which can read as an alarm) and its own Done. */
+.instruction[data-state="current"] {
+  border: 2px solid var(--color-line-strong);
+  background: var(--color-surface-featured);
 }
+/* Steps still to come: there to read ahead, quietly. Muted ink still passes AA. */
+.instruction[data-state="later"] {
+  background: transparent;
+  border-style: dashed;
+}
+.instruction[data-state="later"] .instruction-text {
+  color: var(--color-ink-muted);
+  font-size: var(--type-body-size);
+}
+.instruction[data-state="later"] .tick {
+  border-style: dashed;
+  color: var(--color-ink-muted);
+}
+/* Finished steps: ticked, folded to one quiet line. */
 .instruction[data-checked] {
   background: var(--color-surface-sunken);
+  border-color: transparent;
+  align-items: center;
+  padding-block: var(--space-gap-tight);
 }
 .instruction[data-checked] .instruction-text {
-  color: var(--color-ink-secondary);
+  color: var(--color-ink-muted);
+  font-size: var(--type-body-size);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.instruction[data-checked] .instruction-body {
+  min-width: 0;
+}
+.instruction-next {
+  align-self: flex-start;
 }
 .tick {
   display: inline-grid;
