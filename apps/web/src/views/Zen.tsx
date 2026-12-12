@@ -19,11 +19,18 @@ export function Zen() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const [asking, setAsking] = useState(false);
   const p = portfolio.data;
-  if (!p) {
+  const left = cards.data ? cards.data.filter((card) => card.answer === null && (card.kind === "needs-you" || card.kind === "failed")).length : 0;
+  // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
+  useEffect(() => {
+    if (asking && cards.data && left === 0) setAsking(false);
+  }, [asking, cards.data, left]);
+  // Never "All calm" before the asks are read: not knowing isn't calm.
+  if (!p || !cards.data) {
+    const failed = portfolio.state === "error" || cards.state === "error";
     return (
       <section className="zen" aria-busy="true">
         <div className="panel zen-panel">
-          <h1 className="t-title zen-sentence">{portfolio.state === "error" ? "Arcadia can't be reached right now." : "One moment."}</h1>
+          <h1 className="t-title zen-sentence">{failed ? "Arcadia can't be reached right now." : "One moment."}</h1>
         </div>
       </section>
     );
@@ -93,7 +100,7 @@ function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sen
             })}
           </ul>
           <p id="zen-said" className="zen-said" aria-live="polite">
-            {shown ? `${shown.title}: ${shown.summary.trim().replace(/[.]*$/, ".")}` : ""}
+            {shown ? (shown.summary.trim() ? `${shown.title}: ${shown.summary.trim().replace(/[.]*$/, ".")}` : `${shown.title}.`) : ""}
           </p>
         </div>
       )}
