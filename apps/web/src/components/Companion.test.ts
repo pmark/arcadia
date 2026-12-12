@@ -48,3 +48,10 @@ describe("repeated asks", () => {
     expect(askSnippet(card("1", "a", "t", "No code here."))).toBe("");
   });
 });
+
+describe("askSnippet fences", () => {
+  it("ignores backticks inside a line (a title) and reads the real fence", () => {
+    const body = 'While working on "Fix ``` parser", Ellis asked.\n\n```\ncd web && pnpm test\n```';
+    expect(askSnippet({ body })).toBe("cd web && pnpm test");
+  });
+});

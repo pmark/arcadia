@@ -3402,3 +3402,8 @@ body:has(.companion-panel[data-room]) .convo-reply {
 .companion-sublist {
   padding-inline-start: var(--space-inset-control);
 }
+/* A twin's command wraps, so two that share a long prefix still read apart on a phone. */
+.companion-sublist .companion-item-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

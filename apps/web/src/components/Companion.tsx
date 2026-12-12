@@ -473,7 +473,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
               {groupAsks(asks)
                 .slice(0, 3)
                 .map((g) => (
-                  <AskGroup key={g.cards[0].id} cards={g.cards} label={g.cards[0].project !== slug ? ` · ${titleOf(g.cards[0].project)}` : ""} here={here} onFold={onFold} />
+                  <AskGroup key={`${g.cards[0].project}\u0000${g.cards[0].title}`} cards={g.cards} label={g.cards[0].project !== slug ? ` · ${titleOf(g.cards[0].project)}` : ""} here={here} onFold={onFold} />
                 ))}
               {groupAsks(asks).length > 3 && <li className="t-small">and {groupAsks(asks).length - 3} more</li>}
               {latestPer(unread).map((u) => (
@@ -552,7 +552,7 @@ export function groupAsks(cards: DecisionCard[]): { cards: DecisionCard[] }[] {
 
 /** What tells one ask from another with the same title: the first line of the request it quotes. */
 export function askSnippet(card: Pick<DecisionCard, "body">): string {
-  const m = /(`{3,})[^\n]*\n([\s\S]*?)\n\1/.exec(card.body ?? "");
+  const m = /^(`{3,})[^\n]*\n([\s\S]*?)\n\1[ \t]*$/m.exec(card.body ?? "");
   const first = m?.[2].split("\n").find((l) => l.trim())?.trim() ?? "";
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
@@ -560,7 +560,12 @@ export function askSnippet(card: Pick<DecisionCard, "body">): string {
 function openCard(c: DecisionCard, here: string | null, onFold: () => void) {
   // The card is pinned above its Project's thread: show that pane and take focus to it.
   window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
-  window.setTimeout(() => document.getElementById(`pinned-${c.id}`)?.focus(), c.project === here ? 0 : 400);
+  // The newest open card is pinned; an older twin sits where it was raised in the thread.
+  window.setTimeout(() => {
+    const el = document.getElementById(`pinned-${c.id}`) ?? document.getElementById(`card-${c.id}`);
+    el?.scrollIntoView({ block: "start" });
+    el?.focus({ preventScroll: true });
+  }, c.project === here ? 0 : 400);
   onFold();
 }
 
