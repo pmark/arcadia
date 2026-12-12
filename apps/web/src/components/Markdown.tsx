@@ -19,14 +19,26 @@ export function Markdown({ text, compact = false, className }: { text: string; c
 
 /** The words of a Markdown text with its marks taken out: for one-line peeks, live regions and speech. */
 export function plainText(text: string): string {
+  let fence: string | null = null;
   return normalize(text)
     .split("\n")
     .map((line) => {
-      if (FENCE.test(line) || RULE.test(line) || TABLE_RULE.test(line)) return "";
+      // Code is for reading on screen, not for a peek or for speech.
+      if (fence) {
+        if (closesFence(line, fence)) fence = null;
+        return "";
+      }
+      const open = FENCE.exec(line);
+      if (open) {
+        fence = open[1];
+        return "";
+      }
+      if (RULE.test(line) || TABLE_RULE.test(line)) return "";
       return line
         .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/\s+#+\s*$/, "")
         .replace(/^\s*>\s?/, "")
-        .replace(/^\s*[-*+]\s+(\[[ xX]\]\s+)?/, "")
+        .replace(/^\s*([-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?/, "")
         .replace(/^\s*\|(.*)\|\s*$/, (_, cells: string) => cells.split("|").map((c) => c.trim()).join(", "));
     })
     .map(plainInline)
@@ -38,8 +50,9 @@ export function plainText(text: string): string {
 function plainInline(s: string): string {
   return s
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/!?\[([^\]]+)\]\([^)\s]+\)/g, "$1")
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/!?\[([^\]]+)\]\([^)\s]+(?:\s+"[^"]*")?\)/g, "$1")
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+    .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w|\.\w)/g, "$1$2")
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
     .replace(/(^|[^\w*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\w*])/g, "$1$2")
     .replace(/(^|[^\w])_(?=[^\s_])([^_]*?[^\s_])_(?!\w)/g, "$1$2");
@@ -47,17 +60,28 @@ function plainInline(s: string): string {
 
 const normalize = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n");
 
-const FENCE = /^\s{0,3}(```|~~~)/;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
+
+/** A fence closes on a bare run of the same mark at least as long as the one that opened it. */
+function closesFence(line: string, open: string): boolean {
+  const m = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
+  return !!m && m[1][0] === open[0] && m[1].length >= open.length;
+}
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^\s{0,3}>/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
-/** Does this line start a block other than a paragraph? */
+/**
+ * Does this line break off the paragraph above it? As in CommonMark, only an
+ * ordered item numbered 1 can, so a wrapped line that starts "2019." stays text.
+ */
 function startsBlock(line: string, next: string | undefined): boolean {
-  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || ITEM.test(line) || QUOTE.test(line) || (TABLE_ROW.test(line) && next !== undefined && TABLE_RULE.test(next));
+  const item = ITEM.exec(line);
+  const listStart = !!item && (!/\d/.test(item[2]) || parseInt(item[2], 10) === 1);
+  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || listStart || QUOTE.test(line) || (TABLE_ROW.test(line) && next !== undefined && TABLE_RULE.test(next));
 }
 
 const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
@@ -77,7 +101,7 @@ function blocks(lines: string[], compact: boolean): ReactNode[] {
       const body: string[] = [];
       i += 1;
       // An unclosed fence (a reply still streaming) runs to the end.
-      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) body.push(lines[i++]);
+      while (i < lines.length && !closesFence(lines[i], fence[1])) body.push(lines[i++]);
       i += 1;
       out.push(
         <pre key={key++} className="md-code">
@@ -163,7 +187,8 @@ function blocks(lines: string[], compact: boolean): ReactNode[] {
             i += 1;
             continue;
           }
-          if (!startsBlock(l, lines[i + 1])) {
+          // A sibling item at any number ends this one; otherwise plain text carries on.
+          if (!ITEM.test(l) && !startsBlock(l, lines[i + 1])) {
             body.push(l.trim());
             i += 1;
             continue;
@@ -200,7 +225,7 @@ function blocks(lines: string[], compact: boolean): ReactNode[] {
     }
     const para: string[] = [];
     while (i < lines.length && lines[i].trim() !== "" && (para.length === 0 || !startsBlock(lines[i], lines[i + 1]))) para.push(lines[i++]);
-    out.push(<p key={key++}>{withBreaks(para)}</p>);
+    out.push(<p key={key++}>{withBreaks(para, compact)}</p>);
   }
   return out;
 }
@@ -230,18 +255,22 @@ function itemContent(body: string[], compact: boolean): ReactNode {
     <>
       <span className="md-item-lead">
         {box}
-        {withBreaks([words, ...rest.slice(0, k)])}
+        {withBreaks([words, ...rest.slice(0, k)], compact)}
       </span>
       {blocks(rest.slice(k), compact)}
     </>
   );
 }
 
-/** Lines of one paragraph join with a space; a line ending in two spaces or a backslash keeps its break. */
-function withBreaks(lines: string[]): ReactNode[] {
+/**
+ * Lines of one paragraph. In a doc they join with a space, unless a line ends
+ * in two spaces or a backslash. In chat, cards and steps (compact) every line
+ * break stays, as people and agents type them there.
+ */
+function withBreaks(lines: string[], keepBreaks = false): ReactNode[] {
   const out: ReactNode[] = [];
   lines.forEach((l, n) => {
-    const hard = n < lines.length - 1 && (/ {2,}$/.test(l) || /\\$/.test(l));
+    const hard = n < lines.length - 1 && (keepBreaks || / {2,}$/.test(l) || /\\$/.test(l));
     const words = l.trim().replace(/\\$/, "");
     out.push(...inline(words, `${n}-`));
     if (n < lines.length - 1) out.push(hard ? <br key={`br${n}`} /> : " ");
@@ -260,7 +289,7 @@ function cells(row: string): string[] {
 
 /** Inline marks, earliest first; bold, italics and strikethrough may hold other marks. */
 const INLINE =
-  /(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]*?\S)\5|~~(?=\S)([\s\S]*?\S)~~|(?<![\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?![\w*])|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\bhttps?:\/\/[^\s<>()]*[^\s<>().,;:!?'"\]]/;
+  /(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\*\*(?=\S)([\s\S]*?\S)\*\*|(?<!\w)__(?=\S)([\s\S]*?\S)__(?!\w|\.\w)|~~(?=\S)([\s\S]*?\S)~~|(?<![\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?![\w*])|(?<!\w)_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|\bhttps?:\/\/[^\s<>()]*[^\s<>().,;:!?'"\]]/;
 
 export function inline(text: string, prefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
@@ -276,7 +305,7 @@ export function inline(text: string, prefix = ""): ReactNode[] {
     const key = `${prefix}${n++}`;
     if (m[1]) out.push(<code key={key}>{m[2].trim() || m[2]}</code>);
     else if (m[3]) out.push(link(m[4], inline(m[3], `${key}-`), key));
-    else if (m[5]) out.push(<strong key={key}>{inline(m[6], `${key}-`)}</strong>);
+    else if (m[5] !== undefined || m[6] !== undefined) out.push(<strong key={key}>{inline(m[5] ?? m[6], `${key}-`)}</strong>);
     else if (m[7] !== undefined) out.push(<del key={key}>{inline(m[7], `${key}-`)}</del>);
     else if (m[8] !== undefined) out.push(<em key={key}>{inline(m[8], `${key}-`)}</em>);
     else if (m[9] !== undefined) out.push(<em key={key}>{inline(m[9], `${key}-`)}</em>);
