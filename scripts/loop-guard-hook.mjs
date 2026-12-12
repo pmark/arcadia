@@ -73,7 +73,18 @@ export function normalizeSpaces(line) {
   return out;
 }
 
+/** `git -C dir -c k=v push ...` read as `git push ...`, so global options can't step around a git rule. */
+export function withoutGitGlobals(command) {
+  return command.replace(/^git((?:\s+(?:-C|-c)\s+(?:'[^']*'|"[^"]*"|\S+)|\s+--(?:git-dir|work-tree|namespace)(?:=|\s+)(?:'[^']*'|"[^"]*"|\S+)|\s+--(?:no-pager|bare|no-replace-objects|literal-pathspecs))+)(?=\s|$)/, "git");
+}
+
 export function bashPatternMatches(pattern, command) {
+  const plain = withoutGitGlobals(command);
+  if (plain !== command && matchesPattern(pattern, plain)) return true;
+  return matchesPattern(pattern, command);
+}
+
+function matchesPattern(pattern, command) {
   if (pattern.endsWith(":*")) {
     const prefix = pattern.slice(0, -2);
     if (prefix.includes("*")) return wildcard(`${prefix}*`).test(command);
@@ -148,6 +159,8 @@ export function looseSegments(line) {
 /** True when a line runs code the simple splitter can't see: substitutions, process substitution, ANSI-C quotes, eval, subshells. */
 export function hidesCommands(line) {
   if (/\$\(|`|<\(|>\(|\$'/.test(line)) return true;
+  // A git alias defined on the command line can run anything under an innocent name.
+  if (/(^|[\s;&|])git\s(?:.*\s)?-c\s*['"]?alias\./.test(line)) return true;
   // eval, exec, source, . and a subshell count only where a command starts, so `find . -name x` or a message saying "source" still pass.
   return splitCommand(line).some((segment) => /^(eval|exec|source|\.)(\s|$)/.test(segment) || segment.startsWith("("));
 }

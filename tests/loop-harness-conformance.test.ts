@@ -396,6 +396,11 @@ describe("guard hook", () => {
     expect(bash("git push\t-f origin HEAD")).toBe("deny");
     expect(bash("npx wrangler\t\tdeploy")).toBe("ask");
     expect(bash("git   status")).toBe("allow");
+    // Git's global options can't step around a git rule.
+    expect(bash("git -C . push --force origin HEAD")).toBe("deny");
+    expect(bash("git -c core.pager=cat -C /tmp/x config user.name x")).toBe("deny");
+    expect(bash("git --no-pager log -1")).toBe("allow");
+    expect(bash("git -c alias.p=push p -f")).toBe("ask");
     expect(bash("git commit -m 'source of truth; exec summary'")).toBe("allow");
     expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
     expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");
