@@ -2632,6 +2632,7 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | --- | --- |
 | `status` | Show the switches and each project's queue. |
 | `register <slug> <repoPath>` | Register a project for the loop (`--title`). |
+| `review-skill <slug> [skill]` | Show or set the code review every PR must pass before the coordinator merges it: `auto` (the agent's code-review skill, else `arcadia-code-review`), a skill name, or a repo-relative `.md` procedure. |
 | `import <slug> <planFile>` | Import a governed plan from `docs/plans/` as a draft loop plan, or refresh one (`--module`). |
 | `add <slug> <line...>` | Add a task in one line: `"[module/][plan:] Title -- criterion; criterion @persona"`. |
 | `propose <slug> <title>` | Capture an idea as a proposal (`--body`, `--module`). |
@@ -2649,9 +2650,14 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `dry-run` | Show what the next ticks would do on a scratch copy of the state; starts no worker and never writes the state. |
 | `run` | Run a tick every few minutes until stopped (`--every <minutes>`, `--provider`, `--worker`). |
 | `discord <on\|off>` | Send each digest as one short Discord ping with one link (`--channel`, `--app-url`). |
+| `notify [status]` | Show which phone notification backends (ntfy, Pushover) are on; all are off by default. |
+| `notify ntfy <on\|off>` | Send pings to the ntfy app; on picks a private random topic unless you name one (`--topic`, `--new-topic`, `--server`, `--token`, `--app-url`). |
+| `notify pushover <on\|off>` | Send pings to the Pushover app (`--user`, `--token`, `--app-url`). |
+| `notify test` | Send one test ping through every backend that is on (`--message`). |
 | `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--provider`, `--worker`). |
 | `board [show]` | List the Focus Board's steps and their status. |
 | `board import <file>` | Load a board JSON file, keeping launches and ticks for steps whose codes survive. |
+| `board refresh` | Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done. |
 | `board done <code>` | Mark a board step done (`--undo` marks it not done). |
 | `launch <code>` | Launch one Focus Board agent step now; the loop's stop, caps and spend guard still hold (`--provider`, `--worker`). |
-| `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; `--port`, `--allow-host`). |
+| `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; the coordinator chat also needs `ARCADIA_COORDINATOR_CHAT`, the phone-and-screen session `ARCADIA_OPERATOR_SESSION=1`; `--port`, `--allow-host`). |
