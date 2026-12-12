@@ -52,17 +52,30 @@ function shellQuote(value: string): string {
  * found, so the worker still starts.
  */
 export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
+  return workerSettingsFlags(runDir, [], env, nodePath);
+}
+
+/**
+ * The worker's settings.json: the notes hooks (when notes are on) and
+ * `permissions.ask` rules, which Claude Code checks before allow rules, so a
+ * matching command always comes to the operator as a card (permit.ts), or
+ * is refused when nobody can be asked. Empty when there is nothing to write.
+ */
+export function workerSettingsFlags(runDir: string, ask: readonly string[], env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
   const hook = notesHookPath();
-  if (!hook || !workerNotesEnabled(env)) return [];
-  const dir = notesDirOf(runDir);
-  mkdirSync(dir, { recursive: true });
-  const command = [nodePath, hook, dir].map(shellQuote).join(" ");
-  const settings = {
-    hooks: {
+  const notes = hook !== null && workerNotesEnabled(env);
+  if (!notes && ask.length === 0) return [];
+  const settings: { permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
+  if (ask.length > 0) settings.permissions = { ask: [...ask] };
+  if (notes) {
+    const dir = notesDirOf(runDir);
+    mkdirSync(dir, { recursive: true });
+    const command = [nodePath, hook, dir].map(shellQuote).join(" ");
+    settings.hooks = {
       PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }],
       Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }]
-    }
-  };
+    };
+  }
   const file = path.join(runDir, "settings.json");
   writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
   return ["--settings", file];

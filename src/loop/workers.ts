@@ -17,7 +17,7 @@ import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
-import { notesDirOf, notesFlags } from "./notes.js";
+import { notesDirOf, workerSettingsFlags } from "./notes.js";
 import { asksDirOf, permitFlags, readAsks } from "./permit.js";
 import { claudeConfigDir, findTranscript } from "./session.js";
 import { processAlive } from "./store.js";
@@ -114,6 +114,40 @@ export const DEFAULT_WORKER_DENY = [
   "Bash(git push * -fu*)",
   "Bash(git config:*)",
   "Bash(git reset --hard:*)"
+];
+
+/**
+ * Always asked, whatever the allow list says (a task's own allowTools too):
+ * commands that ship to production or publish, which can't be undone by a
+ * revert. Claude Code checks ask rules before allow rules, so each one comes
+ * to the operator as a card (permit.ts) and runs only on their Allow; with
+ * nobody to ask it is refused. A guard rail on the usual spellings, not a
+ * sandbox: `sh -c` or an absolute path to the program isn't matched.
+ */
+export const DEFAULT_WORKER_ASK = [
+  "Bash(*wrangler deploy*)",
+  "Bash(*wrangler versions deploy*)",
+  "Bash(*wrangler publish*)",
+  "Bash(*wrangler rollback*)",
+  "Bash(*wrangler secret put*)",
+  "Bash(*wrangler pages deploy*)",
+  "Bash(*vercel deploy*)",
+  "Bash(*vercel --prod*)",
+  "Bash(*netlify deploy*)",
+  "Bash(*firebase deploy*)",
+  "Bash(*fly deploy*)",
+  "Bash(npm publish*)",
+  "Bash(pnpm publish*)",
+  "Bash(yarn publish*)",
+  "Bash(* run deploy*)",
+  "Bash(pnpm deploy*)",
+  "Bash(yarn deploy*)",
+  "Bash(*eas submit*)",
+  "Bash(*fastlane *)",
+  "Bash(*xcrun altool*)",
+  "Bash(*gh release create*)",
+  "Bash(git push --tags*)",
+  "Bash(git push * --tags*)"
 ];
 
 /** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */
@@ -257,11 +291,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
-    try {
-      // The operator's notes reach the worker while it runs (notes.ts).
-      if (!this.options.command) asks = [...asks, ...notesFlags(dir, base)];
-    } catch {
-      // Couldn't set up notes: the worker still runs; notes are refused while it does.
+    if (!this.options.command) {
+      try {
+        // The operator's notes reach the worker while it runs (notes.ts), and deploys always ask (DEFAULT_WORKER_ASK).
+        asks = [...asks, ...workerSettingsFlags(dir, DEFAULT_WORKER_ASK, base)];
+      } catch {
+        // Couldn't write the settings: the worker still runs, notes are refused, and the always-ask commands are denied outright.
+        asks = [...asks, "--disallowedTools", DEFAULT_WORKER_ASK.join(",")];
+      }
     }
     const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
