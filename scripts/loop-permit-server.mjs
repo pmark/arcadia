@@ -12,9 +12,10 @@
  * any repository.
  */
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const dir = process.env.ARCADIA_PERMIT_DIR;
 const waitMinutes = Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES, 10) : 240;
@@ -108,7 +109,10 @@ function writeOnce(file, value) {
   }
 }
 
-async function ask(args) {
+/** Questions in flight, by JSON-RPC request id, so a cancelled call stops waiting and stops looking busy. */
+const inFlight = new Map();
+
+async function ask(args, requestId) {
   const tool = String(args?.tool_name ?? "");
   const input = args && typeof args.input === "object" && args.input !== null ? args.input : {};
   if (!dir) return decision("deny", input, "Arcadia couldn't ask the operator (no asks folder). Finish without this, or end with a needs-you outcome that explains what you need.");
@@ -119,6 +123,7 @@ async function ask(args) {
   const questionFile = path.join(dir, `${id}.json`);
   const answerFile = path.join(dir, `${id}.answer.json`);
   writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
+  if (requestId !== undefined) inFlight.set(String(requestId), answerFile);
   const asked = Date.now();
   const deadline = Math.min(Date.now() + waitMinutes * 60_000, Number.isNaN(runDeadline) ? Infinity : runDeadline);
   let touched = Date.now();
@@ -163,13 +168,21 @@ async function handle(message) {
     });
     return;
   }
-  if (!isRequest) return; // notifications (initialized, cancelled) need no answer
+  if (method === "notifications/cancelled") {
+    // Claude Code gave up on the call: close the question so the loop closes its card and the stall check sees the quiet.
+    const answerFile = inFlight.get(String(params?.requestId));
+    if (answerFile) writeOnce(answerFile, { behavior: "deny", by: "arcadia", message: "The worker stopped waiting." });
+    return;
+  }
+  if (!isRequest) return; // other notifications (initialized) need no answer
   if (method === "ping") return reply(id, {});
   if (method === "tools/list") return reply(id, { tools: [TOOL] });
   if (method === "tools/call") {
     if (params?.name !== TOOL.name) return fail(id, -32602, `Unknown tool ${String(params?.name)}.`);
     try {
-      return reply(id, await ask(params.arguments));
+      const result = await ask(params.arguments, id);
+      inFlight.delete(String(id));
+      return reply(id, result);
     } catch (error) {
       return reply(id, decision("deny", params?.arguments?.input ?? {}, `Arcadia couldn't ask the operator: ${error instanceof Error ? error.message : String(error)}`));
     }
@@ -177,7 +190,17 @@ async function handle(message) {
   return fail(id, -32601, `Method not found: ${String(method)}`);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+/** True when run as a program (not imported by a test), whatever spaces, accents or links the path has. */
+function runAsProgram() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+const isMain = runAsProgram();
 if (isMain) {
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {

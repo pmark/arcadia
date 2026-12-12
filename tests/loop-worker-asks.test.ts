@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -33,8 +33,7 @@ async function until<T>(check: () => T | null | undefined | false, ms = 5_000): 
 }
 
 /** Talks newline-delimited JSON-RPC to the permit server, the way Claude Code does. */
-function startServer(asks: string) {
-  const server = permitServerPath();
+function startServer(asks: string, server: string | null = permitServerPath()) {
   if (!server) throw new Error("permit server script not found");
   const child = spawn(process.execPath, [server], { env: { ...process.env, ARCADIA_PERMIT_DIR: asks, ARCADIA_PERMIT_POLL_MS: "20" } });
   children.push(child);
@@ -92,6 +91,24 @@ describe("permit server", () => {
     const compound = readAsks(asks).find((ask) => ask.answer === null);
     writeFileSync(path.join(asks, `${compound?.id}.answer.json`), JSON.stringify(answerForOption("deny", "not piped into a shell")));
     expect(await fourth).toEqual({ behavior: "deny", message: "The operator said no: not piped into a shell" });
+  });
+});
+
+describe("permit server, run from an awkward path", () => {
+  it("starts from a folder with spaces and accents, through a link, and closes a cancelled question", async () => {
+    const dir = path.join(tempDir(), "Mes projets é");
+    mkdirSync(dir);
+    copyFileSync(permitServerPath() ?? "", path.join(dir, "server.mjs"));
+    symlinkSync(path.join(dir, "server.mjs"), path.join(dir, "linked.mjs"));
+    const asks = tempDir();
+    const { call } = startServer(asks, path.join(dir, "linked.mjs"));
+    expect((await call("tools/list")).result?.tools?.map((tool) => tool.name)).toEqual(["ask"]);
+    void call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler tail" } } });
+    await until(() => questions(asks).length === 1);
+    // The call above was request id 2.
+    children.at(-1)?.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } })}\n`);
+    const closed = await until(() => readAsks(asks)[0]?.answer);
+    expect(closed).toMatchObject({ behavior: "deny", by: "arcadia" });
   });
 });
 
