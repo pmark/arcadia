@@ -254,6 +254,12 @@ describe("new project: review findings", () => {
     expect(report.slug).toBe("kite-club");
   });
 
+  it("refuses a broken link at the new folder's name", async () => {
+    const { loop, root } = setup();
+    symlinkSync(path.join(root, "nowhere"), path.join(root, "kites"));
+    await expect(loop.createProjectFromFolder({ ...base, path: root, makeFolder: "kites", startGit: false })).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("makes one project when two presses race for the same folder", async () => {
     const { loop, root } = setup();
     const folder = path.join(root, "site");

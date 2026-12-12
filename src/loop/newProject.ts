@@ -423,6 +423,16 @@ function onlyOurs(folder: string, slug: string): boolean {
   }
 }
 
+/** Anything at all at this path, a broken link included. */
+function present(p: string): boolean {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Undo a folder this press made, if nothing but the making mark is in it.
  * When git (or anything else) left something behind, the mark stays, so the
@@ -470,7 +480,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
   if (taken && !resuming) throw new NewProjectError("conflict", `There's already a project called ${taken.title} (${req.slug}). Pick another short name.`);
   const here = registered.get(folder);
   if (here && here.slug !== req.slug) throw new NewProjectError("conflict", `That folder is already the project ${here.title}.`);
-  if (req.makeFolder && existsSync(folder)) {
+  if (req.makeFolder && present(folder)) {
     // An existing folder is taken only as this flow's own, never through a link, and only inside the root.
     let real: string | null;
     try {
@@ -487,7 +497,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
   }
 
   let made = false;
-  if (req.makeFolder && !existsSync(folder)) {
+  if (req.makeFolder && !present(folder)) {
     mkdirSync(folder);
     writeFileSync(path.join(folder, MAKING_MARK), `${req.slug}\n`, "utf8");
     made = true;

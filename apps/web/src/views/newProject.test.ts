@@ -31,6 +31,9 @@ describe("New project flow", () => {
     expect(d).toMatchObject({ title: "The Kite Club", slug: "kite-club", accent: "#3a6fd8", mark: "🪁" });
     const fresh = pickFolder(EMPTY_DRAFT, folder(), "harbor-cafe.com");
     expect(fresh).toMatchObject({ title: "Harbor Cafe.com", slug: "harbor-cafe-com", makeFolder: "harbor-cafe.com" });
+    // A folder with no theme doesn't inherit the last folder's look.
+    const plain = pickFolder(d, folder({ path: "/Users/you/Sites/plain", name: "plain" }), null);
+    expect(plain).toMatchObject({ accent: EMPTY_DRAFT.accent, mark: EMPTY_DRAFT.mark });
   });
 
   it("keeps the operator's choices when they go back and pick another folder", () => {

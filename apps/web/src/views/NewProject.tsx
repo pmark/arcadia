@@ -76,8 +76,9 @@ export function pickFolder(draft: Draft, folder: FolderFacts, makeFolder: string
     makeFolder,
     title,
     slug: draft.slugEdited ? draft.slug : draft.titleEdited ? slugFrom(title) : slugFrom(name),
-    accent: draft.lookEdited || !theme ? draft.accent : theme.accent,
-    mark: !draft.lookEdited && theme?.mark && markIssue(theme.mark) === null ? theme.mark : draft.mark,
+    // A look the operator didn't choose comes from this folder's theme, or starts fresh.
+    accent: draft.lookEdited ? draft.accent : (theme?.accent ?? EMPTY_DRAFT.accent),
+    mark: draft.lookEdited ? draft.mark : theme?.mark && markIssue(theme.mark) === null ? theme.mark : EMPTY_DRAFT.mark,
     github: hasRemote ? "" : draft.github
   };
 }
@@ -477,7 +478,7 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
             <input
               className="field mark-own"
               value={own}
-              maxLength={8}
+              maxLength={32}
               onChange={(e) => {
                 const value = e.target.value;
                 setOwn(value);
