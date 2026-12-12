@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { askOptions } from "../src/loop/permit.js";
 import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, type PlainAsk } from "../src/loop/plain.js";
@@ -289,7 +292,17 @@ describe("plain-language asks", () => {
     it("names every step of a chain, reads rules files in any case, and follows no links (PR flow review)", () => {
       for (const command of ["find -L ~/.ssh -name id", "find -H / -name x", "find -follow . -name x"]) expect(bash(command, wt), command).toMatchObject({ sentence: UNKNOWN_SENTENCE });
       expect(bash("npm install left-pad && git push -u origin feat", wt).happens).toMatch(/shared copy/);
-      expect(bash("git push -u origin feat && npm install left-pad", wt).happens).toMatch(/written by others|shared copy/);
+      for (const command of ["npm install left-pad && git push -u origin feat", "git push -u origin feat && npm install left-pad"]) {
+        const happens = bash(command, wt).happens;
+        expect(happens, command).toMatch(/written by others/);
+        expect(happens, command).toMatch(/shared copy/);
+      }
+      expect(bash("npm install date-fns && npm publish", wt)).toMatchObject({ safe: { label: "Not yet" }, happens: expect.stringMatching(/written by others/) });
+      expect(bash("cd .arcadia && cp x settings.json", wt).tier).toBe("never-routine");
+      expect(bash("cd .ssh && cat config", wt).tier).toBe("never-routine");
+      expect(bash("npx eslint --fix src", wt).sentence).toBe(UNKNOWN_SENTENCE);
+      expect(bash(Array.from({ length: 12 }, (_, i) => `cd d${i}`).join(" && ") + " && ls", wt).sentence).toBe(UNKNOWN_SENTENCE);
+      expect(plainForPermit("Bash", { command: "pnpm test" }, wt).request).toBe("pnpm test");
       for (const file of ["/w/wt/claude.md", "/w/wt/.Claude/settings.json", "/w/wt/Agents.md"]) expect(plainForPermit("Edit", { file_path: file }, wt).tier, file).toBe("never-routine");
       expect(bash("npm run test:product", wt).tier).not.toBe("always-ask");
       expect(bash("npm run test:membership", wt).tier).not.toBe("always-ask");
@@ -317,6 +330,35 @@ describe("plain-language asks", () => {
       }
     });
 
+    it("finds secrets in any word, keeps home out of the workspace, and names a dry run and a bare push (PR flow review 4)", () => {
+      for (const command of ["git add apps/api/.env", "git add certs/server.pem"]) expect(bash(command, wt).tier, command).toBe("never-routine");
+      expect(plainForPermit("Write", { file_path: "~/.bashrc", content: "x" }, wt).tier).toBe("never-routine");
+      expect(bash("wrangler deploy --dry-run", wt).safe.label).not.toBe("Not yet");
+      for (const command of ["git push", "git push origin", "git push origin HEAD"]) expect(bash(command, wt).sentence, command).toBe(UNKNOWN_SENTENCE);
+      expect(bash("git push -u origin feat", wt).tier).toBe("check");
+    });
+
+    it("keeps fix and snapshot-update flags on checks and tests run through a package manager", () => {
+      for (const command of ["pnpm eslint --fix src", "npm run eslint -- --fix", "pnpm prettier --write .", "vitest -u", "npx vitest --update", "pnpm vitest -u", "pnpm test -u", "npm test -- -u", "jest --updateSnapshot", "npx playwright test --update-snapshots"]) {
+        expect(bash(command, wt).tier, command).not.toBe("routine");
+      }
+      for (const command of ["pnpm test", "npx vitest run", "pnpm --filter web test"]) expect(bash(command, wt).tier, command).toBe("routine");
+      for (const command of ["pnpm run lint:fix", "npm run lint -- --fix", "pnpm lint --fix", "pnpm run test:update", "yarn format", "pnpm run check:write", "pnpm eslint --fix src", "vitest -u"]) {
+        const card = bash(command, wt);
+        expect(card.tier, command).not.toBe("routine");
+        expect(card.undo, command).not.toBe("Nothing changes");
+        expect(card.safe.optionId, command).not.toBe("allow");
+      }
+      for (const command of ["npx ruff format src", "npx swiftlint autocorrect"]) expect(bash(command, wt).undo, command).not.toBe("Nothing changes");
+      expect(bash("npx tsc -p .", wt).sentence).not.toBe(bash("npx tsc --noEmit -p .", wt).sentence);
+      const long = plainForPermit("Bash", { command: `echo ${"x".repeat(5000)}` }, wt);
+      expect(long.request!.length).toBeLessThan(3100);
+      expect(long.request).toMatch(/more characters not shown$/);
+      expect(long.sentence).toBe(UNKNOWN_SENTENCE);
+      expect(bash("pnpm run lint:ci", wt).undo).toBe("Nothing changes");
+      expect(bash("pnpm format:check", wt).undo).toBe("Nothing changes");
+    });
+
     it("never makes a dangerous command routine", () => {
       const dangerous = [
         "git commit -F/home/op/.aws/credentials", "git commit -F../../home/op/.ssh/id_rsa && git push -u origin feat", "gh pr create -F/abs", "pnpm -C/ test",
@@ -330,6 +372,36 @@ describe("plain-language asks", () => {
       const fetched = plainForPermit("WebFetch", { url: "http://169.254.169.254/" }, wt, askOptions("WebFetch", { url: "http://169.254.169.254/" }));
       expect(fetched.tier).not.toBe("routine");
     });
+  });
+
+  it("follows links out of the worktree, dangling ones too (review of PR #3468)", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "plain-links-"));
+    try {
+      const tree = path.join(base, "tree");
+      const away = path.join(base, "away");
+      fs.mkdirSync(path.join(tree, "src"), { recursive: true });
+      fs.mkdirSync(away);
+      fs.symlinkSync(away, path.join(tree, "out"));
+      fs.symlinkSync(path.join(away, "missing.txt"), path.join(tree, "dangling.txt"));
+      const context = { project: "PPN", workspace: tree };
+      const write = (file_path: string) => plainForPermit("Write", { file_path, content: "x" }, context);
+      expect(write("src/a.ts").sentence).not.toBe(write("out/a.ts").sentence);
+      expect(write("dangling.txt").sentence).toBe(write("out/a.ts").sentence);
+      expect(write("out/a.ts").safe.optionId).not.toBe("allow");
+      expect(bash("cp README.md out/x", context).tier).not.toBe("routine");
+      expect(bash("cat out/notes.txt", context).tier).not.toBe("routine");
+      expect(bash("cat src/a.ts", context).tier).toBe(bash("cat src/b.ts", context).tier);
+      fs.mkdirSync(path.join(away, "nested"));
+      fs.symlinkSync(path.join(away, "nested"), path.join(tree, "deep"));
+      expect(bash("cp README.md deep/../result.txt", context).safe.optionId).not.toBe("allow");
+      expect(write("deep/../result.txt").safe.optionId).not.toBe("allow");
+      expect(bash(`cp README.md ${tree}/deep/../result.txt`, context).safe.optionId).not.toBe("allow");
+      expect(write(`${tree}/deep/../result.txt`).safe.optionId).not.toBe("allow");
+      expect(bash("cd deep && cat ../notes.txt", context).tier).not.toBe("routine");
+      expect(bash("cat README.md", { project: "PPN", workspace: null as unknown as string }).tier).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it("reads only the shell it understands", () => {

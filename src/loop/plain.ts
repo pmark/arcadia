@@ -13,8 +13,9 @@
  * sign-ins, messaging people, anything the table can't match, and changes to
  * Arcadia's own rules are never routine. A sentence never quotes a command.
  */
+import fs from "node:fs";
 import path from "node:path";
-import { describeAsk } from "./permit.js";
+import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
 
 /**
  * routine: harmless in the worker's own copy (tests, builds, reading).
@@ -34,6 +35,8 @@ export interface PlainAsk {
   tier: PlainTier;
   /** The marked safe pick: its words, and the card option it means when the card has one. */
   safe: { label: string; optionId: string | null };
+  /** The worker's exact request (a command, an address, a file and its change), carried apart from the card's prose. */
+  request?: string;
 }
 
 /** Tiers that always reach the operator as an ask: never pre-allowed, never "allow for this job". */
@@ -68,13 +71,28 @@ function unknown(): PlainAsk {
  */
 export function plainForPermit(tool: string, input: Record<string, unknown>, context: PlainContext = {}, options?: readonly { id: string; label: string }[]): PlainAsk {
   // A request too long to show in full can't be explained either: the card can only refuse it.
-  const result = describeAsk(tool, input).complete ? permitRow(tool, input, context) : unknown();
+  const full = exactRequest(tool, input);
+  // The card shows at most what permit.ts keeps; past that it says so, and refuses.
+  const shown = full.length > ASK_DETAIL_MAX;
+  const request = shown ? `${full.slice(0, ASK_DETAIL_MAX)}\n… ${full.length - ASK_DETAIL_MAX} more characters not shown` : full;
+  const result = { ...(describeAsk(tool, input).complete && !shown ? permitRow(tool, input, context) : unknown()), request };
   if (!options) return result;
   const offered = options.find((option) => option.id === result.safe.optionId);
   // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
   if (offered) return offered.id === "deny" ? result : { ...result, safe: { label: offered.label, optionId: offered.id } };
   const deny = options.find((option) => option.id === "deny");
   return { ...result, safe: { label: result.safe.optionId === "deny" ? result.safe.label : DONT_ALLOW.label, optionId: deny ? deny.id : null } };
+}
+
+/** The request exactly as the worker made it, as the card shows it above the options. */
+function exactRequest(tool: string, input: Record<string, unknown>): string {
+  const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
+  if (tool === "Bash") return text("command");
+  if (tool === "WebFetch") return text("url");
+  if (tool === "WebSearch") return text("query");
+  if (tool === "Read") return text("file_path");
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return `${text("file_path") || text("notebook_path")}\n\n${JSON.stringify(input, null, 2)}`;
+  return JSON.stringify(input, null, 2);
 }
 
 function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -257,7 +275,8 @@ const ALSO: Partial<Record<Kind, string>> = {
   outside: "files outside its job change",
   keys: "a password or key is used",
   rules: "Arcadia's own rules change",
-  unknown: "it does something Arcadia can't explain"
+  unknown: "it does something Arcadia can't explain",
+  add: "code written by others joins the project"
 };
 
 /** What another non-routine piece of a chain adds, so the card never leaves out a step it would allow. */
@@ -265,8 +284,7 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
   ...ALSO,
   web: "it reads a web page",
   files: "files in its own copy move or appear",
-  share: "its work is sent to the shared copy",
-  add: "code written by others joins the project"
+  share: "its work is sent to the shared copy"
 };
 
 function bashRow(command: string, context: PlainContext): PlainAsk {
@@ -542,6 +560,8 @@ const LOOK: Record<string, { flags: RegExp; paths: "all" | "none" | "pattern" | 
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
 const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
+/** A script name that says it rewrites files ("lint:fix", "test:update"), whatever family it is in. */
+const WRITING_SCRIPT = /(^|[:._-])(fix|write|update|updates|snapshot|snapshots|u|format|prettier|apply)($|[:._-])/;
 const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 /** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
 const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
@@ -600,7 +620,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (targets.length === 0) return { kind: "unknown" };
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
-    if (targets.some((target) => rulesFile(target))) return { kind: "rules" };
+    // Where each name lands after any cd, not only the name as typed.
+    const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
+    if (places.some((place) => secretFile(place))) return { kind: "keys" };
+    if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     return { kind: "files" };
   }
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
@@ -611,7 +634,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "gh") return ghPiece(args);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
-  if (TEST_TOOLS.has(name)) return { kind: "test" };
+  if (TEST_TOOLS.has(name)) return testPiece(args);
   if (CHECK_TOOLS.has(name)) return checkToolPiece(name, args);
   if (name === "curl" || name === "wget") return fetchPiece(name, args);
   if (name === "go") return args[0] === "test" ? { kind: "test" } : args[0] === "build" || args[0] === "vet" ? { kind: "build" } : { kind: "unknown" };
@@ -634,12 +657,17 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   return { kind: "unknown" };
 }
 
+const CWD_BUDGET = 16;
+
 /** "cd somewhere": fine while every place it may lead stays inside its own copy; otherwise nothing after it can be read. */
 function cdPiece(args: string[], where: Where): Piece {
   if (args.length !== 1 || args[0].startsWith("-")) return { kind: "unknown" };
   const reached = resolveAll(args[0], where);
   if (!reached) return { kind: "unknown" };
-  where.cwds = [...new Set([...where.cwds, ...reached])];
+  const next = [...new Set([...where.cwds, ...reached])];
+  // Each cd can double the places a command may be: past a few, nothing after it can be read plainly.
+  if (next.length > CWD_BUDGET) return { kind: "unknown" };
+  where.cwds = next;
   return { kind: "look" };
 }
 
@@ -665,6 +693,7 @@ function readPaths(files: string[], where: Where): Piece {
   if (files.some((file) => secretFile(file))) return { kind: "keys" };
   // A glob or a git "rev:path" can reach a secret no plain name shows.
   if (files.some((file) => /[*?[{:]/.test(file))) return { kind: "unknown" };
+  if (files.some((file) => (resolveAll(file, where) ?? []).some((place) => secretFile(place)))) return { kind: "keys" };
   return files.every((file) => resolveAll(file, where) !== null) ? { kind: "look" } : { kind: "unknown" };
 }
 
@@ -710,9 +739,9 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
     const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
     if (value === "" || value === "-") continue;
-    if (/^https?:\/\//.test(value)) continue;
-    // Any word may name a secret, a relative one included: apps/api/.env, certs/server.pem.
+    // Any word may name a secret file ("git add certs/server.pem", "git add api/.env").
     if (secretFile(value)) return "keys";
+    if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
     if (resolveAll(value, where) === null) return "outside";
   }
@@ -812,6 +841,8 @@ function pushPiece(rest: string[]): Piece {
   if (!flags.every((flag) => /^(-u|--set-upstream|-q|--quiet|-v|--verbose|--porcelain|--progress)$/.test(flag))) return { kind: "unknown" };
   if (!remoteNamed(rest)) return { kind: "unknown" };
   const refs = plain.slice(1);
+  // Without a named branch it pushes whatever is current, which may be the main line.
+  if (refs.length === 0 || refs.every((ref) => ref === "HEAD")) return { kind: "unknown" };
   if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || (MAIN_LINE.test(ref) && ref !== "HEAD") || ref.startsWith("refs/"))) return { kind: "unknown" };
   return { kind: "share" };
 }
@@ -852,9 +883,12 @@ function packagePiece(manager: string, args: string[]): Piece {
   // Going live is read first, so a script named "build:deploy" or "test:release" is never routine.
   if (verb === "publish") return { kind: "publish" };
   if (LIVE_WORDS.test(verb)) return { kind: "live" };
-  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return { kind: "test" };
-  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, rest);
-  if (CHECK_SCRIPTS.test(verb)) return { kind: "check" };
+  // The verb's own flags stay with it: "pnpm eslint --fix src", "pnpm test -u".
+  const after = args.slice(args.indexOf(verb) + 1);
+  if (verb !== "format:check" && WRITING_SCRIPT.test(verb)) return { kind: "unknown" };
+  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return testPiece(after);
+  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, after);
+  if (CHECK_SCRIPTS.test(verb)) return checkToolPiece(verb, after);
   if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
   if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
   if (verb === "install" || verb === "i" || verb === "add" || verb === "ci" || verb === "rebuild") {
@@ -894,8 +928,8 @@ function toolPiece(args: string[]): Piece {
   const words = args.slice(at).filter((arg) => !arg.startsWith("-"));
   const [tool, ...rest] = words;
   if (!tool) return { kind: "unknown" };
-  if (TEST_TOOLS.has(tool)) return { kind: "test" };
-  if (tool === "playwright" && rest[0] === "test") return { kind: "test" };
+  if (TEST_TOOLS.has(tool)) return testPiece(args.slice(args.indexOf(tool) + 1));
+  if (tool === "playwright" && rest[0] === "test") return testPiece(args.slice(args.indexOf(tool) + 1));
   if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
   if (tool === "vite" && rest[0] === "build") return { kind: "build" };
   if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
@@ -905,9 +939,21 @@ function toolPiece(args: string[]): Piece {
   return { kind: "unknown" };
 }
 
+/** A test run that also rewrites snapshots or files isn't "nothing changes". */
+function testPiece(args: string[]): Piece {
+  if (args.some((arg) => /^(-u|--update|--updateSnapshot|--update-snapshots|--snapshot-update|--fix|--write|-w)$|^--update[-=]|^--updateSnapshot=|^--update-snapshots=|^--snapshot-update=/.test(arg))) return { kind: "unknown" };
+  return { kind: "test" };
+}
+
 function checkToolPiece(tool: string, args: string[]): Piece {
-  // Fixing in place (eslint --fix, prettier --write) changes its own files; that is still checking its work.
   if (tool === "tsc" && args.some((arg) => arg === "--build" || arg === "-b")) return { kind: "build" };
+  // tsc writes its output unless told not to.
+  if (tool === "tsc" && !args.some((arg) => arg === "--noEmit" || arg === "--noEmit=true")) return { kind: "build" };
+  // "ruff format" and "swiftlint autocorrect" rewrite files unless only checking.
+  if (tool === "ruff" && args.includes("format") && !args.some((arg) => arg === "--check" || arg === "--diff")) return { kind: "unknown" };
+  if (tool === "swiftlint" && (args.includes("autocorrect") || args.includes("--autocorrect"))) return { kind: "unknown" };
+  // A fix or write mode rewrites files, so it isn't "nothing changes".
+  if (args.some((arg) => /^(--fix|--fix-dry-run=false|--write|-w|--update|-u|--apply|--unsafe)$|^--fix=/.test(arg))) return { kind: "unknown" };
   return { kind: "check" };
 }
 
@@ -915,6 +961,8 @@ function wranglerPiece(args: string[]): Piece {
   const words = args.filter((arg) => !arg.startsWith("-"));
   if (words.includes("secret")) return { kind: "keys" };
   if (words.includes("login") || words.includes("logout")) return { kind: "keys" };
+  // A dry run only builds and checks; nothing goes live.
+  if (words.includes("deploy") && args.includes("--dry-run")) return { kind: "build" };
   if (words.includes("deploy") || words.includes("publish") || words.includes("rollback")) return { kind: "live" };
   if (words[0] === "dev" || words[0] === "whoami") return { kind: "unknown" };
   return { kind: "unknown" };
@@ -943,7 +991,7 @@ function fetchPiece(program: string, args: string[]): Piece {
  *
  *   cd <dir>
  *   npm|pnpm|yarn test|lint|typecheck|build [words]
- *   npm|pnpm|yarn run <test|lint|typecheck|build|check|format[:name]> [words]
+ *   npm|pnpm|yarn run <test|lint|typecheck|build|check[:name]|format:check> [words]
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
@@ -963,7 +1011,7 @@ interface Template {
 /** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
 const BANNED_FLAG = /^-[A-Za-z]*[pcCFe]|^--(package|call|eval|exec|config|pre|require|loader|import|output|dir|cwd|prefix|root|no-ignore|ext-diff|textconv|open-files|upload-pack|git-dir|work-tree|file)(=|$)/;
 const DIGITS = /^\d{1,6}$/;
-const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check|format)(:[a-z0-9-]+)?$/;
+const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check)(:[a-z0-9-]+)?$|^format:check$/;
 
 const GIT_TEMPLATES: Record<string, Template> = {
   status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },
@@ -1078,7 +1126,7 @@ function packageTemplate(manager: string, args: string[]): boolean {
   if (verb === "test" || verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
   if (verb === "run") {
     const [script, ...more] = rest;
-    return script !== undefined && ROUTINE_SCRIPT.test(script) && !LIVE_WORDS.test(script) && wordsInside(more);
+    return script !== undefined && ROUTINE_SCRIPT.test(script) && (script === "format:check" || !WRITING_SCRIPT.test(script)) && !LIVE_WORDS.test(script) && wordsInside(more);
   }
   return false;
 }
@@ -1227,10 +1275,63 @@ function nameOf(file: string): string {
 
 /** Inside the worker's own copy: a relative path that never climbs out, or an absolute one under the workspace. */
 function inside(file: string, workspace: string | null | undefined): boolean {
-  if (!workspace) return false;
-  const resolved = path.resolve(workspace, file);
-  const root = path.resolve(workspace);
-  return resolved === root || resolved.startsWith(`${root}${path.sep}`);
+  // "~" is the home folder, never the workspace; a variable can be anywhere.
+  if (!workspace || file.startsWith("~") || file.includes("$") || climbsBack(file)) return false;
+  return realInside(path.resolve(workspace, file), path.resolve(workspace));
+}
+/** Whether a place, with every link on its way followed, is in root. A link that can't be followed is never inside. */
+function realInside(place: string, root: string): boolean {
+  const realRoot = realOrSelf(root);
+  const resolved = realNearest(place);
+  return resolved !== null && (resolved === realRoot || resolved.startsWith(`${realRoot}${path.sep}`));
+}
+/** True when something (a link too) is there, false when nothing is; throws on any other error, so callers fail closed. */
+function present(place: string): boolean {
+  try {
+    fs.lstatSync(place);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+/** "a/../b": ".." after a name. If "a" is a link, ".." leaves from wherever it points, so such a path is never read by name. */
+function climbsBack(target: string): boolean {
+  let named = false;
+  for (const part of target.split(/[\\/]+/)) {
+    if (part === "..") {
+      if (named) return true;
+    } else if (part !== "" && part !== ".") named = true;
+  }
+  return false;
+}
+
+function realOrSelf(place: string): string {
+  try {
+    return fs.realpathSync(place);
+  } catch {
+    return place;
+  }
+}
+
+/** The real place a path reaches: links followed through its nearest folder that exists. */
+/** The real path of a place that may not exist yet: its nearest existing part, links followed. Null when a link dangles or can't be read. */
+function realNearest(place: string): string | null {
+  let existing = place;
+  const rest: string[] = [];
+  try {
+    // lstat, not exists: a dangling link is present, and a write through it lands wherever it points.
+    while (!present(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) return place;
+      rest.unshift(path.basename(existing));
+      existing = parent;
+    }
+    return path.join(fs.realpathSync(existing), ...rest);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1240,16 +1341,33 @@ function inside(file: string, workspace: string | null | undefined): boolean {
  */
 function resolveAll(target: string, where: Where): string[] | null {
   if (target === "" || target.startsWith("~") || target.split("/").some((part) => /^\.[*?[]/.test(part))) return null;
+  // "a/../b" can't be read by name ("a" may be a link), absolute or not.
+  if (climbsBack(target)) return null;
   if (path.isAbsolute(target)) {
     if (!where.root) return null;
     const resolved = path.resolve(target);
     if (resolved !== where.root && !resolved.startsWith(`${where.root}${path.sep}`)) return null;
+    if (!realInside(resolved, where.root)) return null;
     return [path.relative(where.root, resolved)];
   }
+  // Without a known worktree no place can be checked, and "a/../b" can't be read by name.
+  if (!where.root) return null;
+  const root = where.root;
+  const realRoot = realOrSelf(root);
   const reached: string[] = [];
   for (const cwd of where.cwds) {
-    const normal = path.posix.normalize(path.posix.join(cwd, target));
+    let normal = path.posix.normalize(path.posix.join(cwd, target));
     if (normal === ".." || normal.startsWith("../")) return null;
+    if (target.split("/")[0] === "..") {
+      // "..": the parent of where the shell really is, which a link may have moved.
+      const base = realNearest(path.join(root, cwd));
+      if (base === null) return null;
+      const real = path.resolve(base, target);
+      if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+      normal = path.relative(realRoot, real).split(path.sep).join("/") || ".";
+    }
+    // A link in the worktree can lead out of it, so the real place is checked too.
+    if (!realInside(path.join(root, normal), root)) return null;
     reached.push(normal === "." ? "" : normal.replace(/\/$/, ""));
   }
   return reached;

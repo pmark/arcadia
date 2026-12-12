@@ -209,6 +209,8 @@ export interface PlainAsk {
   tier: PlainTier;
   /** The safe pick's words, and the option it means when the card has one. */
   safe: { label: string; optionId: string | null };
+  /** The worker's exact request, carried apart from the card's prose and shown whole above the options. */
+  request?: string;
 }
 
 export interface CardBatch {

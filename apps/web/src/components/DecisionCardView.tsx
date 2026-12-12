@@ -51,14 +51,15 @@ export function DecisionCardView({
   // A permission card ("permit:…") shows the worker's exact command right above Allow, so it is never folded.
   const permit = card.questionKey.startsWith("permit:");
   // The ask in everyday words, when the host wrote them: the sentence leads, the request moves behind "Details".
-  const plain = card.plain;
+  // Everyday words only with the exact request beside them: an older card without it reads as it always did.
+  const plain = card.plain?.request ? card.plain : undefined;
   const safe = plain?.safe.optionId ?? null;
   const recordOnly = !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
   // The exact request always stays in view, one compact line above the options: the sentence explains it, never replaces it.
   // Shown whole: a long request (a whole file to write) scrolls inside its own short box, so the options stay close.
-  const exact = plain && !sealed ? firstFence(card.body) : null;
+  const exact = plain && !sealed ? plain.request : null;
 
   // The technical request stays one tap away: the card's own title and the worker's exact words.
   const details = plain && (
@@ -189,11 +190,6 @@ export function DecisionCardView({
   );
 }
 
-/** The first fenced block of a card's body: a permission card's exact command, file or address (src/loop/permit.ts describeAsk). */
-export function firstFence(body: string): string | null {
-  const match = /(?:^|\n)(`{3,})[^\n`]*\n([\s\S]*?)\n\1(?:\n|$)/.exec(body);
-  return match && match[2].trim() ? match[2] : null;
-}
 
 /** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */
 function PlainFacts({ plain }: { plain: PlainAsk }) {

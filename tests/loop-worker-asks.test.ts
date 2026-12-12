@@ -204,11 +204,11 @@ describe("the loop and a worker's questions", () => {
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
 
-    ask(asks, "ask_a", "wrangler deploy --dry-run");
+    ask(asks, "ask_a", "wrangler deploy");
     await api.pollWorkers(deps);
     const [card] = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
     expect(card.title).toBe("Ellis wants to run wrangler");
-    expect(card.body).toContain("```\nwrangler deploy --dry-run\n```");
+    expect(card.body).toContain("```\nwrangler deploy\n```");
     // Going live is always asked: the card offers no run-wide yes.
     expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
     // The card carries the ask in everyday words; they change no option and preselect nothing.
