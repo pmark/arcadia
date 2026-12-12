@@ -70,6 +70,8 @@ describe("plan states", () => {
     expect(canStart(plan("a", { status: "draft" }), "draft", [])).toBe(false);
     expect(canStart(plan("a", { status: "draft" }), "draft", [task("a", 1, "ready", { acceptance: [] })])).toBe(false);
     expect(planState(plan("a", { status: "paused" }), [task("a", 1, "done")])).toBe("done");
+    expect(canStart(plan("a", { status: "paused" }), "done", [task("a", 1, "done")])).toBe(false);
+    expect(canStart(plan("a"), "up-next", [task("a", 1, "ready"), task("a", 2, "ready", { acceptance: [] })])).toBe(true);
     expect(canStart(plan("a", { status: "paused", source: { kind: "conversation" } }), "up-next", steps)).toBe(false);
   });
 

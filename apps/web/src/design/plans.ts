@@ -96,10 +96,11 @@ export function planGroup(state: PlanState): PlanGroup {
 export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): boolean {
   // A paused plan always offers Resume, even when a step needs the operator.
   const paused = plan.status === "paused";
-  if (isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
-  // The loop approves only a plan whose every step has criteria (src/loop/model.ts setPlanStatus).
+  if (state === "done" || isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
   const mine = tasks.filter((t) => t.planId === plan.id);
-  return mine.some(live) && mine.every((t) => t.acceptance.length > 0);
+  if (!mine.some(live)) return false;
+  // Approving needs criteria on every step (src/loop/model.ts setPlanStatus); an approved plan isn't approved again.
+  return plan.status === "approved" || mine.every((t) => t.acceptance.length > 0);
 }
 
 export function startWord(plan: Pick<LoopPlan, "status">): string {
