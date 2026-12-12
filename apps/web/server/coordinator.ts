@@ -16,6 +16,7 @@ import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordi
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
 import { memoryForTurn } from "./memory.ts";
+import { preferencesPath, readPreferences } from "./preferences.ts";
 import type { TurnInput } from "../src/contract/ask.ts";
 import { pictureRef } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
@@ -139,7 +140,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
     // The Project's memory: its docs index (and, for a fresh session, where the work stands).
     const docs = await opts.source.docs(slug).catch(() => null);
-    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined });
+    const preferences = opts.stateDir ? readPreferences(preferencesPath(opts.stateDir)) : [];
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences });
     return { thread, cards, resume, context, memory };
   };
 

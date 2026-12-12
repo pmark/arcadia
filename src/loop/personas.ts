@@ -137,6 +137,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "- launch reviewers or helpers;",
     "- hand off.",
     "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
+    "If your change only takes effect once it is deployed (a Worker's or server's config, a site, an app build) and deploying isn't in your criteria, say so in your outcome's summary: \"Merging doesn't deploy this; to ship it: <the exact deploy command and environment>\".",
     "Your commit identity is already set: GIT_AUTHOR_* and GIT_COMMITTER_* in your environment name the agent you are. Commit with them as they are; don't change Git config or set other names.",
     "",
     `## Task: ${task.title}`,

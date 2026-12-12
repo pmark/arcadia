@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import type { DecisionCard, DocsIndex, LoopProject } from "../src/contract/operator.ts";
+import { preferenceLines } from "./preferences.ts";
 
 /** At most this many index entries go into the brief; the rest are counted. */
 const MAX_ENTRIES = 60;
@@ -66,10 +67,12 @@ export function memoryForTurn(input: {
   resumed: boolean;
   /** The hash the session last saw, when resumed. */
   seenHash?: string;
+  /** The operator's saved preferences (preferences.ts), which every session keeps to. */
+  preferences?: string[];
 }): { lines: string[]; hash: string } {
-  const index = indexLines(input.project, input.docs);
+  const index = [...preferenceLines(input.preferences ?? []), ...indexLines(input.project, input.docs)];
   const hash = memoryHash(index);
   if (!input.resumed) return { lines: [...index, "", ...stateLines(input.project, input.cards)], hash };
   if (input.seenHash === hash) return { lines: [], hash };
-  return { lines: ["The docs index changed since your session began. It now reads:", ...index], hash };
+  return { lines: ["Your notes changed since your session began. They now read:", ...index], hash };
 }

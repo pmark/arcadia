@@ -118,7 +118,8 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           pulls: opts.pulls ?? ghPullRequests,
           reviews: opts.reviews ?? reviewGateFor({ ...opts, stateDir: opts.stateDir, env }),
           allowedRepos: projectRepos(opts.source, (env.ARCADIA_COORDINATOR_REPOS ?? "").split(",")),
-          logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl")
+          logFile: joinPath(opts.stateDir, "coordinator-actions.jsonl"),
+          preferencesFile: joinPath(opts.stateDir, "operator-preferences.md")
         })
       : undefined;
   return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures });

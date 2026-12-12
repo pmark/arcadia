@@ -317,9 +317,30 @@ describe("logging a problem with Arcadia", () => {
     const task = tasks.at(-1)!;
     expect(task.title).toMatch(/Workers can deploy with my Allow/);
     expect(task.status).not.toBe("running");
-    expect(s.notes.some((m) => m.project === "arcadia" && m.parts.some((p) => p.kind === "text" && p.text.includes("handed me a terminal command")))).toBe(true);
+    const logged = s.notes.find((m) => m.project === "arcadia")!;
+    const text = logged.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
+    expect(text).toContain("handed me a terminal command");
+    expect(text).toContain("Operator's words: “That's unacceptable.");
+    expect(text).toContain("The conversation in ppn before it was logged:");
+    expect(text).toMatch(/\n- (Operator|Rowan|Arcadia) \(/);
     expect(s.notes.at(-1)!.project).toBe("ppn");
     expect(await s.verb("log_arcadia_problem").run({ title: "x", problem: "y", quote: "file a bug" })).toMatch(/^Not done\. Those words aren't/);
+  });
+});
+
+describe("remembering the operator's preferences", () => {
+  it("saves a preference on their word and offers the verb only with a file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prefs-"));
+    const file = join(dir, "operator-preferences.md");
+    const source = createFixtureSource();
+    const notes: ConversationMessage[] = [];
+    const words = "Please remember not to presume to understand the operator's feelings.";
+    const make = (preferencesFile?: string) => createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls: fakePulls().pulls, reviews: fakeReviews().reviews, allowedRepos: async () => [], logFile: join(dir, "log.jsonl"), preferencesFile })({ slug: "ppn", operatorWords: words });
+    expect(make().some((v) => v.name === "remember_preference")).toBe(false);
+    const remember = make(file).find((v) => v.name === "remember_preference")!;
+    expect(await remember.run({ preference: "Don't presume to understand the operator's feelings; respond to what they said.", quote: "remember not to presume" })).toMatch(/^Saved: “Don't presume/);
+    expect(readFileSync(file, "utf8")).toContain("- Don't presume to understand the operator's feelings; respond to what they said. (saved ");
+    expect(await remember.run({ preference: "Be cheerful", quote: "be cheerful" })).toMatch(/^Not done\. Those words aren't/);
   });
 });
 
@@ -352,6 +373,12 @@ describe("the Agent SDK adapter with verbs", () => {
     expect((await can("Bash", { command: "ls" })).behavior).toBe("deny");
     expect(coordinatorBrief("PPN", true)).toContain("pass their exact words as quote");
     expect(coordinatorBrief("PPN")).toContain("cannot approve plans, answer cards, merge or start work");
+    const acting = coordinatorBrief("PPN", true);
+    expect(acting).toContain("Before you say you can't do something, check the tools you have now");
+    expect(acting).toContain("Say in that first reply that the worker will ask them on a card");
+    expect(acting).toContain("Merged is not deployed.");
+    expect(acting).toContain("log_arcadia_problem");
+    expect(coordinatorBrief("PPN")).toContain("Never say how the operator feels");
 
     const options: Record<string, unknown>[] = [];
     const built: string[][] = [];

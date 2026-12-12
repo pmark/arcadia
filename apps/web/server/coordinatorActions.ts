@@ -17,6 +17,7 @@
  * verb starts one and refuses until it has passed, operator's word or not.
  */
 import { plainRefusal } from "./refusals.ts";
+import { addPreference } from "./preferences.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
@@ -74,6 +75,8 @@ export interface CoordinatorActionsOptions {
   allowedRepos: (slug: string) => Promise<string[]>;
   /** The append-only log, one JSON line per attempt. */
   logFile: string;
+  /** The operator's saved preferences (preferences.ts); remember_preference is offered only with one. */
+  preferencesFile?: string;
   persona?: PersonaId;
   now?: () => Date;
   /** For tests: how long to wait for GitHub to settle a PR after marking it ready. */
@@ -109,6 +112,16 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
   const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
   return null;
+}
+
+/** How many earlier messages a logged problem carries. */
+const PROBLEM_TURNS = 12;
+
+/** One message as a line of a logged problem: who, then its words and the records it points to. */
+function excerptLine(m: ConversationMessage): string {
+  const who = m.from.kind === "operator" ? "Operator" : m.from.kind === "persona" ? personaName(m.from.persona) : "Arcadia";
+  const bits = m.parts.flatMap((p) => (p.kind === "text" ? [p.text.replace(/\s+/g, " ").trim().slice(0, 500)] : p.kind === "card" ? [`[card ${p.cardId}]`] : p.kind === "ref" ? [`[${p.ref.kind} ${"id" in p.ref ? p.ref.id : p.ref.path}]`] : []));
+  return bits.length ? `- ${who} (${m.at}): ${bits.join(" ")}` : "";
 }
 
 export function createCoordinatorActions(opts: CoordinatorActionsOptions): ActionsFactory {
@@ -433,13 +446,36 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           const where = turn.slug === self ? "" : ` (from ${turn.slug})`;
           // A plan of its own, made as a draft, so the loop never starts these by itself.
           const task = await opts.source.addTask(self, `Arcadia problems: ${heading} -- The problem${where} no longer happens: ${clean(problem).slice(0, 400)}.`);
-          await note(self, `Problem logged${where} by ${personaName(persona)}: “${heading}”\n\n${problem.trim().slice(0, 2000)}`, [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
+          // The conversation as it stood (last turns, refusals and card/task ids included), so the fix starts from evidence.
+          const recent = await opts.source.conversation(turn.slug, { limit: PROBLEM_TURNS }).catch(() => [] as ConversationMessage[]);
+          const excerpt = recent.map(excerptLine).filter(Boolean).join("\n");
+          const body = [`Problem logged${where} by ${personaName(persona)}: “${heading}”`, "", problem.trim().slice(0, 2000), "", `Operator's words: “${String(turn.operatorWords).trim().slice(0, 600)}”`];
+          if (excerpt) body.push("", `The conversation in ${turn.slug} before it was logged:`, excerpt);
+          await note(self, body.join("\n"), [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
           return {
             done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.`,
             noteText: `Logged a problem with Arcadia: “${heading}”`
           };
         })
       },
+      ...(opts.preferencesFile
+        ? [
+            {
+              name: "remember_preference",
+              description:
+                "Save a standing preference or correction about how you work with the operator (\"don't presume how I feel\", \"say up front what you can't do\"), when their latest message asks you to remember it or plainly states how they want you to work from now on. Every coordinator session, in every Project, gets it from then on. Not for facts about the Project's code: those belong in its docs.",
+              params: {
+                preference: { type: "string", description: "The preference as a short instruction to yourself, in the operator's words as far as possible (300 characters or fewer)." },
+                quote: QUOTE
+              },
+              run: gated("remember_preference", async ({ preference }) => {
+                if (typeof preference !== "string" || !preference.trim()) throw new Error("preference is required.");
+                const saved = addPreference(opts.preferencesFile!, preference, now());
+                return { done: `Saved: “${preference.trim()}”. Every coordinator session keeps to it from now on (${saved.length} saved).`, noteText: `Saved a preference: “${preference.trim()}”` };
+              })
+            } satisfies CoordinatorAction
+          ]
+        : []),
       ...(turn.stepCode && opts.source.reviseStep
         ? [
             {
