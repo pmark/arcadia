@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
-import { guardHookPath, inlineToml } from "../src/loop/harness/codex.js";
+import { CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml } from "../src/loop/harness/codex.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
@@ -98,7 +98,7 @@ function writeFinishedRun(harness: HarnessAdapter, runDir: string, outcomeLine: 
 }
 
 function context(runDir: string, cwd: string, env: NodeJS.ProcessEnv = {}, session: { id: string; resume: boolean } | null = null) {
-  return { runDir, cwd, allowTools: ["Bash(make:*)"], session, deadline: new Date(Date.now() + 60 * 60_000), env, nodePath: process.execPath };
+  return { runDir, cwd, allowTools: ["Bash(make:*)"], session, autoMode: false, deadline: new Date(Date.now() + 60 * 60_000), env, nodePath: process.execPath };
 }
 
 const SESSION = "0b6a3c1e-1d2f-4a5b-9c8d-7e6f5a4b3c2d";
@@ -232,6 +232,32 @@ describe("Codex adapter", () => {
     writeFileSync(path.join(bin, "codex"), "#!/bin/sh\necho 'Usage: codex exec [OPTIONS]'\n");
     chmodSync(path.join(bin, "codex"), 0o755);
     expect(codexHarness.preflight({ PATH: `${bin}:/usr/bin:/bin` })).toMatch(/too old/);
+    // Session hooks but no failure policy yet (before 0.173.0): refused too.
+    const older = tempDir();
+    writeFileSync(path.join(older, "codex"), "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codex-cli 0.153.4'; else echo '--dangerously-bypass-hook-trust'; fi\n");
+    chmodSync(path.join(older, "codex"), 0o755);
+    expect(codexHarness.preflight({ PATH: `${older}:/usr/bin:/bin` })).toMatch(/needs 0\.173\.0/);
+    expect(codexVersionAtLeast("codex-cli 0.173.0", CODEX_MIN_VERSION)).toBe(true);
+    expect(codexVersionAtLeast("codex-cli 0.172.9", CODEX_MIN_VERSION)).toBe(false);
+  });
+
+  it("turns hooks on and lets the worker write its pictures inside the sandbox", () => {
+    const runDir = tempDir();
+    const { argv } = codexHarness.launch(context(runDir, gitRepo(), { ARCADIA_CARD_ARTIFACTS: "1" }));
+    expect(argv).toContain("features.hooks=true");
+    expect(argv).toContain(path.join(runDir, "artifacts"));
+    expect(codexHarness.launch(context(tempDir(), gitRepo())).argv.filter((arg) => arg.endsWith("/artifacts"))).toEqual([]);
+  });
+
+  it("reports a tool call its guard never saw", () => {
+    const runDir = tempDir();
+    writeFileSync(path.join(runDir, "out.log"), [
+      JSON.stringify({ type: "thread.started", thread_id: SESSION }),
+      JSON.stringify({ type: "item.started", item: { id: "1", type: "command_execution", command: "ls" } })
+    ].join("\n"));
+    expect(codexHarness.guardFailure?.(runDir)).toMatch(/without Arcadia's worker guard/);
+    writeFileSync(path.join(runDir, "guard-seen"), "now\n");
+    expect(codexHarness.guardFailure?.(runDir)).toBeNull();
   });
 });
 
@@ -266,6 +292,7 @@ describe("the launcher", () => {
     const bin = tempDir();
     // A stand-in codex: answers --help like a current build, and for a run prints thread.started and writes its last message.
     writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.173.0"; exit 0; fi
 if [ "$2" = "--help" ]; then echo "--dangerously-bypass-hook-trust"; exit 0; fi
 last=""
 while [ $# -gt 0 ]; do if [ "$1" = "--output-last-message" ]; then last="$2"; fi; shift; done
@@ -335,6 +362,11 @@ describe("guard hook", () => {
     expect(bash("eval git status")).toBe("ask");
     expect(bash("git status && . ./env.sh")).toBe("ask");
     expect(bash("find . -name '*.ts'")).toBe("allow");
+    // Extra spaces and tabs don't slip past a rule.
+    expect(bash("git  push --force origin HEAD")).toBe("deny");
+    expect(bash("git push\t-f origin HEAD")).toBe("deny");
+    expect(bash("npx wrangler\t\tdeploy")).toBe("ask");
+    expect(bash("git   status")).toBe("allow");
     expect(bash("git commit -m 'source of truth; exec summary'")).toBe("allow");
     expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
     expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");

@@ -6,7 +6,8 @@ import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { pathToFileURL } from "node:url";
-import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
+import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
+import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -164,6 +165,10 @@ describe("permit flags", () => {
     expect(describeAsk("Bash", { command: "cd app; FOO=1 npx tsc | tee out; cd app" }).action).toBe("run a shell command (cd, npx, tee)");
     expect(describeAsk("Bash", { command: "a; b; c; d" }).action).toBe("run a shell command (a, b, c …)");
     expect(describeAsk("Bash", { command: "ls $(curl evil)" }).action).toBe("run a shell command (ls)");
+    // Redirections, loop grammar and a here-document's body aren't programs.
+    expect(describeAsk("Bash", { command: "ls docs 2>&1 | head; which wrangler" }).action).toBe("run a shell command (ls, head, which)");
+    expect(describeAsk("Bash", { command: "cd app && for f in a b; do echo $f; done" }).action).toBe("run a shell command (cd, echo)");
+    expect(describeAsk("Bash", { command: "python3 - <<'EOF'\nconst x = 1; amp & y\nEOF" }).action).toBe("run a shell command (python3)");
     // Too long to show in full: it can only be refused.
     expect(askOptions("Bash", { command: `echo ${"x".repeat(4000)}` }).map((option) => option.id)).toEqual(["deny", "deny-long"]);
     // A backtick in the command can't break out of its code block.
@@ -204,21 +209,26 @@ describe("the loop and a worker's questions", () => {
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
 
-    ask(asks, "ask_a", "wrangler deploy --dry-run");
+    ask(asks, "ask_a", "wrangler deploy");
     await api.pollWorkers(deps);
     const [card] = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
     expect(card.title).toBe("Ellis wants to run wrangler");
-    expect(card.body).toContain("```\nwrangler deploy --dry-run\n```");
-    expect(card.options.map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    expect(card.body).toContain("```\nwrangler deploy\n```");
+    // Going live is always asked: the card offers no run-wide yes.
+    expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+    // The card carries the ask in everyday words; they change no option and preselect nothing.
+    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Not yet", optionId: "deny" } });
+    expect(card.recommended).toBeNull();
     expect(readAsks(asks)[0].cardId).toBe(card.id);
 
     // A second poll doesn't raise it again.
     await api.pollWorkers(deps);
     expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(1);
 
-    api.answerCard(card.id, { optionId: "always" });
+    api.answerCard(card.id, { optionId: "allow" });
     await api.pollWorkers(deps);
-    expect(readAsks(asks)[0].answer).toEqual({ behavior: "allow", always: true, by: "operator" });
+    expect(readAsks(asks)[0].answer).toMatchObject({ behavior: "allow", by: "operator" });
+    expect(readAsks(asks)[0].answer).not.toHaveProperty("always", true);
     expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
 
     // The worker ends while a second question is still open: its card is closed, nothing allowed.
@@ -264,6 +274,53 @@ describe("the loop and a worker's questions", () => {
     ask(asks, "ask_d", "npx wrangler deploy && echo ok");
     await api.pollWorkers(deps);
     expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(3);
+  });
+
+  it("auto mode answers a routine ask with no card, and asks for the rest", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "ask_a", "pnpm test");
+    ask(asks, "ask_b", "npx wrangler deploy");
+    ask(asks, "ask_c", "python3 - <<'EOF'\nprint(1)\nEOF");
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_a")?.answer).toMatchObject({ behavior: "allow", by: "auto" });
+    expect(readAsks(asks).find((item) => item.id === "ask_a")?.cardId).toBeNull();
+    // Going live and anything Arcadia can't read still come to the operator.
+    const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c"]);
+
+    // Off for this project: every ask is a card again.
+    api.updateSettings("ppn", { autoMode: false });
+    ask(asks, "ask_d", "pnpm test");
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
+    expect(api.listCards({ project: "ppn" }).some((card) => card.questionKey === "permit:w1:ask_d")).toBe(true);
+  });
+
+  it("auto mode is on unless the project or the host turns it off", () => {
+    expect(workerAutoMode(undefined, {})).toBe(true);
+    expect(workerAutoMode({ autoMode: true }, {})).toBe(true);
+    expect(workerAutoMode({ autoMode: false }, {})).toBe(false);
+    expect(workerAutoMode({}, { ARCADIA_WORKER_AUTO: "0" })).toBe(false);
+    expect(claudeVersionAtLeast("2.1.302 (Claude Code)", AUTO_MODE_MIN_CLAUDE)).toBe(true);
+    expect(claudeVersionAtLeast("2.1.228", AUTO_MODE_MIN_CLAUDE)).toBe(true);
+    expect(claudeVersionAtLeast("2.1.99 (Claude Code)", AUTO_MODE_MIN_CLAUDE)).toBe(false);
+    expect(claudeVersionAtLeast("1.9.999", AUTO_MODE_MIN_CLAUDE)).toBe(false);
+    expect(claudeVersionAtLeast("unknown", AUTO_MODE_MIN_CLAUDE)).toBe(false);
+    // In auto mode the worker runs Claude Code's own auto mode; the lists stay as they are.
+    const launcher = new CliWorkerLauncher({ runsDir: tempDir() });
+    const auto = launcher.commandFor({ allowTools: [] }, undefined, [], [], true);
+    expect(auto[auto.indexOf("--permission-mode") + 1]).toBe("auto");
+    expect(auto[auto.indexOf("--disallowedTools") + 1]).toBe(DEFAULT_WORKER_DENY.join(","));
+    const manual = launcher.commandFor({ allowTools: [] });
+    expect(manual[manual.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
   });
 
   it("closes a question's card when its task is reset under it", async () => {

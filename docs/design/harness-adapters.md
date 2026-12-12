@@ -83,14 +83,19 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
   `$CODEX_HOME/sessions/**/rollout-*-<id>.jsonl`.
 - Sandbox: `-s workspace-write` with network on and `--add-dir` for the
   repository's Git folder (a worktree commits into the main `.git`).
-- Preflight refuses a Codex too old for hooks (no
-  `--dangerously-bypass-hook-trust` in `codex exec --help`).
+- Preflight refuses a Codex older than 0.173.0, the first whose hooks take
+  `onFailure` (older ones let a call through when the guard crashes).
+- `-c features.hooks=true` turns hooks on whatever the operator's config says.
+  The guard marks every call it sees (`<run>/guard-seen`); a tool call in the
+  event log with no mark (hooks excluded by a managed policy, say) stops the
+  worker at once, without a retry.
 - Commit author: Cody Atlas (`agentIdentity`, codex/heavy).
 
 ## Choosing the harness
 
-`--harness claude|codex` on `loop tick`, `loop launch` and `loop serve`, or
-`ARCADIA_WORKER_HARNESS`; default `claude`. The spend-guard provider comes
+`--harness claude|codex` on `loop tick`, `loop run` and `loop launch`, or
+`ARCADIA_WORKER_HARNESS`; default `claude`. `loop serve` takes no flag: the
+app's workers follow `ARCADIA_WORKER_HARNESS`. The spend-guard provider comes
 from the adapter, so `--provider` is no longer needed (kept as an override).
 Per-project and per-task harness choice in the Operator app comes later, on
 top of the same registry.

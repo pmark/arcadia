@@ -44,6 +44,35 @@ function wildcard(pattern) {
 }
 
 /** Claude Code's Bash rule semantics: `prefix:*` matches the prefix as a word; `*` matches anything; else exact. */
+/** A command with runs of unquoted spaces and tabs made single spaces, so `git  push` matches `git push` rules. Quoted text is kept. */
+export function normalizeSpaces(line) {
+  let out = "";
+  let quote = null;
+  let space = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (quote) {
+      out += char;
+      if (char === "\\" && quote === '"' && i + 1 < line.length) out += line[++i];
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === " " || char === "\t") {
+      space = true;
+      continue;
+    }
+    if (space && out) out += " ";
+    space = false;
+    if (char === "'" || char === '"') quote = char;
+    if (char === "\\" && i + 1 < line.length) {
+      out += char + line[++i];
+      continue;
+    }
+    out += char;
+  }
+  return out;
+}
+
 export function bashPatternMatches(pattern, command) {
   if (pattern.endsWith(":*")) {
     const prefix = pattern.slice(0, -2);
@@ -99,7 +128,7 @@ export function splitCommand(line) {
   }
   parts.push(current);
   return parts
-    .map((part) => part.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)+/, "").trim())
+    .map((part) => normalizeSpaces(part).trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)+/, "").trim())
     .filter(Boolean);
 }
 
@@ -112,7 +141,7 @@ export function splitCommand(line) {
 export function looseSegments(line) {
   return line
     .split(/\$\(|`|<\(|>\(|[(){};|&\n]/)
-    .map((part) => part.replace(/['"\\]/g, "").trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "").trim())
+    .map((part) => normalizeSpaces(part.replace(/['"\\]/g, "")).trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "").trim())
     .filter(Boolean);
 }
 
@@ -125,8 +154,8 @@ export function hidesCommands(line) {
 
 function commandOf(input) {
   const value = input?.command ?? input?.cmd;
-  if (Array.isArray(value)) return value.map(String).join(" ");
-  return typeof value === "string" ? value : "";
+  if (Array.isArray(value)) return normalizeSpaces(value.map(String).join(" "));
+  return typeof value === "string" ? normalizeSpaces(value) : "";
 }
 
 function matchesAny(rules, tool, input) {
@@ -183,6 +212,14 @@ function readAlways(file) {
 
 /** Decides one hook call. Returns the JSON to print, or null to let the call run. */
 export async function guard(policy, hookInput) {
+  if (policy.seenFile) {
+    try {
+      // The launcher checks for this mark: tool calls with none mean the guard isn't running.
+      writeFileSync(policy.seenFile, `${new Date().toISOString()}\n`, "utf8");
+    } catch {
+      // Can't mark: the call is still judged.
+    }
+  }
   const toolName = String(hookInput?.tool_name ?? "");
   const input = hookInput && typeof hookInput.tool_input === "object" && hookInput.tool_input !== null ? hookInput.tool_input : {};
   // A call the guard can't identify is refused, never put to the operator as a blank question.

@@ -13,7 +13,8 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { missedNotes, writeNote } from "./notes.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
@@ -225,6 +226,17 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         }
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = PERSONAS[task.persona]?.name ?? "The worker";
+        const options = askOptions(ask.tool, ask.input);
+        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, { project: projectTitle(deps, slug), workspace: worktreeFor(deps, workerId) }, options));
+        // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
+        // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
+        if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && workerAutoMode(deps.store.readProject(slug)?.settings, deps.env)) {
+          writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
+          continue;
+        }
+        // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
+        // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
+        const offered = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,
@@ -232,8 +244,9 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           questionKey: `permit:${workerId}:${ask.id}`,
           title: `${who} wants to ${action}`.slice(0, 200),
           body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
-          options: askOptions(ask.tool, ask.input),
-          recommended: null
+          options: offered,
+          recommended: null,
+          plain
         }, at));
         recordAskCard(dir, ask.id, raised.card.id);
         ask.cardId = raised.card.id;
@@ -265,6 +278,35 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     } catch {
       // One bad question never stops the poll; the next poll tries again.
     }
+  }
+}
+
+/** Everyday words are an extra: a fault in them never keeps a question from reaching the operator. */
+function plainWords(make: () => PlainAsk): PlainAsk | undefined {
+  try {
+    return make();
+  } catch (error) {
+    // The card still goes up, in technical words and without the run-wide yes; say why.
+    process.stderr.write(`Plain words for an ask failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  }
+}
+
+/** The Project's own name for a plain sentence, or null when it can't be read. */
+function projectTitle(deps: TickDeps, slug: string): string | null {
+  try {
+    return deps.store.requireProject(slug).title || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The worker's own copy, when its launcher knows it. */
+function worktreeFor(deps: TickDeps, workerId: string): string | null {
+  try {
+    return deps.launcher.worktreeOf?.(workerId) ?? null;
+  } catch {
+    return null;
   }
 }
 

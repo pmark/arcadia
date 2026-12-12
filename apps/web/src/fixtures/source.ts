@@ -372,6 +372,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       p.settings.paused = paused;
       return wait(p.settings);
     },
+    setAutoMode: (slug, on) => {
+      const p = get(slug);
+      p.settings.autoMode = on;
+      return wait(p.settings);
+    },
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;

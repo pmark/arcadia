@@ -29,6 +29,8 @@ export interface HarnessLaunchContext {
   allowTools: string[];
   /** The session to start (a fresh id the launcher picked) or resume; null when the harness names its own. */
   session: { id: string; resume: boolean } | null;
+  /** The project wants auto mode: routine steps approved without a card (permit.ts workerAutoMode). */
+  autoMode: boolean;
   /** When the run's backstop ends it; questions never outlive it. */
   deadline: Date;
   env: NodeJS.ProcessEnv;
@@ -64,6 +66,11 @@ export interface HarnessAdapter {
   preflight(env: NodeJS.ProcessEnv): string | null;
   /** Writes whatever the run needs into runDir and returns its command. */
   launch(context: HarnessLaunchContext): HarnessLaunch;
+  /**
+   * Why a running worker is going without its guard (the harness didn't run
+   * the guard hook), or null. The launcher stops such a worker at once.
+   */
+  guardFailure?(runDir: string): string | null;
   /** The session id the harness chose, read from the run folder, or null (not yet, or pinned). */
   sessionIdOf?(runDir: string): string | null;
   /** The text the worker's outcome line is in. */

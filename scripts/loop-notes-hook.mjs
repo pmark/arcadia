@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
  * Claude Code hook that hands a running worker the operator's notes (see
- * src/loop/notes.ts). Run as `node loop-notes-hook.mjs <notes folder>` for
- * PostToolUse and Stop. With no waiting note it prints nothing and changes
- * nothing. No dependencies: it runs beside a worker in any repository.
+ * src/loop/notes.ts). Run as `node loop-notes-hook.mjs <notes folder> [<tool log>]`
+ * for PostToolUse and Stop ("-" for no notes folder). With no waiting note it
+ * prints nothing. With a tool log, each PostToolUse appends one JSON line
+ * (time, tool, permission mode, what it ran), so every step a worker took,
+ * auto-approved ones too, can be read back. No dependencies: it runs beside a
+ * worker in any repository.
  */
-import { readdirSync, readFileSync, renameSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 
 const NOTE = /^\d{15}-[0-9a-f]{8}\.md$/;
@@ -53,9 +56,36 @@ export function hookOutput(event, notes) {
   return { hookSpecificOutput: { hookEventName: event || "PostToolUse", additionalContext: text } };
 }
 
+/** How much of one step the tool log keeps. */
+const LOG_MAX = 2000;
+
+/** One tool-log line: what ran, never a file's new contents. */
+export function toolLogLine(input, at = new Date()) {
+  const tool = String(input.tool_name ?? "");
+  const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  let what;
+  if (tool === "Bash") what = String(args.command ?? "");
+  else if (typeof args.file_path === "string") what = args.file_path;
+  else if (typeof args.notebook_path === "string") what = args.notebook_path;
+  else if (typeof args.url === "string") what = args.url;
+  else if (typeof args.query === "string") what = args.query;
+  else if (typeof args.pattern === "string") what = args.pattern;
+  else what = JSON.stringify(args);
+  const line = { at: at.toISOString(), tool, mode: typeof input.permission_mode === "string" ? input.permission_mode : null, what: what.length > LOG_MAX ? `${what.slice(0, LOG_MAX)}…` : what };
+  return `${JSON.stringify(line)}\n`;
+}
+
 const isMain = process.argv[1] && path.basename(process.argv[1]).startsWith("loop-notes-hook") && process.argv.length >= 3;
 if (isMain) {
   const input = readStdin();
+  const log = process.argv[3];
+  if (log && String(input.hook_event_name ?? "") === "PostToolUse") {
+    try {
+      appendFileSync(log, toolLogLine(input), "utf8");
+    } catch {
+      // The log is a record, never a reason to stop the worker.
+    }
+  }
   const output = hookOutput(String(input.hook_event_name ?? ""), takeNotes(process.argv[2]));
   if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
   process.exit(0);

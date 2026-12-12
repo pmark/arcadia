@@ -22,12 +22,12 @@ import { harnessById } from "./harness/index.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import { notesDirOf } from "./notes.js";
-import { asksDirOf, readAsks } from "./permit.js";
+import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
-export { defaultWorkerCommand } from "./harness/claude.js";
+export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaultWorkerCommand } from "./harness/claude.js";
 
 /** A run folder with no pid file this long after it was made never started its process. */
 const START_GRACE_MS = 60_000;
@@ -119,9 +119,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
    * (fresh, or the one it resumes); a custom command gets no flags added.
    * Kept for callers and tests that read the Claude command directly.
    */
-  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
+  commandFor(task: Pick<WorkerStartRequest["task"], "allowTools">, session?: { id: string; resume: boolean }, extra: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
     if (this.options.command) return this.options.command;
-    return claudeWorkerCommand(cleanAllowTools(task.allowTools), session ?? null, extra, extraDeny);
+    return claudeWorkerCommand(cleanAllowTools(task.allowTools), session ?? null, extra, extraDeny, auto);
   }
 
   /** The folder a running worker takes the operator's notes from (notes.ts), or null when it can't take notes. */
@@ -170,7 +170,8 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const dir = path.join(this.options.runsDir, handle.id);
     const pinned = readMeta(dir)?.sessionId;
     if (typeof pinned === "string") return pinned;
-    return this.harness.sessionIdOf?.(dir) ?? null;
+    // Read with the harness that ran it, whichever this launcher starts now.
+    return this.harnessOf(dir).sessionIdOf?.(dir) ?? null;
   }
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
@@ -216,6 +217,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
       if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [])}\n`, "utf8");
     }
 
+    // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts), made before the harness sandboxes it.
+    const pictures: Record<string, string> = {};
+    if (artifactsEnabled(base)) {
+      mkdirSync(path.join(dir, "artifacts"), { recursive: true });
+      pictures[WORKER_ARTIFACTS_DIR_ENV] = path.join(dir, "artifacts");
+    }
     const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
     const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
     let argv: string[];
@@ -227,6 +234,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         cwd,
         allowTools: cleanAllowTools(request.task.allowTools),
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
+        autoMode: workerAutoMode(request.project.settings, base),
         deadline,
         env: base,
         nodePath: process.execPath
@@ -237,12 +245,6 @@ export class CliWorkerLauncher implements WorkerLauncher {
     }
     const quoted = argv.map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
-    // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).
-    const pictures: Record<string, string> = {};
-    if (artifactsEnabled(base)) {
-      mkdirSync(path.join(dir, "artifacts"), { recursive: true });
-      pictures[WORKER_ARTIFACTS_DIR_ENV] = path.join(dir, "artifacts");
-    }
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const env = { ...base, ...this.identityEnv, ...pictures };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
@@ -288,9 +290,10 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (this.options.command) return latest > 0 ? new Date(latest) : null;
     const sessionId = this.sessionOf(handle);
     const env = this.options.env ?? process.env;
-    const transcript = sessionId ? this.harness.transcriptOf?.(sessionId, env) ?? null : null;
+    const ranOn = this.harnessOf(dir);
+    const transcript = sessionId ? ranOn.transcriptOf?.(sessionId, env) ?? null : null;
     consider(transcript);
-    if (transcript && sessionId) for (const file of this.harness.activityFiles?.(sessionId, transcript) ?? []) consider(file);
+    if (transcript && sessionId) for (const file of ranOn.activityFiles?.(sessionId, transcript) ?? []) consider(file);
     return latest > 0 ? new Date(latest) : null;
   }
 
@@ -316,6 +319,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
         return null;
       }
       const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+      const unguarded = this.options.command ? null : this.harnessOf(dir).guardFailure?.(dir) ?? null;
+      if (unguarded && isAlive(pid)) {
+        // No worker runs without its guard: stop it now, and don't retry on the same host.
+        if (!(await stopProcessGroup(pid))) return null;
+        return { kind: "failed", summary: unguarded, retryable: false };
+      }
       if (!isAlive(pid)) {
         // Whatever it started may still be running in its process group: stop that before anything retries.
         if (groupAlive(pid) && !(await stopProcessGroup(pid))) return null;

@@ -5,6 +5,7 @@
  * permit server as its permission-prompt tool, the notes hooks, a pinned
  * session id, and the transcript under ~/.claude for the stall check.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
@@ -13,15 +14,20 @@ import { claudeConfigDir, findTranscript } from "../session.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 
-/** Claude Code in print mode with the allow and deny lists (plus a task's own extras). */
-export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
+/**
+ * Claude Code in print mode with the allow and deny lists (plus a task's own
+ * extras). With auto true it runs in Claude Code's auto mode: a classifier
+ * approves routine steps the lists don't name, deny rules still refuse, and
+ * ask rules (DEFAULT_WORKER_ASK) still come to the operator.
+ */
+export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
   return [
     "claude",
     "-p",
     "--output-format",
     "text",
     "--permission-mode",
-    "acceptEdits",
+    auto ? "auto" : "acceptEdits",
     "--allowedTools",
     [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
     "--disallowedTools",
@@ -30,10 +36,36 @@ export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDe
 }
 
 /** The whole Claude Code worker command: the defaults, extra flags, and the session it starts or resumes. */
-export function claudeWorkerCommand(allowTools: readonly string[], session?: { id: string; resume: boolean } | null, extra: readonly string[] = [], extraDeny: readonly string[] = []): string[] {
-  const base = [...defaultWorkerCommand(allowTools, extraDeny), ...extra];
+export function claudeWorkerCommand(allowTools: readonly string[], session?: { id: string; resume: boolean } | null, extra: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
+  const base = [...defaultWorkerCommand(allowTools, extraDeny, auto), ...extra];
   if (!session) return base;
   return [...base, session.resume ? "--resume" : "--session-id", session.id];
+}
+
+/** The first Claude Code version whose print mode takes --permission-mode auto. */
+export const AUTO_MODE_MIN_CLAUDE = [2, 1, 228] as const;
+
+/** True when `claude --version` output (e.g. "2.1.302 (Claude Code)") is at least min. */
+export function claudeVersionAtLeast(output: string, min: readonly number[]): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+  if (!match) return false;
+  const have = match.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== min[i]) return have[i] > min[i];
+  }
+  return true;
+}
+
+const autoModeKnown = new Map<string, boolean>();
+
+/** True when the worker's claude is new enough for --permission-mode auto in print mode (asked once per PATH). */
+export function claudeKnowsAutoMode(env: NodeJS.ProcessEnv): boolean {
+  const key = env.PATH ?? "";
+  if (!autoModeKnown.has(key)) {
+    const result = spawnSync("claude", ["--version"], { encoding: "utf8", env: { ...env }, timeout: 15_000 });
+    autoModeKnown.set(key, result.status === 0 && claudeVersionAtLeast(result.stdout, AUTO_MODE_MIN_CLAUDE));
+  }
+  return autoModeKnown.get(key)!;
 }
 
 /** Files under dir, at most depth folders down; empty when it isn't there. */
@@ -87,7 +119,9 @@ export const claudeHarness: HarnessAdapter = {
       alsoDeny = DEFAULT_WORKER_ASK;
     }
     // The guard holds either way: as ask rules in settings.json, or folded into the deny list.
-    return { argv: claudeWorkerCommand(context.allowTools, context.session, extra, alsoDeny), guard: true, asks, notes };
+    // Auto mode needs a Claude Code that knows it; an older one keeps acceptEdits rather than failing to start.
+    const auto = context.autoMode && claudeKnowsAutoMode(context.env);
+    return { argv: claudeWorkerCommand(context.allowTools, context.session, extra, alsoDeny, auto), guard: true, asks, notes };
   },
 
   outcomeText(runDir: string): string {
@@ -107,7 +141,8 @@ export const claudeHarness: HarnessAdapter = {
 
 function hasNotesHooks(runDir: string): boolean {
   try {
-    return JSON.parse(readFileSync(path.join(runDir, "settings.json"), "utf8"))?.hooks !== undefined;
+    // The Stop hook is there only when notes are on (the PostToolUse hook also keeps the tool log).
+    return JSON.parse(readFileSync(path.join(runDir, "settings.json"), "utf8"))?.hooks?.Stop !== undefined;
   } catch {
     return false;
   }

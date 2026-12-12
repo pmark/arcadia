@@ -25,6 +25,12 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /**
+   * Auto mode; unset means on. Routine worker steps (look, test, build inside
+   * its own copy) are approved with no card; going live, deleting, keys and
+   * anything unclear still ask. false: every ask is a card.
+   */
+  autoMode?: boolean;
 }
 
 export interface LoopModule {
@@ -199,9 +205,28 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /** The ask in everyday words (mirror src/loop/plain.ts). Absent on older cards: show the card's own words. */
+  plain?: PlainAsk;
   createdAt: string;
   batchId: string | null;
   answer: CardAnswer | null;
+}
+
+/** routine and check may be pre-allowed one day; always-ask and never-routine never are. */
+export type PlainTier = "routine" | "check" | "always-ask" | "never-routine";
+
+/** An ask in everyday words: one sentence, the four facts, a tier and the safe pick (mirror src/loop/plain.ts PlainAsk). */
+export interface PlainAsk {
+  sentence: string;
+  happens: string;
+  undo: string;
+  cost: string;
+  seenBy: string;
+  tier: PlainTier;
+  /** The safe pick's words, and the option it means when the card has one. */
+  safe: { label: string; optionId: string | null };
+  /** The worker's exact request, carried apart from the card's prose and shown whole above the options. */
+  request?: string;
 }
 
 export interface CardBatch {
@@ -606,6 +631,8 @@ export interface OperatorSource {
    */
   startPlan(slug: string, planId: string): Promise<PlanStart>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+  /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
+  setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

@@ -15,7 +15,8 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, rea
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { notesDirOf, notesHookPath, workerNotesEnabled } from "../notes.js";
+import { artifactsEnabled } from "../artifacts.js";
+import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
@@ -25,6 +26,21 @@ export const CODEX_SANDBOX_ENV = "ARCADIA_CODEX_SANDBOX";
 /** The flag a Codex needs for session-config hooks to run headless; older builds lack it and are refused. */
 export const CODEX_HOOK_TRUST_FLAG = "--dangerously-bypass-hook-trust";
 export const CODEX_LAST_MESSAGE = "last-message.txt";
+/** The first Codex whose hooks take onFailure "block" (rust-v0.173.0): older ones let a call through when the guard fails. */
+export const CODEX_MIN_VERSION = [0, 173, 0] as const;
+/** Written by the guard hook on every call it sees (loop-guard-hook.mjs). */
+export const GUARD_SEEN = "guard-seen";
+
+/** True when `codex --version` output (e.g. "codex-cli 0.173.0") is at least min. */
+export function codexVersionAtLeast(output: string, min: readonly number[]): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+  if (!match) return false;
+  const have = match.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== min[i]) return have[i] > min[i];
+  }
+  return true;
+}
 
 /** The guard hook script, from the source tree (tsx) or the built dist/ tree; null when neither is there. */
 export function guardHookPath(): string | null {
@@ -120,6 +136,11 @@ export const codexHarness: HarnessAdapter = {
     if (help.error && (help.error as NodeJS.ErrnoException).code === "ENOENT") refusal = "Codex isn't installed on this host (no codex on PATH).";
     else if (help.status !== 0) refusal = `Codex didn't answer \`codex exec --help\` (${(help.stderr || help.stdout || String(help.error ?? "")).trim().slice(0, 200)}).`;
     else if (!`${help.stdout}${help.stderr}`.includes(CODEX_HOOK_TRUST_FLAG)) refusal = "This Codex is too old to run Arcadia's worker guard (no session hooks). Update Codex, then try again.";
+    else {
+      // Session hooks came earlier than the failure policy: a guard that crashes must block, which needs 0.173.0.
+      const version = spawnSync("codex", ["--version"], { encoding: "utf8", env, timeout: 15_000 });
+      if (!codexVersionAtLeast(`${version.stdout}`, CODEX_MIN_VERSION)) refusal = `This Codex (${(version.stdout || "version unknown").trim().slice(0, 60)}) is too old to run Arcadia's worker guard: it needs ${CODEX_MIN_VERSION.join(".")} or later, where a failed hook blocks the call. Update Codex, then try again.`;
+    }
     // Only a pass is remembered: once Codex is installed or updated, the next launch sees it.
     if (refusal === null) preflightCache.set(key, null);
     return refusal;
@@ -142,6 +163,7 @@ export const codexHarness: HarnessAdapter = {
         deny: [...DEFAULT_WORKER_DENY],
         ask: [...DEFAULT_WORKER_ASK],
         asksDir,
+        seenFile: path.join(context.runDir, GUARD_SEEN),
         alwaysFile: path.join(context.runDir, "guard-always.json"),
         waitMinutes,
         deadline: context.deadline.toISOString()
@@ -156,12 +178,13 @@ export const codexHarness: HarnessAdapter = {
     }
     const notesScript = notesHookPath();
     const notes = notesScript !== null && workerNotesEnabled(context.env);
-    if (notes) {
-      const dir = notesDirOf(context.runDir);
-      mkdirSync(dir, { recursive: true });
-      const command = [node, shellQuote(notesScript), shellQuote(dir)].join(" ");
+    if (notesScript !== null) {
+      // The same hook as Claude Code workers: every step goes to the run's tool log, and notes reach the worker when on.
+      const dir = notes ? notesDirOf(context.runDir) : "-";
+      if (notes) mkdirSync(dir, { recursive: true });
+      const command = [node, shellQuote(notesScript), shellQuote(dir), shellQuote(toolLogOf(context.runDir))].join(" ");
       hooks.PostToolUse = [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }];
-      hooks.Stop = [{ hooks: [{ type: "command", command, timeout: 10 }] }];
+      if (notes) hooks.Stop = [{ hooks: [{ type: "command", command, timeout: 10 }] }];
     }
 
     const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
@@ -174,13 +197,35 @@ export const codexHarness: HarnessAdapter = {
       path.join(context.runDir, CODEX_LAST_MESSAGE),
       ...(sandboxOff
         ? ["--dangerously-bypass-approvals-and-sandbox"]
-        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : [])]),
+        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
+      // Hooks on, whatever the operator's config says: the guard is one of them.
+      "-c",
+      "features.hooks=true",
       ...Object.entries(hooks).flatMap(([event, groups]) => ["-c", `hooks.${event}=${inlineToml(groups)}`]),
       CODEX_HOOK_TRUST_FLAG,
       ...(context.session?.resume ? ["resume", context.session.id] : []),
       "-"
     ];
     return { argv, guard, asks: guard && asks, notes };
+  },
+
+  guardFailure(runDir: string): string | null {
+    // The guard marks every call it sees. A tool call in the event log with no mark means Codex isn't running the guard
+    // (hooks turned off by a managed policy, say), so the worker must stop.
+    if (existsSync(path.join(runDir, GUARD_SEEN))) return null;
+    const log = readHead(path.join(runDir, "out.log"), 4 * 1024 * 1024);
+    for (const line of log.split("\n")) {
+      if (!line.includes("item.")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; item?: { type?: string } };
+        if ((event.type === "item.started" || event.type === "item.completed") && ["command_execution", "file_change", "mcp_tool_call"].includes(event.item?.type ?? "")) {
+          return "Codex ran a tool call without Arcadia's worker guard (its hooks may be turned off on this host), so the worker was stopped.";
+        }
+      } catch {
+        // Not an event line.
+      }
+    }
+    return null;
   },
 
   sessionIdOf(runDir: string): string | null {
