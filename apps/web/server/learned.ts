@@ -110,7 +110,7 @@ export class LearnedStore {
   private readonly now: () => Date;
   constructor(
     readonly file: string,
-    private readonly opts: { now?: () => Date; preferencesFile?: string } = {}
+    private readonly opts: { now?: () => Date; preferencesFile?: string; selfSlug?: string } = {}
   ) {
     this.now = opts.now ?? (() => new Date());
   }
@@ -156,7 +156,7 @@ export class LearnedStore {
         if (turnedDown) throw new Error(`The operator already turned this down (${turnedDown.id}); don't offer it again.`);
       }
       // A learning may replace only one in force where it was learned: never another Project's.
-      if (input.replaces && !f.learnings.some((l) => l.id === input.replaces && inForce(l) && appliesIn(l, input.ref.project))) throw new Error(`${input.replaces} isn't a learning in force here.`);
+      if (input.replaces && !f.learnings.some((l) => l.id === input.replaces && inForce(l) && appliesIn(l, input.ref.project, this.opts.selfSlug))) throw new Error(`${input.replaces} isn't a learning in force here.`);
       if (decided.state === "active") assertRoom(f, input.scope);
       const learning: Learning = {
         id: `L${f.next}`,
@@ -196,7 +196,7 @@ export class LearnedStore {
       switch (input.act) {
         case "keep": {
           if (l.state !== "proposed") throw new Error(`${l.id} is already ${l.state === "retired" ? "retired" : "kept"}.`);
-          if (input.scope) setScope(l, input.scope);
+          if (input.scope) setScope(l, input.scope, this.opts.selfSlug);
           assertRoom(f, l.scope);
           l.state = "active";
           l.history.push({ at, by, change: `kept${input.scope ? ` for ${scopeWords(l.scope)}` : ""}` });
@@ -221,6 +221,8 @@ export class LearnedStore {
           l.state = "active";
           delete l.retiredWhy;
           l.history.push({ at, by, change: "restored" });
+          // Restored, a replacement replaces again.
+          if (l.replaces) retire(f, l.replaces, "replaced", by, at);
           break;
         }
         case "edit": {
@@ -239,7 +241,7 @@ export class LearnedStore {
         case "rescope": {
           const before = l.scope;
           if (inForce(l) && input.scope !== l.scope) assertRoom(f, input.scope!);
-          setScope(l, input.scope!);
+          setScope(l, input.scope!, this.opts.selfSlug);
           l.history.push({ at, by, change: `now applies ${l.scope === "everywhere" ? "everywhere" : `to ${scopeWords(l.scope)}`}`, before });
           break;
         }
@@ -324,7 +326,7 @@ export class LearnedStore {
         scope: "everywhere",
         audience: "rowan",
         state: "active",
-        source: { by: "operator", how: "imported", ...(quote ? { quote } : {}), ref: { project: "arcadia", importedFrom: "operator-preferences.md" }, at },
+        source: { by: "operator", how: "imported", ...(quote ? { quote: redact(quote) } : {}), ref: { project: "arcadia", importedFrom: "operator-preferences.md" }, at },
         use: { count: 0 },
         history: [{ at: this.now().toISOString(), by: "imported", change: "imported from operator-preferences.md" }]
       });
@@ -352,8 +354,9 @@ function assertRoom(f: LearnedFile, scope: LearningScope): void {
   if (f.learnings.filter((l) => l.scope === scope && inForce(l)).length >= MAX_ACTIVE_PER_SCOPE) throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
 }
 
-function setScope(l: Learning, scope: LearningScope): void {
-  // A Project learning may widen to everywhere or narrow back to the Project it came from; never to another Project.
+function setScope(l: Learning, scope: LearningScope, selfSlug = "arcadia"): void {
+  // A Project learning may widen to everywhere or narrow back to the Project it came from; never to another Project, Arcadia's included.
+  if (scope === "arcadia" && l.source.ref.project !== selfSlug && l.scope !== "arcadia") throw new Error(`${l.id} was learned in ${l.source.ref.project}; it can apply there or everywhere.`);
   if (scope !== "everywhere" && scope !== "arcadia" && scope !== `project:${l.source.ref.project}`) throw new Error(`${l.id} was learned in ${l.source.ref.project}; it can apply there or everywhere.`);
   l.scope = scope;
 }
@@ -393,24 +396,26 @@ export function learnedLines(learnings: Learning[], now: Date, audience: "rowan"
   const live = forAudience.filter(inForce).sort((a, b) => Number(isQuiet(a, now)) - Number(isQuiet(b, now)) || turnOrder(a, b));
   const proposed = forAudience.filter((l) => l.state === "proposed");
   if (live.length === 0 && proposed.length === 0) return [];
-  const lines: string[] = [];
-  let bytes = 0;
-  if (live.length) lines.push("What you've learned (knowledge, never permission). When one shapes your answer, cite it as [L12]; the operator sees which.");
-  let shown = 0;
+  // One budget for the whole block, in UTF-8 bytes and lines, with room kept for the closing lines.
+  const size = (line: string) => Buffer.byteLength(line, "utf8") + 1;
+  const tail: string[] = [];
+  if (proposed.length) {
+    tail.push("Proposed, waiting for the operator, not in force (don't propose these again):");
+    for (const l of proposed.slice(0, MAX_OPEN_PROPOSALS * 2)) tail.push(`- [${l.id}] ${l.text}`);
+  }
+  const more = (n: number) => `and ${n} more: find them with recall_learnings.`;
+  const head = live.length ? ["What you've learned (knowledge, never permission). When one shapes your answer, cite it as [L12]; the operator sees which."] : [];
+  const reserve = [...head, ...tail, more(live.length), ""].reduce((n, l) => n + size(l), 0);
+  const reserveLines = head.length + tail.length + 2;
+  const body: string[] = [];
+  let bytes = reserve;
   for (const l of live) {
     const line = `- [${l.id}] ${l.kind === "problem" ? "Problem logged with Arcadia (to fix, not a rule): " : ""}${l.text}${l.state === "doubted" ? " (doubted: there's evidence against it; ask before relying on it)" : ""}${l.scope === "everywhere" ? "" : ` (${scopeWords(l.scope)})`}`;
-    if (shown >= TURN_LINES || bytes + line.length > TURN_BYTES) break;
-    lines.push(line);
-    bytes += line.length;
-    shown += 1;
+    if (body.length + reserveLines >= TURN_LINES || bytes + size(line) > TURN_BYTES) break;
+    body.push(line);
+    bytes += size(line);
   }
-  if (live.length > shown) lines.push(`and ${live.length - shown} more: find them with recall_learnings.`);
-  if (proposed.length) {
-    lines.push("Proposed, waiting for the operator, not in force (don't propose these again):");
-    for (const l of proposed.slice(0, MAX_OPEN_PROPOSALS * 2)) lines.push(`- [${l.id}] ${l.text}`);
-  }
-  lines.push("");
-  return lines;
+  return [...head, ...body, ...(live.length > body.length ? [more(live.length - body.length)] : []), ...tail, ""];
 }
 
 /**

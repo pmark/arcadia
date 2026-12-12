@@ -147,7 +147,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     // The Project's memory: its docs index (and, for a fresh session, where the work stands).
     const docs = await opts.source.docs(slug).catch(() => null);
     // With learning off after the old file was imported (and renamed), its words are still read.
-    const preferences = !opts.learned && opts.stateDir ? (readPreferences(preferencesPath(opts.stateDir)).length ? readPreferences(preferencesPath(opts.stateDir)) : readPreferences(`${preferencesPath(opts.stateDir)}.imported`)) : [];
+    // With learning off after the old file was imported (and renamed), both files are read, the same words once.
+    const preferences = !opts.learned && opts.stateDir ? [...new Set([...readPreferences(`${preferencesPath(opts.stateDir)}.imported`), ...readPreferences(preferencesPath(opts.stateDir))])] : [];
     // A store that can't be read leaves the block out for this turn rather than failing the conversation.
     let learned: string[] | undefined;
     if (opts.learned) {

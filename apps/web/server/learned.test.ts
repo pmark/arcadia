@@ -353,3 +353,35 @@ describe("PR flow review notes at 83197bd", () => {
     expect(() => store.act({ id: "L1", act: "edit", text: "Node 24." })).toThrow(/restore it first/);
   });
 });
+
+describe("CodeRabbit notes on #3467", () => {
+  it("never moves a Project's learning into the Arcadia Project, and a restored replacement replaces again", () => {
+    const c = clock("2026-12-01T00:00:00Z");
+    const store = new LearnedStore(join(dir(), "learned.json"), { now: c.now });
+    store.capture({ text: "Node 20.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    expect(() => store.act({ id: "L1", act: "rescope", scope: "arcadia" })).toThrow(/learned in ppn/);
+    store.capture({ text: "Node 22.", kind: "fact", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["CI"], replaces: "L1", ref: { project: "ppn" } });
+    c.advance(15);
+    expect(store.get("L2")!.retiredWhy).toBe("lapsed");
+    store.act({ id: "L2", act: "restore" });
+    expect(store.get("L1")).toMatchObject({ state: "retired", retiredWhy: "replaced" });
+  });
+
+  it("keeps the whole block within its UTF-8 byte budget", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    for (let i = 0; i < 30; i++) store.capture({ text: `${"事実".repeat(140)}${i}`, kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    const lines = learnedLines(store.forProject("ppn"), new Date());
+    expect(Buffer.byteLength(lines.join("\n"), "utf8")).toBeLessThanOrEqual(6 * 1024);
+    expect(lines.some((l) => l.startsWith("and ") && l.includes("recall_learnings"))).toBe(true);
+  });
+
+  it("keeps secrets out of the action log, and lets learn leave out scope", async () => {
+    const d = dir();
+    const store = new LearnedStore(join(d, "learned.json"));
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls: {} as never, reviews: {} as never, allowedRepos: async () => [], logFile: join(d, "log.jsonl"), learned: store })({ slug: "ppn", operatorWords: "remember password: hunter22x" });
+    const learn = verbs.find((v) => v.name === "learn")!;
+    expect(learn.params.scope.optional).toBe(true);
+    expect(await learn.run({ text: "password: hunter22x", kind: "fact", quote: "password: hunter22x" })).toMatch(/^Not done/);
+    expect(readFileSync(join(d, "log.jsonl"), "utf8")).not.toContain("hunter22x");
+  });
+});
