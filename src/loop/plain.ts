@@ -1,0 +1,810 @@
+/**
+ * The plain-language layer (Zen Mode design §5): one everyday sentence for an
+ * ask, the four facts every ask answers (what happens, can it be undone, what
+ * it costs, who sees it), a tier and a safe pick.
+ *
+ * It is a deterministic table, matched on the ask's kind and, for a worker's
+ * tool ask, on the programs and arguments it runs. No model is called. It
+ * changes words, never authority: nothing here allows or answers anything, and
+ * a card's options and answers are exactly what they were without it.
+ *
+ * Rules (pmark, 2026-12-12): going live, publishing or deploying always has
+ * "Not yet" as its safe pick. Money, going live, deleting, passwords and
+ * sign-ins, messaging people, anything the table can't match, and changes to
+ * Arcadia's own rules are never routine. A sentence never quotes a command.
+ */
+import path from "node:path";
+import { describeAsk } from "./permit.js";
+
+/**
+ * routine: harmless in the worker's own copy (tests, builds, reading).
+ * check: worth a look, usually fine (adding a building block, moving files).
+ * always-ask: an operator decision every time (money, going live, sign-ins, messages).
+ * never-routine: risky or unexplained (deleting, outside the workspace, keys, Arcadia's rules, unknown).
+ */
+export type PlainTier = "routine" | "check" | "always-ask" | "never-routine";
+
+export interface PlainAsk {
+  /** One everyday sentence. Never a command, a path or a code block. */
+  sentence: string;
+  happens: string;
+  undo: string;
+  cost: string;
+  seenBy: string;
+  tier: PlainTier;
+  /** The marked safe pick: its words, and the card option it means when the card has one. */
+  safe: { label: string; optionId: string | null };
+}
+
+/** Tiers that always reach the operator as an ask: never pre-allowed, never "allow for this job". */
+export function neverAutoApproved(tier: PlainTier): boolean {
+  return tier === "always-ask" || tier === "never-routine";
+}
+
+export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
+
+export interface PlainContext {
+  /** The Project's name, as the operator knows it. */
+  project?: string | null;
+  /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
+  workspace?: string | null;
+}
+
+const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
+/** "Allow for this run" on today's cards (askOptions); it covers this exact request until the worker ends. */
+const ALLOW_JOB = { label: "Allow for this job", optionId: "always" };
+const DONT_ALLOW = { label: "Don't allow", optionId: "deny" };
+const NOT_YET = { label: "Not yet", optionId: "deny" };
+
+function unknown(): PlainAsk {
+  return { sentence: UNKNOWN_SENTENCE, happens: "Arcadia can't tell", undo: "Unknown", cost: "Unknown", seenBy: "Unknown", tier: "never-routine", safe: DONT_ALLOW };
+}
+
+/* ---------- Worker tool asks (permit.ts) ---------- */
+
+/**
+ * A worker's permission ask in everyday words. `options` are the card's own
+ * (askOptions): the safe pick names one of them, and falls back to "Don't
+ * allow" when the option it would name isn't offered.
+ */
+export function plainForPermit(tool: string, input: Record<string, unknown>, context: PlainContext = {}, options?: readonly { id: string; label: string }[]): PlainAsk {
+  // A request too long to show in full can't be explained either: the card can only refuse it.
+  const result = describeAsk(tool, input).complete ? permitRow(tool, input, context) : unknown();
+  if (!options) return result;
+  const offered = options.find((option) => option.id === result.safe.optionId);
+  // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
+  if (offered) return offered.id === "deny" ? result : { ...result, safe: { label: offered.label, optionId: offered.id } };
+  const deny = options.find((option) => option.id === "deny");
+  return { ...result, safe: { label: result.safe.optionId === "deny" ? result.safe.label : DONT_ALLOW.label, optionId: deny ? deny.id : null } };
+}
+
+function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
+  if (tool === "Bash") return bashRow(text("command"), context);
+  if (tool === "WebFetch") {
+    const host = safeHost(text("url"));
+    return host ? webRow(host) : unknown();
+  }
+  if (tool === "WebSearch") {
+    return {
+      sentence: "The builder wants to search the web.",
+      happens: "It reads search results and changes nothing",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "The search site sees the search",
+      tier: "routine",
+      safe: ALLOW_ONCE
+    };
+  }
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
+    const file = text("file_path") || text("notebook_path");
+    if (!file) return unknown();
+    if (rulesFile(file)) return rulesRow();
+    if (secretFile(file)) return keysRow();
+    if (inside(file, context.workspace)) {
+      const name = nameOf(file);
+      return {
+        sentence: `The builder wants to change ${name ? `the file ${name}` : "a file"} in its own copy${on(context)}.`,
+        happens: "One file in its own copy changes",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    }
+    return outsideRow("change");
+  }
+  if (tool === "Read") {
+    const file = text("file_path");
+    if (!file) return unknown();
+    if (secretFile(file)) return keysRow();
+    if (inside(file, context.workspace)) return lookRow(context);
+    return {
+      sentence: "The builder wants to read a file outside its own workspace.",
+      happens: "It reads a file that isn't part of its job",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "The builder",
+      tier: "check",
+      safe: DONT_ALLOW
+    };
+  }
+  return unknown();
+}
+
+function webRow(host: string): PlainAsk {
+  return {
+    sentence: `The builder wants to read pages on ${host}.`,
+    happens: "It reads a web page and changes nothing",
+    undo: "Nothing changes",
+    cost: "Free",
+    seenBy: `${host} sees a visit`,
+    tier: "routine",
+    safe: ALLOW_ONCE
+  };
+}
+
+function lookRow(context: PlainContext): PlainAsk {
+  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_JOB };
+}
+
+function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
+  return {
+    sentence: `The builder wants to ${verb} files outside its own workspace.`,
+    happens: "Files outside its job change",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Nobody",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+function rulesRow(): PlainAsk {
+  return {
+    sentence: "The builder wants to change Arcadia's own rules or permissions.",
+    happens: "How Arcadia decides or what it may do changes",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Everyone who works on the project",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+function keysRow(): PlainAsk {
+  return {
+    sentence: "The builder wants to use or change a password, key or sign-in.",
+    happens: "It touches a secret that guards an account",
+    undo: "Maybe not",
+    cost: "Free",
+    seenBy: "Whoever gets the secret",
+    tier: "never-routine",
+    safe: DONT_ALLOW
+  };
+}
+
+/* ---------- Shell commands ---------- */
+
+/**
+ * What one piece of a shell command does. Ordered from harmless to grave:
+ * the gravest piece of a chained command decides the row.
+ */
+type Kind =
+  | "look"
+  | "test"
+  | "check"
+  | "build"
+  | "setup"
+  | "catchup"
+  | "save"
+  | "web"
+  | "files"
+  | "share"
+  | "add"
+  | "message"
+  | "live"
+  | "publish"
+  | "store"
+  | "delete"
+  | "outside"
+  | "keys"
+  | "rules"
+  | "unknown";
+
+const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "outside", "keys", "rules", "unknown"];
+
+interface Piece {
+  kind: Kind;
+  /** For "web": the site it reads. */
+  host?: string;
+  /** For "add": the building blocks it names. */
+  names?: string[];
+  /** For "delete": whether every target is inside its own copy. */
+  own?: boolean;
+}
+
+const ROUTINE_KINDS = new Set<Kind>(["look", "test", "check", "build", "setup", "catchup", "save"]);
+
+const PHRASE: Partial<Record<Kind, string>> = {
+  catchup: "catch up with the latest changes",
+  setup: "set up the building blocks it already uses",
+  test: "test its work",
+  build: "build its work",
+  check: "check its work for mistakes",
+  save: "save its work"
+};
+
+function bashRow(command: string, context: PlainContext): PlainAsk {
+  const pieces = splitCommand(command);
+  if (!pieces || pieces.length === 0) return unknown();
+  const classified = pieces.map((words) => classify(words, context));
+  const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
+  switch (gravest.kind) {
+    case "unknown":
+      return unknown();
+    case "rules":
+      return rulesRow();
+    case "keys":
+      return keysRow();
+    case "outside":
+      return outsideRow("change or delete");
+    case "delete":
+      return classified.some((piece) => piece.kind === "delete" && !piece.own)
+        ? outsideRow("delete")
+        : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
+    case "live":
+      return {
+        sentence: `The builder wants to put ${whose(context, "the latest changes")} live.`,
+        happens: "The new version replaces what people use now",
+        undo: "Usually, by putting the old version back",
+        cost: "Usually nothing",
+        seenBy: "Everyone who visits",
+        tier: "always-ask",
+        safe: NOT_YET
+      };
+    case "publish":
+      return {
+        sentence: `The builder wants to publish ${context.project ? plainName(context.project) : "this project"} for anyone to download.`,
+        happens: "A new version goes out to the public",
+        undo: "Not fully: copies people already took stay out",
+        cost: "Usually nothing",
+        seenBy: "Everyone",
+        tier: "always-ask",
+        safe: NOT_YET
+      };
+    case "store":
+      return {
+        sentence: `The builder wants to send ${context.project ? plainName(context.project) : "the app"} to the app store.`,
+        happens: "A new version goes to the store for review, then to everyone",
+        undo: "Not once it's out",
+        cost: "Usually nothing",
+        seenBy: "The store's reviewers, then everyone",
+        tier: "always-ask",
+        safe: NOT_YET
+      };
+    case "message":
+      return {
+        sentence: "The builder wants to post a message that other people will see.",
+        happens: "A message goes out under the project's name",
+        undo: "Not once it's read",
+        cost: "Free",
+        seenBy: "Everyone who follows the project",
+        tier: "always-ask",
+        safe: DONT_ALLOW
+      };
+    case "add": {
+      const names = [...new Set(classified.flatMap((piece) => piece.names ?? []))];
+      const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " and more" : "");
+      return {
+        sentence: `The builder wants to add ${names.length === 1 ? "a ready-made building block" : "ready-made building blocks"} (${shown}) to ${context.project ? plainName(context.project) : "the project"}.`,
+        happens: "Code written by others joins the project",
+        undo: "Yes, until it goes live",
+        cost: "Free",
+        seenBy: "Nobody yet",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    }
+    case "share":
+      return {
+        sentence: "The builder wants to send its saved work to the project's shared copy, so it can be reviewed.",
+        happens: "Its work is copied to the shared place, and nothing goes live",
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "People who can see the project's code",
+        tier: "check",
+        safe: ALLOW_ONCE
+      };
+    case "web": {
+      // Reading a page alongside anything but looking around is more than one sentence can say plainly.
+      const hosts = [...new Set(classified.flatMap((piece) => (piece.host ? [piece.host] : [])))];
+      if (hosts.length !== 1 || classified.some((piece) => piece.kind !== "web" && piece.kind !== "look")) return unknown();
+      return webRow(hosts[0]);
+    }
+    case "files":
+      return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
+    default:
+      break;
+  }
+  // Every piece is routine: say what it does, in order, without the looking around.
+  const kinds = [...new Set(classified.map((piece) => piece.kind))].filter((kind) => ROUTINE_KINDS.has(kind));
+  const doing = kinds.filter((kind) => kind !== "look");
+  if (doing.length === 0) return lookRow(context);
+  const phrases = doing.map((kind) => PHRASE[kind]!).filter(Boolean);
+  const merged = phrases.includes(PHRASE.test!) && phrases.includes(PHRASE.build!)
+    ? phrases.filter((phrase) => phrase !== PHRASE.build).map((phrase) => (phrase === PHRASE.test ? "test and build its work" : phrase))
+    : phrases;
+  const changes = doing.some((kind) => kind === "catchup" || kind === "save" || kind === "setup");
+  const happens = doing.includes("catchup")
+    ? "Its own copy takes in the newest saved changes"
+    : doing.includes("save")
+      ? "Its work is saved in its own copy"
+      : doing.includes("setup")
+        ? "It downloads what the project already lists"
+        : "It runs its checks in its own copy";
+  return {
+    sentence: `The builder wants to ${joinWords(merged)}${on(context)}.`,
+    happens,
+    undo: changes ? "Yes" : "Nothing changes",
+    cost: "Free",
+    seenBy: "Nobody",
+    tier: "routine",
+    safe: ALLOW_JOB
+  };
+}
+
+/**
+ * A command as pieces of words, split at && || ; | and newlines. Null when it
+ * does something the table can't read safely: command substitution, variable
+ * expansion, redirection into a file, background jobs, subshells, or
+ * unbalanced quotes.
+ */
+export function splitCommand(command: string): string[][] | null {
+  const pieces: string[][] = [];
+  let words: string[] = [];
+  let word = "";
+  let quoted = false;
+  let quote: "'" | '"' | null = null;
+  const endWord = () => {
+    if (word !== "" || quoted) words.push(word);
+    word = "";
+    quoted = false;
+  };
+  const endPiece = () => {
+    endWord();
+    if (words.length > 0) pieces.push(words);
+    words = [];
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index];
+    const next = command[index + 1] ?? "";
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (quote === '"' && (char === "$" || char === "`" || char === "\\")) return null;
+      else word += char;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      quoted = true;
+      continue;
+    }
+    if (char === "$" || char === "`" || char === "\\" || char === "(" || char === ")" || char === "{" || char === "}") return null;
+    if (char === "&" && next === "&") {
+      endPiece();
+      index += 1;
+      continue;
+    }
+    if (char === "|" && next === "|") {
+      endPiece();
+      index += 1;
+      continue;
+    }
+    if (char === ";" || char === "|" || char === "\n" || char === "\r") {
+      endPiece();
+      continue;
+    }
+    // A lone & runs a job in the background (2>&1 is read with the redirects below).
+    if (char === "&") return null;
+    if (char === ">" || char === "<") {
+      // Only "2>&1" and output thrown away (">/dev/null", "2>/dev/null") are read; any other redirect writes or reads a file.
+      const rest = command.slice(index);
+      const match = /^(>&1|>&2|>\s*\/dev\/null|>&\d)/.exec(rest);
+      if (char === ">" && (word === "" || word === "2" || word === "1") && match) {
+        index += match[0].length - 1;
+        word = "";
+        continue;
+      }
+      return null;
+    }
+    if (/\s/.test(char)) {
+      endWord();
+      continue;
+    }
+    word += char;
+  }
+  if (quote) return null;
+  endPiece();
+  return pieces;
+}
+
+const LOOK = new Set(["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "echo", "which", "sort", "uniq", "diff", "file", "stat", "tree", "du", "df", "date", "true", "basename", "dirname", "realpath", "cut", "tr", "less", "jq", "type", "nl"]);
+const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
+const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
+const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
+const LIVE_SCRIPTS = /^(deploy|deploy:[\w:.-]+|release|release:[\w:.-]+|publish|publish:[\w:.-]+|ship)$/;
+const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
+const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
+/** Programs that read secrets or sign in. */
+const KEY_PROGRAMS = new Set(["security", "ssh-keygen", "ssh-add", "gpg", "op", "pass", "printenv", "env", "keychain", "aws", "gcloud", "az", "doctl"]);
+/** Programs that change Arcadia itself or the agent's permissions. */
+const RULES_PROGRAMS = new Set(["arcadia", "claude", "codex", "opencode", "sudo", "su", "chmod", "chown", "crontab", "launchctl", "systemctl"]);
+
+function classify(raw: string[], context: PlainContext): Piece {
+  // Skip leading VAR=value assignments, so "CI=1 pnpm test" reads as pnpm. An assignment can carry a secret; that is still a setting, not a program.
+  let words = raw;
+  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
+    if (/(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE)/i.test(words[0])) return { kind: "keys" };
+    words = words.slice(1);
+  }
+  if (words.length === 0) return { kind: "look" };
+  const [program, ...args] = words;
+  const name = program.replace(/^.*\//, "");
+  // An absolute or relative path to a program runs whatever that file is.
+  if (program.includes("/")) return { kind: "unknown" };
+  if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
+  if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
+  if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
+    const targets = args.filter((arg) => !arg.startsWith("-"));
+    if (targets.length === 0) return { kind: "unknown" };
+    return { kind: "delete", own: targets.every((target) => ownPath(target, context)) };
+  }
+  if (name === "mkdir" || name === "touch" || name === "cp" || name === "mv" || name === "ln") {
+    const targets = args.filter((arg) => !arg.startsWith("-"));
+    if (targets.length === 0) return { kind: "unknown" };
+    if (!targets.every((target) => ownPath(target, context))) return { kind: "outside" };
+    if (targets.some((target) => rulesFile(target))) return { kind: "rules" };
+    return { kind: "files" };
+  }
+  if (LOOK.has(name)) {
+    if (name === "cd") return { kind: "look" };
+    // A file argument that holds secrets is a key, even to read.
+    if (args.some((arg) => secretFile(arg))) return { kind: "keys" };
+    return { kind: "look" };
+  }
+  if (name === "find") {
+    if (args.some((arg) => /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(arg))) return { kind: "unknown" };
+    return { kind: "look" };
+  }
+  if (name === "sed") {
+    if (args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place"))) return { kind: "unknown" };
+    return args.includes("-n") || args.includes("--quiet") ? { kind: "look" } : { kind: "unknown" };
+  }
+  if (name === "git") return gitPiece(args);
+  if (name === "gh") return ghPiece(args);
+  if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
+  if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
+  if (TEST_TOOLS.has(name)) return { kind: "test" };
+  if (CHECK_TOOLS.has(name)) return checkToolPiece(name, args);
+  if (name === "curl" || name === "wget") return fetchPiece(name, args);
+  if (name === "go") return args[0] === "test" ? { kind: "test" } : args[0] === "build" || args[0] === "vet" ? { kind: "build" } : { kind: "unknown" };
+  if (name === "cargo") {
+    if (args[0] === "test") return { kind: "test" };
+    if (args[0] === "build" || args[0] === "check" || args[0] === "clippy") return { kind: "build" };
+    if (args[0] === "publish") return { kind: "publish" };
+    return { kind: "unknown" };
+  }
+  if (name === "swift") return args[0] === "test" ? { kind: "test" } : args[0] === "build" ? { kind: "build" } : { kind: "unknown" };
+  if (name === "make") return args.length === 0 || args.every((arg) => arg === "build" || arg === "all") ? { kind: "build" } : args.every((arg) => arg === "test" || arg === "check") ? { kind: "test" } : { kind: "unknown" };
+  if (name === "xcodebuild") return args.includes("archive") || args.includes("-exportArchive") ? { kind: "unknown" } : args.includes("test") ? { kind: "test" } : { kind: "build" };
+  if (name === "python" || name === "python3") return args[0] === "-m" && args[1] === "pytest" ? { kind: "test" } : { kind: "unknown" };
+  if (name === "wrangler") return wranglerPiece(args);
+  if (name === "vercel" || name === "netlify" || name === "firebase" || name === "fly" || name === "flyctl") {
+    if (args.includes("deploy") || args.includes("--prod")) return { kind: "live" };
+    if (args.includes("login") || args.includes("logout") || args.includes("env")) return { kind: "keys" };
+    return { kind: "unknown" };
+  }
+  if (name === "twine" && args[0] === "upload") return { kind: "publish" };
+  if (name === "docker" && args[0] === "push") return { kind: "publish" };
+  if (name === "fastlane" || (name === "eas" && args[0] === "submit")) return { kind: "store" };
+  if (name === "xcrun" && args[0] === "altool") return { kind: "store" };
+  return { kind: "unknown" };
+}
+
+function gitPiece(args: string[]): Piece {
+  const [verb, ...rest] = args;
+  const flags = rest.filter((arg) => arg.startsWith("-"));
+  switch (verb) {
+    case "status":
+    case "log":
+    case "diff":
+    case "show":
+    case "rev-parse":
+    case "ls-files":
+    case "blame":
+    case "describe":
+    case "shortlog":
+    case "grep":
+    case "merge-base":
+      return { kind: "look" };
+    case "branch":
+      return flags.some((flag) => /^-(d|D|m|M|c|C|f)$|^--(delete|move|copy|force)/.test(flag)) ? { kind: "unknown" } : { kind: "look" };
+    case "remote":
+      return rest.length === 0 || rest.every((arg) => arg === "-v" || arg === "show" || arg === "get-url" || /^[\w.-]+$/.test(arg)) && !rest.some((arg) => ["add", "remove", "rm", "set-url", "rename"].includes(arg)) ? { kind: "look" } : { kind: "unknown" };
+    case "fetch":
+      return { kind: "catchup" };
+    case "pull":
+      return flags.some((flag) => flag === "--force" || flag === "-f") ? { kind: "unknown" } : { kind: "catchup" };
+    case "rebase":
+      return flags.some((flag) => flag === "-i" || flag === "--interactive" || flag === "--exec" || flag === "-x") ? { kind: "unknown" } : { kind: "catchup" };
+    case "merge":
+      // Taking in the main line (origin/main and the like) is catching up; merging anything else is a decision.
+      return rest.includes("--abort") || rest.includes("--continue") || rest.some((arg) => /^(origin|upstream)\//.test(arg)) ? { kind: "catchup" } : { kind: "unknown" };
+    case "add":
+    case "commit":
+      return rest.some((arg) => arg.startsWith("-") && /no-verify|^-n$/.test(arg)) ? { kind: "unknown" } : { kind: "save" };
+    case "stash":
+      return rest[0] === "drop" || rest[0] === "clear" ? { kind: "delete", own: true } : { kind: "save" };
+    case "switch":
+    case "checkout":
+      return flags.includes("-b") || flags.includes("-c") || flags.includes("-B") ? { kind: "save" } : { kind: "unknown" };
+    case "push":
+      if (rest.some((arg) => /^(-f|--force.*|--tags|--follow-tags|--mirror|--delete|-d|--all)$/.test(arg) || arg.startsWith("+") || arg.startsWith(":"))) return rest.some((arg) => arg === "--tags" || arg === "--follow-tags") ? { kind: "publish" } : { kind: "unknown" };
+      return { kind: "share" };
+    case "config":
+      return { kind: "rules" };
+    case "clean":
+    case "reset":
+    case "restore":
+      return { kind: "delete", own: true };
+    default:
+      return { kind: "unknown" };
+  }
+}
+
+function ghPiece(args: string[]): Piece {
+  const [group, verb] = args;
+  if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
+  if (group === "release" && (verb === "create" || verb === "upload" || verb === "edit")) return { kind: "publish" };
+  if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look" };
+  if (group === "run" && (verb === "view" || verb === "list" || verb === "watch")) return { kind: "look" };
+  if (group === "pr" && verb === "create") return { kind: "share" };
+  if ((group === "pr" || group === "issue") && (verb === "comment" || verb === "create" || verb === "review" || verb === "close" || verb === "edit")) return { kind: "message" };
+  return { kind: "unknown" };
+}
+
+/** Package-manager flags that take a value ("pnpm --filter web test"): the value isn't the verb. */
+const VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
+
+function packagePiece(manager: string, args: string[]): Piece {
+  const words: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (VALUE_FLAGS.has(arg) || (manager === "npm" && arg === "-w")) index += 1;
+    else if (!arg.startsWith("-")) words.push(arg);
+  }
+  if (manager === "yarn" && words[0] === "workspace") words.splice(0, 2);
+  let [verb, ...rest] = words;
+  if (verb === "exec" || verb === "dlx" || verb === "x") return toolPiece(args.slice(args.indexOf(verb) + 1));
+  if (verb === "run" || verb === "run-script") [verb, ...rest] = rest;
+  if (verb === undefined) return manager === "yarn" ? { kind: "setup" } : { kind: "unknown" };
+  if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return { kind: "test" };
+  if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, rest);
+  if (CHECK_SCRIPTS.test(verb)) return { kind: "check" };
+  if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
+  if (verb === "publish") return { kind: "publish" };
+  if (LIVE_SCRIPTS.test(verb)) return { kind: "live" };
+  if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
+  if (verb === "ci" || verb === "rebuild") return rest.length === 0 ? { kind: "setup" } : { kind: "unknown" };
+  if (verb === "install" || verb === "i" || verb === "add") {
+    if (rest.length === 0) return verb === "add" ? { kind: "unknown" } : { kind: "setup" };
+    const names = rest.map(packageName);
+    if (names.some((value) => value === null)) return { kind: "unknown" };
+    return { kind: "add", names: names as string[] };
+  }
+  if (verb === "list" || verb === "ls" || verb === "outdated" || verb === "why" || verb === "view" || verb === "info") return { kind: "look" };
+  return { kind: "unknown" };
+}
+
+function toolPiece(args: string[]): Piece {
+  const words = args.filter((arg) => !arg.startsWith("-"));
+  const [tool, ...rest] = words;
+  if (!tool) return { kind: "unknown" };
+  if (TEST_TOOLS.has(tool)) return { kind: "test" };
+  if (tool === "playwright" && rest[0] === "test") return { kind: "test" };
+  if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
+  if (tool === "vite" && rest[0] === "build") return { kind: "build" };
+  if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
+  if (tool === "vercel" || tool === "netlify" || tool === "firebase") return args.includes("deploy") || args.includes("--prod") ? { kind: "live" } : { kind: "unknown" };
+  if (tool === "eas" && rest[0] === "submit") return { kind: "store" };
+  return { kind: "unknown" };
+}
+
+function checkToolPiece(tool: string, args: string[]): Piece {
+  // Fixing in place (eslint --fix, prettier --write) changes its own files; that is still checking its work.
+  if (tool === "tsc" && args.some((arg) => arg === "--build" || arg === "-b")) return { kind: "build" };
+  return { kind: "check" };
+}
+
+function wranglerPiece(args: string[]): Piece {
+  const words = args.filter((arg) => !arg.startsWith("-"));
+  if (words.includes("secret")) return { kind: "keys" };
+  if (words.includes("login") || words.includes("logout")) return { kind: "keys" };
+  if (words.includes("deploy") || words.includes("publish") || words.includes("rollback")) return { kind: "live" };
+  if (words[0] === "dev" || words[0] === "whoami") return { kind: "unknown" };
+  return { kind: "unknown" };
+}
+
+function fetchPiece(program: string, args: string[]): Piece {
+  // Only a plain read of one https page: no sending data, no saving files, no other methods.
+  const reading = program === "curl" ? /^(-s|-S|-sS|-Ss|-L|-sL|-Ls|-sSL|-fsSL|-fsS|-f|-I|-i|--silent|--show-error|--location|--fail|--head|--compressed)$/ : /^(-q|--quiet|-qO-|-O-|-S)$/;
+  const urls = args.filter((arg) => !arg.startsWith("-"));
+  const flags = args.filter((arg) => arg.startsWith("-"));
+  if (urls.length !== 1 || !flags.every((flag) => reading.test(flag))) return { kind: "unknown" };
+  if (program === "wget" && !flags.some((flag) => flag === "-qO-" || flag === "-O-")) return { kind: "unknown" };
+  const host = safeHost(urls[0]);
+  return host ? { kind: "web", host } : { kind: "unknown" };
+}
+
+/* ---------- Events that aren't tool asks ---------- */
+
+export type PlainEvent =
+  /** Something goes live or is published: a deploy, a store release, a post. */
+  | { kind: "publish"; what: string; where?: string | null }
+  /** A paid service or fee. */
+  | { kind: "spend"; what: string; amount: string; refundable?: boolean }
+  /** A sign-in only the operator can do. */
+  | { kind: "sign-in"; service: string; minutes?: number | null }
+  /** A message to another person. */
+  | { kind: "message"; to: string }
+  /** A change to Arcadia's own rules, permissions or production switch. */
+  | { kind: "rules" };
+
+/** A non-tool event in everyday words. Each is always an ask; none is ever routine. */
+export function plainForEvent(event: PlainEvent, context: PlainContext = {}): PlainAsk {
+  switch (event.kind) {
+    case "publish": {
+      const what = plainName(event.what) || "the new version";
+      const where = event.where ? plainName(event.where) : "";
+      return {
+        sentence: `Put ${what} live${where ? ` on ${where}` : ""}?`,
+        happens: `${capital(what)} replaces what people see now`,
+        undo: "Usually, by putting the old version back",
+        cost: "Usually nothing",
+        seenBy: "Everyone who visits",
+        tier: "always-ask",
+        safe: { label: "Not yet", optionId: null }
+      };
+    }
+    case "spend": {
+      const what = plainName(event.what) || "a paid service";
+      const amount = plainName(event.amount) || "money";
+      return {
+        sentence: `${context.project ? plainName(context.project) : "This project"} needs ${what}: ${amount}.`,
+        happens: `You pay ${amount}`,
+        undo: event.refundable ? "It can be refunded" : "No refund",
+        cost: amount,
+        seenBy: "Only you",
+        tier: "always-ask",
+        safe: { label: "Not now", optionId: null }
+      };
+    }
+    case "sign-in": {
+      const service = plainName(event.service) || "an account";
+      const minutes = typeof event.minutes === "number" && event.minutes > 0 ? Math.round(event.minutes) : null;
+      return {
+        sentence: `${context.project ? plainName(context.project) : "This project"} needs you to sign in to ${service} once.${minutes ? ` It takes about ${minutes} minute${minutes === 1 ? "" : "s"}.` : ""}`,
+        happens: `You sign in to ${service} yourself, and Arcadia never sees the password`,
+        undo: "Yes",
+        cost: "Free",
+        seenBy: "Only you",
+        tier: "always-ask",
+        safe: { label: "Do it now", optionId: null }
+      };
+    }
+    case "message": {
+      const to = plainName(event.to) || "someone";
+      return {
+        sentence: `The builder wants to send a message to ${to}.`,
+        happens: `${capital(to)} gets a message`,
+        undo: "Not once it's read",
+        cost: "Free",
+        seenBy: capital(to),
+        tier: "always-ask",
+        safe: { label: "Don't send", optionId: null }
+      };
+    }
+    case "rules":
+      return { ...rulesRow(), sentence: "Arcadia wants to change its own rules or permissions." };
+  }
+}
+
+/** One ask standing for several identical ones (a worker that asked five times): "… (5 requests)." */
+export function foldPlain(plain: PlainAsk, count: number): PlainAsk {
+  if (!Number.isInteger(count) || count < 2) return plain;
+  return { ...plain, sentence: plain.sentence.replace(/([.?!])?$/, (end) => ` (${count} requests)${end || "."}`) };
+}
+
+/* ---------- Helpers ---------- */
+
+function on(context: PlainContext): string {
+  return context.project ? ` on ${plainName(context.project)}` : "";
+}
+
+function whose(context: PlainContext, thing: string): string {
+  return context.project ? `${plainName(context.project)}'s ${thing.replace(/^the /, "")}` : thing;
+}
+
+/** Words fit for a sentence: letters, digits, spaces and a little punctuation, at most 80 characters. */
+function plainName(value: string): string {
+  return value.replace(/[^\p{L}\p{N} .,'&$€£@/+-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function capital(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function joinWords(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** An https URL's host, if it is an ordinary public name. */
+function safeHost(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.toLowerCase();
+    return /^[a-z0-9.-]{1,80}$/.test(host) && host.includes(".") ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A package name as npm spells it, version stripped; null for anything else (a URL, a path, a git source). */
+function packageName(spec: string): string | null {
+  const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@[\w.^~<>=*|-]+)?$/.exec(spec);
+  return match ? match[1].slice(0, 60) : null;
+}
+
+/** A file's name for a sentence: plain characters only. */
+function nameOf(file: string): string {
+  return path.basename(file).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 60);
+}
+
+/** Inside the worker's own copy: a relative path that never climbs out, or an absolute one under the workspace. */
+function inside(file: string, workspace: string | null | undefined): boolean {
+  if (!workspace) return false;
+  const resolved = path.resolve(workspace, file);
+  const root = path.resolve(workspace);
+  return resolved === root || resolved.startsWith(`${root}${path.sep}`);
+}
+
+function ownPath(target: string, context: PlainContext): boolean {
+  if (target.startsWith("~") || /[*?[\]]/.test(target)) return false;
+  if (path.isAbsolute(target)) return inside(target, context.workspace);
+  const normal = path.normalize(target);
+  return normal !== ".." && !normal.startsWith(`..${path.sep}`) && normal !== "." && normal !== "";
+}
+
+/** Files that hold Arcadia's own rules or an agent's permissions. */
+function rulesFile(file: string): boolean {
+  const normal = file.replace(/\\/g, "/");
+  const base = path.posix.basename(normal);
+  return ["CLAUDE.md", "AGENTS.md", "CONSTITUTION.md", "PROJECT.md"].includes(base)
+    || /(^|\/)\.(claude|arcadia|codex|opencode)(\/|$)/.test(normal)
+    || /(^|\/)docs\/decisions\//.test(normal);
+}
+
+/** Files that hold passwords or keys. */
+function secretFile(file: string): boolean {
+  const normal = file.replace(/\\/g, "/");
+  const base = path.posix.basename(normal);
+  return /^\.env(\..+)?$/.test(base) && base !== ".env.example"
+    || /(^|\/)\.(ssh|aws|gnupg|docker|kube)(\/|$)/.test(normal)
+    || /\.(pem|key|p12|p8|keystore|mobileprovision)$/.test(base)
+    || /^(id_rsa|id_ed25519|credentials|\.netrc|\.npmrc|\.pypirc)/.test(base);
+}

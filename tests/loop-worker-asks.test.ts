@@ -210,6 +210,9 @@ describe("the loop and a worker's questions", () => {
     expect(card.title).toBe("Ellis wants to run wrangler");
     expect(card.body).toContain("```\nwrangler deploy --dry-run\n```");
     expect(card.options.map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    // The card carries the ask in everyday words; they change no option and preselect nothing.
+    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Not yet", optionId: "deny" } });
+    expect(card.recommended).toBeNull();
     expect(readAsks(asks)[0].cardId).toBe(card.id);
 
     // A second poll doesn't raise it again.

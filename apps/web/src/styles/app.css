@@ -563,6 +563,19 @@ a {
 .recommend {
   color: var(--color-ink-primary);
 }
+/* An ask in everyday words (card.plain): the four facts, two to a row on a phone. */
+.plain-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-related);
+}
+.plain-fact dt {
+  color: var(--color-ink-secondary);
+}
+.plain-fact dd {
+  margin: 0;
+}
 .seal {
   display: flex;
   align-items: center;

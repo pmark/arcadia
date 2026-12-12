@@ -265,6 +265,35 @@ export function fixtureCards(): DecisionCard[] {
       answer: null
     },
     {
+      // A worker's permission ask, as the loop raises it (src/loop/tick.ts serviceAsks), with its everyday words (src/loop/plain.ts).
+      id: "card-ppn-permit",
+      project: "ppn",
+      taskId: "intake-v2-t3",
+      kind: "needs-you",
+      questionKey: "permit:w-ppn-1:ask_1",
+      title: "Ellis wants to run a shell command (cd, pnpm)",
+      body: 'While working on "Intake form v2", Ellis asked to run a shell command (cd, pnpm). It isn\'t on the worker\'s allow list, so it is waiting for you.\n\n```\ncd apps/web && pnpm test && pnpm build\n```',
+      links: [],
+      options: [
+        { id: "allow", label: "Allow once", consequence: "The worker may run a shell command (cd, pnpm) this once, then carries on." },
+        { id: "always", label: "Allow for this run", consequence: "The worker may run this exact command again without asking until it finishes." },
+        { id: "deny", label: "Don't allow", consequence: "The worker is told no and finishes without it, or asks you on a card." }
+      ],
+      recommended: null,
+      plain: {
+        sentence: "The builder wants to test and build its work on Private Practice Now.",
+        happens: "It runs its checks in its own copy",
+        undo: "Nothing changes",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: { label: "Allow for this run", optionId: "always" }
+      },
+      createdAt: t(0.5),
+      batchId: null,
+      answer: null
+    },
+    {
       id: "card-arcadia-landing",
       project: "arcadia",
       taskId: "web-v1-t105",
