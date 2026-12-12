@@ -9,7 +9,7 @@
  * the voice controller reads it back and waits for "yes".
  */
 
-export type Target = { kind: "portfolio" } | { kind: "project"; slug: string } | { kind: "tab"; tab: "map" | "docs" | "crew" | "talk" } | { kind: "remote" };
+export type Target = { kind: "portfolio" } | { kind: "new-project" } | { kind: "project"; slug: string } | { kind: "tab"; tab: "map" | "docs" | "crew" | "talk" } | { kind: "remote" };
 
 export type OptionRef = { index: number } | { label: string } | { recommended: true };
 
@@ -154,6 +154,8 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     return { kind: "add-task", text: (m?.[1] ?? task[1]).trim() };
   }
 
+  if (/^(?:new|start|make|create|add)(?: a)?(?: new)? project$/.test(t)) return { kind: "go", target: { kind: "new-project" } };
+
   if (/^(?:ask|question) (?:about )?(?:this|that|this step|this task|this card)$/.test(t)) return { kind: "ask-about" };
   if (/^(?:close|hide|fold|dismiss) (?:the )?(?:messages|companion)$/.test(t)) return { kind: "companion", open: false };
   if (/^(?:(?:open|show|show me|bring up) )?(?:the )?(?:messages|companion|my messages)$/.test(t)) return { kind: "companion", open: true };
@@ -176,6 +178,7 @@ function place(phrase: string, projects: ProjectName[]): Target | null {
   if (/^(crew|team|people|personas)$/.test(p)) return { kind: "tab", tab: "crew" };
   if (/^(talk|chat|conversation)$/.test(p)) return { kind: "tab", tab: "talk" };
   if (/^(remote|phone remote)$/.test(p)) return { kind: "remote" };
+  if (/^(?:a )?new project$/.test(p)) return { kind: "new-project" };
   const slug = matchProject(p, projects);
   return slug ? { kind: "project", slug } : null;
 }
@@ -194,4 +197,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Stop.";
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Stop.";

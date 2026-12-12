@@ -127,6 +127,18 @@ Rowan coordinates; the loop plays Rowan's dispatch role and hands each task to i
 
 Each project's `docs/INDEX.md` (configurable) indexes its notes. The brief includes it; `LoopApi.ensureMemoryIndex` creates it if missing.
 
+## New projects
+
+The Operator app's **New project** (Projects → New project, `#/new`, or say "new project") makes a Project from a folder in five short screens: where it lives, its name, its colour and mark, what it's for, then one press. That press (`LoopApi.createProjectFromFolder`, `src/loop/newProject.ts`):
+
+1. makes the folder, if the operator asked for a new one;
+2. runs `git init` if it isn't a repository and the operator left "Start a git repository" on, and adds `origin` as `https://github.com/<owner>/<name>.git` if the operator gave a GitHub repo and there is no origin yet (it never creates a GitHub repository);
+3. writes `docs/design/theme.json` (DESIGN.md §4: accent, tint, mark, name only);
+4. registers the Project, starts `docs/INDEX.md` if it is missing, and adds it to the Focus Board (making the board if there is none) with no steps;
+5. the app then leaves a first note in the Project's room. Nothing starts: no plan, no task, no commit.
+
+Everything is checked before the first write: a short name in use, a folder already registered, a new folder that already exists, a colour or mark that isn't one. Folders are browsed and picked only inside the host user's home folder, or `ARCADIA_PROJECTS_ROOT` if set, following links, so the app can't be walked out to the rest of the disk. The flow is on with `loop serve`; `ARCADIA_NEW_PROJECT=0` turns it off. `arcadia loop register` still works for scripts.
+
 ## Using it
 
 ```sh

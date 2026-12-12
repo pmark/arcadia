@@ -316,6 +316,10 @@ function Voice({ children }: { children: ReactNode }) {
           go({ name: "remote" });
           return say("Remote.");
         }
+        if (t.kind === "new-project") {
+          go({ name: "new" });
+          return say("New project. First, pick the folder that holds it. You can type or paste its path.");
+        }
         if (t.kind === "project") {
           go({ name: "project", slug: t.slug, tab: "map", sheet: null });
           const [p, cards] = await Promise.all([source.project(t.slug), source.cards({ project: t.slug, open: true })]);

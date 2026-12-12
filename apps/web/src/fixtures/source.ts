@@ -38,6 +38,8 @@ import {
 } from "./data.ts";
 import { fixtureBoard } from "./board.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
+import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
+import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
 
 /** A fixture worker finishes this long after its launch, so the board can be seen moving. */
 const FIXTURE_WORK_MS = 8_000;
@@ -79,7 +81,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     if (!list) conversations.set(slug, (list = fixtureConversation(slug)));
     return list;
   };
-  const brand = (slug: string): Brand | null => BRANDS[slug] ?? null;
+  const brands = new Map<string, Brand>(Object.entries(BRANDS));
+  const brand = (slug: string): Brand | null => brands.get(slug) ?? null;
+  const folders = fixtureFolders();
+  const titleOf = (slug: string) => projects.get(slug)?.title ?? slug;
   opts.exposeLog?.((message) => void convo(message.project).push(message));
   const board = fixtureBoard();
 
@@ -353,6 +358,68 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const body = fixtureDoc(slug, path);
       if (!body) throw new OperatorError("not_found", `No doc ${path}`);
       return wait(body);
+    },
+    folders: async (at) => {
+      const full = fixtureResolve(folders, at);
+      if (!full) throw new OperatorError("not_found", `There's no folder at ${at}.`);
+      return wait(fixtureListing(folders, full, titleOf));
+    },
+    createProject: async (input) => {
+      const base = fixtureResolve(folders, input.path);
+      if (!base) throw new OperatorError("not_found", `There's no folder at ${input.path}.`);
+      if (!input.title.trim()) throw new OperatorError("invalid", "Give the project a name.");
+      if (input.title.trim().length > 80) throw new OperatorError("invalid", "That name is too long; keep it under 80 letters.");
+      if (markIssue(input.mark)) throw new OperatorError("invalid", "A mark is one emoji.");
+      if (!input.makeFolder && base === "/Users/you") throw new OperatorError("invalid", "~ itself can't be a project. Pick the folder inside it that holds the project.");
+      const folderIssue = input.makeFolder ? folderNameIssue(input.makeFolder) : null;
+      if (folderIssue) throw new OperatorError("invalid", folderIssue);
+      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.slug)) throw new OperatorError("invalid", "The short name can use only small letters, numbers and dashes.");
+      if (!/^#[0-9a-f]{6}$/i.test(input.accent)) throw new OperatorError("invalid", "Pick a colour.");
+      const did: string[] = [];
+      let full = base;
+      if (input.makeFolder) full = `${base}/${input.makeFolder.trim()}`;
+      // Like the loop: the same short name on the same folder finishes that project instead of refusing it.
+      const resuming = projects.get(input.slug)?.repoPath === full;
+      if (projects.has(input.slug) && !resuming) throw new OperatorError("conflict", `There's already a project called ${titleOf(input.slug)} (${input.slug}). Pick another short name.`);
+      const here = folders.get(full)?.project;
+      if (here && here !== input.slug) throw new OperatorError("conflict", `That folder is already the project ${titleOf(here)}.`);
+      if (input.makeFolder && folders.has(full) && !resuming) throw new OperatorError("conflict", `${input.makeFolder} already exists. Pick it instead, or use another name.`);
+      if (input.makeFolder && !folders.has(full)) {
+        folders.set(full, {});
+        did.push(`Made the folder ${full.replace(/^\/Users\/you/, "~")}.`);
+      }
+      const facts = folders.get(full)!;
+      if (!facts.git && input.startGit) {
+        facts.git = true;
+        did.push("Started a git repository.");
+      }
+      if (input.github && facts.git && !facts.github) {
+        facts.github = input.github;
+        did.push(`Connected it to github.com/${input.github}.`);
+      }
+      const title = input.title.trim();
+      brands.set(input.slug, { name: title, accent: input.accent, tintAlpha: 0.06, mark: { kind: "emoji", value: input.mark || title.charAt(0) } });
+      did.push("Saved its colour and mark in docs/design/theme.json.");
+      if (!resuming) projects.set(input.slug, {
+        slug: input.slug,
+        title,
+        repoPath: full,
+        memoryIndex: "docs/INDEX.md",
+        settings: { maxConcurrent: 1, maxStartsPerDay: 6, maxAttempts: 2, paused: false },
+        modules: [],
+        proposals: [],
+        plans: [],
+        tasks: []
+      });
+      facts.project = input.slug;
+      did.push(resuming ? `${title} was already registered with Arcadia.` : `Registered ${title} with Arcadia.`);
+      did.push(facts.hasIndex ? "Kept its memory index, docs/INDEX.md." : "Started its memory index, docs/INDEX.md.");
+      facts.hasIndex = true;
+      const onBoard = board.projects.some((p) => p.slug === input.slug);
+      if (!onBoard) board.projects.push({ slug: input.slug, title, goal: input.goal.trim(), stand: [], registered: true, ...(facts.github ? { repo: facts.github } : {}) });
+      did.push(onBoard ? "It was already on the Focus Board." : "Put it on the Focus Board.");
+      if (!conversations.get(input.slug)?.length) conversations.set(input.slug, [{ id: id("msg"), project: input.slug, at: now(), from: { kind: "system" }, parts: [{ kind: "text", text: newProjectNote(title, input.goal) }] }]);
+      return wait({ slug: input.slug, title, path: full, did });
     },
     board: () => {
       settleWorkers();

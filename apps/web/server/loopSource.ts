@@ -21,6 +21,9 @@ import {
   type ConversationTaskInput,
   type CoordinatorCardInput,
   type DecisionCard,
+  type FolderListing,
+  type NewProjectReport,
+  type NewProjectRequest,
   type DocEntry,
   type LoopPlan,
   type LoopProject,
@@ -42,6 +45,7 @@ import {
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { withCards } from "../src/contract/conversation.ts";
+import { newProjectNote } from "../src/contract/newProject.ts";
 
 export { withCards };
 
@@ -73,6 +77,9 @@ export interface LoopApiLike {
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   switches?(): { enabled: boolean; killed: boolean; flag: boolean };
   setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
+  /** The New project flow (src/loop/newProject.ts). Optional, so an older loop still serves the rest. */
+  browseFolders?(folder?: string | null): Promise<FolderListing>;
+  createProjectFromFolder?(request: NewProjectRequest): Promise<NewProjectReport>;
   /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
 }
@@ -115,7 +122,12 @@ export interface LoopSourceOptions {
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
+  /** Serve the New project flow (on unless the host sets ARCADIA_NEW_PROJECT=0). */
+  newProjects?: boolean;
 }
+
+export const NEW_PROJECT_OFF_REASON = "Making projects is off on this host. Restart the app without ARCADIA_NEW_PROJECT=0 to turn it on.";
+
 
 export const REFRESH_OFF_REASON = "Refreshing is off on this host. Restart the app with ARCADIA_BOARD_REFRESH=1 to turn it on.";
 
@@ -156,6 +168,31 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
     return step;
+  };
+
+  const newProjects = opts.newProjects !== false;
+  const folders = async (at?: string): Promise<FolderListing> => {
+    if (!newProjects) throw new OperatorError("unavailable", NEW_PROJECT_OFF_REASON);
+    if (!api.browseFolders) throw new OperatorError("unavailable", "This loop can't make projects; update the Arcadia checkout.");
+    return await guardAsync(() => api.browseFolders!(at ?? null));
+  };
+  const createProject = async (input: NewProjectRequest): Promise<NewProjectReport> => {
+    if (!newProjects) throw new OperatorError("unavailable", NEW_PROJECT_OFF_REASON);
+    if (!api.createProjectFromFolder) throw new OperatorError("unavailable", "This loop can't make projects; update the Arcadia checkout.");
+    const report = await guardAsync(() => api.createProjectFromFolder!(input));
+    try {
+      // A press that finished a project made part way before doesn't greet it twice.
+      if (conversations.read(report.slug).length === 0) conversations.append({
+        id: `new-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        project: report.slug,
+        at: now().toISOString(),
+        from: { kind: "system" },
+        parts: [{ kind: "text", text: newProjectNote(report.title, input.goal) }]
+      });
+    } catch {
+      // The project is made; a note that couldn't be written changes nothing about that.
+    }
+    return report;
   };
 
   return {
@@ -211,6 +248,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           (p): Persona => ({ id: p.id, name: p.name, role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
         )
       ),
+
+    folders,
+    createProject,
 
     conversation: (slug, o) =>
       Promise.resolve().then(() => {
@@ -461,6 +501,24 @@ function guard<T>(fn: () => T): T {
   }
 }
 
+/** One character as a person sees it (a family emoji or a flag counts as one), and not a letter. */
+function isOneEmoji(text: string): boolean {
+  return [...text].length <= 12 && [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].length === 1;
+}
+
+/** guard for async loop calls; an error carrying a code (NewProjectError) keeps it. */
+async function guardAsync<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (!(error instanceof OperatorError) && (code === "invalid" || code === "conflict" || code === "not_found")) throw new OperatorError(code, (error as Error).message);
+    return guard(() => {
+      throw error;
+    });
+  }
+}
+
 function firstSentence(text: string): string {
   return /^[^.!?]+[.!?]/.exec(text)?.[0] ?? text;
 }
@@ -587,7 +645,7 @@ export function readTheme(repoPath: string): Brand | null {
       accent,
       tintAlpha: theme.color?.brand?.tint?.$value?.alpha,
       // An SVG file path isn't inlined yet; a short non-path string is an emoji.
-      mark: mark && !mark.includes(".") && [...mark].length <= 2 ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
+      mark: mark && !mark.includes(".") && isOneEmoji(mark) ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
     };
   } catch {
     return null;

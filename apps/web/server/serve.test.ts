@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
@@ -40,6 +40,54 @@ describe("arcadia loop serve", () => {
     }
     // Serving never turns the loop on.
     expect(api.status().gate.state).not.toBe("on");
+  });
+});
+
+describe("New project over HTTP", () => {
+  it("browses inside the root, makes the project, and opens its room with a note", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "loop-"));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "root-")));
+    mkdirSync(join(root, "kites"));
+    const api = new LoopApi(stateDir, { ARCADIA_PROJECTS_ROOT: root });
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" } });
+    const post = (path: string, body: unknown) => fetch(`${served.url}api/v1${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const listing = await (await fetch(`${served.url}api/v1/folders`)).json();
+      expect(listing.folders.map((f: { name: string }) => f.name)).toEqual(["kites"]);
+      const outside = await fetch(`${served.url}api/v1/folders?path=${encodeURIComponent(tmpdir())}`);
+      expect(outside.status).toBe(400);
+      const made = await post("/projects", { path: join(root, "kites"), title: "Kites", slug: "kites", accent: "#2f8f8a", mark: "🪁", goal: "Fly.", startGit: false });
+      expect(made.status).toBe(200);
+      expect((await made.json()).did).toContain("Put it on the Focus Board.");
+      // Pressing again on the same folder and short name finishes the same project; another short name is refused.
+      const again = await post("/projects", { path: join(root, "kites"), title: "Kites", slug: "kites", accent: "#2f8f8a", mark: "🪁", goal: "Fly.", startGit: false });
+      expect(again.status).toBe(200);
+      expect((await again.json()).did).toContain("Kites was already registered with Arcadia.");
+      const other = await post("/projects", { path: join(root, "kites"), title: "Kites 2", slug: "kites-two", accent: "#2f8f8a", mark: "", goal: "", startGit: false });
+      expect(other.status).toBe(409);
+      const home = await post("/projects", { path: root, title: "Home", slug: "home", accent: "#2f8f8a", mark: "", goal: "", startGit: false });
+      expect(home.status).toBe(400);
+      const portfolio = await (await fetch(`${served.url}api/v1/portfolio`)).json();
+      expect(portfolio.projects).toEqual([expect.objectContaining({ slug: "kites", brand: expect.objectContaining({ accent: "#2f8f8a", mark: { kind: "emoji", value: "🪁" } }) })]);
+      const room = await (await fetch(`${served.url}api/v1/projects/kites/conversation`)).json();
+      expect(room).toEqual([expect.objectContaining({ from: { kind: "system" }, parts: [{ kind: "text", text: expect.stringMatching(/^Kites is new\. It's for: Fly\./) }] })]);
+      const board = await (await fetch(`${served.url}api/v1/board`)).json();
+      expect(board.projects.map((p: { slug: string }) => p.slug)).toEqual(["kites"]);
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+
+  it("is off when the host says ARCADIA_NEW_PROJECT=0", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "loop-"));
+    const served = await serveOperatorApp({ api: new LoopApi(stateDir, {}), stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_NEW_PROJECT: "0" } });
+    try {
+      const res = await fetch(`${served.url}api/v1/folders`);
+      expect(res.status).toBe(503);
+      expect((await res.json()).message).toMatch(/ARCADIA_NEW_PROJECT/);
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
   });
 });
 

@@ -73,7 +73,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       <Notices board={b} />
 
       {b.steps.length === 0 ? (
-        <EmptyBoard />
+        <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
       ) : (
@@ -85,6 +85,12 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {b.projects.map((project) => (
         <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
+
+      <div className="row">
+        <a className="btn" href={href({ name: "new" })}>
+          + New project
+        </a>
+      </div>
 
       <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
 
@@ -409,10 +415,26 @@ function AsOf({ board }: { board: Board }) {
   );
 }
 
-function EmptyBoard() {
+function EmptyBoard({ projects }: { projects: number }) {
+  if (projects > 0) {
+    return (
+      <section className="panel stack">
+        <h2 className="t-heading">No steps yet</h2>
+        <p style={{ margin: 0 }}>Open a project below and tell Rowan what you want first; that work shows in the project's room. Board steps come from a board file, loaded on the Mac:</p>
+        <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
+      </section>
+    );
+  }
   return (
     <section className="panel stack">
-      <h2 className="t-heading">Load your board</h2>
+      <h2 className="t-heading">Start with a project</h2>
+      <p style={{ margin: 0 }}>Make a project from a folder on this computer. It shows up here, and Rowan helps you plan its first steps.</p>
+      <div>
+        <a className="btn btn-primary btn-large" href={href({ name: "new" })}>
+          New project
+        </a>
+      </div>
+      <h2 className="t-heading">Or load a board</h2>
       <p style={{ margin: 0 }}>A board is one JSON file listing each project's next steps. Load it on the Mac, then reload this page:</p>
       <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
     </section>
@@ -451,7 +473,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
               <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
             </span>
             <span className="t-small project-sum">
-              {done.length} of {steps.length} done
+              {steps.length === 0 ? "No steps yet" : `${done.length} of ${steps.length} done`}
               {attention.length > 0 && (
                 <>
                   {" · "}

@@ -15,6 +15,7 @@ import { StatusGlyph } from "./components/StatusGlyph.tsx";
 import { Portfolio } from "./views/Portfolio.tsx";
 import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
+import { NewProject } from "./views/NewProject.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -67,6 +68,8 @@ function Shell({ labs }: { labs: boolean }) {
               <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (
               <Portfolio />
+            ) : place.name === "new" ? (
+              <NewProject />
             ) : place.name === "remote" ? (
               <Remote />
             ) : (
@@ -101,12 +104,12 @@ function Places() {
         </Scope>
         <span className="wordmark">arcadia</span>
       </a>
-      {(place.name === "board" || place.name === "portfolio") && (
+      {(place.name === "board" || place.name === "portfolio" || place.name === "new") && (
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined}>
             Focus
           </a>
-          <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" ? "page" : undefined}>
+          <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" || place.name === "new" ? "page" : undefined}>
             Projects
           </a>
         </span>
@@ -192,6 +195,7 @@ function SchemeSwitch() {
 /** Where a device is, in words, for the other devices in the session. */
 function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "portfolio") return "the portfolio";
+  if (place.name === "new") return "a new project";
   if (place.name === "remote") return "the remote";
   if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;

@@ -327,6 +327,70 @@ export interface Portfolio {
   projects: ProjectSummary[];
 }
 
+/**
+ * The New project flow (mirror src/loop/newProject.ts). Folders are browsed
+ * only inside the host's projects root (its user's home folder by default).
+ */
+export interface FolderGit {
+  repo: boolean;
+  /** origin as owner/name when it is on GitHub. */
+  github: string | null;
+  /** origin's URL when it is somewhere else. */
+  remote: string | null;
+}
+
+export interface FolderFacts {
+  path: string;
+  /** The path with the home folder written as ~. */
+  shown: string;
+  name: string;
+  git: FolderGit;
+  /** The Project already made from this folder, if any. */
+  project: { slug: string; title: string } | null;
+  theme: { accent: string; mark: string | null; name: string | null } | null;
+  hasIndex: boolean;
+  suggestion: { title: string; slug: string };
+}
+
+export interface FolderEntry {
+  name: string;
+  path: string;
+  git: boolean;
+  project: string | null;
+}
+
+export interface FolderListing {
+  root: string;
+  rootShown: string;
+  folder: FolderFacts;
+  parent: string | null;
+  folders: FolderEntry[];
+  truncated: boolean;
+}
+
+export interface NewProjectRequest {
+  /** The folder to use, or with makeFolder the folder to make it in. */
+  path: string;
+  makeFolder?: string | null;
+  title: string;
+  slug: string;
+  accent: string;
+  /** One emoji, or empty. */
+  mark: string;
+  goal: string;
+  startGit: boolean;
+  /** owner/name to add as origin when the folder has none. */
+  github?: string | null;
+}
+
+export interface NewProjectReport {
+  slug: string;
+  title: string;
+  path: string;
+  /** What was done, one plain sentence each. */
+  did: string[];
+}
+
 /** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
   slug: string;
@@ -545,6 +609,15 @@ export interface OperatorSource {
    * it can be put back. Never changes its status, ticks or task.
    */
   reviseStep?(code: string, revision: StepRevisionInput): Promise<BoardStep>;
+
+  /** A folder on the host and the folders in it, for the New project flow. Absent where projects can't be made. */
+  folders?(path?: string): Promise<FolderListing>;
+  /**
+   * Makes a Project from a folder: optionally the folder and git, then its
+   * theme, registration, memory index (docs/INDEX.md), a place on the Focus
+   * Board and the first note in its room. Starts no work.
+   */
+  createProject?(input: NewProjectRequest): Promise<NewProjectReport>;
 
   /** A task's worker session (the latest, or the named attempt's). Refused as unavailable when the host has sessions off. */
   taskSession(slug: string, taskId: string, attemptId?: string): Promise<TaskSession>;

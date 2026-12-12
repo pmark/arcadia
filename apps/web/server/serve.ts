@@ -32,6 +32,8 @@ import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRest
 import type { ConversationTaskInput } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
+/** The New project flow is on unless this is "0". It writes only into the folder the operator picks, inside their home folder (or ARCADIA_PROJECTS_ROOT). */
+export const NEW_PROJECT_ENV = "ARCADIA_NEW_PROJECT";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
 export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
 
@@ -185,7 +187,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes });
+  const source = createLoopSource(opts.api, { conversationsDir, launch, start, stop, restart, sessions, resume, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0" });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
