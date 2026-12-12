@@ -401,6 +401,24 @@ describe("plain-language asks", () => {
     }
   });
 
+  it("follow-up to PR #3468's review notes", () => {
+    const wt = { project: "PPN", workspace: "/runs/w1/worktree" };
+    for (const command of ["rg --files /etc", "rg --files ~/.ssh", "rg --files ../other"]) expect(bash(command, wt).tier, command).not.toBe("routine");
+    expect(bash("rg --files src", wt).tier).not.toBe("never-routine");
+    for (const command of ["npx eslint --fix-type problem src", "npx ruff check --fix-only .", "npx biome check --apply-unsafe .", "npx ruff check --unsafe-fixes ."]) {
+      expect(bash(command, wt).undo, command).not.toBe("Nothing changes");
+    }
+    expect(bash("npx eslint --fix-dry-run src", wt).undo).toBe("Nothing changes");
+    for (const command of ["tail -f log.txt", "tail -F log.txt", "tail --follow log.txt"]) expect(bash(command, wt).tier, command).not.toBe("routine");
+    expect(bash("tail -5 log.txt", wt).tier).toBe("routine");
+    for (const command of ["git reset --hard", "git restore src/a.ts", "git clean -fd"]) {
+      const card = bash(command, wt);
+      expect(card.happens, command).toBe("Unsaved changes or files are thrown away");
+      expectPlainWords(card);
+    }
+    expect(bash("rm -rf dist", wt).happens).toBe("Files are deleted");
+  });
+
   it("reads only the shell it understands", () => {
     expect(splitCommand("cd a && pnpm test 2>&1 | tail -5")).toEqual([["cd", "a"], ["pnpm", "test"], ["tail", "-5"]]);
     expect(splitCommand("git commit -m 'it works; really'")).toEqual([["git", "commit", "-m", "it works; really"]]);

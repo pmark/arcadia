@@ -271,7 +271,9 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
 function plainWords(make: () => PlainAsk): PlainAsk | undefined {
   try {
     return make();
-  } catch {
+  } catch (error) {
+    // The card still goes up, in technical words and without the run-wide yes; say why.
+    process.stderr.write(`Plain words for an ask failed: ${error instanceof Error ? error.message : String(error)}\n`);
     return undefined;
   }
 }
