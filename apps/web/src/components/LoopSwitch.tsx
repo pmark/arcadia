@@ -21,12 +21,12 @@ export function LoopSwitch() {
     <div className="loop-switch-compact stack" style={{ gap: 0 }}>
       <Stale read={sw} />
       <span className="row-tight">
-        <StatusGlyph status={on ? "working" : killed ? "blocked" : "idle"} size="md" />
+        <StatusGlyph status={on ? "working" : killed ? "blocked" : "idle"} size="md" label={on ? "Loop on" : killed ? "Loop off, OFF switch set" : "Loop off"} />
         <button type="button" className="btn switch" role="switch" aria-checked={on} aria-describedby={lineId} disabled={busy} onClick={() => void run((s) => s.setLoop(!on))}>
           <span className="switch-track" aria-hidden="true">
             <span className="switch-word">{on ? "On" : "Off"}</span>
           </span>
-          {on ? "Loop on" : "Loop off"}
+          Loop
         </button>
       </span>
       <p id={lineId} className={killed ? "t-small" : "sr-only"} role="status" style={{ margin: 0 }}>

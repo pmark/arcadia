@@ -2780,3 +2780,174 @@ main[data-labs] {
   background: var(--color-surface-sunken);
   color: var(--color-ink-primary);
 }
+
+/* ---------- Minimal pass (2026-12-12): a quiet header, folded captions, compact text ---------- */
+/* Header: the home mark never clips, and the places never share space with the tools. */
+.place-home {
+  flex: none;
+  overflow: visible;
+  padding-inline: var(--space-gap-tight);
+}
+.places .seg {
+  flex: none;
+}
+.seg .seg-item {
+  grid-auto-flow: column;
+  gap: var(--space-gap-tight);
+}
+/* The one count the chrome always shows: cards waiting on the operator, in amber, never zero. */
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding-inline: var(--space-gap-tight);
+  border-radius: var(--radius-round);
+  background: var(--color-status-attention);
+  color: var(--color-ink-inverse);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.chrome-tools {
+  flex: none;
+  gap: var(--space-gap-tight);
+}
+.more {
+  position: relative;
+}
+.more-button {
+  position: relative;
+}
+.more-alarm {
+  position: absolute;
+  top: var(--space-gap-tight);
+  right: var(--space-gap-tight);
+  display: inline-flex;
+}
+.more-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-gap-tight));
+  z-index: var(--elevation-overlay-z);
+  width: min(calc(100vw - var(--space-gap-group)), calc(var(--space-measure) * 0.6));
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-related);
+  background: var(--color-surface-raised);
+  box-shadow: var(--elevation-overlay-shadow);
+  animation: fade-in var(--motion-duration-quick) var(--motion-ease-enter);
+}
+.menu-item,
+.menu-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding-inline: var(--space-inset-control);
+  justify-content: flex-start;
+  text-align: start;
+  font-weight: normal;
+}
+.menu-line .seg button {
+  flex: 1;
+}
+
+/* Captions fold away: a strip only while speech is happening, the full dock on request. */
+main[data-labs] {
+  padding-bottom: calc(var(--space-gap-section) + var(--corner-button));
+}
+.caption-dock:not([data-open]) {
+  pointer-events: auto;
+  padding-block: var(--space-gap-tight);
+}
+.caption-dock:not([data-open]) .captions {
+  max-height: calc(var(--size-target-min) * 2);
+}
+@media (max-width: 700px) {
+  .caption-dock {
+    left: var(--space-gap-related);
+    right: var(--space-gap-related);
+    width: auto;
+    transform: none;
+    border-radius: var(--radius-card);
+  }
+}
+
+/* Focus: one quiet line above the stage instead of a status panel. */
+.focus-header {
+  padding: 0 var(--space-gap-tight);
+  min-height: var(--size-target-min);
+  flex-wrap: nowrap;
+}
+.focus-header .as-of {
+  align-items: flex-end;
+}
+@media (max-width: 700px) {
+  .focus-header .as-of {
+    flex: none;
+    align-items: flex-end;
+  }
+  .next-up .glyph.sz-xl {
+    width: var(--size-glyph-mark);
+    height: var(--size-glyph-mark);
+  }
+}
+
+/* Clamp: compact text with a More that opens in place. */
+.clamp:not([data-open]) {
+  max-height: calc(var(--clamp-lines) * 1lh);
+  overflow: hidden;
+}
+.clamp[data-over] {
+  mask-image: linear-gradient(to bottom, black 60%, transparent);
+}
+.clamp > :first-child {
+  margin-top: 0;
+}
+.btn-more {
+  min-height: var(--size-target-min);
+  padding-inline: 0;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.focus-header .loop-switch-compact > .row-tight {
+  flex-wrap: nowrap;
+}
+.focus-header .switch {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: var(--space-gap-tight);
+}
+.more-panel {
+  backdrop-filter: blur(var(--blur-chrome));
+  -webkit-backdrop-filter: blur(var(--blur-chrome));
+}
+/* The folded strip shows the latest line only, three lines at most; the open dock has the rest. */
+.caption-dock:not([data-open]) .captions {
+  max-height: none;
+  overflow: visible;
+}
+.caption-dock:not([data-open]) .caption > span:last-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* The badge's ink: dark on amber in both schemes (white on light-mode amber is under 4.5:1). */
+.nav-badge {
+  color: var(--color-ink-primary);
+}
+:root[data-scheme="dark"] .nav-badge {
+  color: var(--color-ink-inverse);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .nav-badge {
+    color: var(--color-ink-inverse);
+  }
+}
+.panel.focus-header {
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-round);
+}

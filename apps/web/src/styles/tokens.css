@@ -175,3 +175,15 @@
     color-scheme: dark;
   }
 }
+/* Phones (DESIGN.md §3): the same six sizes, set a step smaller so a phone shows more and wraps less. */
+@media (max-width: 700px) {
+  :root {
+    --type-display-size: 26px;
+    --type-title-size: 20px;
+    --type-heading-size: 16px;
+    --type-body-size: 16px;
+    --type-body-line-height: 1.45;
+    --type-small-size: 14px;
+    --type-small-line-height: 1.4;
+  }
+}

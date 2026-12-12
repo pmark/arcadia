@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useRead } from "./client/data.tsx";
 import { href, usePlace, type Place } from "./client/router.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
 import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
 import { ActivityTicker } from "./components/Activity.tsx";
-import { Switcher } from "./components/Switcher.tsx";
-import { CaptionDock, VoiceButtons } from "./components/VoiceDock.tsx";
+import { openSwitcher, SearchGlyph, Switcher } from "./components/Switcher.tsx";
+import { usePhone } from "./client/ui.ts";
+import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
 import { Remote } from "./views/Remote.tsx";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark } from "./components/Mark.tsx";
@@ -54,13 +55,7 @@ function Shell({ labs }: { labs: boolean }) {
       <Scope kind="portfolio" brand={portfolio.data?.brand ?? null} className="shell">
         <Scope kind="project" brand={brand} as="header" className="chrome">
           <Places />
-          <div className="chrome-tools">
-            {labs && <ActivityTicker />}
-            <Weather />
-            {labs && <Switcher />}
-            {labs && <VoiceButtons />}
-            <SchemeSwitch />
-          </div>
+          <ChromeTools labs={labs} />
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
@@ -96,9 +91,12 @@ function Places() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const p = portfolio.data;
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
+  const waiting = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
   return (
     <nav className="places" aria-label="Places">
-      <a className="place" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
+      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           <Mark brand={p?.brand ?? null} size="lg" fallback="arcadia" />
         </Scope>
@@ -106,8 +104,13 @@ function Places() {
       </a>
       {(place.name === "board" || place.name === "portfolio" || place.name === "new") && (
         <span className="seg">
-          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined}>
+          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
+            {waiting > 0 && (
+              <span className="nav-badge" aria-hidden="true">
+                {waiting}
+              </span>
+            )}
           </a>
           <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" || place.name === "new" ? "page" : undefined}>
             Projects
@@ -139,6 +142,25 @@ function Places() {
   );
 }
 
+/**
+ * The header's tools. On a desk they sit in a row; on a phone only the mic
+ * stays out, and the rest (health, activity, Go to, the command line,
+ * read-back, colour scheme, the remote) fold into one menu, so the places
+ * never collide with them.
+ */
+function ChromeTools({ labs }: { labs: boolean }) {
+  const phone = usePhone();
+  return (
+    <div className="chrome-tools">
+      {labs && <ActivityTicker quiet={phone} />}
+      {!phone && <Weather />}
+      {labs && <Switcher button={!phone} />}
+      {labs && <VoiceButtons readAloud={!phone} />}
+      {phone ? <MoreMenu labs={labs} /> : <SchemeSwitch />}
+    </div>
+  );
+}
+
 /** Health overall, as one glyph; the line and reasons are behind it. */
 function Weather() {
   const weather = useRead("weather", (s) => s.weather());
@@ -149,46 +171,221 @@ function Weather() {
   const w = weather.data;
   return (
     <span className="row-tight" title={[w.line, ...w.reasons].join("\n")}>
-      <StatusGlyph status={w.health} size="lg" label={w.line} />
+      <StatusGlyph status={w.health} size="md" label={w.line} />
       <span className="t-small weather-line">{w.line}</span>
     </span>
   );
 }
 
-type Scheme = "auto" | "light" | "dark";
-function SchemeSwitch() {
-  const [scheme, setScheme] = useState<Scheme>(() => {
-    try {
-      const saved = localStorage.getItem("scheme");
-      return saved === "light" || saved === "dark" ? saved : "auto";
-    } catch {
-      return "auto";
-    }
-  });
+/** The phone header's menu: one button, a short list behind it. */
+function MoreMenu({ labs }: { labs: boolean }) {
+  const [open, setOpen] = useState(false);
+  const weather = useRead("weather", (s) => s.weather());
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const w = weather.data;
+  const working = (portfolio.data?.projects ?? []).reduce((n, p) => n + (p.paused ? 0 : (p.counts.running ?? 0)), 0);
+  // Health the operator should notice even with the menu shut: a failure or a block marks the button.
+  const alarm = w && (w.health === "failed" || w.health === "blocked") ? w.health : null;
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
   useEffect(() => {
-    const root = document.documentElement;
-    if (scheme === "auto") delete root.dataset.scheme;
-    else root.dataset.scheme = scheme;
-    try {
-      localStorage.setItem("scheme", scheme);
-    } catch {
-      /* storage off: the choice lasts this page */
-    }
-  }, [scheme]);
+    if (!open) return;
+    panel.current?.querySelector<HTMLElement>("button, a")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        close();
+      }
+    };
+    // Tabbing out of the open menu closes it, so it never lingers behind the focus.
+    const onFocus = (e: FocusEvent) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !button.current?.contains(t)) close(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!panel.current?.contains(t) && !button.current?.contains(t)) close(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("focusin", onFocus);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("focusin", onFocus);
+    };
+  }, [open]);
+  return (
+    <div className="more">
+      <button
+        ref={button}
+        type="button"
+        className="btn btn-quiet more-button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={`More${alarm && w ? `. ${w.line}` : ""}`}
+        onClick={() => setOpen(!open)}
+      >
+        <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="3" cy="8" r="1.5" fill="currentColor" />
+          <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+          <circle cx="13" cy="8" r="1.5" fill="currentColor" />
+        </svg>
+        {alarm && (
+          <span className="more-alarm">
+            <StatusGlyph status={alarm} size="sm" />
+          </span>
+        )}
+      </button>
+      {open && (
+        <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
+          <div className="menu-line" title={w ? w.reasons.join("\n") : undefined}>
+            <StatusGlyph status={w?.health ?? "unknown"} size="md" label={w ? w.line : "Reading health"} />
+            <span className="t-small grow" aria-hidden="true">
+              {w ? w.line : "Reading health…"}
+            </span>
+          </div>
+          {labs && working > 0 && (
+            <div className="menu-line">
+              <StatusGlyph status="working" size="md" label={`${working} ${working === 1 ? "task" : "tasks"} being worked on`} />
+              <span className="t-small grow" aria-hidden="true">
+                {working} working
+              </span>
+            </div>
+          )}
+          {labs && (
+            <button
+              type="button"
+              className="btn btn-quiet menu-item"
+              onClick={() => {
+                close();
+                openSwitcher(button.current);
+              }}
+            >
+              <SearchGlyph />
+              <span className="grow">Go to…</span>
+            </button>
+          )}
+          {labs && (
+            <button
+              type="button"
+              className="btn btn-quiet menu-item"
+              onClick={() => {
+                close();
+                openDock(button.current);
+              }}
+            >
+              <KeysGlyph />
+              <span className="grow">Type a command</span>
+            </button>
+          )}
+          {labs && <ReadAloudButton withLabel />}
+          <SchemeChoice />
+          {labs && (
+            <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
+              <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="4.5" y="1.5" width="7" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="8" cy="12" r="0.9" fill="currentColor" />
+              </svg>
+              <span className="grow">Use as remote</span>
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KeysGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="4" width="13" height="8" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M4.5 9.5 H11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+type Scheme = "auto" | "light" | "dark";
+let schemeNow: Scheme = (() => {
+  try {
+    const saved = localStorage.getItem("scheme");
+    return saved === "light" || saved === "dark" ? saved : "auto";
+  } catch {
+    return "auto";
+  }
+})();
+const schemeSubs = new Set<() => void>();
+function applyScheme(scheme: Scheme) {
+  schemeNow = scheme;
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (scheme === "auto") delete root.dataset.scheme;
+  else root.dataset.scheme = scheme;
+  try {
+    localStorage.setItem("scheme", scheme);
+  } catch {
+    /* storage off: the choice lasts this page */
+  }
+  schemeSubs.forEach((f) => f());
+}
+if (typeof document !== "undefined") applyScheme(schemeNow);
+function useScheme(): [Scheme, (s: Scheme) => void] {
+  const scheme = useSyncExternalStore(
+    (f) => {
+      schemeSubs.add(f);
+      return () => schemeSubs.delete(f);
+    },
+    () => schemeNow
+  );
+  return [scheme, applyScheme];
+}
+
+function SchemeGlyph({ scheme }: { scheme: Scheme }) {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      {scheme === "light" && <circle cx="8" cy="8" r="4" fill="currentColor" />}
+      {scheme === "dark" && <path d="M10.5 2 A6 6 0 1 0 14 10 A5 5 0 0 1 10.5 2 Z" fill="currentColor" />}
+      {scheme === "auto" && (
+        <>
+          <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M8 2 A6 6 0 0 1 8 14 Z" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function SchemeSwitch() {
+  const [scheme, setScheme] = useScheme();
   const next: Record<Scheme, Scheme> = { auto: "light", light: "dark", dark: "auto" };
   return (
     <button type="button" className="btn btn-quiet" onClick={() => setScheme(next[scheme])} aria-label={`Colour scheme: ${scheme}. Change.`} title={`Scheme: ${scheme}`}>
-      <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-        {scheme === "light" && <circle cx="8" cy="8" r="4" fill="currentColor" />}
-        {scheme === "dark" && <path d="M10.5 2 A6 6 0 1 0 14 10 A5 5 0 0 1 10.5 2 Z" fill="currentColor" />}
-        {scheme === "auto" && (
-          <>
-            <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M8 2 A6 6 0 0 1 8 14 Z" fill="currentColor" />
-          </>
-        )}
-      </svg>
+      <SchemeGlyph scheme={scheme} />
     </button>
+  );
+}
+
+/** Auto, Light or Dark as three buttons, for the phone's menu. */
+function SchemeChoice() {
+  const [scheme, setScheme] = useScheme();
+  const words: Record<Scheme, string> = { auto: "Auto", light: "Light", dark: "Dark" };
+  return (
+    <div className="menu-line" role="group" aria-label="Colour scheme">
+      <SchemeGlyph scheme={scheme} />
+      <span className="seg grow">
+        {(["auto", "light", "dark"] as const).map((s) => (
+          <button key={s} type="button" aria-pressed={scheme === s} onClick={() => setScheme(s)}>
+            {words[s]}
+          </button>
+        ))}
+      </span>
+    </div>
   );
 }
 
