@@ -55,7 +55,7 @@ function fail(id, code, message) {
  * Commands that run other commands, or reach GitHub and Git, are never
  * covered by "always": one yes to `gh issue view` must not cover `gh api ...merge`.
  */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill"]);
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill", "sed", "tar", "mv", "cp", "ln", "truncate", "install", "unzip", "tee", "git-lfs"]);
 /** Shell syntax that chains, substitutes or redirects: such a command is never covered by "always". */
 const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
 

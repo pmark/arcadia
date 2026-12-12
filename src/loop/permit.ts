@@ -142,24 +142,36 @@ export function writeAskAnswer(asksDir: string, id: string, answer: PermitAnswer
 /** How much of a request a card shows. A longer one can only be refused (askOptions). */
 export const ASK_DETAIL_MAX = 3000;
 
-/** The ask, in plain words for a card: what the worker wants to do, the request in full, and whether it fit. */
+/**
+ * The ask, for a card: what the worker wants to do, the request in full, and
+ * whether it fit. Everything the worker wrote goes inside a code block, and
+ * the one-line action keeps only plain characters, so a worker can't write
+ * text on the card that reads as Arcadia's own.
+ */
 export function describeAsk(tool: string, input: Record<string, unknown>): { action: string; detail: string; complete: boolean } {
   const text = (key: string) => (typeof input[key] === "string" ? (input[key]) : "");
-  const shown = (value: string, fence = false) => ({ detail: value.length > ASK_DETAIL_MAX ? `${value.slice(0, ASK_DETAIL_MAX)}…` : fence ? fenced(value) : value, complete: value.length <= ASK_DETAIL_MAX });
+  const shown = (value: string) => ({ detail: fenced(value.length > ASK_DETAIL_MAX ? `${value.slice(0, ASK_DETAIL_MAX)}…` : value), complete: value.length <= ASK_DETAIL_MAX });
   if (tool === "Bash") {
     const command = text("command");
-    const { detail, complete } = shown(command, true);
+    const { detail, complete } = shown(command);
     const why = text("description").trim().slice(0, 300);
-    return { action: `run ${firstWord(command) || "a command"}`, detail: [detail, why ? `Its reason: ${why}` : ""].filter(Boolean).join("\n\n"), complete };
+    // A chained command is named as one, so the headline never hides its later parts behind the first word.
+    const action = SHELL_SYNTAX.test(command) ? "run a shell command" : `run ${plain(firstWord(command)) || "a command"}`;
+    return { action, detail: [detail, why ? `Its stated reason:\n\n${fenced(why)}` : ""].filter(Boolean).join("\n\n"), complete };
   }
-  if (tool === "WebFetch") return { action: `open ${hostOf(text("url")) || "a web page"}`, ...shown(text("url")) };
+  if (tool === "WebFetch") return { action: `open ${plain(hostOf(text("url"))) || "a web page"}`, ...shown(text("url")) };
   if (tool === "WebSearch") return { action: "search the web", ...shown(text("query")) };
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
     const file = text("file_path") || text("notebook_path");
-    return { action: `change ${path.basename(file) || "a file"}`, ...shown(`${file}\n\n${JSON.stringify(input, null, 2)}`, true) };
+    return { action: `change ${plain(path.basename(file)) || "a file"}`, ...shown(`${file}\n\n${JSON.stringify(input, null, 2)}`) };
   }
-  if (tool === "Read") return { action: `read ${path.basename(text("file_path")) || "a file"}`, ...shown(text("file_path")) };
-  return { action: `use ${tool}`, ...shown(JSON.stringify(input, null, 2), true) };
+  if (tool === "Read") return { action: `read ${plain(path.basename(text("file_path"))) || "a file"}`, ...shown(text("file_path")) };
+  return { action: `use ${plain(tool) || "a tool"}`, ...shown(JSON.stringify(input, null, 2)) };
+}
+
+/** Only characters that can't format: letters, digits and . _ - @ + / (at most 60). */
+function plain(value: string): string {
+  return value.replace(/[^A-Za-z0-9._@+/-]/g, "").slice(0, 60);
 }
 
 /** A command as a code block whose fence can't be closed from inside it. */
@@ -210,7 +222,7 @@ export function askOptions(tool: string, input: Record<string, unknown>): { id: 
 }
 
 /** Mirrors NEVER_ALWAYS in scripts/loop-permit-server.mjs (a test keeps the two in step). */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill"]);
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill", "sed", "tar", "mv", "cp", "ln", "truncate", "install", "unzip", "tee", "git-lfs"]);
 const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
 
 /** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null when it can't be scoped safely. */

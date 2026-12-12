@@ -202,7 +202,9 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       if (!card) continue;
       if (ask.answer === null) {
         if (card.answer) {
-          writeAskAnswer(dir, ask.id, answerForOption(card.answer.optionId, card.answer.note));
+          const delivered = writeAskAnswer(dir, ask.id, answerForOption(card.answer.optionId, card.answer.note));
+          // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
+          if (!delivered && card.answer.optionId !== "deny") noteOnCard(deps.store, card.id, "The worker had already been told no (no answer in time), so this answer had no effect.");
         } else if (ended) {
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
@@ -228,6 +230,13 @@ function closeOrphanAsks(store: LoopStore, slug: string, at: Date): void {
   const orphans = store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.questionKey.startsWith("permit:")
     && !live.has(card.questionKey.split(":")[1] ?? ""));
   for (const card of orphans) closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
+}
+
+function noteOnCard(store: LoopStore, cardId: string, note: string): void {
+  store.updateCards((file) => {
+    const card = file.cards.find((item) => item.id === cardId);
+    if (card?.answer && !card.answer.note?.includes(note)) card.answer.note = [card.answer.note, note].filter(Boolean).join(" ");
+  });
 }
 
 function closeAskCard(store: LoopStore, cardId: string, note: string, at: Date): void {
