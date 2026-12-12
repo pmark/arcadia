@@ -151,7 +151,8 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*xcrun altool*)",
   "Bash(*gh release create*)",
   "Bash(*gh release upload*)",
-  "Bash(*git push*--tags*)"
+  "Bash(*git push*--tags*)",
+  "Bash(*git push*--follow-tags*)"
 ];
 
 /** Claude Code in print mode with the allow and deny lists above (plus a task's own extras). */

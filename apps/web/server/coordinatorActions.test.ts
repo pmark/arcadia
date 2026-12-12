@@ -328,6 +328,25 @@ describe("logging a problem with Arcadia", () => {
   });
 });
 
+describe("logging a problem once its plan is approved", () => {
+  it("files later reports in a new draft plan, never the approved one", async () => {
+    const s = setup("log this please");
+    const lines: string[] = [];
+    const project = s.source.project.bind(s.source);
+    const addTask = s.source.addTask.bind(s.source);
+    s.source.project = async (slug) => {
+      const real = await project(slug);
+      return slug === "arcadia" ? { ...real, plans: [...real.plans, { ...real.plans[0], id: "p-prob", title: "Arcadia problems", status: "approved" as const }] } : real;
+    };
+    s.source.addTask = (slug, line) => {
+      lines.push(line);
+      return addTask(slug, line);
+    };
+    await s.verb("log_arcadia_problem").run({ title: "Keep --- literal", problem: "x", quote: "log this" });
+    expect(lines[0]).toMatch(/^Arcadia problems 2: Keep - literal -- /);
+  });
+});
+
 describe("remembering the operator's preferences", () => {
   it("saves a preference on their word and offers the verb only with a file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "prefs-"));

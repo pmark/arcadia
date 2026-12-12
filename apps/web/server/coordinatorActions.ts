@@ -428,7 +428,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       {
         name: "log_arcadia_problem",
         description:
-          "Log a problem with Arcadia itself (not with this Project's code) so Arcadia can improve: something it couldn't do, a refusal that shouldn't have happened, a confusing screen, a step the operator had to do by hand. Use when the operator's latest message asks to log or report it, or agrees when you offer. It becomes a task in the Arcadia Project, waiting there (nothing starts), with a note in that Project's conversation. Stays on this machine; nothing is posted to GitHub.",
+          "Log a problem with Arcadia itself (not with this Project's code) so Arcadia can improve: something it couldn't do, a refusal that shouldn't have happened, a confusing screen, a step the operator had to do by hand. Use when the operator's latest message asks to log or report it, or agrees when you offer. It becomes a task in the Arcadia Project, waiting there (nothing starts), with a note in that Project's conversation. Stays on this machine; nothing is posted to GitHub. Leave out passwords, keys and tokens.",
         params: {
           title: { type: "string", description: "What should be true once Arcadia is fixed, in a few plain words, e.g. \"Workers can deploy with the operator's Allow\"." },
           problem: { type: "string", description: "What happened and why it matters, in the operator's words as far as possible: what they tried, what Arcadia did, what they had to do instead (2000 characters or fewer)." },
@@ -441,19 +441,27 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           const projects = (await opts.source.portfolio()).projects;
           if (!projects.some((p) => p.slug === self)) throw new Error(`Arcadia isn't registered as a Project on this machine (no "${self}" Project), so there is nowhere to log it. Tell the operator in one sentence; don't hand them a command.`);
           // One line in the quick-task syntax (model.ts parseQuickTask): a "plan: title -- criterion" with nothing in the words read as syntax.
-          const clean = (text: string) => text.replace(/\s+/g, " ").replace(/--/g, "-").replace(/;/g, ",").trim();
+          const clean = (text: string) => text.replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/;/g, ",").trim();
           const heading = clean(title).slice(0, 120);
           const where = turn.slug === self ? "" : ` (from ${turn.slug})`;
-          // A plan of its own, made as a draft, so the loop never starts these by itself.
-          const task = await opts.source.addTask(self, `Arcadia problems: ${heading} -- The problem${where} no longer happens: ${clean(problem).slice(0, 400)}.`);
+          // A plan of its own, made as a draft, so the loop never starts these by itself. Once that plan is approved, a new draft takes the next report.
+          const plans = (await opts.source.project(self)).plans;
+          let planTitle = "Arcadia problems";
+          for (let n = 2; plans.some((p) => p.title.toLowerCase() === planTitle.toLowerCase() && p.status !== "draft"); n += 1) planTitle = `Arcadia problems ${n}`;
+          const task = await opts.source.addTask(self, `${planTitle}: ${heading} -- The problem${where} no longer happens: ${clean(problem).slice(0, 400)}.`);
           // The conversation as it stood (last turns, refusals and card/task ids included), so the fix starts from evidence.
           const recent = await opts.source.conversation(turn.slug, { limit: PROBLEM_TURNS }).catch(() => [] as ConversationMessage[]);
           const excerpt = recent.map(excerptLine).filter(Boolean).join("\n");
           const body = [`Problem logged${where} by ${personaName(persona)}: “${heading}”`, "", problem.trim().slice(0, 2000), "", `Operator's words: “${String(turn.operatorWords).trim().slice(0, 600)}”`];
           if (excerpt) body.push("", `The conversation in ${turn.slug} before it was logged:`, excerpt);
-          await note(self, body.join("\n"), [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
+          let noted = true;
+          try {
+            await note(self, body.join("\n"), [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
+          } catch {
+            noted = false;
+          }
           return {
-            done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.`,
+            done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.${noted ? "" : " Its note with the conversation couldn't be added to the Arcadia Project's conversation; don't log it again."}`,
             noteText: `Logged a problem with Arcadia: “${heading}”`
           };
         })
