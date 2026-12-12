@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { parseBoard } from "../src/loop/board.js";
-import { CliWorkerLauncher, DEFAULT_WORKER_DENY, cleanAllowTools } from "../src/loop/workers.js";
+import { CliWorkerLauncher, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, cleanAllowTools } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -162,6 +162,12 @@ describe("launching a board step", () => {
     expect(allow).toContain("Bash(xcodebuild:*)");
     expect(command[command.indexOf("--disallowedTools") + 1]).toBe(DEFAULT_WORKER_DENY.join(","));
     expect(command).toContain("acceptEdits");
+  });
+
+  it("keeps one deny list when the always-ask commands must be denied outright", () => {
+    const command = new CliWorkerLauncher({ runsDir: tempDir() }).commandFor({ allowTools: [] }, undefined, [], DEFAULT_WORKER_ASK);
+    expect(command.filter((part) => part === "--disallowedTools")).toHaveLength(1);
+    expect(command[command.indexOf("--disallowedTools") + 1]).toBe([...DEFAULT_WORKER_DENY, ...DEFAULT_WORKER_ASK].join(","));
   });
 
   it("relaunches with the step as it reads now, keeping the task and its attempts", async () => {

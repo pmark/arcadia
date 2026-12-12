@@ -17,6 +17,7 @@
  * verb starts one and refuses until it has passed, operator's word or not.
  */
 import { plainRefusal } from "./refusals.ts";
+import { addPreference } from "./preferences.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
@@ -74,6 +75,8 @@ export interface CoordinatorActionsOptions {
   allowedRepos: (slug: string) => Promise<string[]>;
   /** The append-only log, one JSON line per attempt. */
   logFile: string;
+  /** The operator's saved preferences (preferences.ts); remember_preference is offered only with one. */
+  preferencesFile?: string;
   persona?: PersonaId;
   now?: () => Date;
   /** For tests: how long to wait for GitHub to settle a PR after marking it ready. */
@@ -109,6 +112,16 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
   const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(normalizeWords(operatorWords))) return "Those words aren't in the operator's latest message. Act only on what they said this turn; otherwise ask them.";
   return null;
+}
+
+/** How many earlier messages a logged problem carries. */
+const PROBLEM_TURNS = 12;
+
+/** One message as a line of a logged problem: who, then its words and the records it points to. */
+function excerptLine(m: ConversationMessage): string {
+  const who = m.from.kind === "operator" ? "Operator" : m.from.kind === "persona" ? personaName(m.from.persona) : "Arcadia";
+  const bits = m.parts.flatMap((p) => (p.kind === "text" ? [p.text.replace(/\s+/g, " ").trim().slice(0, 500)] : p.kind === "card" ? [`[card ${p.cardId}]`] : p.kind === "ref" ? [`[${p.ref.kind} ${"id" in p.ref ? p.ref.id : p.ref.path}]`] : []));
+  return bits.length ? `- ${who} (${m.at}): ${bits.join(" ")}` : "";
 }
 
 export function createCoordinatorActions(opts: CoordinatorActionsOptions): ActionsFactory {
@@ -283,7 +296,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       {
         name: "start_task",
         description:
-          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging, deploying and anything that can't be undone are never part of a task.",
+          "Start work the operator asks for in this conversation: one task with a clear title and observable acceptance criteria, done by the persona that fits (ellis builds, mira finds causes, iris designs, nadia challenges a plan, clara writes, quinn verifies). It starts at once; the loop's rails (OFF switch, pause, caps, spend guard) still decide, and a refusal comes back with its reason. Use only when the operator's latest message asks for work to be done. Merging is never part of a task. A deploy or publish may be, when the operator's latest message asks for it: name it in the acceptance criteria. The worker's deploy command then waits for the operator's Allow on a card before it runs, so tell them to expect that card. Never hand the operator a command to run instead.",
         params: {
           title: { type: "string", description: "What will be true when it's done, in a few plain words, e.g. \"Use the practice's name in the confirmation email\"." },
           acceptance: { type: "string", description: "One to eight observable acceptance criteria, one per line." },
@@ -412,6 +425,65 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           }
         }
       },
+      {
+        name: "log_arcadia_problem",
+        description:
+          "Log a problem with Arcadia itself (not with this Project's code) so Arcadia can improve: something it couldn't do, a refusal that shouldn't have happened, a confusing screen, a step the operator had to do by hand. Use when the operator's latest message asks to log or report it, or agrees when you offer. It becomes a task in the Arcadia Project, waiting there (nothing starts), with a note in that Project's conversation. Stays on this machine; nothing is posted to GitHub. Leave out passwords, keys and tokens.",
+        params: {
+          title: { type: "string", description: "What should be true once Arcadia is fixed, in a few plain words, e.g. \"Workers can deploy with the operator's Allow\"." },
+          problem: { type: "string", description: "What happened and why it matters, in the operator's words as far as possible: what they tried, what Arcadia did, what they had to do instead (2000 characters or fewer)." },
+          quote: QUOTE
+        },
+        run: gated("log_arcadia_problem", async ({ title, problem }) => {
+          if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
+          if (typeof problem !== "string" || !problem.trim()) throw new Error("problem is required.");
+          const self = (process.env.ARCADIA_SELF_PROJECT ?? "arcadia").trim() || "arcadia";
+          const projects = (await opts.source.portfolio()).projects;
+          if (!projects.some((p) => p.slug === self)) throw new Error(`Arcadia isn't registered as a Project on this machine (no "${self}" Project), so there is nowhere to log it. Tell the operator in one sentence; don't hand them a command.`);
+          // One line in the quick-task syntax (model.ts parseQuickTask): a "plan: title -- criterion" with nothing in the words read as syntax.
+          const clean = (text: string) => text.replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/;/g, ",").trim();
+          const heading = clean(title).slice(0, 120);
+          const where = turn.slug === self ? "" : ` (from ${turn.slug})`;
+          // A plan of its own, made as a draft, so the loop never starts these by itself. Once that plan is approved, a new draft takes the next report.
+          const plans = (await opts.source.project(self)).plans;
+          let planTitle = "Arcadia problems";
+          for (let n = 2; plans.some((p) => p.title.toLowerCase() === planTitle.toLowerCase() && p.status !== "draft"); n += 1) planTitle = `Arcadia problems ${n}`;
+          const task = await opts.source.addTask(self, `${planTitle}: ${heading} -- The problem${where} no longer happens: ${clean(problem).slice(0, 400)}.`);
+          // The conversation as it stood (last turns, refusals and card/task ids included), so the fix starts from evidence.
+          const recent = await opts.source.conversation(turn.slug, { limit: PROBLEM_TURNS }).catch(() => [] as ConversationMessage[]);
+          const excerpt = recent.map(excerptLine).filter(Boolean).join("\n");
+          const body = [`Problem logged${where} by ${personaName(persona)}: “${heading}”`, "", problem.trim().slice(0, 2000), "", `Operator's words: “${String(turn.operatorWords).trim().slice(0, 600)}”`];
+          if (excerpt) body.push("", `The conversation in ${turn.slug} before it was logged:`, excerpt);
+          let noted = true;
+          try {
+            await note(self, body.join("\n"), [{ kind: "ref", ref: { kind: "task", id: task.id } }]);
+          } catch {
+            noted = false;
+          }
+          return {
+            done: `Logged “${heading}” as a task in the Arcadia Project (task ${task.id}); it waits there, and nothing started.${noted ? "" : " Its note with the conversation couldn't be added to the Arcadia Project's conversation; don't log it again."}`,
+            noteText: `Logged a problem with Arcadia: “${heading}”`
+          };
+        })
+      },
+      ...(opts.preferencesFile
+        ? [
+            {
+              name: "remember_preference",
+              description:
+                "Save a standing preference or correction about how you work with the operator (\"don't presume how I feel\", \"say up front what you can't do\"), when their latest message asks you to remember it or plainly states how they want you to work from now on. Every coordinator session, in every Project, gets it from then on. Not for facts about the Project's code: those belong in its docs.",
+              params: {
+                preference: { type: "string", description: "The preference as a short instruction to yourself, in the operator's words as far as possible (300 characters or fewer)." },
+                quote: QUOTE
+              },
+              run: gated("remember_preference", async ({ preference }) => {
+                if (typeof preference !== "string" || !preference.trim()) throw new Error("preference is required.");
+                const saved = addPreference(opts.preferencesFile!, preference, now());
+                return { done: `Saved: “${preference.trim()}”. Every coordinator session keeps to it from now on (${saved.length} saved).`, noteText: `Saved a preference: “${preference.trim()}”` };
+              })
+            } satisfies CoordinatorAction
+          ]
+        : []),
       ...(turn.stepCode && opts.source.reviseStep
         ? [
             {

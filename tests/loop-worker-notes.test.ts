@@ -5,7 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { notesFlags, notesHookPath, waitingNotes, writeNote } from "../src/loop/notes.js";
+import { notesFlags, notesHookPath, waitingNotes, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
+import { DEFAULT_WORKER_ASK } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -67,6 +68,20 @@ describe("notes hook", () => {
     expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes'$/);
     expect(existsSync(path.join(run, "notes"))).toBe(true);
     expect(notesFlags(tempDir(), { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+  });
+
+  it("puts deploys on the ask list, with or without notes", () => {
+    const run = tempDir();
+    expect(workerSettingsFlags(run, DEFAULT_WORKER_ASK, {}, "/usr/bin/node")).toEqual(["--settings", path.join(run, "settings.json")]);
+    const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { permissions: { ask: string[] }; hooks: Record<string, unknown> };
+    expect(settings.permissions.ask).toContain("Bash(*wrangler deploy*)");
+    expect(Object.keys(settings.hooks)).toEqual(["PostToolUse", "Stop"]);
+
+    const quiet = tempDir();
+    workerSettingsFlags(quiet, DEFAULT_WORKER_ASK, { ARCADIA_WORKER_NOTES: "0" });
+    const only = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(only)).toEqual(["permissions"]);
+    expect(workerSettingsFlags(tempDir(), [], { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
   });
 });
 

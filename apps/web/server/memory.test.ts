@@ -41,7 +41,7 @@ describe("coordinator memory", () => {
     expect(memoryForTurn({ project, docs, cards, resumed: true, seenHash: fresh.hash }).lines).toEqual([]);
     const grown: DocsIndex = { ...docs, entries: [...docs.entries, { path: "docs/launch.md", title: "Launch", description: "The launch checklist.", section: "Start", updatedAt: null }] };
     const changed = memoryForTurn({ project, docs: grown, cards, resumed: true, seenHash: fresh.hash });
-    expect(changed.lines[0]).toBe("The docs index changed since your session began. It now reads:");
+    expect(changed.lines[0]).toBe("Your notes changed since your session began. They now read:");
     expect(changed.lines).toContain("- Launch (docs/launch.md): The launch checklist.");
     expect(changed.lines).not.toContain("Where the work stands:");
     expect(changed.hash).not.toBe(fresh.hash);
