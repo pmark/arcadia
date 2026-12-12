@@ -69,8 +69,10 @@ export function redact(text) {
   return text
     // NAME=value where one of the name's _-separated words says it holds a secret (GIT_AUTHOR_NAME doesn't).
     .replace(/\b((?:[A-Za-z0-9]+_)*(?:KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH)(?:_[A-Za-z0-9]+)*)=("[^"]*"|'[^']*'|\S+)/gi, "$1=[redacted]")
-    // "api_key": "..." in JSON (tool inputs logged whole).
-    .replace(/("[A-Za-z0-9_-]{0,40}(?:key|token|secret|password|passwd|credentials?|authorization)[A-Za-z0-9_-]{0,40}"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, '$1"[redacted]"')
+    // "api_key": "..." or "token": 123 in JSON (tool inputs logged whole), plain or escaped inside a JSON string
+    // (a tool argument that itself holds JSON).
+    .replace(/(\\?"[A-Za-z0-9_-]{0,40}(?:key|token|secret|password|passwd|credentials?|authorization)[A-Za-z0-9_-]{0,40}\\?"\s*:\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|[^\s,}\]"\\]+)/gi,
+      (_whole, name, value) => `${name}${value.startsWith("\\") ? '\\"[redacted]\\"' : '"[redacted]"'}`)
     // --token x, --password=x, --api-key x: a flag at a word start, its name bounded so the match stays linear.
     .replace(/(^|\s)(--?[a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){0,4}(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, (whole, lead, flag) =>
       /(?:token|password|passwd|secret|api-?key)(?:=|\s|$)/i.test(flag) ? `${lead}${flag}[redacted]` : whole)

@@ -162,4 +162,30 @@ describe("tool log", () => {
     redact(`-${"-a".repeat(20_000)} x`);
     expect(Date.now() - start).toBeLessThan(500);
   });
+
+  it("blanks numeric JSON secrets and JSON held inside an argument on the generic fallback path", async () => {
+    const { redact, toolLogLine } = (await import(pathToFileURL(notesHookPath() ?? "").href)) as { redact: (text: string) => string; toolLogLine: (input: unknown) => string };
+    const curl = redact(`curl -d '{"api_key":"zz1","name":"ok","token": 12345}'`);
+    for (const secret of ["zz1", "12345"]) expect(curl).not.toContain(secret);
+    expect(curl).toContain(`"name":"ok"`);
+    const line = toolLogLine({ tool_name: "SomeTool", tool_input: { api_key: "zz2", body: '{"password":"zz3"}', note: "fine" } });
+    for (const secret of ["zz2", "zz3"]) expect(line).not.toContain(secret);
+    expect(JSON.parse(line).what).toContain("fine");
+    const started = Date.now();
+    redact(`"${"a".repeat(200_000)}`);
+    redact(`//${"a".repeat(200_000)}:`);
+    redact(`${"A_".repeat(100_000)}=x`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("search cache", () => {
+  it("remembers an empty answer for automatic reads, and a press looks again", () => {
+    const root = tempDir();
+    expect(searchCheckouts("pmark/later", root, { cached: true }).found).toEqual([]);
+    const made = checkout(path.join(root, "later"), "pmark/later");
+    expect(searchCheckouts("pmark/later", root, { cached: true }).found).toEqual([]);
+    expect(searchCheckouts("pmark/later", root).found.map((c) => c.path)).toEqual([made]);
+    expect(searchCheckouts("pmark/later", root, { cached: true }).found.map((c) => c.path)).toEqual([made]);
+  });
 });
