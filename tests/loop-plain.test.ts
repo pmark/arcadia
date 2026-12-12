@@ -283,6 +283,16 @@ describe("plain-language asks", () => {
       for (const command of ["cat .env*", "head .env*", "cat .e*", "cat .en?", "cat .npmr?", "cat id_*", "cat .ssh*/id", "cd .s* && cat x", "git show HEAD:.env", "git show HEAD:.env.local", "cat .ENV", "cat .Env.local", "cat [.]env", "npx eslint --fix src", "rg --glob=.env foo", "rg --iglob=.ENV foo", "rg --glob=*.pem BEGIN", "rg -g .env foo", "grep -rn KEY .", "grep -r --include=.env KEY src", "cat .envrc", "cat .dev.vars", "cat .env~", "cat .env."]) refused(command);
     });
 
+    it("names every step of a chain, reads rules files in any case, and follows no links (PR flow review)", () => {
+      for (const command of ["find -L ~/.ssh -name id", "find -H / -name x", "find -follow . -name x"]) expect(bash(command, wt), command).toMatchObject({ sentence: UNKNOWN_SENTENCE });
+      expect(bash("npm install left-pad && git push -u origin feat", wt).happens).toMatch(/shared copy/);
+      expect(bash("git push -u origin feat && npm install left-pad", wt).happens).toMatch(/written by others|shared copy/);
+      for (const file of ["/w/wt/claude.md", "/w/wt/.Claude/settings.json", "/w/wt/Agents.md"]) expect(plainForPermit("Edit", { file_path: file }, wt).tier, file).toBe("never-routine");
+      expect(bash("npm run test:product", wt).tier).not.toBe("always-ask");
+      expect(bash("npm run build:prod", wt)).toMatchObject({ safe: { label: "Not yet" } });
+      expect(bash("git remote update", wt).tier).not.toBe("routine");
+    });
+
     it("never makes a dangerous command routine", () => {
       const dangerous = [
         "git commit -F/home/op/.aws/credentials", "git commit -F../../home/op/.ssh/id_rsa && git push -u origin feat", "gh pr create -F/abs", "pnpm -C/ test",

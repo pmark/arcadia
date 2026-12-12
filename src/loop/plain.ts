@@ -249,7 +249,28 @@ const ALSO: Partial<Record<Kind, string>> = {
   unknown: "it does something Arcadia can't explain"
 };
 
+/** What another non-routine piece of a chain adds, so the card never leaves out a step it would allow. */
+const ALSO_ANY: Partial<Record<Kind, string>> = {
+  ...ALSO,
+  web: "it reads a web page",
+  files: "files in its own copy move or appear",
+  share: "its work is sent to the shared copy",
+  add: "code written by others joins the project"
+};
+
 function bashRow(command: string, context: PlainContext): PlainAsk {
+  const row = bashRowFor(command, context);
+  const pieces = splitCommand(command);
+  if (!pieces || pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+  const kinds = pieces.map((words) => classify(words, where).kind);
+  if (kinds.some((kind) => GO_LIVE.includes(kind))) return row;
+  const gravest = kinds.reduce((worst, kind) => (GRAVITY.indexOf(kind) > GRAVITY.indexOf(worst) ? kind : worst));
+  const extra = [...new Set(kinds.filter((kind) => kind !== gravest && ALSO_ANY[kind]).map((kind) => ALSO_ANY[kind]!))];
+  return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+}
+
+function bashRowFor(command: string, context: PlainContext): PlainAsk {
   const pieces = splitCommand(command);
   if (!pieces || pieces.length === 0) return unknown();
   const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
@@ -512,7 +533,7 @@ const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
 const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
 const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 /** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
-const LIVE_WORDS = /deploy|release|publish|ship|prod/i;
+const LIVE_WORDS = /deploy|release|publish|ship|prod(?![a-z])|production/i;
 const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
 const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
 /** Programs that read secrets or sign in. */
@@ -636,7 +657,7 @@ function readPaths(files: string[], where: Where): Piece {
 
 /** find with only tests that read: no -exec, -delete, -fprint, -ok … */
 function findPiece(args: string[], where: Where): Piece {
-  const TESTS = /^-(name|iname|path|ipath|wholename|iwholename|type|maxdepth|mindepth|newer|mtime|mmin|size|empty|not|o|or|a|and|print|print0|prune|regex|iregex|follow|L|H|P)$/;
+  const TESTS = /^-(name|iname|path|ipath|wholename|iwholename|type|maxdepth|mindepth|newer|mtime|mmin|size|empty|not|o|or|a|and|print|print0|prune|regex|iregex)$/;
   if (!args.every((arg) => !arg.startsWith("-") || TESTS.test(arg))) return { kind: "unknown" };
   if (args.includes("!")) return { kind: "unknown" };
   // The starting folders come before the first test; a test's value (a name pattern) isn't a folder.
@@ -710,6 +731,8 @@ function gitPiece(args: string[]): Piece {
     case "branch":
       return flags.some((flag) => /^-(d|D|m|M|c|C|f)$|^--(delete|move|copy|force)/.test(flag)) ? { kind: "unknown" } : { kind: "look" };
     case "remote":
+      // "update" and "prune" reach the network and rewrite remote-tracking refs: catching up, not looking.
+      if (rest.some((arg) => arg === "update" || arg === "prune")) return remoteNamed(rest.filter((arg) => arg !== "update" && arg !== "prune")) || rest.length === 1 ? { kind: "catchup" } : { kind: "unknown" };
       return rest.length === 0 || rest.every((arg) => arg === "-v" || arg === "show" || arg === "get-url" || /^[\w.-]+$/.test(arg)) && !rest.some((arg) => ["add", "remove", "rm", "set-url", "rename"].includes(arg)) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
@@ -1222,9 +1245,10 @@ function ownPath(target: string, where: Where): boolean {
 
 /** Files that hold Arcadia's own rules or an agent's permissions. */
 function rulesFile(file: string): boolean {
-  const normal = file.replace(/\\/g, "/");
+  // Lower case: macOS file names ignore case, so "claude.md" is CLAUDE.md.
+  const normal = file.replace(/\\/g, "/").toLowerCase();
   const base = path.posix.basename(normal);
-  return ["CLAUDE.md", "AGENTS.md", "CONSTITUTION.md", "PROJECT.md"].includes(base)
+  return ["claude.md", "agents.md", "constitution.md", "project.md"].includes(base)
     || /(^|\/)\.(claude|arcadia|codex|opencode)(\/|$)/.test(normal)
     || /(^|\/)docs\/decisions\//.test(normal);
 }
