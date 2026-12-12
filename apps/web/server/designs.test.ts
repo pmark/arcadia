@@ -24,6 +24,7 @@ describe("designs from docs/design", () => {
     expect(designState("Shipped in #3469")).toBe("built");
     // The real project-coordinator status: waiting on the operator, never "built".
     expect(designState("design for the operator's review, 2026-12-11. Nothing is built from it until the operator approves. It grants no authority.")).toBe("choosing");
+    // Synthetic: chosen, with a negated "built" that must not count.
     expect(designState("design, 2026-12-11. The operator chose Resume only. Writing to a running worker is not built.")).toBe("chosen");
   });
 });

@@ -24,7 +24,7 @@ export function designState(status: string): DesignState {
   const s = status.toLowerCase();
   const first = s.split(/\.(?:\s|$)/)[0] ?? "";
   if (CHOOSING.test(first)) return "choosing";
-  const said = s.replace(/\b(?:not|nothing is|isn't|is not|never|not yet)\s+(?:yet\s+)?(?:built|shipped|merged|live|done|chosen|approved|decided)\b/g, " ");
+  const said = s.replace(/\b(?:not|nothing is|nothing has been|isn't|is not|has not been|hasn't been|not been|never|not yet)\s+(?:yet\s+)?(?:built|shipped|merged|live|done|chosen|approved|decided)\b/g, " ");
   if (/\b(built|shipped|merged|live|done)\b/.test(said)) return "built";
   if (/\b(chosen|chose|approved|decided|accepted|building)\b/.test(said)) return "chosen";
   if (CHOOSING.test(said)) return "choosing";

@@ -48,10 +48,10 @@ import { projectHealth } from "../src/design/status.ts";
 import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
-
-export { safePath };
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
+
+export { safePath };
 
 export { withCards };
 
@@ -648,7 +648,6 @@ function normalizeRel(p: string): string {
   return out.join("/");
 }
 
-/** Resolves a repo-relative Markdown path, refusing anything outside the repo. */
 
 /** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
 export function readTheme(repoPath: string): Brand | null {
