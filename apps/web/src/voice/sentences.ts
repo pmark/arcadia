@@ -5,7 +5,8 @@
  * operator, then what is moving, then the rest. Never describe pixels.
  */
 import type { DecisionCard, LoopPlan, LoopProject, LoopTask, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
-import { STATUS_WORD, planStatus, projectHealth } from "../design/status.ts";
+import { STATUS_WORD, projectHealth } from "../design/status.ts";
+import { planState, STATE_WORD } from "../design/plans.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -118,5 +119,5 @@ export function projectSentence(project: LoopProject, openCards: number): string
 
 /** Status of a plan as a word, for captions next to its glyph. */
 export function planWord(plan: LoopPlan, tasks: LoopTask[]): string {
-  return STATUS_WORD[planStatus(plan.status, tasks.filter((t) => t.planId === plan.id))];
+  return STATE_WORD[planState(plan, tasks)];
 }

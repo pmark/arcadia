@@ -3,6 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
+import { nextStep, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   artifactFiles,
@@ -342,7 +343,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const p = get(slug);
       const plan = p.plans.find((x) => x.id === planId);
       if (!plan) throw new OperatorError("not_found", "No such plan");
-      if (plan.status === "done") throw new OperatorError("conflict", `"${plan.title}" is already done.`);
+      const refused = startRefusal(plan);
+      if (refused) throw new OperatorError("conflict", refused);
       if (!p.tasks.some((t) => t.planId === planId)) throw new OperatorError("conflict", `Plan ${planId} has no tasks; add at least one before approving.`);
       if (plan.status !== "approved") {
         plan.status = "approved";
@@ -350,7 +352,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       const tasks = p.tasks.filter((t) => t.planId === planId).sort((a, b) => a.order - b.order);
       if (tasks.some((t) => t.status === "running")) return wait({ plan, taskId: null, note: "A step is already running. The next one starts when it ends." });
-      const next = tasks.find((t) => t.status === "ready" && t.dependsOn.every((d) => tasks.find((o) => o.id === d)?.status === "done"));
+      const next = nextStep(planId, p.tasks);
       if (!next) return wait({ plan, taskId: null, note: "No step is ready to start yet." });
       next.status = "running";
       next.attempts.push({ id: `a${next.attempts.length + 1}`, persona: next.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], launchedBy: "operator" });

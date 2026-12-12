@@ -52,7 +52,7 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
         </div>
         {sheet.kind === "task" && sheet.session && <SessionSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "task" && !sheet.session && <TaskSheet project={project} people={people} id={sheet.id} />}
-        {sheet.kind === "plan" && <PlanSheet project={project} people={people} id={sheet.id} />}
+        {sheet.kind === "plan" && <PlanSheet key={sheet.id} project={project} people={people} id={sheet.id} />}
         {sheet.kind === "proposal" && (FULL_SCOPE ? <ProposalSheet project={project} id={sheet.id} /> : <p className="t-small">Proposals aren&apos;t part of this version of Arcadia.</p>)}
         {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
       </div>

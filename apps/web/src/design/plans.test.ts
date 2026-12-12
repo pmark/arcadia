@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoopPlan, LoopTask, TaskStatus } from "../contract/operator.ts";
-import { canStart, groupPlans, planLine, planState } from "./plans.ts";
+import { canStart, groupPlans, nextStep, planLine, planState, startRefusal } from "./plans.ts";
 
 const plan = (id: string, over: Partial<LoopPlan> = {}): LoopPlan => ({
   id,
@@ -35,6 +35,22 @@ describe("plan states", () => {
     expect(planState(plan("a"), [task("a", 1, "running"), task("a", 2, "needs-you")])).toBe("needs-you");
     expect(planState(plan("a"), [task("a", 1, "done"), task("a", 2, "skipped")])).toBe("done");
     expect(planState(plan("a", { status: "paused" }), [task("a", 1, "ready")])).toBe("paused");
+  });
+
+  it("keeps a paused plan paused, with Resume, even while a step runs", () => {
+    const p = plan("a", { status: "paused" });
+    const tasks = [task("a", 1, "running"), task("a", 2, "ready")];
+    expect(planState(p, tasks)).toBe("paused");
+    expect(canStart(p, "paused", tasks)).toBe(true);
+  });
+
+  it("names the step the loop would start, by dependencies, not order alone", () => {
+    const tasks = [task("a", 1, "ready", { dependsOn: ["a-3"] }), task("a", 2, "ready"), task("a", 3, "skipped")];
+    expect(nextStep("a", tasks)?.id).toBe("a-1");
+    const blocked = [task("a", 1, "ready", { dependsOn: ["a-2"] }), task("a", 2, "running")];
+    expect(nextStep("a", blocked)).toBeNull();
+    expect(startRefusal(plan("a", { source: { kind: "board" } }))).toMatch(/one step at a time/);
+    expect(startRefusal(plan("a", { status: "done" }))).toMatch(/already done/);
   });
 
   it("ignores withdrawn steps", () => {

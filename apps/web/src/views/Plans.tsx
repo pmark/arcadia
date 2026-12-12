@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { LoopPlan, LoopTask, Persona, Status } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
 import { href, type Sheet } from "../client/router.ts";
-import { canStart, GROUP_WORD, groupPlans, PLAN_GROUPS, planLine, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
+import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { Route } from "../components/Route.tsx";
@@ -33,6 +33,19 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   const groups = groupPlans(project.plans, project.tasks);
   const [showDone, setShowDone] = useState(false);
   const [byArea, setByArea] = useState(false);
+  // Start's answers, by plan: a started or approved plan moves to another group, so the note can't live in its button.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const noteFor = (id: string) => (note: string) => setNotes((n) => ({ ...n, [id]: note }));
+  const withNote = (id: string, el: ReactNode) => (
+    <div key={id} className="stack plan-item">
+      {el}
+      {notes[id] && (
+        <p className="t-small plan-note" role="status">
+          {notes[id]}
+        </p>
+      )}
+    </div>
+  );
   const empty = PLAN_GROUPS.every((g) => groups[g].length === 0);
   // Projects with areas (modules) can still see plans nested by area, the old map.
   const areas = project.modules.length > 0 && (
@@ -57,10 +70,13 @@ export function PlansList({ project, people, current }: { project: FullProject; 
             {GROUP_WORD[g]} <span className="plans-count">{groups[g].length}</span>
           </h3>
           {groups[g].map(({ plan, state }, i) =>
-            g === "running" && i === 0 ? (
-              <FeaturedPlan key={plan.id} project={project} people={people} plan={plan} state={state} />
-            ) : (
-              <PlanRow key={plan.id} project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} />
+            withNote(
+              plan.id,
+              g === "running" && i === 0 ? (
+                <FeaturedPlan project={project} people={people} plan={plan} state={state} />
+              ) : (
+                <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />
+              )
             )
           )}
         </section>
@@ -73,9 +89,9 @@ export function PlansList({ project, people, current }: { project: FullProject; 
             <span aria-hidden="true">{showDone ? "‹" : "›"}</span>
           </button>
           {showDone &&
-            groups.done.map(({ plan, state }) => (
-              <PlanRow key={plan.id} project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} />
-            ))}
+            groups.done.map(({ plan, state }) =>
+              withNote(plan.id, <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />)
+            )}
         </section>
       )}
       <QuickTask slug={project.slug} />
@@ -87,7 +103,21 @@ function stepsOf(project: FullProject, plan: LoopPlan): LoopTask[] {
   return project.tasks.filter((t) => t.planId === plan.id && !t.withdrawn).sort((a, b) => a.order - b.order);
 }
 
-function PlanRow({ project, people, plan, state, current }: { project: FullProject; people: Persona[]; plan: LoopPlan; state: PlanState; current: boolean }) {
+function PlanRow({
+  project,
+  people,
+  plan,
+  state,
+  current,
+  onNote
+}: {
+  project: FullProject;
+  people: Persona[];
+  plan: LoopPlan;
+  state: PlanState;
+  current: boolean;
+  onNote: (note: string) => void;
+}) {
   const steps = stepsOf(project, plan);
   const line = planLine(plan, project.tasks, state, nameFor(people));
   const needs = state === "draft" || state === "needs-you" || state === "stuck";
@@ -105,7 +135,7 @@ function PlanRow({ project, people, plan, state, current }: { project: FullProje
           </span>
         )}
       </a>
-      {canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} state={state} compact />}
+      {canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} state={state} compact onNote={onNote} />}
     </div>
   );
 }
@@ -184,8 +214,7 @@ export function StartButton({
 
 /** What Start will do, in one line, before it is pressed. */
 export function startConsequence(project: FullProject, plan: LoopPlan, state: PlanState): string {
-  const steps = stepsOf(project, plan);
-  const first = steps.find((t) => t.status === "ready");
+  const first = nextStep(plan.id, project.tasks);
   const now = first ? `Starts "${first.title}" now` : "Approves it";
   return state === "paused" ? `${now}, and lets its steps run again.` : `${now}. The loop carries on with the rest while it is on.`;
 }

@@ -44,6 +44,7 @@ import {
   type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
+import { startRefusal } from "../src/design/plans.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
@@ -313,8 +314,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     startPlan: async (slug, id) => {
       const p = project(slug);
-      if (!p.plans.some((pl) => pl.id === id)) throw new OperatorError("not_found", `No plan ${id}`);
+      const target = p.plans.find((pl) => pl.id === id);
+      if (!target) throw new OperatorError("not_found", `No plan ${id}`);
       if (!opts.startPlan) {
+        // An older loop: approve only, and only what the loop's own Start would accept.
+        const refused = startRefusal(target);
+        if (refused) throw new OperatorError("conflict", refused);
         const plan = guard(() => api.setPlanStatus(slug, id, "approved"));
         return { plan, taskId: null, note: "Approved. This loop can't start a plan's first step by hand yet; update the Arcadia checkout." };
       }

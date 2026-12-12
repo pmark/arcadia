@@ -1,8 +1,9 @@
 /**
  * The Plans view's one sorting rule: a plan is grouped by what it needs, not
- * by its type (docs/design notes: /plans-designs). Needs you first, then
- * running, then up next, then done. The plan card's state word and its one
- * button come from here too, so the list, the sheet and voice agree.
+ * by its type (Iris's plans-designs design). Needs you first, then running,
+ * then up next, then done. The plan card's state word, its one button and the
+ * step Start launches come from here too, so the list, the sheet, the voice
+ * caption (voice/sentences.ts planWord) and the loop agree.
  */
 import type { LoopPlan, LoopTask } from "../contract/operator.ts";
 
@@ -36,12 +37,35 @@ export function isHandLaunched(plan: Pick<LoopPlan, "source">): boolean {
   return HAND_LAUNCHED.has(plan.source?.kind ?? "");
 }
 
+/** Why Start is refused for this plan, in the loop's words (src/loop/api.ts startPlanRefusal), or null. */
+export function startRefusal(plan: Pick<LoopPlan, "title" | "status" | "source">): string | null {
+  if (plan.status === "done") return `"${plan.title}" is already done.`;
+  if (isHandLaunched(plan)) return `"${plan.title}" holds work you start one step at a time; start its steps from where they live.`;
+  return null;
+}
+
+/**
+ * The step Start launches: the loop's rule (src/loop/model.ts nextReadyTaskIn).
+ * Ready, with criteria, not withdrawn, every dependency done or skipped.
+ */
+export function nextStep(planId: string, tasks: readonly LoopTask[]): LoopTask | null {
+  const mine = tasks.filter((t) => t.planId === planId).sort((a, b) => a.order - b.order);
+  const settled = (t: LoopTask | undefined) => t !== undefined && ((t.status === "done" && (t.pendingMerges ?? []).length === 0) || t.status === "skipped");
+  return (
+    mine.find(
+      (t) => t.status === "ready" && t.acceptance.length > 0 && !t.withdrawn && t.dependsOn.every((d) => settled(mine.find((o) => o.id === d)))
+    ) ?? null
+  );
+}
+
 const live = (t: LoopTask) => !t.withdrawn;
 
 /** The state a plan card shows. Tasks decide over the record's status once work has begun. */
 export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState {
   const mine = tasks.filter((t) => t.planId === plan.id && live(t));
   if (plan.status === "done") return "done";
+  // A paused plan says so first, whatever its steps are doing: the loop starts none of them until Resume.
+  if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
   if (mine.some((t) => t.status === "failed")) return "stuck";
   if (mine.some((t) => t.status === "running")) return "running";
@@ -90,7 +114,7 @@ export function planLine(plan: LoopPlan, tasks: readonly LoopTask[], state: Plan
     case "stuck":
       return at >= 0 ? `${nameOf(mine[at].persona)} · step ${at + 1} of ${mine.length}` : steps;
     case "paused":
-      return `Paused · ${steps}`;
+      return at >= 0 ? `Paused · step ${at + 1} of ${mine.length}` : `Paused · ${steps}`;
     case "done":
       return `Done · ${steps}`;
     default:
