@@ -14,6 +14,7 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
+import { FULL_SCOPE } from "../client/labs.ts";
 
 const HAND_LAUNCHED = new Set(["board", "pr-flow", "conversation"]);
 
@@ -217,7 +218,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           </li>
         ))}
       </ol>
-      {proposal && (
+      {FULL_SCOPE && proposal && (
         <a className="node" data-kind="proposal" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "proposal", id: proposal.id } })}>
           <span className="t-label">From idea</span>
           <span>{proposal.title}</span>
@@ -244,7 +245,7 @@ function ProposalSheet({ project, id }: { project: FullProject; id: string }) {
         </div>
       </div>
       <Markdown text={proposal.body} compact />
-      {proposal.status === "exploring" && (
+      {FULL_SCOPE && proposal.status === "exploring" && (
         <div className="row">
           <button
             type="button"

@@ -1086,7 +1086,6 @@ a {
 .taskbar-seg[data-status="failed"] { background: var(--color-status-failed); }
 .taskbar-seg[data-status="idle"] { background: var(--color-line-subtle); }
 @media (max-width: 700px) {
-  .weather-line,
   .wordmark {
     display: none;
   }
@@ -1096,21 +1095,21 @@ a {
   }
 }
 
-/* Phone: one pane of the Project room at a time. */
-.pane-switch {
-  display: none;
+/* The room is the conversation alone until a view (Map, Docs, Crew) opens beside it; a phone shows one at a time. */
+.project[data-pane="talk"] {
+  grid-template-columns: minmax(0, 1fr);
+  /* Alone, the conversation keeps a readable width on a wide desk. */
+  max-width: calc(var(--space-measure) * 1.4);
+  margin-inline: auto;
+  width: 100%;
+}
+.views-button {
+  gap: var(--space-gap-tight);
+}
+.pane-map-head {
+  flex-wrap: nowrap;
 }
 @media (max-width: 900px) {
-  .pane-switch {
-    display: inline-flex;
-    grid-column: 1 / -1;
-    justify-self: center;
-    position: sticky;
-    top: calc(var(--size-target-min) + var(--space-gap-related));
-    z-index: var(--elevation-overlay-z);
-    background: var(--color-surface-raised);
-  }
-  .project[data-pane="talk"] .pane-map,
   .project[data-pane="map"] .pane-talk {
     display: none;
   }
@@ -1618,13 +1617,14 @@ main[data-labs] {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--size-target-min) * 3.5)), 1fr));
   gap: var(--space-gap-related);
 }
-/* Three short actions on one line, phone included. */
+/* Three short actions on one line where they fit; they wrap (never clip) on a narrow screen or with large text. */
 .remote-quick {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
 }
 .remote-quick .btn {
+  flex: 1 1 auto;
   padding-inline: var(--space-gap-tight);
-  white-space: nowrap;
 }
 .remote-status {
   display: flex;
@@ -1668,8 +1668,6 @@ main[data-labs] {
 }
 .remote-pager .btn {
   border-color: transparent;
-}
-.remote-pager .btn {
   min-width: var(--size-target-min);
 }
 
@@ -3094,11 +3092,6 @@ main[data-labs] {
   }
 }
 /* Project room: on a phone, one row of four views, and the map's own tabs step aside. */
-@media (max-width: 900px) {
-  .pane-map > .tabs {
-    display: none;
-  }
-}
 /* The chrome's crumb already names the project with its mark: the room's head keeps status, memory and Pause. */
 .project-head-mark {
   display: none;
@@ -3113,6 +3106,8 @@ main[data-labs] {
 }
 .project-head {
   padding-block: var(--space-gap-tight);
+  /* Holds the visually hidden title in place. */
+  position: relative;
 }
 @media (max-width: 700px) {
   .project-head .pause-word {

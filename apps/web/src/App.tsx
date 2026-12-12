@@ -7,6 +7,7 @@ import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
 import { ActivityTicker } from "./components/Activity.tsx";
 import { openSwitcher, SearchGlyph, Switcher } from "./components/Switcher.tsx";
 import { usePhone } from "./client/ui.ts";
+import { useMenu } from "./components/useMenu.ts";
 import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
 import { Remote } from "./views/Remote.tsx";
 import { Sky } from "./sky/Sky.tsx";
@@ -180,47 +181,13 @@ function Weather() {
 
 /** The phone header's menu: one button, a short list behind it. */
 function MoreMenu({ labs }: { labs: boolean }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const id = useId();
   const w = weather.data;
   const working = (portfolio.data?.projects ?? []).reduce((n, p) => n + (p.paused ? 0 : (p.counts.running ?? 0)), 0);
   // Health the operator should notice even with the menu shut: a failure or a block marks the button.
   const alarm = w && (w.health === "failed" || w.health === "blocked") ? w.health : null;
-  const close = (refocus = true) => {
-    setOpen(false);
-    if (refocus) button.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    panel.current?.querySelector<HTMLElement>("button, a")?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        e.preventDefault();
-        close();
-      }
-    };
-    // Tabbing out of the open menu closes it, so it never lingers behind the focus.
-    const onFocus = (e: FocusEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !button.current?.contains(t)) close(false);
-    };
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !button.current?.contains(t)) close(false);
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("focusin", onFocus);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("focusin", onFocus);
-    };
-  }, [open]);
   return (
     <div className="more">
       <button

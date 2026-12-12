@@ -112,6 +112,11 @@ describe("sentences", () => {
     );
   });
 
+  it("reads a card Arcadia closed as closed, with its reason", () => {
+    const closed = { ...card, answer: { optionId: null, note: "The worker has ended.", answeredAt: "2026-12-12T00:00:00Z", by: "arcadia" as const } };
+    expect(cardSentence(closed)).toMatch(/Closed by Arcadia: The worker has ended\.$/);
+  });
+
   it("reads a route as stop k of n", () => {
     const plan: LoopPlan = { id: "p", moduleId: null, title: "Billing", outcome: "", status: "approved", proposalId: null, priority: 1, approvedAt: null };
     const task = (id: string, order: number, status: LoopTask["status"]): LoopTask => ({
