@@ -17,7 +17,8 @@ import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { PictureStrip, picturesOf } from "./AskParts.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
-import { messageWords } from "./Companion.tsx";
+import { BubbleWords } from "./Companion.tsx";
+import { Markdown } from "./Markdown.tsx";
 
 export function InlineAsk({ slug, projectTitle, registered, about, label, name, people }: { slug: string; projectTitle: string; registered: boolean; about: About; label: string; name: string; people: Persona[] }) {
   const [open, setOpen] = useState(false);
@@ -94,7 +95,11 @@ function Exchange({ slug, since, onSaid, people }: { slug: string; since: string
       {turn?.reply && <Line message={turn.reply} people={people} />}
       {turn && !turn.reply && (
         <li className="companion-line" data-from="persona" aria-busy="true">
-          {turn.text && <p className="companion-bubble">{turn.text}</p>}
+          {turn.text && (
+            <div className="companion-bubble">
+              <Markdown text={turn.text} compact />
+            </div>
+          )}
           {!turn.text || turn.tool ? (
             <span className="t-label row-tight">
               <StatusGlyph status="working" size="sm" />
@@ -113,7 +118,7 @@ function Line({ message, people }: { message: ConversationMessage; people: Perso
   return (
     <li className="companion-line" data-from={from.kind}>
       <span className="sr-only">{who}: </span>
-      <p className="companion-bubble">{messageWords(message)}</p>
+      <BubbleWords message={message} />
       <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
     </li>
   );

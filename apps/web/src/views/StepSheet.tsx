@@ -17,6 +17,7 @@ import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latest
 import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
+import { Markdown } from "../components/Markdown.tsx";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -144,7 +145,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
         <h2 id="step-title" className="t-title">
           {step.title}
         </h2>
-        {step.detail && lines.length <= 1 && <p style={{ margin: 0 }}>{step.detail}</p>}
+        {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
         <p className="t-small" style={{ margin: 0 }}>
           {step.minutes ? `About ${step.minutes} minutes. ` : ""}
           {allDone ? `All ${lines.length} done.` : `Step ${current + 1} of ${lines.length}.`} Your ticks are saved, so you can stop and come back.
@@ -314,7 +315,7 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
           <h2 id="step-title" className="t-title">
             {step.title}
           </h2>
-          {step.detail && <p style={{ margin: 0 }}>{step.detail}</p>}
+          {step.detail && <Markdown text={step.detail} compact />}
         </div>
       </header>
 

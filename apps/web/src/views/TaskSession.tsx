@@ -7,6 +7,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
+import { inline, Markdown } from "../components/Markdown.tsx";
 
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
@@ -182,7 +183,7 @@ function Entry({ entry, who, persona, people, read }: { entry: SessionEntry; who
             <summary>
               {who} was briefed{at ? ` · ${at}` : ""}
             </summary>
-            <p>{entry.text}</p>
+            <Markdown text={entry.text} compact />
           </details>
         </li>
       );
@@ -207,7 +208,7 @@ function Entry({ entry, who, persona, people, read }: { entry: SessionEntry; who
           <Insignia persona={persona} size="lg" plate people={people} />
           <div className="stack">
             <div className="bubble">
-              <p>{entry.text}</p>
+              <Markdown text={entry.text} compact />
             </div>
             {at && <time className="t-label" dateTime={entry.at ?? undefined}>{who} · {at}</time>}
           </div>
@@ -247,7 +248,7 @@ function Entry({ entry, who, persona, people, read }: { entry: SessionEntry; who
               <StatusGlyph status={status} size="md" />
               <span className="t-label">{word}</span>
             </span>
-            {entry.outcome.summary && <span className="t-small">{entry.outcome.summary}</span>}
+            {entry.outcome.summary && <span className="t-small">{inline(entry.outcome.summary)}</span>}
             {(entry.outcome.links ?? []).length > 0 && (
               <span className="row-tight">
                 {entry.outcome.links!.map((url) => (

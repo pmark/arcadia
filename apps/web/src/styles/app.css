@@ -1147,6 +1147,78 @@ a {
   overflow: auto;
   padding: var(--space-inset-control);
 }
+.md li + li {
+  margin-top: var(--space-gap-tight);
+}
+.md li > .md-list {
+  margin-top: var(--space-gap-tight);
+}
+.md li > .md-item-lead {
+  display: block;
+}
+.md-rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--color-line-subtle);
+}
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+}
+.md-table-wrap:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.md-table {
+  border-collapse: collapse;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+}
+.md-table th,
+.md-table td {
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+.md-table th {
+  font-weight: var(--type-heading-weight);
+  border-bottom-color: var(--color-line-strong);
+}
+.md del {
+  color: var(--color-ink-secondary);
+}
+.md-task {
+  color: var(--color-ink-secondary);
+}
+/* In a chat bubble or card the bubble sets the measure, and headings stay small. */
+.md-compact {
+  max-width: none;
+}
+.md-compact :is(h3, h4) {
+  margin: 0;
+}
+.md-compact :is(h3, h4):not(:first-child) {
+  margin-top: var(--space-gap-tight);
+}
+.md.t-small code,
+.md.t-small .md-code {
+  font-size: inherit;
+}
+/* A code block inside a sunken bubble lifts to the panel so it still reads as code. */
+.companion-bubble .md code,
+.companion-bubble .md-code {
+  background: var(--color-surface-panel);
+  box-shadow: inset 0 0 0 1px var(--color-line-subtle);
+}
+.companion-bubble .md-code code {
+  box-shadow: none;
+}
+div.companion-bubble {
+  white-space: normal;
+}
 
 /* ---------- Focus Board ---------- */
 .focus {

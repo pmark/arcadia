@@ -27,6 +27,7 @@ import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { Failed } from "./Reading.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { Markdown, plainText } from "./Markdown.tsx";
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -73,6 +74,22 @@ export function messageWords(m: Pick<ConversationMessage, "parts">, cardTitle: (
     return title ? `Asks: ${title}` : "Raised a card.";
   }
   return m.parts.some((p) => p.kind === "link") ? "Shared a link." : "Shared a record.";
+}
+
+/** A compact bubble: what the coordinator writes reads as Markdown; the operator's own words stay as typed. */
+export function BubbleWords({ message, cardTitle }: { message: Pick<ConversationMessage, "parts" | "from">; cardTitle?: (id: string) => string | undefined }) {
+  const text = message.parts
+    .flatMap((p) => (p.kind === "text" ? [p.text] : []))
+    .join("\n\n")
+    .trim();
+  if (text && message.from.kind !== "operator") {
+    return (
+      <div className="companion-bubble">
+        <Markdown text={text} compact />
+      </div>
+    );
+  }
+  return <p className="companion-bubble">{messageWords(message, cardTitle)}</p>;
 }
 
 /** Coordinator messages newer than what the operator has seen, oldest first. */
@@ -241,14 +258,14 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     <div className="companion">
       {/* A polite announcement of what lands, for screen readers; the peek is its picture. */}
       <p className="sr-only" role="status" aria-live="polite">
-        {peek ? `New message from ${name} in ${titleOf(peek.slug)}: ${messageWords(peek.message, cardTitle)}` : ""}
+        {peek ? `New message from ${name} in ${titleOf(peek.slug)}: ${plainText(messageWords(peek.message, cardTitle))}` : ""}
       </p>
       {peek && !open && (
         <button type="button" className="companion-peek" onClick={() => show(true, peek.slug)} aria-hidden="true" tabIndex={-1}>
           <span className="t-label">
             {name} · {titleOf(peek.slug)}
           </span>
-          <span className="companion-peek-text">{messageWords(peek.message, cardTitle)}</span>
+          <span className="companion-peek-text">{plainText(messageWords(peek.message, cardTitle))}</span>
         </button>
       )}
       {open && (
@@ -438,7 +455,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
                   <button type="button" className="ref companion-item" onClick={() => onTarget(u.slug)}>
                     <span className="companion-dot" aria-hidden="true" />
                     <span className="t-label">{titleOf(u.slug)}</span>
-                    <span className="companion-item-text">{messageWords(u.message, cardTitle)}</span>
+                    <span className="companion-item-text">{plainText(messageWords(u.message, cardTitle))}</span>
                   </button>
                 </li>
               ))}
@@ -455,7 +472,11 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
           {turn?.reply && <Line message={turn.reply} people={people} cardTitle={cardTitle} />}
           {turn && !turn.reply && (
             <li className="companion-line" data-from="persona" aria-busy="true">
-              {turn.text && <p className="companion-bubble">{turn.text}</p>}
+              {turn.text && (
+                <div className="companion-bubble">
+                  <Markdown text={turn.text} compact />
+                </div>
+              )}
               {!turn.text || turn.tool ? (
                 <span className="t-label row-tight">
                   <StatusGlyph status="working" size="sm" />
@@ -505,7 +526,7 @@ function Line({ message, people, fresh = false, cardTitle }: { message: Conversa
     <li className="companion-line" data-from={from.kind} data-fresh={fresh ? "" : undefined}>
       {fresh && <span className="companion-new t-label">New</span>}
       <span className="sr-only">{who}: </span>
-      <p className="companion-bubble">{messageWords(message, cardTitle)}</p>
+      <BubbleWords message={message} cardTitle={cardTitle} />
       <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
     </li>
   );

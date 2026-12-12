@@ -13,6 +13,7 @@ import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 
 /**
  * The Project's one conversation with its coordinator (Signal, later Relay).
@@ -107,7 +108,7 @@ export function Streaming({ pending, persona, people }: { pending: Pending; pers
       <div className="stack">
         {pending.text && (
           <div className="bubble" data-streaming="true">
-            <p>{pending.text}</p>
+            <Markdown text={pending.text} compact />
           </div>
         )}
         {doing && (
@@ -150,9 +151,15 @@ function Message({
       <div className="stack">
         {text.length > 0 && (
           <div className="bubble">
-            {text.map((p, i) => (
-              <p key={i}>{(p as { text: string }).text}</p>
-            ))}
+            {text.map((p, i) =>
+              from.kind === "operator" ? (
+                <p key={i} className="bubble-plain">
+                  {(p as { text: string }).text}
+                </p>
+              ) : (
+                <Markdown key={i} text={(p as { text: string }).text} compact />
+              )
+            )}
           </div>
         )}
         <PictureStrip pictures={pictures} />
