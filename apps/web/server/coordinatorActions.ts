@@ -850,7 +850,7 @@ function learningVerbs(store: LearnedStore, turn: ActionTurn, gated: Gate, selfS
             how: "noticed",
             evidence: typeof evidence === "string" && evidence.trim() ? [evidence] : [],
             ref: { project: turn.slug },
-            ...(replaces ? { replaces: idOf(replaces) } : {})
+            ...(replaces ? { replaces: mine(idOf(replaces)).id } : {})
           });
           proposed = true;
           if (outcome === "existing") return `Already ${learning.state === "proposed" ? "proposed" : "kept"} as ${learning.id}.`;

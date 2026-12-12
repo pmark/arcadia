@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
@@ -293,5 +293,52 @@ describe("rescoping from another Project", () => {
     const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls: {} as never, reviews: {} as never, allowedRepos: async () => [], logFile: join(d, "log.jsonl"), learned: store })({ slug: "ppn", operatorWords: "just here" });
     expect(await verbs.find((v) => v.name === "rescope_learning")!.run({ id: "L1", scope: "here", quote: "just here" })).toMatch(/learned in numbers/);
     expect(store.get("L1")!.scope).toBe("everywhere");
+  });
+});
+
+describe("review round 2", () => {
+  it("keeps the space before code after a citation, lets commit SHAs through and catches written-out passwords", () => {
+    expect(takeCitations("see [L1] `npm test` now").text).toBe("see `npm test` now");
+    expect(refusal("Fixed in 9a8c802830bc577e26be06844ecd211ebf1f8f39.")).toBeNull();
+    expect(refusal("password: hunter2")).toMatch(/secrets/);
+    expect(refusal("Passwords: rotate every 90 days")).toBeNull();
+    expect(refusal("Passwords: re-used ones are banned")).toBeNull();
+    expect(refusal("password = self-service only")).toBeNull();
+  });
+
+  it("never replaces another Project's learning", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    store.capture({ text: "Levels are JSON.", kind: "fact", scope: "project:numbers", by: "operator", how: "asked", ref: { project: "numbers" } });
+    expect(() => store.capture({ text: "Levels are YAML.", kind: "fact", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["x"], replaces: "L1", ref: { project: "ppn" } })).toThrow(/in force here/);
+  });
+});
+
+describe("PR flow review notes", () => {
+  it("doesn't let Rowan offer again what the operator turned down", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    store.capture({ text: "Use tabs.", kind: "practice", scope: "project:ppn", by: "rowan", how: "noticed", ref: { project: "ppn" } });
+    store.act({ id: "L1", act: "decline" });
+    expect(() => store.capture({ text: "Use tabs.", kind: "practice", scope: "project:ppn", by: "rowan", how: "noticed", ref: { project: "ppn" } })).toThrow(/turned this down/);
+    // The operator's own ask still works.
+    expect(store.capture({ text: "Use tabs.", kind: "practice", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } }).outcome).toBe("saved");
+  });
+
+  it("makes a doubted learning current when the operator says it again", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    store.capture({ text: "Node 22.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } });
+    const f = JSON.parse(readFileSync(store.file, "utf8"));
+    f.learnings[0].state = "doubted";
+    writeFileSync(store.file, JSON.stringify(f));
+    expect(store.capture({ text: "Node 22.", kind: "fact", scope: "project:ppn", by: "operator", how: "asked", ref: { project: "ppn" } })).toMatchObject({ outcome: "saved", learning: { state: "active" } });
+  });
+
+  it("keeps the turn's block stable when only use counts change", () => {
+    const store = new LearnedStore(join(dir(), "learned.json"));
+    store.capture({ text: "A.", kind: "fact", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["x"], ref: { project: "ppn" } });
+    store.capture({ text: "B.", kind: "fact", scope: "project:ppn", by: "rowan", how: "noticed", evidence: ["x"], ref: { project: "ppn" } });
+    const before = learnedLines(store.forProject("ppn"), new Date());
+    store.markUsed(["L1", "L1"], { project: "ppn" });
+    store.markUsed(["L1"], { project: "ppn" });
+    expect(learnedLines(store.forProject("ppn"), new Date())).toEqual(before);
   });
 });

@@ -151,7 +151,10 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           try {
             return send(res, 200, opts.learned.act(input, "operator"));
           } catch (error) {
-            throw new OperatorError(/^No learning/.test(error instanceof Error ? error.message : "") ? "not_found" : "invalid", error instanceof Error ? error.message : String(error));
+            const message = error instanceof Error ? error.message : String(error);
+            // A busy or unreadable file is the host's trouble, not a bad request.
+            const code = /^No learning/.test(message) ? "not_found" : /locked by another process|isn't a learned file|JSON|EACCES|ENOSPC/.test(message) ? "unavailable" : "invalid";
+            throw new OperatorError(code, message);
           }
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });

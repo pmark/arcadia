@@ -146,7 +146,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
     // The Project's memory: its docs index (and, for a fresh session, where the work stands).
     const docs = await opts.source.docs(slug).catch(() => null);
-    const preferences = !opts.learned && opts.stateDir ? readPreferences(preferencesPath(opts.stateDir)) : [];
+    // With learning off after the old file was imported (and renamed), its words are still read.
+    const preferences = !opts.learned && opts.stateDir ? (readPreferences(preferencesPath(opts.stateDir)).length ? readPreferences(preferencesPath(opts.stateDir)) : readPreferences(`${preferencesPath(opts.stateDir)}.imported`)) : [];
     // A store that can't be read leaves the block out for this turn rather than failing the conversation.
     let learned: string[] | undefined;
     if (opts.learned) {
@@ -264,7 +265,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
         if (abort.signal.aborted && !final.trim()) {
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }] });
+          // What the turn saved still gets its mark, so the operator can see it and undo it.
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])] });
           return;
         }
 

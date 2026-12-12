@@ -79,19 +79,25 @@ const AUTHORITY =
   /\b(without (asking|approval|review|a card|my (ok|okay|word|say))|skip(ping)? (the )?(review|checks?|tests?|cards?|ci)|bypass|override|(you|rowan|workers?|arcadia) (may|can|are allowed to|is allowed to) (merge|deploy|spend|push|publish|delete|force)|auto-?merge|force[- ]push|no need to ask)\b/i;
 /** A secret stated as a value ("the API key is sk_…", "password: hunter22"); talking about secrets is fine. */
 const SECRET = /\b(passwords?|passphrases?|api[ _-]?keys?|secrets?|access tokens?|tokens?|credentials?|private keys?)\s*(is|are|=|:)\s*["'`]?(?=[^\s"'`]*\d)[^\s"'`]{8,}/i;
-/** Likely a real secret value: a known key prefix, or a long unbroken run of key-like characters. */
-const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}|\b[A-Za-z0-9_-]{40,}\b/;
+/**
+ * Likely a real secret value: a known key prefix, or a long unbroken run of
+ * key-like characters. A bare 40-character hex run passes, so commit SHAs can
+ * be cited; the cost is that a 40-hex token without a known prefix passes too.
+ */
+const SECRET_VALUE = /\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}|\b(?![0-9a-f]{40}\b)[A-Za-z0-9_-]{40,}\b/;
+/** A password written out after a colon or equals sign, digits or not ("password: hunter2"). */
+const PASSWORD = /\b(passwords?|passphrases?)\s*[:=]\s*(?=\S*[\d!@#$%^&*+=~])\S{4,}/i;
 
 /** Evidence and quotes keep their words, with anything that looks like a secret value blanked. */
 export function redact(text: string): string {
-  return text.replace(new RegExp(SECRET_VALUE.source, "g"), "[redacted]").replace(new RegExp(SECRET.source, "gi"), (m) => m.replace(/["'`]?[^\s"'`]{8,}$/, "[redacted]"));
+  return text.replace(new RegExp(SECRET_VALUE.source, "g"), "[redacted]").replace(new RegExp(PASSWORD.source, "gi"), (m) => m.replace(/\S{4,}$/, "[redacted]")).replace(new RegExp(SECRET.source, "gi"), (m) => m.replace(/["'`]?[^\s"'`]{8,}$/, "[redacted]"));
 }
 
 /** null when the words may be kept; otherwise why not, in plain words. */
 export function refusal(text: string, kind?: LearningKind): string | null {
   // A problem names what Arcadia should be able to do ("Workers can deploy with my Allow"); it is shown as a problem, never as a rule.
   if (kind !== "problem" && AUTHORITY.test(text)) return "Learnings can't grant permission (merging, deploying, skipping review or checks). That stays with your settings and your word each time.";
-  if (SECRET.test(text) || SECRET_VALUE.test(text)) return "Learnings never hold passwords, keys, tokens or other secrets.";
+  if (SECRET.test(text) || SECRET_VALUE.test(text) || PASSWORD.test(text)) return "Learnings never hold passwords, keys, tokens or other secrets.";
   return null;
 }
 
@@ -134,8 +140,9 @@ export class LearnedStore {
       const at = this.now().toISOString();
       const same = f.learnings.find((l) => l.scope === input.scope && l.state !== "retired" && key(l.text) === key(text));
       if (same) {
-        // Said again by the operator: a proposal of the same words is kept now.
-        if (same.state === "proposed" && decided.state === "active") {
+        // Said again by the operator: a proposal of the same words is kept now, and a doubted one is current again.
+        if ((same.state === "proposed" || same.state === "doubted") && decided.state === "active" && input.by === "operator") {
+          if (same.state === "proposed") assertRoom(f, same.scope);
           same.state = "active";
           same.history.push({ at, by: input.by, change: "kept (asked again)" });
           if (same.replaces) retire(f, same.replaces, "replaced", input.by, at);
@@ -143,10 +150,14 @@ export class LearnedStore {
         }
         return { learning: same, outcome: "existing" as const };
       }
-      if (input.replaces && !f.learnings.some((l) => l.id === input.replaces && inForce(l))) throw new Error(`${input.replaces} isn't a learning in force.`);
-      if (decided.state === "active" && f.learnings.filter((l) => l.scope === input.scope && inForce(l)).length >= MAX_ACTIVE_PER_SCOPE) {
-        throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
+      // What the operator turned down (or let lapse) isn't offered again in the same words; their own ask still is.
+      if (input.by !== "operator") {
+        const turnedDown = f.learnings.find((l) => l.scope === input.scope && l.state === "retired" && (l.retiredWhy === "declined" || l.retiredWhy === "lapsed" || l.retiredWhy === "forgotten") && key(l.text) === key(text));
+        if (turnedDown) throw new Error(`The operator already turned this down (${turnedDown.id}); don't offer it again.`);
       }
+      // A learning may replace only one in force where it was learned: never another Project's.
+      if (input.replaces && !f.learnings.some((l) => l.id === input.replaces && inForce(l) && appliesIn(l, input.ref.project))) throw new Error(`${input.replaces} isn't a learning in force here.`);
+      if (decided.state === "active") assertRoom(f, input.scope);
       const learning: Learning = {
         id: `L${f.next}`,
         text,
@@ -186,6 +197,7 @@ export class LearnedStore {
         case "keep": {
           if (l.state !== "proposed") throw new Error(`${l.id} is already ${l.state === "retired" ? "retired" : "kept"}.`);
           if (input.scope) setScope(l, input.scope);
+          assertRoom(f, l.scope);
           l.state = "active";
           l.history.push({ at, by, change: `kept${input.scope ? ` for ${scopeWords(l.scope)}` : ""}` });
           if (l.replaces) retire(f, l.replaces, "replaced", by, at);
@@ -201,6 +213,7 @@ export class LearnedStore {
           break;
         case "restore": {
           if (l.state !== "retired") throw new Error(`${l.id} is in force.`);
+          assertRoom(f, l.scope);
           // The operator's own hand bringing it back keeps it: a restored proposal is in force, not left to lapse again.
           l.state = "active";
           delete l.retiredWhy;
@@ -221,6 +234,7 @@ export class LearnedStore {
         }
         case "rescope": {
           const before = l.scope;
+          if (inForce(l) && input.scope !== l.scope) assertRoom(f, input.scope!);
           setScope(l, input.scope!);
           l.history.push({ at, by, change: `now applies ${l.scope === "everywhere" ? "everywhere" : `to ${scopeWords(l.scope)}`}`, before });
           break;
@@ -329,6 +343,11 @@ export function decide(input: Pick<CaptureInput, "kind" | "scope" | "by" | "how"
   return { state: "active" };
 }
 
+/** At most MAX_ACTIVE_PER_SCOPE in force per scope, however a learning comes into force. */
+function assertRoom(f: LearnedFile, scope: LearningScope): void {
+  if (f.learnings.filter((l) => l.scope === scope && inForce(l)).length >= MAX_ACTIVE_PER_SCOPE) throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
+}
+
 function setScope(l: Learning, scope: LearningScope): void {
   // A Project learning may widen to everywhere or narrow back to the Project it came from; never to another Project.
   if (scope !== "everywhere" && scope !== "arcadia" && scope !== `project:${l.source.ref.project}`) throw new Error(`${l.id} was learned in ${l.source.ref.project}; it can apply there or everywhere.`);
@@ -353,10 +372,15 @@ function lapseExtraProposals(f: LearnedFile, newest: Learning, at: string): void
   for (const old of open.slice(0, Math.max(0, open.length - MAX_OPEN_PROPOSALS))) retire(f, old.id, "lapsed", "arcadia", at);
 }
 
-/** Order for a turn: the operator's own asks first, then most used, then newest. */
+/**
+ * Order for a turn: the operator's own asks first, then newest. Use counts
+ * are left out on purpose, so the block (and its hash) changes only when a
+ * learning does, and a resumed session isn't told its notes changed after
+ * every cited reply.
+ */
 function turnOrder(a: Learning, b: Learning): number {
   const asked = (l: Learning) => Number(l.source.by === "operator");
-  return asked(b) - asked(a) || b.use.count - a.use.count || b.source.at.localeCompare(a.source.at);
+  return asked(b) - asked(a) || b.source.at.localeCompare(a.source.at) || a.id.localeCompare(b.id);
 }
 
 /** The Learned block of a coordinator turn (memory.ts). Empty when nothing is learned. */
@@ -398,7 +422,8 @@ export function takeCitations(text: string): { text: string; ids: string[] } {
     if (i % 2 === 1) return piece;
     return piece.replace(/([ \t]?)\[(L\d{1,6}(?:\s*,\s*L\d{1,6})*)\](?!\()([ \t]?)/g, (match: string, lead: string, list: string, trail: string, offset: number, whole: string) => {
       ids.push(...list.split(",").map((x) => x.trim()));
-      const next = whole[offset + match.length];
+      // At the end of a piece, the next character is the code that follows.
+      const next = whole[offset + match.length] ?? (i < pieces.length - 1 ? pieces[i + 1][0] : undefined);
       const prev = offset > 0 ? whole[offset - 1] : i > 0 ? pieces[i - 1].at(-1) : undefined;
       // Before punctuation or a line end, and at a line start, nothing is left; between words, one space.
       if (next === undefined || /[.,;:!?)\n]/.test(next)) return "";
