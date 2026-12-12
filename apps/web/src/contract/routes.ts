@@ -98,6 +98,15 @@ export const ROUTES = {
       return s.setPaused(p(pr, "slug"), paused);
     }
   },
+  setAutoMode: {
+    method: "POST",
+    path: "/projects/:slug/auto-mode",
+    call: (s, pr, _q, b) => {
+      const on = (b as Record<string, unknown> | null)?.on;
+      if (typeof on !== "boolean") throw new OperatorError("invalid", "on must be true or false");
+      return s.setAutoMode(p(pr, "slug"), on);
+    }
+  },
   folders: {
     method: "GET",
     path: "/folders",
