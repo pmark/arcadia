@@ -115,6 +115,8 @@ export function answersForTask(file: CardsFile, project: string, taskId: string,
   const asked = new Set(askedKeys.map((key) => questionScope(project, key)));
   return file.cards
     .filter((card) => card.project === project && card.kind === "needs-you" && card.answer?.by === "operator"
+      // A worker's permission answers are for that run only; a later brief must not read them as standing permission.
+      && !card.questionKey.startsWith("permit:")
       && (card.taskId === taskId || asked.has(questionScope(card.project, card.questionKey))))
     .map((card) => {
       const option = card.options.find((item) => item.id === card.answer?.optionId);

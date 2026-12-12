@@ -16,7 +16,7 @@
  * are checked by Claude Code before it asks, so no card can allow a merge or a
  * force push.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,7 +74,7 @@ export function asksDirOf(runDir: string): string {
  * server script can't be found, so a worker still starts (and is refused
  * quietly, as before).
  */
-export function permitFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
+export function permitFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath, deadline: Date | null = null): string[] {
   const server = permitServerPath();
   if (!server || !workerAsksEnabled(env)) return [];
   const asks = asksDirOf(runDir);
@@ -82,6 +82,8 @@ export function permitFlags(runDir: string, env: NodeJS.ProcessEnv = process.env
   const serverEnv: Record<string, string> = { [PERMIT_DIR_ENV]: asks };
   const wait = env[PERMIT_WAIT_ENV];
   if (wait && /^\d{1,4}$/.test(wait)) serverEnv[PERMIT_WAIT_ENV] = wait;
+  // A question never outlives the run's backstop: it is a no by then, not a killed worker.
+  if (deadline) serverEnv.ARCADIA_PERMIT_DEADLINE = deadline.toISOString();
   const config = { mcpServers: { [PERMIT_SERVER_NAME]: { type: "stdio", command: nodePath, args: [server], env: serverEnv } } };
   const file = path.join(runDir, "mcp.json");
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, "utf8");
@@ -124,28 +126,47 @@ export function recordAskCard(asksDir: string, id: string, cardId: string): void
 export function writeAskAnswer(asksDir: string, id: string, answer: PermitAnswer): boolean {
   if (!ASK_ID.test(id)) throw new Error(`Bad ask id ${id}.`);
   const file = path.join(asksDir, `${id}.answer.json`);
-  if (existsSync(file)) return false;
-  const temp = `${file}.${process.pid}.tmp`;
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(answer)}\n`, "utf8");
-  renameSync(temp, file);
-  return true;
+  try {
+    // link() refuses to replace a file: of the loop and the server's timeout, the first answer wins.
+    linkSync(temp, file);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
-/** The ask, in plain words for a card: what the worker wants to do. */
-export function describeAsk(tool: string, input: Record<string, unknown>): { action: string; detail: string } {
+/** How much of a request a card shows. A longer one can only be refused (askOptions). */
+export const ASK_DETAIL_MAX = 3000;
+
+/** The ask, in plain words for a card: what the worker wants to do, the request in full, and whether it fit. */
+export function describeAsk(tool: string, input: Record<string, unknown>): { action: string; detail: string; complete: boolean } {
   const text = (key: string) => (typeof input[key] === "string" ? (input[key]) : "");
+  const shown = (value: string, fence = false) => ({ detail: value.length > ASK_DETAIL_MAX ? `${value.slice(0, ASK_DETAIL_MAX)}…` : fence ? fenced(value) : value, complete: value.length <= ASK_DETAIL_MAX });
   if (tool === "Bash") {
-    const command = text("command").trim();
-    const why = text("description").trim();
-    return { action: `run ${firstWord(command) || "a command"}`, detail: [`\`${clip(command, 300)}\``, why].filter(Boolean).join("\n\n") };
+    const command = text("command");
+    const { detail, complete } = shown(command, true);
+    const why = text("description").trim().slice(0, 300);
+    return { action: `run ${firstWord(command) || "a command"}`, detail: [detail, why ? `Its reason: ${why}` : ""].filter(Boolean).join("\n\n"), complete };
   }
-  if (tool === "WebFetch") return { action: `open ${hostOf(text("url")) || "a web page"}`, detail: clip(text("url"), 300) };
-  if (tool === "WebSearch") return { action: "search the web", detail: clip(text("query"), 300) };
+  if (tool === "WebFetch") return { action: `open ${hostOf(text("url")) || "a web page"}`, ...shown(text("url")) };
+  if (tool === "WebSearch") return { action: "search the web", ...shown(text("query")) };
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
-    return { action: `change ${path.basename(text("file_path") || text("notebook_path")) || "a file"}`, detail: clip(text("file_path") || text("notebook_path"), 300) };
+    const file = text("file_path") || text("notebook_path");
+    return { action: `change ${path.basename(file) || "a file"}`, ...shown(file) };
   }
-  if (tool === "Read") return { action: `read ${path.basename(text("file_path")) || "a file"}`, detail: clip(text("file_path"), 300) };
-  return { action: `use ${tool}`, detail: clip(JSON.stringify(input), 300) };
+  if (tool === "Read") return { action: `read ${path.basename(text("file_path")) || "a file"}`, ...shown(text("file_path")) };
+  return { action: `use ${tool}`, ...shown(JSON.stringify(input)) };
+}
+
+/** A command as a code block whose fence can't be closed from inside it. */
+function fenced(value: string): string {
+  const longest = Math.max(2, ...[...value.matchAll(/`+/g)].map((match) => match[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}\n${value}\n${fence}`;
 }
 
 function firstWord(command: string): string {
@@ -163,10 +184,6 @@ function hostOf(url: string): string {
   }
 }
 
-function clip(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-}
-
 function readJson(file: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -178,26 +195,37 @@ function readJson(file: string): Record<string, unknown> | null {
 
 /** The card options for a question; "always" only where it can be scoped (a command's first word, a web host). */
 export function askOptions(tool: string, input: Record<string, unknown>): { id: string; label: string; consequence: string }[] {
-  const { action } = describeAsk(tool, input);
+  const { action, complete } = describeAsk(tool, input);
+  const deny = { id: "deny", label: "Don't allow", consequence: "The worker is told no and finishes without it, or asks you on a card." };
+  // Never ask for a yes to something the card can't show in full.
+  if (!complete) return [deny, { id: "deny-long", label: "Don't allow (too long to show)", consequence: "The worker is told the request was too long to review; it finishes without it." }];
   const options = [{ id: "allow", label: "Allow once", consequence: `The worker may ${action} this once, then carries on.` }];
   if (alwaysScope(tool, input)) {
     options.push({ id: "always", label: "Allow for this run", consequence: `The worker may ${action} again without asking until it finishes.` });
   }
-  options.push({ id: "deny", label: "Don't allow", consequence: "The worker is told no and finishes without it, or asks you on a card." });
+  options.push(deny);
   return options;
 }
 
-/** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null. */
+/** Mirrors NEVER_ALWAYS in scripts/loop-permit-server.mjs (a test keeps the two in step). */
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget"]);
+const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
+
+/** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null when it can't be scoped safely. */
 export function alwaysScope(tool: string, input: Record<string, unknown>): string | null {
   if (tool === "Bash") {
     const command = typeof input.command === "string" ? input.command : "";
-    const word = command.split(/\s+/).filter(Boolean).find((item) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(item)) ?? "";
-    if (!word || /[;&|`$<>(){}]/.test(command)) return null;
-    return `Bash:${word}`;
+    if (SHELL_SYNTAX.test(command)) return null;
+    const words = command.split(/[ \t]+/).filter(Boolean);
+    if (words.length === 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return null;
+    const first = words[0].split("/").pop();
+    if (!first || NEVER_ALWAYS.has(first) || first !== words[0]) return null;
+    return `Bash:${words.slice(0, 2).join(" ")}`;
   }
   if (tool === "WebFetch") {
     try {
-      return `WebFetch:${new URL(typeof input.url === "string" ? input.url : "").host}`;
+      const url = new URL(typeof input.url === "string" ? input.url : "");
+      return url.protocol === "https:" ? `WebFetch:${url.host}` : null;
     } catch {
       return null;
     }
@@ -209,6 +237,7 @@ export function alwaysScope(tool: string, input: Record<string, unknown>): strin
 /** The answer a card's option gives the worker. */
 export function answerForOption(optionId: string | null, note: string | null): PermitAnswer {
   if (optionId === "allow" || optionId === "always") return { behavior: "allow", ...(optionId === "always" ? { always: true } : {}), by: "operator" };
+  if (optionId === "deny-long") return { behavior: "deny", message: "The request was too long for the operator to review on a card. Don't retry it; find a shorter way, or finish without it.", by: "operator" };
   const message = note
     ? `The operator said no: ${note}`
     : "The operator said no. Don't try this again; finish without it, or end with a needs-you outcome if the task can't be done without it.";

@@ -76,6 +76,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
+        closeOrphanAsks(deps.store, slug, now());
         await resolveMerges(deps, slug, report, now);
         if (gate.state === "killed") {
           report.skipped = gate.reason;
@@ -189,7 +190,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           kind: "needs-you",
           questionKey: `permit:${workerId}:${ask.id}`,
           title: `${who} wants to ${action}`.slice(0, 200),
-          body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n").slice(0, 1000),
+          body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
           options: askOptions(ask.tool, ask.input),
           recommended: null
         }, at));
@@ -214,6 +215,19 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       // One bad question never stops the poll; the next poll tries again.
     }
   }
+}
+
+/**
+ * Closes a worker's open permission cards once no running worker can use the
+ * answer: its task was reset or restarted under a new worker, say. The ask
+ * itself needs no answer then; its worker is gone.
+ */
+function closeOrphanAsks(store: LoopStore, slug: string, at: Date): void {
+  const project = store.requireProject(slug);
+  const live = new Set(project.tasks.filter((task) => task.status === "running").map((task) => task.attempts.at(-1)?.workerId).filter((id): id is string => !!id));
+  const orphans = store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.questionKey.startsWith("permit:")
+    && !live.has(card.questionKey.split(":")[1] ?? ""));
+  for (const card of orphans) closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
 }
 
 function closeAskCard(store: LoopStore, cardId: string, note: string, at: Date): void {
@@ -654,6 +668,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
+        closeOrphanAsks(deps.store, slug, now());
         await resolveMerges(deps, slug, report, now);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;

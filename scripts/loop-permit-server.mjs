@@ -12,12 +12,14 @@
  * any repository.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
 const dir = process.env.ARCADIA_PERMIT_DIR;
 const waitMinutes = Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES, 10) : 240;
+/** The run's own deadline (ISO), so a question never outlives the run backstop. */
+const runDeadline = Date.parse(process.env.ARCADIA_PERMIT_DEADLINE ?? "");
 const pollMs = Number.parseInt(process.env.ARCADIA_PERMIT_POLL_MS ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_POLL_MS, 10) : 2000;
 /** "Allow for the rest of this run" answers, kept for this process (one worker run). */
 const always = [];
@@ -48,18 +50,29 @@ function fail(id, code, message) {
   send({ jsonrpc: "2.0", id, error: { code, message } });
 }
 
-/** What an "always" answer covers: a Bash command's first word, a web host, or the whole tool for a web search. */
+/**
+ * Commands that run other commands, or reach GitHub and Git, are never
+ * covered by "always": one yes to `gh issue view` must not cover `gh api ...merge`.
+ */
+export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget"]);
+/** Shell syntax that chains, substitutes or redirects: such a command is never covered by "always". */
+const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
+
+/** What an "always" answer covers: a command's first two words, a web host, or web search; null when it can't be scoped safely. */
 export function scopeOf(tool, input) {
   if (tool === "Bash") {
-    const words = String(input?.command ?? "").split(/\s+/).filter(Boolean);
-    const word = words.find((item) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(item)) ?? "";
-    // A compound command is never covered by an earlier "always": each part could be anything.
-    if (!word || /[;&|`$<>(){}]/.test(String(input?.command ?? ""))) return null;
-    return `Bash:${word}`;
+    const command = String(input?.command ?? "");
+    if (SHELL_SYNTAX.test(command)) return null;
+    const words = command.split(/[ \t]+/).filter(Boolean);
+    if (words.length === 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return null;
+    const first = words[0].split("/").pop();
+    if (!first || NEVER_ALWAYS.has(first) || first !== words[0]) return null;
+    return `Bash:${words.slice(0, 2).join(" ")}`;
   }
   if (tool === "WebFetch") {
     try {
-      return `WebFetch:${new URL(String(input?.url ?? "")).host}`;
+      const url = new URL(String(input?.url ?? ""));
+      return url.protocol === "https:" ? `WebFetch:${url.host}` : null;
     } catch {
       return null;
     }
@@ -82,11 +95,17 @@ function readAnswer(file) {
   }
 }
 
+/** Only the first answer counts: link() refuses to replace a file, so a late writer loses cleanly. */
 function writeOnce(file, value) {
-  if (existsSync(file)) return;
-  const temp = `${file}.${process.pid}.tmp`;
+  const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value)}\n`, "utf8");
-  renameSync(temp, file);
+  try {
+    linkSync(temp, file);
+  } catch {
+    // Someone answered first.
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 async function ask(args) {
@@ -100,7 +119,7 @@ async function ask(args) {
   const questionFile = path.join(dir, `${id}.json`);
   const answerFile = path.join(dir, `${id}.answer.json`);
   writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
-  const deadline = Date.now() + waitMinutes * 60_000;
+  const deadline = Math.min(Date.now() + waitMinutes * 60_000, Number.isNaN(runDeadline) ? Infinity : runDeadline);
   let touched = Date.now();
   for (;;) {
     const answer = readAnswer(answerFile);
@@ -113,6 +132,9 @@ async function ask(args) {
     }
     if (Date.now() > deadline) {
       writeOnce(answerFile, { behavior: "deny", by: "timeout", message: "No answer in time." });
+      // The operator may have answered in the same moment: the first answer on disk is the one that counts.
+      const final = readAnswer(answerFile);
+      if (final && final.by !== "timeout") continue;
       return decision("deny", input, `The operator didn't answer within ${waitMinutes} minutes. Finish without this, or end with a needs-you outcome that explains what you need.`);
     }
     // Waiting on the operator isn't going quiet: keep the question file fresh for the loop's stall check.

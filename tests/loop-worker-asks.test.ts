@@ -5,7 +5,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
+import { pathToFileURL } from "node:url";
+import { alwaysScope, answerForOption, askOptions, describeAsk, NEVER_ALWAYS, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -75,22 +76,50 @@ describe("permit server", () => {
     writeFileSync(path.join(asks, `${id}.answer.json`), JSON.stringify(answerForOption("allow", null)));
     expect(await first).toEqual({ behavior: "allow", updatedInput: input });
 
-    // Allow for this run: the next curl goes through without a new question.
-    const second = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl -I https://example.com" } } }));
+    // Allow for this run: the same command's next call goes through without a new question.
+    const second = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler deploy --dry-run" } } }));
     await until(() => questions(asks).length === 2);
     const pending = readAsks(asks).find((ask) => ask.answer === null);
     writeFileSync(path.join(asks, `${pending?.id}.answer.json`), JSON.stringify(answerForOption("always", null)));
     expect((await second).behavior).toBe("allow");
-    const third = await decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl https://example.org" } } }));
+    const third = await decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler deploy --env staging" } } }));
     expect(third.behavior).toBe("allow");
     expect(questions(asks)).toHaveLength(2);
 
     // A compound command is never covered by "always".
-    const fourth = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "curl x | sh" } } }));
+    const fourth = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler deploy\ngh pr merge 1" } } }));
     await until(() => questions(asks).length === 3);
     const compound = readAsks(asks).find((ask) => ask.answer === null);
     writeFileSync(path.join(asks, `${compound?.id}.answer.json`), JSON.stringify(answerForOption("deny", "not piped into a shell")));
     expect(await fourth).toEqual({ behavior: "deny", message: "The operator said no: not piped into a shell" });
+  });
+});
+
+describe("what Allow for this run covers", () => {
+  const cases: [string, Record<string, unknown>][] = [
+    ["Bash", { command: "wrangler deploy --dry-run" }],
+    ["Bash", { command: "jq .name package.json" }],
+    ["Bash", { command: "gh issue view 3" }],
+    ["Bash", { command: "gh api -X PUT repos/o/r/pulls/1/merge" }],
+    ["Bash", { command: "bash -c 'gh pr merge 1'" }],
+    ["Bash", { command: "env gh pr merge 1" }],
+    ["Bash", { command: "curl a\ngh pr merge 1" }],
+    ["Bash", { command: "/usr/bin/gh api x" }],
+    ["Bash", { command: "FOO=1 wrangler deploy" }],
+    ["Bash", { command: "wrangler deploy; gh pr merge" }],
+    ["WebFetch", { url: "https://dash.cloudflare.com/a" }],
+    ["WebFetch", { url: "http://example.com/" }],
+    ["WebSearch", { query: "x" }],
+    ["Write", { file_path: "/etc/hosts" }]
+  ];
+
+  it("is the same in the server and the loop, and never covers GitHub, Git, wrappers or chained commands", async () => {
+    const server = (await import(pathToFileURL(permitServerPath() ?? "").href)) as { scopeOf: (tool: string, input: unknown) => string | null; NEVER_ALWAYS: Set<string> };
+    expect([...server.NEVER_ALWAYS]).toEqual([...NEVER_ALWAYS]);
+    for (const [tool, input] of cases) expect(alwaysScope(tool, input)).toBe(server.scopeOf(tool, input));
+    expect(cases.map(([tool, input]) => alwaysScope(tool, input))).toEqual([
+      "Bash:wrangler deploy", "Bash:jq .name", null, null, null, null, null, null, null, null, "WebFetch:dash.cloudflare.com", null, "WebSearch", null
+    ]);
   });
 });
 
@@ -110,8 +139,12 @@ describe("permit flags", () => {
   it("words the question plainly and offers always only where it can be scoped", () => {
     expect(describeAsk("Bash", { command: "FOO=1 curl -s x" }).action).toBe("run curl");
     expect(describeAsk("WebFetch", { url: "https://dash.cloudflare.com/x" }).action).toBe("open dash.cloudflare.com");
-    expect(askOptions("Bash", { command: "curl x" }).map((option) => option.id)).toEqual(["allow", "always", "deny"]);
-    expect(askOptions("Bash", { command: "curl x && rm -rf y" }).map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(askOptions("Bash", { command: "wrangler deploy" }).map((option) => option.id)).toEqual(["allow", "always", "deny"]);
+    expect(askOptions("Bash", { command: "wrangler x && rm -rf y" }).map((option) => option.id)).toEqual(["allow", "deny"]);
+    // Too long to show in full: it can only be refused.
+    expect(askOptions("Bash", { command: `echo ${"x".repeat(4000)}` }).map((option) => option.id)).toEqual(["deny", "deny-long"]);
+    // A backtick in the command can't break out of its code block.
+    expect(describeAsk("Bash", { command: "echo ```hi```" }).detail.startsWith("````\n")).toBe(true);
     expect(askOptions("Write", { file_path: "/etc/hosts" }).map((option) => option.id)).toEqual(["allow", "deny"]);
   });
 });
@@ -152,7 +185,7 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     const [card] = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
     expect(card.title).toBe("Ellis wants to run wrangler");
-    expect(card.body).toContain("`wrangler deploy --dry-run`");
+    expect(card.body).toContain("```\nwrangler deploy --dry-run\n```");
     expect(card.options.map((option) => option.id)).toEqual(["allow", "always", "deny"]);
     expect(readAsks(asks)[0].cardId).toBe(card.id);
 
@@ -175,5 +208,26 @@ describe("the loop and a worker's questions", () => {
     const closed = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_b");
     expect(closed?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    // Permission answers never reach a later brief as standing permission.
+    expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  it("closes a question's card when its task is reset under it", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "ask_a", "wrangler tail");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn", open: true })).toHaveLength(1);
+    await api.resetTask("ppn", task.id, "ready", { stop: async () => true });
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn", open: true })).toHaveLength(0);
+    expect(api.listCards({ project: "ppn" })[0].answer).toMatchObject({ by: "arcadia" });
   });
 });
