@@ -113,7 +113,7 @@ export function Conversation({ project, people }: { project: FullProject; people
         {pending?.reply && <Message message={pending.reply} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
         {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
       </ol>
-      <div ref={end} />
+      <div ref={end} className="convo-end" />
       {/* The composer lives in the floating companion (components/Companion.tsx), folded until it's wanted. */}
       <button type="button" className="btn convo-reply" onClick={() => openCompanion({ open: true, slug })}>
         <ReplyGlyph />
