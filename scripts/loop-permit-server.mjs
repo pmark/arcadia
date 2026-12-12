@@ -52,23 +52,14 @@ function fail(id, code, message) {
 }
 
 /**
- * Commands that run other commands, or reach GitHub and Git, are never
- * covered by "always": one yes to `gh issue view` must not cover `gh api ...merge`.
+ * What an "always" answer covers: for a command, that exact command again and
+ * nothing else (the operator saw every character of it); a web host over
+ * https; or web search. null when it can't be scoped.
  */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill", "sed", "tar", "mv", "cp", "ln", "truncate", "install", "unzip", "tee", "git-lfs"]);
-/** Shell syntax that chains, substitutes or redirects: such a command is never covered by "always". */
-const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
-
-/** What an "always" answer covers: a command's first two words, a web host, or web search; null when it can't be scoped safely. */
 export function scopeOf(tool, input) {
   if (tool === "Bash") {
-    const command = String(input?.command ?? "");
-    if (SHELL_SYNTAX.test(command)) return null;
-    const words = command.split(/[ \t]+/).filter(Boolean);
-    if (words.length === 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return null;
-    const first = words[0].split("/").pop();
-    if (!first || NEVER_ALWAYS.has(first) || first !== words[0]) return null;
-    return `Bash:${words.slice(0, 2).join(" ")}`;
+    const command = String(input?.command ?? "").trim();
+    return command ? `Bash=${command}` : null;
   }
   if (tool === "WebFetch") {
     try {

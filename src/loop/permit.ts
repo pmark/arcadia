@@ -214,27 +214,21 @@ export function askOptions(tool: string, input: Record<string, unknown>): { id: 
   const options = [{ id: "allow", label: "Allow once", consequence: `The worker may ${action} this once, then carries on.` }];
   const scope = alwaysScope(tool, input);
   if (scope) {
-    const covers = scope.startsWith("Bash:") ? `any command starting "${scope.slice(5)}"` : scope.startsWith("WebFetch:") ? `any page on ${scope.slice(9)}` : "any web search";
-    options.push({ id: "always", label: "Allow for this run", consequence: `The worker may run ${covers} without asking until it finishes.` });
+    const covers = scope.startsWith("Bash=") ? "run this exact command again" : scope.startsWith("WebFetch:") ? `open any page on ${plain(scope.slice(9))}` : "search the web again";
+    options.push({ id: "always", label: "Allow for this run", consequence: `The worker may ${covers} without asking until it finishes.` });
   }
   options.push(deny);
   return options;
 }
 
-/** Mirrors NEVER_ALWAYS in scripts/loop-permit-server.mjs (a test keeps the two in step). */
-export const NEVER_ALWAYS = new Set(["gh", "git", "bash", "sh", "zsh", "dash", "fish", "env", "xargs", "sudo", "doas", "su", "timeout", "nohup", "nice", "exec", "eval", "command", "builtin", "time", "watch", "node", "npx", "pnpm", "npm", "yarn", "bun", "deno", "python", "python3", "perl", "ruby", "php", "ssh", "scp", "rsync", "find", "awk", "make", "osascript", "open", "security", "launchctl", "curl", "wget", "tsx", "pip", "pip3", "uv", "uvx", "cargo", "go", "docker", "kubectl", "rm", "dd", "chmod", "chown", "kill", "pkill", "sed", "tar", "mv", "cp", "ln", "truncate", "install", "unzip", "tee", "git-lfs"]);
+/** Shell syntax that chains, substitutes or redirects: such a command's card is headed "run a shell command". */
 const SHELL_SYNTAX = /[;&|`$<>(){}\\\n\r*?!~'"]/;
 
-/** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null when it can't be scoped safely. */
+/** Mirrors scopeOf in scripts/loop-permit-server.mjs: what an "always" answer covers, or null. A command is covered only exactly. */
 export function alwaysScope(tool: string, input: Record<string, unknown>): string | null {
   if (tool === "Bash") {
-    const command = typeof input.command === "string" ? input.command : "";
-    if (SHELL_SYNTAX.test(command)) return null;
-    const words = command.split(/[ \t]+/).filter(Boolean);
-    if (words.length === 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return null;
-    const first = words[0].split("/").pop();
-    if (!first || NEVER_ALWAYS.has(first) || first !== words[0]) return null;
-    return `Bash:${words.slice(0, 2).join(" ")}`;
+    const command = typeof input.command === "string" ? input.command.trim() : "";
+    return command ? `Bash=${command}` : null;
   }
   if (tool === "WebFetch") {
     try {

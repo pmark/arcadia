@@ -101,7 +101,8 @@ export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch
 function headline(cards: DecisionCard[]): string {
   const count = (kind: CardKind) => cards.filter((card) => card.kind === kind).length;
   const parts: string[] = [];
-  const needs = count("needs-you");
+  // A question Arcadia already closed (a worker's that ended, say) needs nobody.
+  const needs = cards.filter((card) => card.kind === "needs-you" && card.answer === null).length;
   const done = count("done");
   const failed = count("failed");
   if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);

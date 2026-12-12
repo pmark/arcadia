@@ -243,7 +243,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // Anything outside the allow list becomes a question on a card instead of a quiet refusal (permit.ts).
     const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
     const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
-    const asks = this.options.command ? [] : permitFlags(dir, base, process.execPath, deadline);
+    let asks: string[] = [];
+    try {
+      asks = this.options.command ? [] : permitFlags(dir, base, process.execPath, deadline);
+    } catch {
+      // Couldn't set up asking: the worker still runs, and is refused quietly as before.
+    }
     const quoted = this.commandFor(request.task, sessionId ? { id: sessionId, resume: !!resume } : undefined, asks).map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts).

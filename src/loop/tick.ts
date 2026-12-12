@@ -204,13 +204,17 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         if (card.answer) {
           const delivered = writeAskAnswer(dir, ask.id, answerForOption(card.answer.optionId, card.answer.note));
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
-          if (!delivered && card.answer.optionId !== "deny") noteOnCard(deps.store, card.id, "The worker had already been told no (no answer in time), so this answer had no effect.");
+          if (!delivered && card.answer.optionId !== "deny") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
         } else if (ended) {
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
         }
       } else if (!card.answer) {
-        const why = ask.answer.by === "timeout" ? "Nobody answered in time, so the worker was told no." : "The worker finished before you answered, so nothing was allowed.";
+        const why = ask.answer.by === "timeout"
+          ? "Nobody answered in time, so the worker was told no."
+          : ask.answer.message === "The worker stopped waiting."
+            ? "The worker stopped waiting for this answer, so nothing was allowed."
+            : "The worker finished before you answered, so nothing was allowed.";
         closeAskCard(deps.store, card.id, why, at);
       }
     } catch {

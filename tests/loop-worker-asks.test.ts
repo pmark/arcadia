@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { pathToFileURL } from "node:url";
-import { alwaysScope, answerForOption, askOptions, describeAsk, NEVER_ALWAYS, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
+import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks } from "../src/loop/permit.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -81,7 +81,7 @@ describe("permit server", () => {
     const pending = readAsks(asks).find((ask) => ask.answer === null);
     writeFileSync(path.join(asks, `${pending?.id}.answer.json`), JSON.stringify(answerForOption("always", null)));
     expect((await second).behavior).toBe("allow");
-    const third = await decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler deploy --env staging" } } }));
+    const third = await decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: { command: "wrangler deploy --dry-run" } } }));
     expect(third.behavior).toBe("allow");
     expect(questions(asks)).toHaveLength(2);
 
@@ -130,12 +130,14 @@ describe("what Allow for this run covers", () => {
     ["Write", { file_path: "/etc/hosts" }]
   ];
 
-  it("is the same in the server and the loop, and never covers GitHub, Git, wrappers or chained commands", async () => {
-    const server = (await import(pathToFileURL(permitServerPath() ?? "").href)) as { scopeOf: (tool: string, input: unknown) => string | null; NEVER_ALWAYS: Set<string> };
-    expect([...server.NEVER_ALWAYS]).toEqual([...NEVER_ALWAYS]);
+  it("is the same in the server and the loop, and covers a command only exactly", async () => {
+    const server = (await import(pathToFileURL(permitServerPath() ?? "").href)) as { scopeOf: (tool: string, input: unknown) => string | null };
     for (const [tool, input] of cases) expect(alwaysScope(tool, input)).toBe(server.scopeOf(tool, input));
+    // A command is covered only exactly: one yes never covers different arguments.
     expect(cases.map(([tool, input]) => alwaysScope(tool, input))).toEqual([
-      "Bash:wrangler deploy", "Bash:jq .name", null, null, null, null, null, null, null, null, "WebFetch:dash.cloudflare.com", null, "WebSearch", null
+      "Bash=wrangler deploy --dry-run", "Bash=jq .name package.json", "Bash=gh issue view 3", "Bash=gh api -X PUT repos/o/r/pulls/1/merge",
+      "Bash=bash -c 'gh pr merge 1'", "Bash=env gh pr merge 1", "Bash=curl a\ngh pr merge 1", "Bash=/usr/bin/gh api x", "Bash=FOO=1 wrangler deploy",
+      "Bash=wrangler deploy; gh pr merge", "WebFetch:dash.cloudflare.com", null, "WebSearch", null
     ]);
   });
 });
@@ -157,7 +159,7 @@ describe("permit flags", () => {
     expect(describeAsk("Bash", { command: "FOO=1 curl -s x" }).action).toBe("run curl");
     expect(describeAsk("WebFetch", { url: "https://dash.cloudflare.com/x" }).action).toBe("open dash.cloudflare.com");
     expect(askOptions("Bash", { command: "wrangler deploy" }).map((option) => option.id)).toEqual(["allow", "always", "deny"]);
-    expect(askOptions("Bash", { command: "wrangler x && rm -rf y" }).map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(describeAsk("Bash", { command: "wrangler x && rm -rf y" }).action).toBe("run a shell command");
     // Too long to show in full: it can only be refused.
     expect(askOptions("Bash", { command: `echo ${"x".repeat(4000)}` }).map((option) => option.id)).toEqual(["deny", "deny-long"]);
     // A backtick in the command can't break out of its code block.
