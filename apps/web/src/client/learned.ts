@@ -29,6 +29,17 @@ export function httpLearned(base = ""): LearnedClient {
 }
 
 let fixture: LearnedClient | null = null;
+/** One read at a time per view: every mark and list on the page shares it when a change sends them all to read again. */
+const inflight = new Map<string, Promise<LearnedView | null>>();
+const shared = (client: LearnedClient, project?: string): Promise<LearnedView | null> => {
+  const key = project ?? "";
+  let p = inflight.get(key);
+  if (!p) {
+    p = client.view(project).finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  return p;
+};
 const CHANGED = "arcadia:learned";
 
 /**
@@ -44,8 +55,7 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
   useEffect(() => {
     let live = true;
     const read = () => {
-      void client.current
-        .view(project)
+      void shared(client.current, project)
         .then((v) => {
           if (!live) return;
           setView(v);

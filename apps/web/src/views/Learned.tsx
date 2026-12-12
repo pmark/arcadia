@@ -65,9 +65,11 @@ const useTitles = () => {
 const shortDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 /** "Just PPN | Everywhere" for a Project learning; nothing for Arcadia's own. */
-function ScopeSwitch({ learning, title, onChange, busy }: { learning: Learning; title: (slug: string) => string; onChange: (scope: LearningScope) => void; busy: boolean }) {
+function ScopeSwitch({ learning, title, onChange, busy, viewing }: { learning: Learning; title: (slug: string) => string; onChange: (scope: LearningScope) => void; busy: boolean; viewing?: string }) {
   if (learning.scope === "arcadia") return null;
   const home = learning.source.ref.project;
+  // A Project's own views offer only its own learnings' scope: one learned elsewhere is never pinned to that other Project from here.
+  if (viewing !== undefined && home !== viewing) return null;
   const here: LearningScope = `project:${home}`;
   return (
     <div className="seg learned-scope" role="group" aria-label="Where it applies">
@@ -100,10 +102,11 @@ function useAct(act: ReturnType<typeof useLearned>["act"]) {
 
 /** The ✦ and ↺ marks a reply carries, each opening in place. */
 export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: string }) {
-  const { view, act } = useLearned(slug);
+  const { view, state, act } = useLearned(slug);
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const { busy, error, run } = useAct(act);
+  const unread = state === "error" ? "Couldn't read what's been learned; try again in a moment." : state === "off" ? "Learning is off on this host." : null;
   const now = (id: string) => view?.learnings.find((l) => l.id === id);
   const saved = marks.filter((m) => m.change !== "applied" && m.change !== "proposed");
   const proposed = marks.filter((m) => m.change === "proposed");
@@ -132,7 +135,7 @@ export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: stri
             </p>
             {more && l && (
               <>
-                <ScopeSwitch learning={l} title={title} busy={busy} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />
+                <ScopeSwitch learning={l} title={title} busy={busy} viewing={slug} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />
                 <SourceLine learning={l} title={title} />
               </>
             )}
@@ -168,7 +171,7 @@ export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: stri
                 {isOpen && (
                   <span id={id} className="learned-detail stack">
                     <q>{l?.text ?? m.text}</q>
-                    {l && !gone && <ScopeSwitch learning={l} title={title} busy={busy} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />}
+                    {l && !gone && <ScopeSwitch learning={l} title={title} busy={busy} viewing={slug} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />}
                     <span className="row learned-actions">
                       {l && !gone && m.change !== "forgotten" && (
                         <button type="button" className="btn" disabled={busy} onClick={() => run({ id: l.id, act: "forget" })}>
@@ -219,9 +222,9 @@ export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: stri
           )}
         </div>
       )}
-      {error && (
+      {(error ?? (proposed.length > 0 && unread)) && (
         <p className="t-small learned-error" role="alert">
-          {error}
+          {error ?? unread}
         </p>
       )}
     </div>
@@ -268,12 +271,12 @@ function UseLine({ learning: l }: { learning: Learning }) {
 }
 
 /** One learning: a line until opened, then its words (editable), source, use, scope and what can be done. */
-function LearningRow({ learning: l, open, onToggle, act, title, readOnly }: { learning: Learning; open: boolean; onToggle: () => void; act: ReturnType<typeof useLearned>["act"]; title: (slug: string) => string; readOnly?: string }) {
+function LearningRow({ learning: l, open, onToggle, act, title, readOnly, slug }: { learning: Learning; open: boolean; onToggle: () => void; act: ReturnType<typeof useLearned>["act"]; title: (slug: string) => string; readOnly?: string; slug?: string }) {
   const { busy, error, run } = useAct(act);
   const [text, setText] = useState(l.text);
   const id = useId();
   const doubted = l.state === "doubted";
-  const label = `${KIND_WORD[l.kind]}: ${l.text}${doubted ? ", doubted" : ""}${l.use.count ? `, used ${l.use.count} ${l.use.count === 1 ? "time" : "times"}` : ""}`;
+  const label = `${KIND_WORD[l.kind]}: ${l.text}${doubted ? ", doubted (?)" : ""}${l.use.count ? `, used ${l.use.count} ${l.use.count === 1 ? "time" : "times"}` : ""}`;
   return (
     <li className="learned-row-wrap" data-open={open || undefined}>
       <button type="button" className="learned-row" aria-expanded={open} aria-controls={id} aria-label={label} onClick={onToggle}>
@@ -312,7 +315,7 @@ function LearningRow({ learning: l, open, onToggle, act, title, readOnly }: { le
             <p className="t-small">{readOnly}</p>
           ) : (
             <>
-              {l.state !== "retired" && <ScopeSwitch learning={l} title={title} busy={busy} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />}
+              {l.state !== "retired" && <ScopeSwitch learning={l} title={title} busy={busy} viewing={slug} onChange={(scope) => run({ id: l.id, act: "rescope", scope })} />}
               <div className="row learned-actions">
                 {l.state === "proposed" && (
                   <>
@@ -399,7 +402,7 @@ export function LearnedList({ slug }: { slug: string }) {
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   if (state === "off") return <p className="panel learned-empty">Learning is off on this host.</p>;
-  if (!view) return <Reading what="what's been learned" />;
+  if (!view) return state === "error" ? <p className="panel learned-empty" role="alert">Couldn't read what's been learned. It tries again when something changes.</p> : <Reading what="what's been learned" />;
   const now = new Date();
   const mine = view.learnings.filter((l) => l.scope !== "everywhere");
   // What waits here: proposals for this Project, and those noticed here for everywhere.
@@ -409,9 +412,9 @@ export function LearnedList({ slug }: { slug: string }) {
   const quiet = mine.filter((l) => isQuiet(l, now));
   const retired = mine.filter((l) => l.state === "retired");
   const row = (l: Learning, readOnly?: string) => (
-    <LearningRow key={l.id} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} readOnly={readOnly} />
+    <LearningRow key={`${l.id}:${l.text}`} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} readOnly={readOnly} slug={slug} />
   );
-  if (view.learnings.filter((l) => l.state !== "retired").length === 0 && retired.length === 0) {
+  if (toConfirm.length + inUse.length + everywhere.length + quiet.length + retired.length === 0) {
     return <p className="panel learned-empty">Nothing learned here yet. Say “remember…” and Rowan keeps it.</p>;
   }
   return (
@@ -446,11 +449,15 @@ export function LearnedPortfolio() {
   const title = useTitles();
   const [open, setOpen] = useState<string | null>(null);
   const week = Date.now() - 7 * 86_400_000;
-  if (state === "off")
+  if (state === "off" || (state === "error" && !view))
     return (
       <div className="learned-page stack">
-        <h1 className="t-title">Learned</h1>
-        <p className="panel learned-empty">Learning is off on this host.</p>
+        <header className="row learned-page-head panel">
+          <h1 className="t-title grow">Learned</h1>
+        </header>
+        <p className="panel learned-empty" role={state === "error" ? "alert" : undefined}>
+          {state === "off" ? "Learning is off on this host." : "Couldn't read what's been learned. It tries again when something changes."}
+        </p>
       </div>
     );
   if (!view) return <Reading what="what's been learned" />;
@@ -462,14 +469,15 @@ export function LearnedPortfolio() {
   const everywhere = live.filter((l) => l.scope === "everywhere" && l.state !== "proposed");
   const problems = live.filter((l) => l.scope === "arcadia");
   const projects = [...new Set(live.map((l) => scopeProject(l.scope)).filter((s): s is string => !!s))].sort((a, b) => title(a).localeCompare(title(b)));
-  const row = (l: Learning) => <LearningRow key={l.id} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} />;
+  const row = (l: Learning) => <LearningRow key={`${l.id}:${l.text}`} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} />;
   const summary = [newThisWeek ? `${newThisWeek} learned` : "", usedThisWeek ? `${usedThisWeek} used` : ""].filter(Boolean).join(", ");
   return (
     <div className="learned-page stack">
       <header className="row learned-page-head panel">
         <h1 className="t-title grow">Learned</h1>
         {summary && (
-          <span className="learned-week" aria-label={`This week: ${summary}`}>
+          <span className="learned-week">
+            <span className="sr-only">This week: {summary}</span>
             <span aria-hidden="true">This week</span>
             {newThisWeek > 0 && (
               <span aria-hidden="true">
