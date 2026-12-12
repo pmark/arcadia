@@ -177,8 +177,10 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
               onClick={() => pick(item)}
             >
               {item.status ? <StatusGlyph status={item.status} size="sm" /> : <span className="sz-sm" aria-hidden="true" />}
-              <span className="grow">{item.label}</span>
-              <span className="t-label">{item.where}</span>
+              <span className="switch-text">
+                <span className="switch-label">{item.label}</span>
+                <span className="t-label switch-where">{item.where}</span>
+              </span>
             </li>
           ))}
           {shown.length === 0 && <li className="empty">Nothing matches “{query}”.</li>}

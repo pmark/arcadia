@@ -3097,3 +3097,59 @@ main[data-labs] {
     padding: var(--space-gap-related) var(--space-inset-control);
   }
 }
+
+/* ---------- Quinn's phone check (2026-12-12) ---------- */
+/* Overlays the eye reads through: an opaque base under the raised surface (a blurred parent stops their own blur). */
+.more-panel,
+.switcher {
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+/* Go to: the place sits under its title, so a long place never squeezes the title on a phone. */
+.switch-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-gap-related);
+}
+.switch-label {
+  flex: 1;
+  min-width: 0;
+}
+.switch-where {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .switch-text {
+    flex-direction: column;
+    gap: 0;
+    padding-block: var(--space-gap-tight);
+  }
+  .switch-where {
+    max-width: 100%;
+  }
+}
+/* Every tab and toggle is a full target. */
+.seg button,
+.seg .seg-item {
+  min-height: var(--size-target-min);
+}
+.tile-new,
+.record > summary,
+.msg[data-from="system"] details > summary {
+  min-height: var(--size-target-min);
+  display: flex;
+  align-items: center;
+}
+/* A paused tile dims its marks and bar, never its words (opacity on text failed contrast). */
+.tile[data-paused] {
+  opacity: 1;
+}
+.tile[data-paused] .mark,
+.tile[data-paused] .taskbar {
+  opacity: var(--state-stale);
+}

@@ -361,7 +361,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
-                      <Mark brand={proj.brand} size="md" fallback={proj.title} />
+                      <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                     </Scope>
                   )}
                   <span className="step-title">{c.title}</span>
@@ -491,7 +491,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
       <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
         <h2 className="board-project-head" style={{ margin: 0 }}>
           <button type="button" className="project-toggle" aria-expanded={expanded} aria-controls={`${id}-body`} onClick={() => setExpanded((v) => !v)}>
-            <Mark brand={brand} size="md" fallback={project.title} />
+            <Mark brand={brand} size="md" fallback={project.title} decorative />
             <span id={id} className="t-heading project-name">
               {project.title}
             </span>

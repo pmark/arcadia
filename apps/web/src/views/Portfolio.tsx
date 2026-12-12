@@ -95,7 +95,7 @@ function ProjectTile({ project }: { project: ProjectSummary }) {
         aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} cards` : ""}. ${project.summary ?? ""}`}
       >
         <div className="tile-head">
-          <Mark brand={project.brand} size="lg" fallback={project.title} />
+          <Mark brand={project.brand} size="lg" fallback={project.title} decorative />
           <div className="grow">
             <div className="t-heading">{project.title}</div>
             <StatusPair status={project.health} size="sm" word={project.paused ? "Paused" : undefined} />
