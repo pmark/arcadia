@@ -15,6 +15,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, rea
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
 import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
@@ -79,9 +80,28 @@ const preflightCache = new Map<string, null>();
 export function managedHooksOnly(env: NodeJS.ProcessEnv): string | null {
   for (const file of ["/etc/codex/requirements.toml", path.join(codexHome(env), "requirements.toml")]) {
     const text = readHead(file, 256 * 1024);
-    if (/^\s*allow_managed_hooks_only\s*=\s*true\b/m.test(text)) return file;
+    if (text && requiresManagedHooks(text)) return file;
   }
   return null;
+}
+
+/** True when the TOML sets allow_managed_hooks_only = true under any spelling (quoted, dotted, in a table). A file that won't parse counts when the key appears at all: refuse rather than guess. */
+function requiresManagedHooks(text: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = parseToml(text);
+  } catch {
+    return /allow_managed_hooks_only/.test(text);
+  }
+  const seen = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+      if (key === "allow_managed_hooks_only" && inner === true) return true;
+      if (seen(inner)) return true;
+    }
+    return false;
+  };
+  return seen(parsed);
 }
 
 /** Codex's thread ids are UUIDs; anything else is ignored. */

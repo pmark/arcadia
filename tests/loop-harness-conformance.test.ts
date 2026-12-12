@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
-import { CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml } from "../src/loop/harness/codex.js";
+import { CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, managedHooksOnly } from "../src/loop/harness/codex.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
@@ -264,6 +264,23 @@ describe("Codex adapter", () => {
     const home = tempDir();
     writeFileSync(path.join(home, "requirements.toml"), "allow_managed_hooks_only = true\n");
     expect(codexHarness.preflight({ PATH: "", CODEX_HOME: home })).toMatch(/only managed hooks/);
+  });
+
+  it.each([
+    ['"allow_managed_hooks_only" = true\n'],
+    ["[hooks]\nallow_managed_hooks_only = true\n"],
+    ["hooks.'allow_managed_hooks_only' = true\n"],
+    ["allow_managed_hooks_only = = broken\n"],
+  ])("reads managed-hooks-only in any TOML spelling: %j", (toml) => {
+    const home = tempDir();
+    writeFileSync(path.join(home, "requirements.toml"), toml);
+    expect(managedHooksOnly({ CODEX_HOME: home })).toBe(path.join(home, "requirements.toml"));
+  });
+
+  it("lets a host through when managed-hooks-only is false", () => {
+    const home = tempDir();
+    writeFileSync(path.join(home, "requirements.toml"), "allow_managed_hooks_only = false\n");
+    expect(managedHooksOnly({ CODEX_HOME: home })).toBeNull();
   });
 });
 
