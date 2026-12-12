@@ -576,6 +576,14 @@ a {
 .plain-fact dd {
   margin: 0;
 }
+/* The exact request on an ask that isn't routine: compact, wrapping, never scrolled out of sight. */
+.plain-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  color: var(--color-ink-secondary);
+}
 .seal {
   display: flex;
   align-items: center;

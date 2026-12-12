@@ -56,6 +56,8 @@ export function DecisionCardView({
   const recordOnly = !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
+  // Only a routine ask folds its exact request away: anything else keeps it in view, one compact line above the options.
+  const exact = plain && plain.tier !== "routine" && !sealed ? firstFence(card.body) : null;
 
   // The technical request stays one tap away: the card's own title and the worker's exact words.
   const details = plain && (
@@ -76,6 +78,11 @@ export function DecisionCardView({
         </h3>
       </div>
       {plain && !sealed && <PlainFacts plain={plain} />}
+      {exact && (
+        <code className="plain-command t-small">
+          {exact}
+        </code>
+      )}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
       {card.body && (!compact || permit) && !recordOnly && !plain && <Markdown text={card.body} compact className="t-small" />}
 
@@ -179,6 +186,12 @@ export function DecisionCardView({
   ) : (
     body
   );
+}
+
+/** The first fenced block of a card's body: a permission card's exact command, file or address (src/loop/permit.ts describeAsk). */
+export function firstFence(body: string): string | null {
+  const match = /(?:^|\n)(`{3,})[^\n`]*\n([\s\S]*?)\n\1(?:\n|$)/.exec(body);
+  return match && match[2].trim() ? match[2] : null;
 }
 
 /** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */

@@ -239,7 +239,8 @@ const PHRASE: Partial<Record<Kind, string>> = {
 function bashRow(command: string, context: PlainContext): PlainAsk {
   const pieces = splitCommand(command);
   if (!pieces || pieces.length === 0) return unknown();
-  const classified = pieces.map((words) => classify(words, context));
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+  const classified = pieces.map((words) => classify(words, where));
   const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
   switch (gravest.kind) {
     case "unknown":
@@ -430,59 +431,114 @@ export function splitCommand(command: string): string[][] | null {
   return pieces;
 }
 
-const LOOK = new Set(["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "echo", "which", "sort", "uniq", "diff", "file", "stat", "tree", "du", "df", "date", "true", "basename", "dirname", "realpath", "cut", "tr", "less", "jq", "type", "nl"]);
+/**
+ * Programs that only read, with the flags each may take. A flag outside its
+ * list (one that runs a program, writes a file or pages output) makes the
+ * piece unknown. `paths` says which plain arguments name files: those must be
+ * inside the worker's own copy. "pattern" skips the first one (a search
+ * pattern) unless -e/-f name the pattern instead.
+ */
+const LOOK: Record<string, { flags: RegExp; paths: "all" | "none" | "pattern" | "filter"; max?: number }> = {
+  pwd: { flags: /^-[LP]$/, paths: "none", max: 0 },
+  true: { flags: /^$/, paths: "none", max: 0 },
+  ls: { flags: /^-[A-Za-z1]+$|^--(all|almost-all|long|human-readable|recursive|reverse|classify|directory|size|color(=\w+)?|sort=\w+|time=\w+)$/, paths: "all" },
+  cat: { flags: /^-[AbeEnstTuv]+$|^--(number|number-nonblank|show-all|show-ends|show-tabs|squeeze-blank)$/, paths: "all" },
+  head: { flags: /^-(\d+|[nc]\d*|[qvz])$|^--(lines|bytes)=\d+$|^--(quiet|silent|verbose)$/, paths: "all" },
+  tail: { flags: /^-(\d+|[nc]\+?\d*|[qvfFz])$|^--(lines|bytes)=\+?\d+$|^--(quiet|silent|verbose|follow)$/, paths: "all" },
+  wc: { flags: /^-[lwcmL]+$|^--(lines|words|bytes|chars|max-line-length)$/, paths: "all" },
+  grep: {
+    flags: /^-[ABCEFGHILPRUVZabcefhilmnoqrsuvwxyz0-9]+$|^--(include|exclude|exclude-dir|color|colour)=[^=]+$|^--(color|colour|line-number|ignore-case|count|files-with-matches|files-without-match|recursive|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|quiet|silent|no-messages|null)$|^--(max-count|context|after-context|before-context)=\d+$/,
+    paths: "pattern"
+  },
+  rg: {
+    flags: /^-[ABCcefFgHhiIjlLMmNnoqrSsTtUuvwx0-9]+$|^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|sort|sortr|color|colors|max-columns|max-filesize|replace|regexp|file)(=[^=]+)?$|^--(files|files-with-matches|files-without-match|count|count-matches|line-number|no-line-number|no-heading|heading|hidden|no-ignore|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|json|vimgrep|follow|multiline|no-filename|with-filename|quiet|null|trim|stats|type-list|pcre2|unrestricted|no-messages|column)$/,
+    paths: "pattern"
+  },
+  sort: { flags: /^-([bdfgiMhnRrsuVz]+|k[\d.,a-zA-Z]*|t.?)$|^--(reverse|numeric-sort|unique|ignore-case|version-sort|human-numeric-sort|general-numeric-sort|month-sort|stable|zero-terminated|key=[\w.,]+|field-separator=.)$/, paths: "all" },
+  // "uniq in out" writes its second file: one file at most.
+  uniq: { flags: /^-[cdiuz]+$|^--(count|repeated|ignore-case|unique)$/, paths: "all", max: 1 },
+  diff: { flags: /^-[abBdEiNpqrstTuUwy0-9]+$|^--(unified(=\d+)?|recursive|brief|new-file|text|side-by-side|color(=\w+)?|ignore-[a-z-]+)$/, paths: "all" },
+  file: { flags: /^-[bhiL]+$|^--(brief|mime|mime-type|mime-encoding|dereference)$/, paths: "all" },
+  stat: { flags: /^-[cfLt]+$|^--(format|printf)=.*$|^--(dereference|terse|file-system)$/, paths: "all" },
+  tree: { flags: /^-[adfilLpsughDFCnJPI]+$|^--(dirsfirst|noreport|gitignore|charset=\w+)$/, paths: "all" },
+  du: { flags: /^-[hsackmxbL]+$|^-d\d*$|^--(max-depth=\d+|summarize|human-readable|apparent-size)$/, paths: "all" },
+  df: { flags: /^-[hkTPaim]+$/, paths: "all" },
+  echo: { flags: /^-[neE]+$/, paths: "none" },
+  which: { flags: /^-[as]+$/, paths: "none" },
+  type: { flags: /^-[aftpP]+$/, paths: "none" },
+  basename: { flags: /^-[asz]+$|^--suffix=.*$/, paths: "none" },
+  dirname: { flags: /^-z$/, paths: "none" },
+  realpath: { flags: /^-[emsLPqz]+$/, paths: "all" },
+  cut: { flags: /^-[bcdfsnz].*$|^--(delimiter|fields|characters|bytes|output-delimiter)=.*$|^--(complement|only-delimited)$/, paths: "all" },
+  tr: { flags: /^-[cdsCt]+$/, paths: "none" },
+  jq: { flags: /^-[rcjnsSeaCMR]+$|^--(raw-output|compact-output|sort-keys|slurp|null-input|tab|join-output|raw-input|exit-status|ascii-output|indent|arg|argjson)$/, paths: "filter" },
+  nl: { flags: /^-[bdfhilnsvw].*$/, paths: "all" }
+};
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const TEST_SCRIPTS = /^(test|tests|e2e|test:[\w:.-]+|spec)$/;
 const CHECK_SCRIPTS = /^(lint|typecheck|type-check|check|tsc|format:check|lint:[\w:.-]+|typecheck:[\w:.-]+|check:[\w:.-]+)$/;
 const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
-const LIVE_SCRIPTS = /^(deploy|deploy:[\w:.-]+|release|release:[\w:.-]+|publish|publish:[\w:.-]+|ship)$/;
+/** A script whose name speaks of going live goes live, whatever else its name says ("build:deploy", "test:release"). */
+const LIVE_WORDS = /deploy|release|publish|ship|prod/i;
 const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
 const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
 /** Programs that read secrets or sign in. */
 const KEY_PROGRAMS = new Set(["security", "ssh-keygen", "ssh-add", "gpg", "op", "pass", "printenv", "env", "keychain", "aws", "gcloud", "az", "doctl"]);
 /** Programs that change Arcadia itself or the agent's permissions. */
 const RULES_PROGRAMS = new Set(["arcadia", "claude", "codex", "opencode", "sudo", "su", "chmod", "chown", "crontab", "launchctl", "systemctl"]);
+/** Settings a command may carry in front ("CI=1 pnpm test"). Any other (PATH, NODE_OPTIONS, …) can change what runs. */
+const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "NO_COLOR"]);
 
-function classify(raw: string[], context: PlainContext): Piece {
-  // Skip leading VAR=value assignments, so "CI=1 pnpm test" reads as pnpm. An assignment can carry a secret; that is still a setting, not a program.
+/**
+ * Where a command's pieces may be running: every folder, relative to the
+ * worker's own copy ("" is its top), that a `cd` earlier in the command may
+ * have left it in. A `cd` adds to the set rather than replacing it, since a
+ * failed `cd`, `||` or a pipe can leave a later piece where it was.
+ */
+interface Where {
+  root: string | null;
+  cwds: string[];
+}
+
+function classify(raw: string[], where: Where): Piece {
   let words = raw;
   while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
-    if (/(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE)/i.test(words[0])) return { kind: "keys" };
+    const setting = words[0].slice(0, words[0].indexOf("="));
+    if (/(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE|AUTH|CREDENTIAL)/i.test(setting)) return { kind: "keys" };
+    if (!SAFE_SETTINGS.has(setting)) return { kind: "unknown" };
     words = words.slice(1);
   }
   if (words.length === 0) return { kind: "look" };
   const [program, ...args] = words;
-  const name = program.replace(/^.*\//, "");
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
+  if (program === "cd") return cdPiece(args, where);
+  const piece = classifyProgram(program, args, where);
+  // Anything that would pass as harmless names only files inside its own copy: a config, a plugin or an output elsewhere runs or writes there.
+  if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message") && !argsStayInside(program, args, where)) return { kind: "unknown" };
+  return piece;
+}
+
+function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
-    return { kind: "delete", own: targets.every((target) => ownPath(target, context)) };
+    return { kind: "delete", own: targets.every((target) => ownPath(target, where)) };
   }
   if (name === "mkdir" || name === "touch" || name === "cp" || name === "mv" || name === "ln") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
-    if (!targets.every((target) => ownPath(target, context))) return { kind: "outside" };
+    if (targets.some((target) => secretFile(target))) return { kind: "keys" };
+    if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
     if (targets.some((target) => rulesFile(target))) return { kind: "rules" };
     return { kind: "files" };
   }
-  if (LOOK.has(name)) {
-    if (name === "cd") return { kind: "look" };
-    // A file argument that holds secrets is a key, even to read.
-    if (args.some((arg) => secretFile(arg))) return { kind: "keys" };
-    return { kind: "look" };
-  }
-  if (name === "find") {
-    if (args.some((arg) => /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(arg))) return { kind: "unknown" };
-    return { kind: "look" };
-  }
-  if (name === "sed") {
-    if (args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place"))) return { kind: "unknown" };
-    return args.includes("-n") || args.includes("--quiet") ? { kind: "look" } : { kind: "unknown" };
-  }
+  if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
+  if (name === "find") return findPiece(args, where);
+  // Only "sed -n '10,40p' file": any other script can write files (w) or run programs (e).
+  if (name === "sed") return args.length >= 2 && args[0] === "-n" && /^\d+(,(\d+|\$))?p$/.test(args[1]) && args.slice(2).every((arg) => !arg.startsWith("-")) ? readPaths(args.slice(2), where) : { kind: "unknown" };
   if (name === "git") return gitPiece(args);
   if (name === "gh") return ghPiece(args);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
@@ -514,9 +570,94 @@ function classify(raw: string[], context: PlainContext): Piece {
   return { kind: "unknown" };
 }
 
+/** "cd somewhere": fine while every place it may lead stays inside its own copy; otherwise nothing after it can be read. */
+function cdPiece(args: string[], where: Where): Piece {
+  if (args.length !== 1 || args[0].startsWith("-")) return { kind: "unknown" };
+  const reached = resolveAll(args[0], where);
+  if (!reached) return { kind: "unknown" };
+  where.cwds = [...new Set([...where.cwds, ...reached])];
+  return { kind: "look" };
+}
+
+function lookPiece(name: string, args: string[], where: Where): Piece {
+  const rule = LOOK[name];
+  const { flags, plain } = splitArgs(args);
+  if (!flags.every((flag) => rule.flags.test(flag))) return { kind: "unknown" };
+  if (rule.max !== undefined && plain.length > rule.max) return { kind: "unknown" };
+  if (rule.paths === "none") return { kind: "look" };
+  let files = plain;
+  if (rule.paths === "pattern" && !flags.some((flag) => /^-[A-Za-z0-9]*[ef]/.test(flag) || /^--(regexp|file)\b/.test(flag))) files = plain.slice(1);
+  if (rule.paths === "filter") {
+    // jq can print the environment, where passwords and keys live.
+    if (plain.length > 0 && /\benv\b|\$ENV|\$__loc__|input_filename/.test(plain[0])) return { kind: "keys" };
+    files = plain.slice(1);
+  }
+  return readPaths(files, where);
+}
+
+/** Reading files: a secret is a key, anything outside its own copy is more than one sentence can say. */
+function readPaths(files: string[], where: Where): Piece {
+  if (files.some((file) => secretFile(file))) return { kind: "keys" };
+  return files.every((file) => resolveAll(file, where) !== null) ? { kind: "look" } : { kind: "unknown" };
+}
+
+/** find with only tests that read: no -exec, -delete, -fprint, -ok … */
+function findPiece(args: string[], where: Where): Piece {
+  const TESTS = /^-(name|iname|path|ipath|wholename|iwholename|type|maxdepth|mindepth|newer|mtime|mmin|size|empty|not|o|or|a|and|print|print0|prune|regex|iregex|follow|L|H|P)$/;
+  if (!args.every((arg) => !arg.startsWith("-") || TESTS.test(arg))) return { kind: "unknown" };
+  if (args.includes("!")) return { kind: "unknown" };
+  // The starting folders come before the first test; a test's value (a name pattern) isn't a folder.
+  const start = args.slice(0, args.findIndex((arg) => arg.startsWith("-")) === -1 ? args.length : args.findIndex((arg) => arg.startsWith("-")));
+  return readPaths(start, where);
+}
+
+/** A program's arguments, as flags (before a lone "--") and plain words. */
+function splitArgs(args: string[]): { flags: string[]; plain: string[] } {
+  const flags: string[] = [];
+  const plain: string[] = [];
+  let ended = false;
+  for (const arg of args) {
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && arg.startsWith("-") && arg !== "-") flags.push(arg);
+    else plain.push(arg);
+  }
+  return { flags, plain };
+}
+
+/**
+ * Every argument that could name a file (a plain word, or a --flag=value's
+ * value) stays inside its own copy. A commit's or pull request's message
+ * is skipped: it is never a file.
+ */
+function argsStayInside(program: string, args: string[], where: Where): boolean {
+  // Programs that only read check their own files (a search pattern or a jq filter isn't one).
+  if (Object.hasOwn(LOOK, program) || program === "find" || program === "sed") return true;
+  const prose = program === "git" ? /^(-m|--message)$/ : program === "gh" ? /^(-b|--body|-t|--title)$/ : null;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (prose && prose.test(arg)) {
+      index += 1;
+      continue;
+    }
+    if (prose && /^--(message|body|title)=/.test(arg)) continue;
+    const value = arg.startsWith("-") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg;
+    if (value === "" || value === "-" || /^https?:\/\//.test(value)) continue;
+    if (!looksLikePath(value)) continue;
+    if (resolveAll(value, where) === null) return false;
+  }
+  return true;
+}
+
+/** A word that reaches outside if read as a path: absolute, from home, or climbing with "..". */
+function looksLikePath(value: string): boolean {
+  return value.startsWith("/") || value.startsWith("~") || value.split("/").some((part) => part === ".." || /^\.[*?[]/.test(part));
+}
+
 function gitPiece(args: string[]): Piece {
   const [verb, ...rest] = args;
   const flags = rest.filter((arg) => arg.startsWith("-"));
+  // Flags that run a program, write a file or page output, whatever the verb.
+  if (flags.some((flag) => /^(-O|--open-files-in-pager|--output|--ext-diff|--textconv|--exec|--upload-pack|--receive-pack|--config|--template|--paginate|--no-verify|--git-dir|--work-tree)/.test(flag))) return { kind: "unknown" };
   switch (verb) {
     case "status":
     case "log":
@@ -539,7 +680,7 @@ function gitPiece(args: string[]): Piece {
     case "pull":
       return flags.some((flag) => flag === "--force" || flag === "-f") ? { kind: "unknown" } : { kind: "catchup" };
     case "rebase":
-      return flags.some((flag) => flag === "-i" || flag === "--interactive" || flag === "--exec" || flag === "-x") ? { kind: "unknown" } : { kind: "catchup" };
+      return flags.some((flag) => /^(-[a-zA-Z]*[ix]|--interactive|--exec)/.test(flag)) ? { kind: "unknown" } : { kind: "catchup" };
     case "merge":
       // Taking in the main line (origin/main and the like) is catching up; merging anything else is a decision.
       return rest.includes("--abort") || rest.includes("--continue") || rest.some((arg) => /^(origin|upstream)\//.test(arg)) ? { kind: "catchup" } : { kind: "unknown" };
@@ -552,8 +693,7 @@ function gitPiece(args: string[]): Piece {
     case "checkout":
       return flags.includes("-b") || flags.includes("-c") || flags.includes("-B") ? { kind: "save" } : { kind: "unknown" };
     case "push":
-      if (rest.some((arg) => /^(-f|--force.*|--tags|--follow-tags|--mirror|--delete|-d|--all)$/.test(arg) || arg.startsWith("+") || arg.startsWith(":"))) return rest.some((arg) => arg === "--tags" || arg === "--follow-tags") ? { kind: "publish" } : { kind: "unknown" };
-      return { kind: "share" };
+      return pushPiece(rest);
     case "config":
       return { kind: "rules" };
     case "clean":
@@ -563,6 +703,20 @@ function gitPiece(args: string[]): Piece {
     default:
       return { kind: "unknown" };
   }
+}
+
+/**
+ * Sending saved work for review: a plain push of a work line. Tags publish;
+ * forcing, deleting, mirroring, renaming on the way ("a:b") or naming the
+ * main line is not something one sentence can make safe.
+ */
+function pushPiece(rest: string[]): Piece {
+  const { flags, plain } = splitArgs(rest);
+  if (flags.some((flag) => flag === "--tags" || flag === "--follow-tags")) return { kind: "publish" };
+  if (!flags.every((flag) => /^(-u|--set-upstream|-q|--quiet|-v|--verbose|--porcelain|--progress)$/.test(flag))) return { kind: "unknown" };
+  const refs = plain.slice(1);
+  if (refs.some((ref) => ref.includes(":") || ref.startsWith("+") || /^(refs\/heads\/)?(main|master|trunk|develop|production|prod|release|gh-pages)$/.test(ref) || ref.startsWith("refs/tags/"))) return { kind: "unknown" };
+  return { kind: "share" };
 }
 
 function ghPiece(args: string[]): Piece {
@@ -578,26 +732,34 @@ function ghPiece(args: string[]): Piece {
 
 /** Package-manager flags that take a value ("pnpm --filter web test"): the value isn't the verb. */
 const VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
+/** Flags an install may carry; any other (a registry, a global install, …) changes what is fetched or where it goes. */
+const INSTALL_FLAGS = /^(-D|--save-dev|-E|--save-exact|-O|--save-optional|-P|--save-prod|--frozen-lockfile|--prefer-frozen-lockfile|--immutable|--prefer-offline|--no-audit|--no-fund|--silent|--ignore-scripts|-w|--workspace-root|--filter|-F|-C|--dir|--prefix|--workspace|--cwd)$/;
 
 function packagePiece(manager: string, args: string[]): Piece {
+  if (args.some((arg) => arg === "-g" || arg === "--global" || /^--location=global/.test(arg))) return { kind: "unknown" };
   const words: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (VALUE_FLAGS.has(arg) || (manager === "npm" && arg === "-w")) index += 1;
     else if (!arg.startsWith("-")) words.push(arg);
   }
+  if (manager === "yarn" && words[0] === "global") return { kind: "unknown" };
   if (manager === "yarn" && words[0] === "workspace") words.splice(0, 2);
   let [verb, ...rest] = words;
   if (verb === "exec" || verb === "dlx" || verb === "x") return toolPiece(args.slice(args.indexOf(verb) + 1));
   if (verb === "run" || verb === "run-script") [verb, ...rest] = rest;
   if (verb === undefined) return manager === "yarn" ? { kind: "setup" } : { kind: "unknown" };
+  // Going live is read first, so a script named "build:deploy" or "test:release" is never routine.
+  if (verb === "publish") return { kind: "publish" };
+  if (LIVE_WORDS.test(verb)) return { kind: "live" };
   if (verb === "test" || verb === "t" || TEST_SCRIPTS.test(verb) || TEST_TOOLS.has(verb)) return { kind: "test" };
   if (CHECK_TOOLS.has(verb)) return checkToolPiece(verb, rest);
   if (CHECK_SCRIPTS.test(verb)) return { kind: "check" };
   if (BUILD_SCRIPTS.test(verb)) return { kind: "build" };
-  if (verb === "publish") return { kind: "publish" };
-  if (LIVE_SCRIPTS.test(verb)) return { kind: "live" };
   if (verb === "login" || verb === "logout" || verb === "adduser" || verb === "token") return { kind: "keys" };
+  if (verb === "install" || verb === "i" || verb === "add" || verb === "ci" || verb === "rebuild") {
+    if (!args.filter((arg) => arg.startsWith("-")).every((flag) => INSTALL_FLAGS.test(flag) || (manager === "npm" && flag === "-w"))) return { kind: "unknown" };
+  }
   if (verb === "ci" || verb === "rebuild") return rest.length === 0 ? { kind: "setup" } : { kind: "unknown" };
   if (verb === "install" || verb === "i" || verb === "add") {
     if (rest.length === 0) return verb === "add" ? { kind: "unknown" } : { kind: "setup" };
@@ -783,11 +945,33 @@ function inside(file: string, workspace: string | null | undefined): boolean {
   return resolved === root || resolved.startsWith(`${root}${path.sep}`);
 }
 
-function ownPath(target: string, context: PlainContext): boolean {
-  if (target.startsWith("~") || /[*?[\]]/.test(target)) return false;
-  if (path.isAbsolute(target)) return inside(target, context.workspace);
-  const normal = path.normalize(target);
-  return normal !== ".." && !normal.startsWith(`..${path.sep}`) && normal !== "." && normal !== "";
+/**
+ * A path as folders inside the worker's own copy ("" is its top), once for each
+ * place the command may be running; null when any of them reaches outside or
+ * can't be known (home, a glob that may climb, no known workspace for an absolute path).
+ */
+function resolveAll(target: string, where: Where): string[] | null {
+  if (target === "" || target.startsWith("~") || target.split("/").some((part) => /^\.[*?[]/.test(part))) return null;
+  if (path.isAbsolute(target)) {
+    if (!where.root) return null;
+    const resolved = path.resolve(target);
+    if (resolved !== where.root && !resolved.startsWith(`${where.root}${path.sep}`)) return null;
+    return [path.relative(where.root, resolved)];
+  }
+  const reached: string[] = [];
+  for (const cwd of where.cwds) {
+    const normal = path.posix.normalize(path.posix.join(cwd, target));
+    if (normal === ".." || normal.startsWith("../")) return null;
+    reached.push(normal === "." ? "" : normal.replace(/\/$/, ""));
+  }
+  return reached;
+}
+
+/** A file it may change or delete: inside its own copy wherever the command runs, and never the whole copy itself. */
+function ownPath(target: string, where: Where): boolean {
+  if (/[*?[\]]/.test(target)) return false;
+  const reached = resolveAll(target, where);
+  return reached !== null && reached.every((place) => place !== "");
 }
 
 /** Files that hold Arcadia's own rules or an agent's permissions. */
@@ -806,5 +990,6 @@ function secretFile(file: string): boolean {
   return /^\.env(\..+)?$/.test(base) && base !== ".env.example"
     || /(^|\/)\.(ssh|aws|gnupg|docker|kube)(\/|$)/.test(normal)
     || /\.(pem|key|p12|p8|keystore|mobileprovision)$/.test(base)
-    || /^(id_rsa|id_ed25519|credentials|\.netrc|\.npmrc|\.pypirc)/.test(base);
+    || /(^|\/)\.config\/(gh|hub|gcloud)(\/|$)/.test(normal)
+    || /^(id_rsa|id_ecdsa|id_ed25519|credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.pgpass|hosts\.yml)/.test(base);
 }

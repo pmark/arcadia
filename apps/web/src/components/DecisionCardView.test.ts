@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DecisionCardView } from "./DecisionCardView.tsx";
+import { DecisionCardView, firstFence } from "./DecisionCardView.tsx";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { fixtureCards } from "../fixtures/data.ts";
@@ -40,6 +40,25 @@ describe("DecisionCardView with everyday words", () => {
     expect(html).toContain("<dd>Always ask</dd>");
     expect(html).toMatch(/Safe pick(<!-- -->)?: Not yet(<!-- -->)?<span class="sr-only">, recommended<\/span>/);
     expect(render(permit)).not.toContain("Always ask");
+  });
+
+  it("keeps the exact command in view above the options on every ask but a routine one", () => {
+    const command = '<code class="plain-command t-small">cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build</code>';
+    for (const tier of ["check", "always-ask", "never-routine"] as const) {
+      const html = render({ ...permit, plain: { ...permit.plain!, tier } });
+      expect(html, tier).toContain(command);
+      expect(html.indexOf(command), tier).toBeLessThan(html.indexOf('role="radiogroup"'));
+    }
+    expect(render(permit)).not.toContain("plain-command");
+    // Sealed, the request waits behind Details again.
+    expect(render({ ...permit, plain: { ...permit.plain!, tier: "never-routine" }, answer: { optionId: "deny", note: null, by: "operator", answeredAt: permit.createdAt } })).not.toContain("plain-command");
+  });
+
+  it("finds the first fenced block, and only a whole one", () => {
+    expect(firstFence("Why.\n\n```\nnpm i -g x\n```\n\nIts stated reason:\n\n```\nsetup\n```")).toBe("npm i -g x");
+    expect(firstFence("````\nhas ``` inside\n````")).toBe("has ``` inside");
+    expect(firstFence("no fence here")).toBeNull();
+    expect(firstFence("```\nnever closed")).toBeNull();
   });
 
   it("is unchanged without everyday words", () => {
