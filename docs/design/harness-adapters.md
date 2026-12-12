@@ -85,6 +85,11 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
   repository's Git folder (a worktree commits into the main `.git`).
 - Preflight refuses a Codex older than 0.173.0, the first whose hooks take
   `onFailure` (older ones let a call through when the guard crashes).
+- Preflight also refuses a host whose Codex requirements set
+  `allow_managed_hooks_only = true`, read as TOML from
+  `/etc/codex/requirements.toml`, `$CODEX_HOME/requirements.toml` and, on
+  macOS, the MDM-forced `com.openai.codex` `requirements_toml_base64`
+  preference. Policy delivered any other way is caught only by the check below.
 - `-c features.hooks=true` turns hooks on whatever the operator's config says.
   The guard marks every call it sees (`<run>/guard-seen`); a tool call in the
   event log with no mark (hooks excluded by a managed policy, say) stops the

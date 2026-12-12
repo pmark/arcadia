@@ -77,10 +77,33 @@ function gitCommonDir(cwd: string): string | null {
 const preflightCache = new Map<string, null>();
 
 /** The requirements file that sets allow_managed_hooks_only = true, or null. Checked on every launch: it can change. */
-export function managedHooksOnly(env: NodeJS.ProcessEnv): string | null {
+export function managedHooksOnly(env: NodeJS.ProcessEnv, readManaged: (key: string) => string | null = macManagedPreference): string | null {
   for (const file of ["/etc/codex/requirements.toml", path.join(codexHome(env), "requirements.toml")]) {
     const text = readHead(file, 256 * 1024);
     if (text && requiresManagedHooks(text)) return file;
+  }
+  // macOS MDM delivers requirements as base64 TOML under com.openai.codex (codex-rs/config/src/loader/macos.rs).
+  const encoded = readManaged(MANAGED_REQUIREMENTS_KEY);
+  if (encoded) {
+    const text = Buffer.from(encoded.trim(), "base64").toString("utf8");
+    // A value that won't decode to the key is still a managed policy Arcadia can't read: refuse.
+    if (requiresManagedHooks(text) || !text.includes("=")) return `managed preferences com.openai.codex ${MANAGED_REQUIREMENTS_KEY}`;
+  }
+  return null;
+}
+
+const MANAGED_PREFERENCES_DOMAIN = "com.openai.codex";
+const MANAGED_REQUIREMENTS_KEY = "requirements_toml_base64";
+
+/** A forced (MDM) value from the com.openai.codex managed-preferences plists, or null off macOS or when none is set. */
+function macManagedPreference(key: string): string | null {
+  if (process.platform !== "darwin") return null;
+  const user = process.env.USER ?? "";
+  const plists = [path.join("/Library/Managed Preferences", user, `${MANAGED_PREFERENCES_DOMAIN}.plist`), `/Library/Managed Preferences/${MANAGED_PREFERENCES_DOMAIN}.plist`];
+  for (const plist of plists) {
+    if (!existsSync(plist)) continue;
+    const result = spawnSync("plutil", ["-extract", key, "raw", "-o", "-", plist], { encoding: "utf8" });
+    if (result.status === 0 && result.stdout.trim()) return result.stdout.trim();
   }
   return null;
 }

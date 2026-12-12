@@ -277,6 +277,14 @@ describe("Codex adapter", () => {
     expect(managedHooksOnly({ CODEX_HOME: home })).toBe(path.join(home, "requirements.toml"));
   });
 
+  it("reads managed-hooks-only from macOS managed preferences", () => {
+    const home = tempDir();
+    const encoded = (toml: string) => () => Buffer.from(toml).toString("base64");
+    expect(managedHooksOnly({ CODEX_HOME: home }, encoded("allow_managed_hooks_only = true\n"))).toMatch(/managed preferences/);
+    expect(managedHooksOnly({ CODEX_HOME: home }, encoded("allow_managed_hooks_only = false\n"))).toBeNull();
+    expect(managedHooksOnly({ CODEX_HOME: home }, () => null)).toBeNull();
+  });
+
   it("lets a host through when managed-hooks-only is false", () => {
     const home = tempDir();
     writeFileSync(path.join(home, "requirements.toml"), "allow_managed_hooks_only = false\n");
