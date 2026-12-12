@@ -1,5 +1,5 @@
 /** An invented Learned store for the app on fixtures (no host). Ids match the marks in fixtures/data.ts. */
-import { appliesIn, type LearnedAct, type Learning } from "../contract/learned.ts";
+import { appliesIn, inForce, MAX_ACTIVE_PER_SCOPE, type LearnedAct, type Learning, type LearningScope } from "../contract/learned.ts";
 import type { LearnedClient } from "../client/learned.ts";
 
 const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
@@ -40,20 +40,66 @@ export function createFixtureLearned(): LearnedClient {
   const all = fixtureLearnings();
   return {
     async view(project) {
-      return { learnings: project ? all.filter((l) => appliesIn(l, project)) : all, at: new Date().toISOString() };
+      return { learnings: structuredClone(project ? all.filter((l) => appliesIn(l, project)) : all), at: new Date().toISOString() };
     },
+    // The same guards as the host's store (server/learned.ts act), so fixtures behave like the real thing.
     async act(input: LearnedAct) {
       const l = all.find((x) => x.id === input.id);
       if (!l) throw new Error(`No learning ${input.id}.`);
       const at = new Date().toISOString();
-      if (input.act === "keep") l.state = "active";
-      if (input.act === "decline") Object.assign(l, { state: "retired", retiredWhy: "declined" });
-      if (input.act === "forget") Object.assign(l, { state: "retired", retiredWhy: "forgotten" });
-      if (input.act === "restore") Object.assign(l, { state: "active", retiredWhy: undefined });
-      if (input.act === "edit" && input.text) l.text = input.text;
-      if ((input.act === "rescope" || input.act === "keep") && input.scope) l.scope = input.scope;
+      const room = (scope: LearningScope, leaving?: string) => {
+        if (all.filter((x) => x.scope === scope && inForce(x) && x.id !== leaving).length >= MAX_ACTIVE_PER_SCOPE) throw new Error(`There are already ${MAX_ACTIVE_PER_SCOPE} learnings here. Forget some in Learned first.`);
+      };
+      const scopeTo = (scope: LearningScope) => {
+        const from = l.source.ref.project;
+        if (scope !== "everywhere" && scope !== `project:${from}` && !(scope === "arcadia" && (from === "arcadia" || l.scope === "arcadia"))) throw new Error(`${l.id} was learned in ${from}; it can apply there or everywhere.`);
+        l.scope = scope;
+      };
+      const retire = (x: Learning | undefined, why: NonNullable<Learning["retiredWhy"]>) => {
+        if (!x || x.state === "retired") return;
+        x.history.push({ at, by: "operator", change: `retired: ${why}`, before: x.state });
+        Object.assign(x, { state: "retired", retiredWhy: why });
+      };
+      const replaced = () => all.find((x) => x.id === l.replaces);
+      switch (input.act) {
+        case "keep":
+          if (l.state !== "proposed") throw new Error(`${l.id} is already ${l.state === "retired" ? "retired" : "kept"}.`);
+          if (input.scope) scopeTo(input.scope);
+          room(l.scope);
+          l.state = "active";
+          retire(replaced(), "replaced");
+          break;
+        case "decline":
+          if (l.state !== "proposed") throw new Error(`${l.id} isn't waiting for an answer.`);
+          retire(l, "declined");
+          break;
+        case "forget":
+          if (l.state === "retired") throw new Error(`${l.id} is already forgotten.`);
+          retire(l, "forgotten");
+          break;
+        case "restore": {
+          if (l.state !== "retired") throw new Error(`${l.id} is in force.`);
+          const successor = all.find((x) => x.replaces === l.id && inForce(x));
+          if (successor) throw new Error(`${l.id} was replaced by ${successor.id}; forget ${successor.id} first.`);
+          room(l.scope, l.replaces);
+          l.state = "active";
+          delete l.retiredWhy;
+          retire(replaced(), "replaced");
+          break;
+        }
+        case "edit":
+          if (l.state === "retired") throw new Error(`${l.id} is retired; restore it first.`);
+          if (!input.text?.trim()) throw new Error("Say the new words.");
+          l.text = input.text.trim();
+          if (l.state === "doubted") l.state = "active";
+          break;
+        case "rescope":
+          if (inForce(l) && input.scope !== l.scope) room(input.scope!);
+          scopeTo(input.scope!);
+          break;
+      }
       l.history.push({ at, by: "operator", change: input.act });
-      return l;
+      return structuredClone(l);
     }
   };
 }

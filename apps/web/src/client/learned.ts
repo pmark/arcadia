@@ -31,14 +31,25 @@ export function httpLearned(base = ""): LearnedClient {
 let fixture: LearnedClient | null = null;
 /** One read at a time per view: every mark and list on the page shares it when a change sends them all to read again. */
 const inflight = new Map<string, Promise<LearnedView | null>>();
+/** Counts changes: a read begun before the latest one is stale, and a fresher read is on its way. */
+let generation = 0;
 const shared = (client: LearnedClient, project?: string): Promise<LearnedView | null> => {
   const key = project ?? "";
   let p = inflight.get(key);
   if (!p) {
-    p = client.view(project).finally(() => inflight.delete(key));
+    const mine: Promise<LearnedView | null> = client.view(project).finally(() => {
+      // A change may have cleared this entry and a newer read taken its place: leave that one.
+      if (inflight.get(key) === mine) inflight.delete(key);
+    });
+    p = mine;
     inflight.set(key, p);
   }
   return p;
+};
+const changed = () => {
+  generation += 1;
+  inflight.clear();
+  window.dispatchEvent(new Event(CHANGED));
 };
 const CHANGED = "arcadia:learned";
 
@@ -54,14 +65,18 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
   const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
   useEffect(() => {
     let live = true;
+    // Another Project's learnings never stand in while this one's are read.
+    setView(null);
+    setState("reading");
     const read = () => {
+      const asOf = generation;
       void shared(client.current, project)
         .then((v) => {
-          if (!live) return;
+          if (!live || asOf !== generation) return;
           setView(v);
           setState(v ? "ready" : "off");
         })
-        .catch(() => live && setState((s) => (s === "ready" ? s : "error")));
+        .catch(() => live && asOf === generation && setState((s) => (s === "ready" ? s : "error")));
     };
     read();
     window.addEventListener(CHANGED, read);
@@ -73,15 +88,11 @@ export function useLearned(project?: string): { view: LearnedView | null; state:
   const act = useCallback(async (input: LearnedAct) => {
     const done = await client.current.act(input);
     // A read begun before the change would show the old state: every view reads afresh.
-    inflight.clear();
-    window.dispatchEvent(new Event(CHANGED));
+    changed();
     return done;
   }, []);
   return { view, state, act };
 }
 
 /** Tells every Learned view to read again (a reply brought a new mark). */
-export const learnedChanged = () => {
-  inflight.clear();
-  window.dispatchEvent(new Event(CHANGED));
-};
+export const learnedChanged = changed;

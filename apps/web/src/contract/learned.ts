@@ -82,6 +82,8 @@ export interface LearnedAct {
 
 /** Days a quiet learning goes unused before it is listed as Quiet. */
 export const QUIET_DAYS = 90;
+/** At most this many learnings in force per scope (the host's store and the fixtures enforce it). */
+export const MAX_ACTIVE_PER_SCOPE = 200;
 
 export function scopeProject(scope: LearningScope): string | null {
   return scope.startsWith("project:") ? scope.slice("project:".length) : null;

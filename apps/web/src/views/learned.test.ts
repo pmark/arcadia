@@ -27,6 +27,17 @@ describe("the fixture Learned store", () => {
     for (const m of marks) expect(ids.has(m.id)).toBe(true);
   });
 
+  it("keeps the store's guards and hands out copies", async () => {
+    const store = createFixtureLearned();
+    await expect(store.act({ id: "L10", act: "edit", text: "Six steps." })).rejects.toThrow(/restore it first/);
+    await expect(store.act({ id: "L7", act: "rescope", scope: "project:ppn" })).rejects.toThrow(/learned in numbertrek/);
+    await expect(store.act({ id: "L2", act: "keep" })).rejects.toThrow(/already kept/);
+    const kept = await store.act({ id: "L4", act: "keep" });
+    kept.text = "changed outside";
+    const view = (await store.view())!;
+    expect(view.learnings.find((l) => l.id === "L4")!.text).not.toBe("changed outside");
+  });
+
   it("lists a learning unused for 90 days as quiet, and nothing else", () => {
     const l = fixtureLearnings()[1];
     expect(isQuiet(l, new Date())).toBe(false);
