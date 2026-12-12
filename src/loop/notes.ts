@@ -12,11 +12,12 @@
  *                it going, with the note as the reason
  *
  * Files, in <run folder>/notes/: <time>-<id>.md is a waiting note; the hook
- * renames it to .delivered when the worker has it. See
+ * renames it to .delivered when the worker has it. A note still waiting
+ * when the worker has ended is renamed to .missed (missedNotes). See
  * scripts/loop-notes-hook.mjs.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,4 +87,24 @@ export function writeNote(notesDir: string, text: string, now: Date = new Date()
 export function waitingNotes(notesDir: string): string[] {
   if (!existsSync(notesDir)) return [];
   return readdirSync(notesDir).filter((name) => /^\d{15}-[0-9a-f]{8}\.md$/.test(name)).sort();
+}
+
+/**
+ * After the worker has ended: notes it never read (one written after its
+ * final Stop hook ran), marked .missed so they are reported once. The hook
+ * renames the same files, so a note it took a moment ago is skipped.
+ */
+export function missedNotes(notesDir: string): string[] {
+  const texts: string[] = [];
+  for (const name of waitingNotes(notesDir)) {
+    const from = path.join(notesDir, name);
+    const to = path.join(notesDir, name.replace(/\.md$/, ".missed"));
+    try {
+      renameSync(from, to);
+      texts.push(readFileSync(to, "utf8").trim());
+    } catch {
+      // Taken by the hook a moment ago, or unreadable: nothing to report.
+    }
+  }
+  return texts;
 }
