@@ -239,12 +239,12 @@ function Stage({
   );
   const foot = (
     <div className="row stage-foot">
-      <span className="t-small grow" aria-hidden="true">
+      <span className="t-small grow key-hints" aria-hidden="true">
         <kbd>n</kbd> next{chosen ? <> · <kbd>Esc</kbd> back to the board's pick</> : null}
       </span>
       {chosen && (
-        <a className="btn btn-quiet" href="#/">
-          Back to the board's pick
+        <a className="btn btn-quiet" href="#/" aria-label="Back to the board's pick">
+          Board's pick
         </a>
       )}
     </div>
@@ -270,8 +270,8 @@ function Stage({
     return (
       <Scope kind="project" brand={proj?.brand ?? null}>
         <section className="panel next-up stack" aria-labelledby="stage-title">
-          <div className="row">
-            <span className="t-label grow">{label}</span>
+          <div className="row-tight stage-eyebrow">
+            <span className="sr-only">{label}</span>
             {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} />}
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
@@ -292,8 +292,8 @@ function Stage({
   return (
     <Scope kind="project" brand={brand}>
       <section className="panel next-up stack" aria-labelledby="stage-title">
-        <div className="row">
-          <span className="t-label grow">{label}</span>
+        <div className="row-tight stage-eyebrow">
+          <span className="sr-only">{label}</span>
           <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
           <span className="t-label">{project?.title}</span>
         </div>
@@ -344,8 +344,11 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
       <div className="row">
         <StatusGlyph status="attention" size="md" />
         <h2 id="waiting-title" className="t-heading grow">
-          Needs <span className="t-accent">you</span> ({cards.length})
+          Needs <span className="t-accent">you</span>
         </h2>
+        <span className="count" aria-label={`${cards.length} cards`}>
+          {cards.length}
+        </span>
       </div>
       <ul className="steps">
         {cards.map((c) => {
@@ -354,7 +357,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
           return (
             <li key={c.id} className="step-row compact">
               <StatusGlyph status={c.kind === "failed" ? "failed" : "attention"} size="md" />
-              <a className="step-main" href={to} aria-label={`Focus: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+              <a className="step-main" href={to} aria-label={`Answer: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
@@ -365,9 +368,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>
-              <a className="btn btn-answer" href={to}>
-                Answer
-              </a>
+              <span className="chevron" aria-hidden="true" />
             </li>
           );
         })}
@@ -393,25 +394,28 @@ function AsOf({ board }: { board: Board }) {
   return (
     <div className="as-of">
       <span className="row-tight">
-        <span className="t-small muted" role="status" aria-live="polite">
+        <span className="t-small muted" aria-hidden="true">
           {busy ? (
             "Reading GitHub…"
           ) : read ? (
             <>
-              <time dateTime={read} title={`${clock(read)}. ${sentence}`} aria-hidden="true">
+              <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
                 {ago(read)}
               </time>
-              <span className="sr-only">{sentence}</span>
             </>
           ) : board.asOf ? (
             <>
-              <time dateTime={board.asOf} title={sentence} aria-hidden="true">
+              <time dateTime={board.asOf} title={sentence}>
                 {clock(board.asOf)}
               </time>
-              <span className="sr-only">{sentence}</span>
             </>
           ) : null}
         </span>
+        {/* Only "Reading GitHub…" is announced; the sentence is read in place, so a poll that moves "13 min ago" stays quiet. */}
+        <span className="sr-only" role="status" aria-live="polite">
+          {busy ? "Reading GitHub…" : ""}
+        </span>
+        {!busy && sentence && <span className="sr-only">{sentence}</span>}
         {board.refresh.on && (
           <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title="Refresh">
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
@@ -479,6 +483,9 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   const id = `board-${project.slug}`;
   const attention = [...attentionWords(steps), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
   const hasFocus = focused !== null && steps.some((s) => s.code === focused);
+  // The one number a folded project shows: what waits on the operator (steps and cards), else what failed or runs.
+  const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
+  const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (
     <Scope kind="project" brand={brand}>
       <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
@@ -491,15 +498,18 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
             <span className="project-route" aria-hidden="true">
               <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
             </span>
-            <span className="t-small project-sum">
+            <span className="t-small project-sum" aria-hidden="true">
+              {steps.length === 0 ? "–" : `${done.length}/${steps.length}`}
+            </span>
+            {attention.length > 0 && (
+              <span className="count" data-tone={asking ? undefined : "quiet"} aria-hidden="true">
+                {needsCount}
+              </span>
+            )}
+            <span className="sr-only">
               {steps.length === 0 ? "No steps yet" : `${done.length} of ${steps.length} done`}
-              {attention.length > 0 && (
-                <>
-                  {" · "}
-                  <strong className="project-attention">{attention.join(", ")}</strong>
-                </>
-              )}
-              {hasFocus && !expanded ? " · in focus" : ""}
+              {attention.length > 0 ? `, ${attention.join(", ")}` : ""}
+              {hasFocus && !expanded ? ", in focus" : ""}
             </span>
             <span className="chevron" aria-hidden="true" />
           </button>

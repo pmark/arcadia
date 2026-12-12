@@ -226,7 +226,6 @@ function MoreMenu({ labs }: { labs: boolean }) {
         ref={button}
         type="button"
         className="btn btn-quiet more-button"
-        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={id}
         aria-label={`More${alarm && w ? `. ${w.line}` : ""}`}

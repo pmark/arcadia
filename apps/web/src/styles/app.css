@@ -2951,3 +2951,106 @@ main[data-labs] {
   padding: var(--space-gap-tight) var(--space-gap-related);
   border-radius: var(--radius-round);
 }
+
+/* ---------- Minimal pass 2: compact rows that open in place ---------- */
+/* A folded project is one line: mark, name, (route on a desk), "3/14", one count, chevron. */
+.project-toggle {
+  display: flex;
+}
+.project-toggle .project-name {
+  flex: 0 1 auto;
+}
+.project-toggle .project-route {
+  flex: 1 1 4rem;
+  min-width: 0;
+}
+.project-toggle .project-sum {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 700px) {
+  .project-toggle .project-name {
+    flex: 1 1 auto;
+  }
+}
+/* Amber badges carry dark ink in both schemes (white on light-mode amber is under 4.5:1). */
+.count:not([data-tone]) {
+  color: var(--color-ink-primary);
+}
+:root[data-scheme="dark"] .count:not([data-tone]) {
+  color: var(--color-ink-inverse);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .count:not([data-tone]) {
+    color: var(--color-ink-inverse);
+  }
+}
+.stage-eyebrow {
+  color: var(--color-ink-secondary);
+}
+/* Projects: one compact row per project on a phone, a calm tile on a desk. */
+.needs-row {
+  text-decoration: none;
+  color: inherit;
+  min-height: var(--size-target-min);
+  padding-block: var(--space-gap-tight);
+}
+.tile-summary {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--color-ink-secondary);
+}
+@media (max-width: 700px) {
+  .portfolio-grid {
+    gap: var(--space-gap-related);
+  }
+  .tile {
+    border-top-width: 0;
+    border-left: 3px solid var(--color-brand-accent);
+    padding-block: var(--space-gap-related);
+    gap: var(--space-gap-tight);
+  }
+  .tile-new {
+    border-left-style: dashed;
+    border-left-color: var(--color-line-strong);
+  }
+  .tile-summary {
+    display: none;
+  }
+}
+/* Card options: the label for each, the consequence only for the chosen one. The others' consequences stay in the page for screen readers. */
+.option[aria-checked="false"] .option-consequence {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Icon evidence: side by side on a desk; one screen at a time on a phone, switched by Light | Dark. */
+.icon-side-switch {
+  display: none;
+}
+@media (max-width: 700px) {
+  .icon-side-switch {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+  .icon-stage:not([data-shown]) {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .icon-side-switch {
+    width: fit-content;
+    margin-bottom: var(--space-gap-tight);
+  }
+  .icon-stage > .t-label {
+    display: none;
+  }
+}

@@ -26,13 +26,12 @@ export function Portfolio() {
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
   const asking = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
-  const open = [...asking.filter((c) => c.id === focusId), ...asking.filter((c) => c.id !== focusId)];
 
   return (
     <div className="stack-group">
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={open} portfolio={p} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
+      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
       <section aria-label="Projects">
         <div className="portfolio-grid">
           {projects.map((proj) => (
@@ -40,12 +39,11 @@ export function Portfolio() {
           ))}
           <a className="panel tile tile-new" href={href({ name: "new" })}>
             <span className="tile-head">
-              <span className="mark sz-xl tile-new-plus" aria-hidden="true">
+              <span className="mark sz-lg tile-new-plus" aria-hidden="true">
                 +
               </span>
               <span className="t-heading grow">New project</span>
             </span>
-            <span className="t-small">Pick a folder, give it a name and a look. Rowan takes it from there.</span>
           </a>
         </div>
       </section>
@@ -53,52 +51,33 @@ export function Portfolio() {
   );
 }
 
-export function NeedsYou({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT }) {
+/**
+ * What needs the operator, folded to one row that goes to Focus, where cards
+ * are answered. The card the voice is talking about opens here in full.
+ */
+export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[]; portfolio: PortfolioT; focusId: string | null }) {
   if (cards.length === 0) {
     return (
-      <section className="panel row" aria-label="Needs you">
-        <StatusGlyph status="done" size="lg" />
-        <p className="t-heading" style={{ margin: 0 }}>
+      <section className="panel row needs-row" aria-label="Needs you">
+        <StatusGlyph status="done" size="md" />
+        <p className="grow" style={{ margin: 0 }}>
           Nothing needs you.
         </p>
       </section>
     );
   }
-  const [first, ...rest] = cards;
+  const spoken = focusId ? cards.find((c) => c.id === focusId) : undefined;
   const projectOf = (slug: string) => portfolio.projects.find((x) => x.slug === slug) ?? null;
+  const n = cards.length;
   return (
-    <section className="needs-you" aria-label={`Needs you: ${cards.length}`}>
-      <div className="row panel" style={{ paddingBlock: "var(--space-gap-related)" }}>
-        <StatusGlyph status="attention" size="lg" />
-        <h2 className="t-title grow">
-          Needs <span className="t-accent">you</span>
-        </h2>
-        <span className="count" aria-label={`${cards.length} cards`}>
-          {cards.length}
-        </span>
-      </div>
-      <DecisionCardView key={first.id} card={first} project={projectOf(first.project)} />
-      {rest.length > 0 && (
-        <div className="row panel" style={{ flexWrap: "wrap", paddingBlock: "var(--space-gap-related)" }}>
-          <span className="t-label">Next</span>
-          {rest.map((c) => {
-            const proj = projectOf(c.project);
-            return (
-              <a key={c.id} className="ref" href={href({ name: "project", slug: c.project, tab: "map", sheet: null })} title={c.title}>
-                <StatusGlyph status={c.kind === "failed" ? "failed" : "attention"} size="sm" />
-                {proj && (
-                  <Scope kind="project" brand={proj.brand}>
-                    <Mark brand={proj.brand} size="md" fallback={proj.title} />
-                  </Scope>
-                )}
-                <span className="t-small" style={{ color: "var(--color-ink-primary)" }}>
-                  {c.title}
-                </span>
-              </a>
-            );
-          })}
-        </div>
-      )}
+    <section className="needs-you" aria-label={`Needs you: ${n}`}>
+      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`${n} ${n === 1 ? "card needs" : "cards need"} you. Answer them on Focus.`}>
+        <StatusGlyph status="attention" size="md" />
+        <span className="t-heading grow">Needs you</span>
+        <span className="count">{n}</span>
+        <span className="chevron" aria-hidden="true" />
+      </a>
+      {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}
     </section>
   );
 }
@@ -113,10 +92,10 @@ function ProjectTile({ project }: { project: ProjectSummary }) {
         className="panel tile"
         href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}
         data-paused={project.paused ? "" : undefined}
-        aria-label={`${project.title}: ${STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} cards` : ""}`}
+        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} cards` : ""}. ${project.summary ?? ""}`}
       >
         <div className="tile-head">
-          <Mark brand={project.brand} size="xl" fallback={project.title} />
+          <Mark brand={project.brand} size="lg" fallback={project.title} />
           <div className="grow">
             <div className="t-heading">{project.title}</div>
             <StatusPair status={project.health} size="sm" word={project.paused ? "Paused" : undefined} />
@@ -128,9 +107,7 @@ function ProjectTile({ project }: { project: ProjectSummary }) {
           )}
         </div>
         <TaskBar counts={project.counts} total={total} />
-        <p className="t-small" style={{ margin: 0 }}>
-          {project.summary}
-        </p>
+        {project.summary && <p className="t-small tile-summary">{project.summary}</p>}
       </a>
     </Scope>
   );
