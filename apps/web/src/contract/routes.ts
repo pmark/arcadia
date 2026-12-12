@@ -93,6 +93,36 @@ export const ROUTES = {
       return s.setPaused(p(pr, "slug"), paused);
     }
   },
+  folders: {
+    method: "GET",
+    path: "/folders",
+    call: (s, _pr, q) => {
+      if (!s.folders) throw new OperatorError("unavailable", "Making projects is off on this host.");
+      const at = q.get("path") ?? undefined;
+      if (at && at.length > 1000) throw new OperatorError("invalid", "path is too long");
+      return s.folders(at);
+    }
+  },
+  createProject: {
+    method: "POST",
+    path: "/projects",
+    call: (s, _pr, _q, b) => {
+      if (!s.createProject) throw new OperatorError("unavailable", "Making projects is off on this host.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      if (typeof body.startGit !== "boolean") throw new OperatorError("invalid", "startGit must be true or false");
+      return s.createProject({
+        path: str(b, "path", 1000),
+        makeFolder: optStr(b, "makeFolder", 100) ?? null,
+        title: str(b, "title", 80),
+        slug: str(b, "slug", 63),
+        accent: str(b, "accent", 7),
+        mark: optStr(b, "mark", 16) ?? "",
+        goal: optStr(b, "goal", 500) ?? "",
+        startGit: body.startGit,
+        github: optStr(b, "github", 201) ?? null
+      });
+    }
+  },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
   refreshBoard: { method: "POST", path: "/board/refresh", call: (s) => s.refreshBoard() },
   loopSwitch: { method: "GET", path: "/loop", call: (s) => s.loopSwitch() },

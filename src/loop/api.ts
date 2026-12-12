@@ -25,6 +25,7 @@ import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
+  BOARD_SCHEMA,
   applyRefresh,
   boardView,
   findStep,
@@ -63,6 +64,7 @@ import type {
   WorkerLauncher
 } from "./types.js";
 import { reviewSkillProblem } from "./types.js";
+import { createProjectFromFolder, listFolders, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
 
 export interface ProjectSummary {
   slug: string;
@@ -467,6 +469,34 @@ export class LoopApi {
     const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
     writeBoard(this.store.stateDir, board);
     return report;
+  }
+
+  /**
+   * Puts a Project on the Focus Board with no steps, making the board if
+   * there is none yet. A Project already on it is left as it is.
+   */
+  addBoardProject(entry: { slug: string; title: string; repo?: string; goal: string }): { added: boolean } {
+    const now = this.clock().toISOString();
+    const board = readBoard(this.store.stateDir) ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now };
+    if (board.projects.some((project) => project.slug === entry.slug)) return { added: false };
+    // Checked the way an import checks it, so a hand-made entry can't break the board.
+    parseBoard({ projects: [{ slug: entry.slug, title: entry.title, goal: entry.goal, ...(entry.repo ? { repo: entry.repo } : {}) }], steps: [] });
+    board.projects.push({ slug: entry.slug, title: entry.title, ...(entry.repo ? { repo: entry.repo } : {}), goal: entry.goal, stand: [] });
+    board.updatedAt = now;
+    writeBoard(this.store.stateDir, board);
+    return { added: true };
+  }
+
+  // ---- new projects (newProject.ts) ----
+
+  /** A folder on the host and the folders inside it, for the app's New project flow. Read-only. */
+  browseFolders(folder?: string | null): Promise<FolderListing> {
+    return listFolders(folder, this, this.env);
+  }
+
+  /** Makes a Project from a folder: theme, registration, memory index and a place on the Focus Board. */
+  createProjectFromFolder(request: NewProjectRequest): Promise<NewProjectReport> {
+    return createProjectFromFolder(request, this, this.env);
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */

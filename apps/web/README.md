@@ -114,6 +114,10 @@ To keep each step's pull requests fresh (and mark a step done when its pull requ
 
 Without `ARCADIA_BOARD_LAUNCH=1` the board still shows status and your own steps still tick off; Launch says how to turn it on. The OFF switch (`pnpm arcadia loop off`), project pause, one-worker-per-project cap, daily cap and spend guard all still refuse a press, with the reason under the button.
 
+## Make a new project
+
+Projects → **New project** (or `#/new`, or say "new project" with voice on) walks through a folder, a name, a colour and mark, and what it's for, then makes the Project with one press: theme file, registration, `docs/INDEX.md`, a place on the Focus Board, and a first note in its room. It starts no work. On by default with `loop serve`; `ARCADIA_NEW_PROJECT=0` turns it off, and `ARCADIA_PROJECTS_ROOT` narrows where folders can be picked (default: your home folder). Details: docs/loop.md "New projects".
+
 ## Talk from the corner (the companion)
 
 The coordinator lives in a small round button at the bottom-right corner of every page, folded by default so it covers nothing; the merge button sits just to its left. Tap it, press `/`, or say "open messages" (voice preview) to open its panel: the cards waiting on you across Projects, the newest unread line from any other Project's coordinator, the last few messages of the Project you're in (or the one you pick), and the composer. Escape, the fold button or "close messages" folds it again, and focus returns to the button. A message that lands while it is folded raises a count badge and one short peek above the button (announced politely to screen readers); a card waiting anywhere turns its ring amber. The Project page's "Talk to …" button opens the same panel. Seen marks live in the browser (`localStorage`), so a fresh browser starts quiet.

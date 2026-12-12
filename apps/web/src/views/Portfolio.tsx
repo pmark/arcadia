@@ -38,6 +38,15 @@ export function Portfolio() {
           {projects.map((proj) => (
             <ProjectTile key={proj.slug} project={proj} />
           ))}
+          <a className="panel tile tile-new" href={href({ name: "new" })}>
+            <span className="tile-head">
+              <span className="mark sz-xl tile-new-plus" aria-hidden="true">
+                +
+              </span>
+              <span className="t-heading grow">New project</span>
+            </span>
+            <span className="t-small">Pick a folder, give it a name and a look. Rowan takes it from there.</span>
+          </a>
         </div>
       </section>
     </div>
