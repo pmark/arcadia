@@ -103,6 +103,24 @@ export function splitCommand(line) {
     .filter(Boolean);
 }
 
+/**
+ * Every command a line could run, found loosely: split on every separator,
+ * substitution and grouping mark ($( ` <( >( ( ) { }), quotes ignored. Used
+ * only to look for deny and ask matches, so a command hidden inside
+ * `$(...)`, backticks or quotes can't slip past them.
+ */
+export function looseSegments(line) {
+  return line
+    .split(/\$\(|`|<\(|>\(|[(){};|&\n]/)
+    .map((part) => part.replace(/['"\\]/g, "").trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, "").trim())
+    .filter(Boolean);
+}
+
+/** True when a line runs code the simple splitter can't see: substitutions, process substitution, ANSI-C quotes, eval, subshells. */
+export function hidesCommands(line) {
+  return /\$\(|`|<\(|>\(|\$'|(^|[\s;&|(])(eval|exec|source)\s|(^|[\s;&|])\.\s|(^|[;&|]\s*)\(/.test(line);
+}
+
 function commandOf(input) {
   const value = input?.command ?? input?.cmd;
   if (Array.isArray(value)) return value.map(String).join(" ");
@@ -111,7 +129,7 @@ function commandOf(input) {
 
 function matchesAny(rules, tool, input) {
   const command = tool === "Bash" ? commandOf(input).trim() : "";
-  const segments = tool === "Bash" ? splitCommand(command) : [];
+  const segments = tool === "Bash" ? [...splitCommand(command), ...looseSegments(command)] : [];
   return rules.some((rule) => {
     const parsed = parseRule(rule);
     if (!parsed || parsed.tool !== tool) return false;
@@ -140,6 +158,8 @@ export function judge(policy, toolName, input) {
   const tool = FILE_TOOLS[toolName] ?? toolName;
   if (matchesAny(policy.deny ?? [], tool, input)) return "deny";
   if (matchesAny(policy.ask ?? [], tool, input)) return "ask";
+  // Code the allow list can't see (a substitution, eval, a subshell) is never allowed on its own.
+  if (tool === "Bash" && hidesCommands(commandOf(input))) return "ask";
   if (HARMLESS_TOOLS.has(tool)) return "allow";
   if (allAllowed(policy.allow ?? [], tool, input)) return "allow";
   return "ask";
@@ -163,6 +183,8 @@ function readAlways(file) {
 export async function guard(policy, hookInput) {
   const toolName = String(hookInput?.tool_name ?? "");
   const input = hookInput && typeof hookInput.tool_input === "object" && hookInput.tool_input !== null ? hookInput.tool_input : {};
+  // A call the guard can't identify is refused, never put to the operator as a blank question.
+  if (!toolName) return denyOutput("Arcadia's worker guard couldn't tell what this call is, so it was refused.");
   const verdict = judge(policy, toolName, input);
   if (verdict === "allow") return null;
   if (verdict === "deny") return denyOutput("Arcadia's worker rules never allow this (no merges, force pushes, history rewrites or Git config changes). Finish without it.");

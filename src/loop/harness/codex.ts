@@ -11,7 +11,7 @@
  * codex-rs/exec). See docs/design/harness-adapters.md.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,17 +57,23 @@ function gitCommonDir(cwd: string): string | null {
   return dir ? dir : null;
 }
 
-const preflightCache = new Map<string, string | null>();
+const preflightCache = new Map<string, null>();
 
 /** Codex's thread ids are UUIDs; anything else is ignored. */
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** At most the first `limit` bytes of a file, read as text; empty when it isn't there. */
 function readHead(file: string, limit: number): string {
+  let fd: number | null = null;
   try {
-    const text = readFileSync(file, "utf8");
-    return text.length > limit ? text.slice(0, limit) : text;
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(Math.min(limit, fstatSync(fd).size));
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, read).toString("utf8");
   } catch {
     return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 
@@ -108,13 +114,14 @@ export const codexHarness: HarnessAdapter = {
 
   preflight(env: NodeJS.ProcessEnv): string | null {
     const key = env.PATH ?? "";
-    if (preflightCache.has(key)) return preflightCache.get(key)!;
+    if (preflightCache.has(key)) return null;
     const help = spawnSync("codex", ["exec", "--help"], { encoding: "utf8", env, timeout: 15_000 });
     let refusal: string | null = null;
     if (help.error && (help.error as NodeJS.ErrnoException).code === "ENOENT") refusal = "Codex isn't installed on this host (no codex on PATH).";
     else if (help.status !== 0) refusal = `Codex didn't answer \`codex exec --help\` (${(help.stderr || help.stdout || String(help.error ?? "")).trim().slice(0, 200)}).`;
     else if (!`${help.stdout}${help.stderr}`.includes(CODEX_HOOK_TRUST_FLAG)) refusal = "This Codex is too old to run Arcadia's worker guard (no session hooks). Update Codex, then try again.";
-    preflightCache.set(key, refusal);
+    // Only a pass is remembered: once Codex is installed or updated, the next launch sees it.
+    if (refusal === null) preflightCache.set(key, null);
     return refusal;
   },
 

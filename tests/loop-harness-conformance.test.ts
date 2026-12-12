@@ -324,6 +324,16 @@ describe("guard hook", () => {
     expect(bash("git push --tags")).toBe("ask");
     expect(bash("curl https://example.com")).toBe("ask");
     expect(bash("rm -rf build")).toBe("ask");
+    // Commands hidden in substitutions, quotes or subshells can't slip past deny or ask, and are never allowed on their own.
+    expect(bash("git status $(git push --force origin HEAD)")).toBe("deny");
+    expect(bash("git log `gh pr merge 3 --squash`")).toBe("deny");
+    expect(bash("git diff <(npx wrangler deploy)")).toBe("ask");
+    expect(bash("git status \"$(fly deploy)\"")).toBe("ask");
+    expect(bash("git status $(ls)")).toBe("ask");
+    expect(bash("git log $'--x'")).toBe("ask");
+    expect(bash("(git status)")).toBe("ask");
+    expect(bash("eval git status")).toBe("ask");
+    expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
     expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");
     expect(judge(policy, "update_plan", {})).toBe("allow");
     expect(judge(policy, "mcp__github__merge_pull_request", {})).toBe("ask");
@@ -354,6 +364,7 @@ describe("guard hook", () => {
   it("refuses what it can't ask about, and lets allowed calls through silently", async () => {
     const { guard } = await load();
     expect(await guard(policy, { tool_name: "Bash", tool_input: { command: "git status" } })).toBeNull();
+    expect((await guard({ ...policy, asksDir: tempDir() }, {}) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision).toBe("deny");
     const refused = await guard(policy, { tool_name: "Bash", tool_input: { command: "fly deploy" } }) as { hookSpecificOutput: { permissionDecision: string } };
     expect(refused.hookSpecificOutput.permissionDecision).toBe("deny");
   });
