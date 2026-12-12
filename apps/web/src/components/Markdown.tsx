@@ -232,7 +232,7 @@ function itemContent(body: string[], compact: boolean): ReactNode {
         {box}
         {withBreaks([words, ...rest.slice(0, k)])}
       </span>
-      {blocks(rest.slice(k), true)}
+      {blocks(rest.slice(k), compact)}
     </>
   );
 }
