@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { askOptions } from "../src/loop/permit.js";
 import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, type PlainAsk } from "../src/loop/plain.js";
@@ -352,6 +355,28 @@ describe("plain-language asks", () => {
       const fetched = plainForPermit("WebFetch", { url: "http://169.254.169.254/" }, wt, askOptions("WebFetch", { url: "http://169.254.169.254/" }));
       expect(fetched.tier).not.toBe("routine");
     });
+  });
+
+  it("follows links out of the worktree, dangling ones too (review of PR #3468)", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "plain-links-"));
+    try {
+      const tree = path.join(base, "tree");
+      const away = path.join(base, "away");
+      fs.mkdirSync(path.join(tree, "src"), { recursive: true });
+      fs.mkdirSync(away);
+      fs.symlinkSync(away, path.join(tree, "out"));
+      fs.symlinkSync(path.join(away, "missing.txt"), path.join(tree, "dangling.txt"));
+      const context = { project: "PPN", workspace: tree };
+      const write = (file_path: string) => plainForPermit("Write", { file_path, content: "x" }, context);
+      expect(write("src/a.ts").sentence).not.toBe(write("out/a.ts").sentence);
+      expect(write("dangling.txt").sentence).toBe(write("out/a.ts").sentence);
+      expect(write("out/a.ts").safe.optionId).not.toBe("allow");
+      expect(bash("cp README.md out/x", context).tier).not.toBe("routine");
+      expect(bash("cat out/notes.txt", context).tier).not.toBe("routine");
+      expect(bash("cat src/a.ts", context).tier).toBe(bash("cat src/b.ts", context).tier);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it("reads only the shell it understands", () => {

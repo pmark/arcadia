@@ -1265,9 +1265,21 @@ function nameOf(file: string): string {
 function inside(file: string, workspace: string | null | undefined): boolean {
   // "~" is the home folder, never the workspace; a variable can be anywhere.
   if (!workspace || file.startsWith("~") || file.includes("$")) return false;
-  const root = realOrSelf(path.resolve(workspace));
-  const resolved = realNearest(path.resolve(workspace, file));
-  return resolved === root || resolved.startsWith(`${root}${path.sep}`);
+  return realInside(path.resolve(workspace, file), path.resolve(workspace));
+}
+/** Whether a place, with every link on its way followed, is in root. A link that can't be followed is never inside. */
+function realInside(place: string, root: string): boolean {
+  const realRoot = realOrSelf(root);
+  const resolved = realNearest(place);
+  return resolved !== null && (resolved === realRoot || resolved.startsWith(`${realRoot}${path.sep}`));
+}
+function present(place: string): boolean {
+  try {
+    fs.lstatSync(place);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function realOrSelf(place: string): string {
@@ -1279,16 +1291,22 @@ function realOrSelf(place: string): string {
 }
 
 /** The real place a path reaches: links followed through its nearest folder that exists. */
-function realNearest(place: string): string {
+/** The real path of a place that may not exist yet: its nearest existing part, links followed. Null when a link dangles or can't be read. */
+function realNearest(place: string): string | null {
   let existing = place;
   const rest: string[] = [];
-  while (!fs.existsSync(existing)) {
+  // lstat, not exists: a dangling link is present, and a write through it lands wherever it points.
+  while (!present(existing)) {
     const parent = path.dirname(existing);
     if (parent === existing) return place;
     rest.unshift(path.basename(existing));
     existing = parent;
   }
-  return path.join(realOrSelf(existing), ...rest);
+  try {
+    return path.join(fs.realpathSync(existing), ...rest);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1302,12 +1320,15 @@ function resolveAll(target: string, where: Where): string[] | null {
     if (!where.root) return null;
     const resolved = path.resolve(target);
     if (resolved !== where.root && !resolved.startsWith(`${where.root}${path.sep}`)) return null;
+    if (!realInside(resolved, where.root)) return null;
     return [path.relative(where.root, resolved)];
   }
   const reached: string[] = [];
   for (const cwd of where.cwds) {
     const normal = path.posix.normalize(path.posix.join(cwd, target));
     if (normal === ".." || normal.startsWith("../")) return null;
+    // A link in the worktree can lead out of it, so the real place is checked too.
+    if (where.root && !realInside(path.join(where.root, normal), where.root)) return null;
     reached.push(normal === "." ? "" : normal.replace(/\/$/, ""));
   }
   return reached;
