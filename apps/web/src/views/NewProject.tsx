@@ -252,14 +252,16 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
     <section className="stack-group" aria-label="Pick a folder">
       <form className="panel stack" onSubmit={open} role="search" aria-label="Open a folder by its path">
         <p style={{ margin: 0 }}>Pick the folder on this computer that holds the project, or make a new one. Nothing changes until the last step.</p>
-        <div className="row">
-          <label className="grow">
-            <span className="t-label">Type or paste a folder path</span>
-            <input className="field" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="~/Sites/my-site" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+        <div className="stack-tight">
+          <label className="t-label" htmlFor="new-project-path-field">
+            Type or paste a folder path
           </label>
-          <button type="submit" className="btn btn-large" disabled={!typed.trim()}>
-            Open
-          </button>
+          <div className="row path-row">
+            <input id="new-project-path-field" className="field grow" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="~/Sites/my-site" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+            <button type="submit" className="btn" disabled={!typed.trim()}>
+              Open
+            </button>
+          </div>
         </div>
       </form>
 
@@ -267,7 +269,7 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
       {!l && listing.state !== "error" && <Reading what="folders" />}
       {l && (
         <div className="panel stack">
-          <div className="row">
+          <div className="row folder-head">
             <FolderGlyph git={l.folder.git.repo} />
             <div className="grow">
               <h2 className="t-heading new-project-path" ref={pathHeading} tabIndex={-1} aria-live="polite" style={{ margin: 0 }}>
@@ -364,50 +366,52 @@ function NameStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
   const [tried, setTried] = useState(false);
   return (
     <form
-      className="panel stack"
+      className="stack-group"
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
         if (!problem) next();
       }}
     >
-      <label className="stack">
-        <span className="t-label">Name</span>
-        <input
-          className="field new-project-big"
-          value={draft.title}
-          data-autofocus
-          onChange={(e) => {
-            const title = e.target.value;
-            setDraft((d) => ({ ...d, title, titleEdited: true, slug: d.slugEdited ? d.slug : slugFrom(title) }));
-          }}
-          aria-invalid={(tried && !!problem) || undefined}
-          aria-describedby="name-help"
-        />
-      </label>
-      <p id="name-help" className="t-small" style={{ margin: 0 }} role={tried && problem ? "alert" : undefined}>
-        {tried && problem ? problem : `This is what you'll see everywhere in Arcadia. Its short name is ${draft.slug || "…"}.`}
-      </p>
-      <div>
-        <button type="button" className="btn btn-quiet" aria-expanded={showSlug} onClick={() => setShowSlug((v) => !v)}>
-          Change the short name
-        </button>
-      </div>
-      {showSlug && (
+      <div className="panel stack">
         <label className="stack">
-          <span className="t-label">Short name (small letters, numbers and dashes)</span>
+          <span className="t-label">Name</span>
           <input
-            className="field"
-            value={draft.slug}
-            spellCheck={false}
-            autoCapitalize="off"
+            className="field new-project-big"
+            value={draft.title}
+            data-autofocus
             onChange={(e) => {
-              const slug = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-              setDraft((d) => ({ ...d, slug, slugEdited: true }));
+              const title = e.target.value;
+              setDraft((d) => ({ ...d, title, titleEdited: true, slug: d.slugEdited ? d.slug : slugFrom(title) }));
             }}
+            aria-invalid={(tried && !!problem) || undefined}
+            aria-describedby="name-help"
           />
         </label>
-      )}
+        <p id="name-help" className="t-small" style={{ margin: 0 }} role={tried && problem ? "alert" : undefined}>
+          {tried && problem ? problem : `This is what you'll see everywhere in Arcadia. Its short name is ${draft.slug || "…"}.`}
+        </p>
+        <div>
+          <button type="button" className="btn btn-quiet btn-flush" aria-expanded={showSlug} onClick={() => setShowSlug((v) => !v)}>
+            Change the short name
+          </button>
+        </div>
+        {showSlug && (
+          <label className="stack">
+            <span className="t-label">Short name (small letters, numbers and dashes)</span>
+            <input
+              className="field"
+              value={draft.slug}
+              spellCheck={false}
+              autoCapitalize="off"
+              onChange={(e) => {
+                const slug = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+                setDraft((d) => ({ ...d, slug, slugEdited: true }));
+              }}
+            />
+          </label>
+        )}
+      </div>
       <Nav back={back} />
     </form>
   );
@@ -511,19 +515,21 @@ function LookStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
 function GoalStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void; back: () => void; next: () => void }) {
   return (
     <form
-      className="panel stack"
+      className="stack-group"
       onSubmit={(e) => {
         e.preventDefault();
         next();
       }}
     >
-      <label className="stack">
-        <span className="t-label">In one sentence (you can skip this)</span>
-        <textarea className="field new-project-big" rows={3} maxLength={500} value={draft.goal} data-autofocus placeholder="A website that…" onChange={(e) => setDraft((d) => ({ ...d, goal: e.target.value }))} aria-describedby="goal-help" />
-      </label>
-      <p id="goal-help" className="t-small" style={{ margin: 0 }}>
-        Rowan reads this first, and the Focus Board shows it under the name.
-      </p>
+      <div className="panel stack">
+        <label className="stack">
+          <span className="t-label">In one sentence (you can skip this)</span>
+          <textarea className="field new-project-big" rows={3} maxLength={500} value={draft.goal} data-autofocus placeholder="A website that…" onChange={(e) => setDraft((d) => ({ ...d, goal: e.target.value }))} aria-describedby="goal-help" />
+        </label>
+        <p id="goal-help" className="t-small" style={{ margin: 0 }}>
+          Rowan reads this first, and the Focus Board shows it under the name.
+        </p>
+      </div>
       <Nav back={back} nextLabel={draft.goal.trim() ? "Next" : "Skip"} />
     </form>
   );
@@ -591,7 +597,7 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
               It's a git repository{f.git.github ? `, on GitHub as ${f.git.github}` : f.git.remote ? " with a remote that isn't GitHub" : ""}.
             </p>
           ) : (
-            <label className="row">
+            <label className="row check-row">
               <input type="checkbox" checked={draft.startGit} onChange={(e) => setDraft((d) => ({ ...d, startGit: e.target.checked }))} />
               <span>Start a git repository in it (recommended: Arcadia's helpers work through git)</span>
             </label>
@@ -661,16 +667,18 @@ function Row({ term, children, onChange, busy }: { term: string; children: React
 
 function Made({ report }: { report: NewProjectReport }) {
   return (
-    <section className="panel stack" aria-label="What was done">
-      <ul className="did-list">
-        {report.did.map((line) => (
-          <li key={line} className="row-tight">
-            <StatusGlyph status={line.startsWith("Couldn't") ? "attention" : "done"} size="sm" label={line.startsWith("Couldn't") ? "Not done" : "Done"} />
-            <span>{line}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="row new-project-nav" style={{ flexWrap: "wrap" }}>
+    <section className="stack-group" aria-label="What was done">
+      <div className="panel">
+        <ul className="did-list">
+          {report.did.map((line) => (
+            <li key={line} className="row-tight">
+              <StatusGlyph status={line.startsWith("Couldn't") ? "attention" : "done"} size="sm" label={line.startsWith("Couldn't") ? "Not done" : "Done"} />
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="row new-project-nav new-project-done-nav">
         <a className="btn btn-large" href={href({ name: "board", step: null })}>
           See the Focus Board
         </a>
