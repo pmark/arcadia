@@ -13,6 +13,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
+import { SheetBack } from "../components/BackButton.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts";
 import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
@@ -42,7 +43,10 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
       <div className="scrim" onClick={close} aria-hidden="true" />
       <div className="sheet stack-group" role="dialog" aria-modal="true" aria-label={sheet.session ? "task session" : `${sheet.kind} details`} tabIndex={-1} ref={ref}>
         <div className="spread">
-          <span className="t-label">{sheet.session ? "session" : sheet.kind}</span>
+          <span className="row-tight">
+            <SheetBack />
+            <span className="t-label">{sheet.session ? "session" : sheet.kind}</span>
+          </span>
           <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />

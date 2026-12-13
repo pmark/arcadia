@@ -76,6 +76,7 @@ import type {
 import { reviewSkillProblem } from "./types.js";
 import { createProjectFromFolder, listFolders, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
+import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
 export interface ProjectSummary {
   slug: string;
@@ -131,9 +132,35 @@ export interface ConversationLaunch {
 
 export class LoopApi {
   readonly store: LoopStore;
+  /** How Arcadia Local runs programs; tests swap in fakes so the real proxy is never touched. */
+  localDeps: LocalDeps = realLocalDeps;
 
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
     this.store = new LoopStore(stateDir);
+  }
+
+  // ---- Arcadia Local: the LiteLLM proxy (Issue #2376). The Operator app calls these; nobody edits its YAML. ----
+
+  private local(): ArcadiaLocal {
+    return new ArcadiaLocal(defaultLocalPaths(this.env), this.localDeps);
+  }
+
+  localStatus(): LocalStatus {
+    return this.local().status();
+  }
+
+  /** 0 means no paid spend: paid models are parked and max_budget is never written as 0. */
+  localSetBudget(usd: number, duration?: string): LocalChange {
+    return this.local().setBudget(usd, duration);
+  }
+
+  localControl(action: LocalAction): { action: LocalAction; did: string[]; loaded: boolean } {
+    return this.local().control(action);
+  }
+
+  /** Stores a provider key in the keychain (never in YAML) and points the config at it. */
+  localSetKey(key: string): LocalChange {
+    return this.local().setKey(key);
   }
 
   // ---- reading ----

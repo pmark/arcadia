@@ -60,6 +60,27 @@ key printed in every report it writes, then word similarity with the Issue title
 It writes only Issues and comments. Not yet built: matching `arcadia learn`
 lessons and governed Actions, and promoting recurring lessons.
 
+### Run the local LiteLLM proxy: `arcadia local`
+
+```bash
+arcadia local status              # running? healthy? budget, served and parked models, checks
+arcadia local budget 0            # no paid spend: paid models stop being served
+arcadia local budget 20 --duration 30d --restart
+arcadia local start | stop | restart
+arcadia local key set             # prompted by the keychain; or pipe the key on stdin
+```
+
+The operator's only interface to the local LiteLLM proxy (Part of #2376). Never
+edit its YAML by hand. Budget 0 is not LiteLLM's `max_budget: 0` (LiteLLM reads
+that as no budget): it parks every paid model in
+`arcadia-local-parked-models.yaml` beside the config and removes `max_budget`,
+so only local models are served. A positive budget puts them back under
+`max_budget`. Provider keys live in the macOS keychain only; a budget change is
+refused while one is still written in the config. A change takes effect on
+`arcadia local restart` (or `--restart`). The Operator app reaches the same code
+through `LoopApi.localStatus`, `localSetBudget`, `localControl` and
+`localSetKey`. Details: `docs/intelligence/LITELLM_CONFIGURATION.md`.
+
 
 This guide shows the most common command paths for daily use.
 

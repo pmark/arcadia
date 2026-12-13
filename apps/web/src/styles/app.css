@@ -4561,3 +4561,12 @@ span.learned-mark {
     color: var(--color-ink-secondary);
   }
 }
+
+/* ---------- Back (client/back.ts): first in the header on every place but the Portfolio ---------- */
+.back-button {
+  flex: none;
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+  padding-inline: var(--space-gap-tight) var(--space-inset-control);
+  gap: var(--space-gap-tight);
+}
