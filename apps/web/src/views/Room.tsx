@@ -121,19 +121,26 @@ export function RoomView({
     void source.unmarkThreadSeen?.(slug, t.key).then(bump, () => {});
   };
 
-  // The row a thread holds while open: where it sits now, counted without the
-  // thread it replaces (which may leave as it closes); one beyond the rows shown
-  // comes up to the first row its block allows (design/room.ts roomThreads).
-  const placeFor = (key: string): number => {
-    const natural = roomThreads(summaries, key);
-    const i = natural.findIndex((x) => x.key === key);
-    return i >= 0 && i < roomPage(natural.length, limit).shown ? i : 0;
+  // The row a thread holds while open (design/room.ts roomThreads): the row it
+  // is drawn at, counted without an open thread that leaves as it closes; one
+  // not on screen comes up to the first row its block allows; one not listed
+  // yet takes its own place (null) once it is.
+  const placeFor = (key: string): number | null => {
+    const leaving = open && open !== key && !roomThreads(summaries).some((x) => x.key === open) ? open : null;
+    const drawn = rows.filter((x) => x.key !== leaving);
+    const i = drawn.findIndex((x) => x.key === key);
+    if (i >= 0 && i < shown) return i;
+    return byKey.has(key) ? 0 : null;
   };
 
   const cardsById = new Map(cards.map((c) => [c.id, c]));
   const rows = roomThreads(summaries, open, openAt);
-  const { shown, more } = roomPage(rows.length, limit);
-  const firstAsk = rows.find((t) => asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
+  const page = roomPage(rows.length, limit);
+  const more = page.more;
+  // The open thread is always drawn, even when the questions above it fill the rows shown.
+  const shown = Math.max(page.shown, open ? rows.findIndex((t) => t.key === open) + 1 : 0);
+  // The first question opens in place as its card; an open thread is drawn as its row and messages instead.
+  const firstAsk = rows.find((t) => t.key !== open && asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
   const calm = !rows.some((t) => t.needsYou);
   const working = [...new Set(project.tasks.filter((t) => t.status === "running").map((t) => t.persona))];
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
