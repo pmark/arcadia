@@ -4,7 +4,7 @@ import type { ThreadSummary } from "../contract/threads.ts";
 import { AskBox } from "../components/AskBox.tsx";
 import { PictureStrip, picturesOf } from "../components/AskParts.tsx";
 import { Insignia } from "../components/Insignia.tsx";
-import { Markdown } from "../components/Markdown.tsx";
+import { Markdown, inline } from "../components/Markdown.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
 import { VoiceButtons } from "../components/VoiceDock.tsx";
@@ -170,7 +170,8 @@ export function ThreadLine({
         {text.length > 0 && (
           <p className="tmsg-pill t-small">
             <span className="sr-only">Arcadia: </span>
-            {text.join(" ")}
+            {/* Inline marks only: the links a note names (the thread it came from, the one it moved to). */}
+            {inline(text.join(" "))}
           </p>
         )}
         {extras}

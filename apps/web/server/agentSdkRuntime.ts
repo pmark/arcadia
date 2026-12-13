@@ -318,7 +318,8 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
-    "You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (Read, Grep, Glob). You cannot change files or run commands."
+    "You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (Read, Grep, Glob). You cannot change files or run commands.",
+    "Name work, never ids: say the task's, card's or step's title (\"the confirmation email fix\"), never a task_, card_ or other record id or step code. Ids are for your tools only; the app links each thread by its name."
   ];
   if (canAct) {
     lines.push(

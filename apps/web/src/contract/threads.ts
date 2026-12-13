@@ -237,8 +237,16 @@ function taskOf(about: About, ctx: ThreadContext): LoopTask | undefined {
   return id ? ctx.tasks.find((t) => t.id === id) : undefined;
 }
 
-/** The newest crew member who spoke in the thread, else whoever holds its task or step. */
+/**
+ * Who the thread is with: the worker on its task or step (Rowan speaks in
+ * most threads, so the worker's insignia is the one that tells them apart),
+ * else the newest crew member who spoke in it.
+ */
 function whoOf(about: About, list: ConversationMessage[], ctx: ThreadContext): PersonaId | null {
+  if (about.kind === "task" || about.kind === "step") {
+    const worker = taskOf(about, ctx)?.persona ?? stepOf(about, ctx)?.persona;
+    if (worker) return worker;
+  }
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const from = list[i].from;
     if (from.kind === "persona") return from.persona;
