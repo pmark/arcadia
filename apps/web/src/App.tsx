@@ -13,6 +13,8 @@ import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./componen
 import { Remote } from "./views/Remote.tsx";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark } from "./components/Mark.tsx";
+import { ArcadiaMark } from "./components/ArcadiaMark.tsx";
+import { useNetworkBusy } from "./client/network.ts";
 import { Scope } from "./components/Scope.tsx";
 import { StatusGlyph } from "./components/StatusGlyph.tsx";
 import { Portfolio } from "./views/Portfolio.tsx";
@@ -110,14 +112,27 @@ function Places() {
   const waiting = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
   const zenFull = useZenFull();
   const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
+  const busy = useNetworkBusy();
   return (
     <nav className="places" aria-label="Places">
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
-          <Mark brand={p?.brand ?? null} size="lg" fallback="arcadia" />
+          {p?.brand ? (
+            <Mark brand={p.brand} size="lg" fallback="arcadia" />
+          ) : (
+            <span className="mark mark-arcadia sz-lg" aria-hidden="true">
+              <ArcadiaMark ping={busy} />
+            </span>
+          )}
         </Scope>
+        {p?.brand && busy && (
+          <span className="net-ping">
+            <ArcadiaMark ping />
+          </span>
+        )}
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}

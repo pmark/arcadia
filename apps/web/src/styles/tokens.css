@@ -30,6 +30,8 @@
   --color-preview-light-ink: #1c1c1e;
   --color-preview-dark: #1c1c1e;
   --color-preview-dark-ink: #f2f2f4;
+  --color-mark-dot: #f07a4a;
+  --color-mark-ring: #82b6ff;
   --color-brand-accent: #c43f16;
   --color-brand-accent-ink: #ffffff;
   --color-brand-accent-text: #9c3210;
@@ -94,6 +96,7 @@
   --elevation-overlay-shadow: 0px 12px 32px 0px rgb(0 0 0 / 0.18);
   --elevation-alert-z: 1000;
   --elevation-alert-shadow: 0px 8px 24px 0px rgb(0 0 0 / 0.24);
+  --motion-duration-ping: 1200ms;
   --motion-duration-instant: 80ms;
   --motion-duration-quick: 160ms;
   --motion-duration-settle: 320ms;

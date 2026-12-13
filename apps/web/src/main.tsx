@@ -6,6 +6,9 @@ import { SourceProvider } from "./client/data.tsx";
 import { createHttpSource } from "./client/http.ts";
 import { createFixtureSource } from "./fixtures/source.ts";
 import { voiceLabsOn } from "./client/labs.ts";
+import { trackNetwork } from "./client/network.ts";
+
+trackNetwork();
 
 // ?source=fixtures runs entirely in the browser (no server), e.g. a static preview.
 const params = new URLSearchParams(window.location.search);
