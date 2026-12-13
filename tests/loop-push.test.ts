@@ -101,6 +101,15 @@ describe("keys in the environment", () => {
     expect(() => readSecretsFile(file)).toThrow(/chmod 600/);
   });
 
+  it("tightens an existing file before writing and refuses a key with a line break", () => {
+    const file = path.join(tempDir(), "secrets.env");
+    writeFileSync(file, "OTHER=1\n");
+    chmodSync(file, 0o644);
+    saveSecrets(file, { ARCADIA_PUSHOVER_USER: "u" });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(() => saveSecrets(file, { ARCADIA_PUSHOVER_TOKEN: "t\nEVIL=1" })).toThrow(/line break/);
+  });
+
   it("saves keys owner-only, replacing a name and keeping other lines", () => {
     const file = path.join(tempDir(), "nested", "secrets.env");
     saveSecrets(file, { ARCADIA_PUSHOVER_USER: "u1" });

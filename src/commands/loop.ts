@@ -6,7 +6,7 @@
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona } from "../loop/model.js";
@@ -111,11 +111,20 @@ export function boardRefreshMinutes(env: NodeJS.ProcessEnv = process.env): numbe
 function notifyView(config: LoopConfig) {
   return {
     discord: { enabled: config.discord.enabled, channel: config.discord.channel ?? null },
-    ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, token: config.push.ntfy.token ? "(set)" : null },
+    ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, token: ntfyTokenSet(config) ? "(set)" : null },
     ntfySubscribe: config.push.ntfy.enabled ? ntfySubscribeUrl(config.push.ntfy) : null,
     pushover: { enabled: config.push.pushover.enabled },
     appUrl: config.appUrl
   };
+}
+
+/** Whether an ntfy token is in the environment, the secrets file, or an older config.json. */
+function ntfyTokenSet(config: LoopConfig): boolean {
+  try {
+    return Boolean(withPushSecrets(config.push, pushSecrets()).ntfy.token);
+  } catch {
+    return Boolean(config.push.ntfy.token);
+  }
 }
 
 /** "on", or why Pushover can't send: keys missing, or a secrets file others can read. */
@@ -466,9 +475,11 @@ export function registerLoopCommands(program: Command): void {
     .option("--topic <topic>", "Topic to publish to (default: keep the current one, or pick a random one)")
     .option("--new-topic", "Pick a fresh random topic (the phone must subscribe again)")
     .option("--server <url>", `ntfy server (default ${DEFAULT_NTFY_SERVER})`)
-    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link"))
-    .action((onOrOff: string, options: Opts & { topic?: string; newTopic?: boolean; server?: string; appUrl?: string }) => run(() => {
+    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link")
+    .addOption(new Option("--token <token>").hideHelp()))
+    .action((onOrOff: string, options: Opts & { topic?: string; newTopic?: boolean; server?: string; appUrl?: string; token?: string }) => run(() => {
       if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      if (options.token !== undefined) throw new Error(`Keys no longer go on the command line. Put ARCADIA_NTFY_TOKEN in ${secretsFilePath()} (chmod 600), then run this again.`);
       const loopApi = api(options);
       const config = loopApi.store.readConfig();
       const current = config.push.ntfy;
@@ -487,27 +498,32 @@ export function registerLoopCommands(program: Command): void {
           }
         }
       };
-      const envToken = process.env.ARCADIA_NTFY_TOKEN?.trim();
+      const envToken = onOrOff === "on" ? process.env.ARCADIA_NTFY_TOKEN?.trim() : undefined;
       const moved = envToken || current.token;
       if (moved) saveSecrets(secretsFilePath(), { ARCADIA_NTFY_TOKEN: moved });
       loopApi.store.writeConfig(next);
       const view = notifyView(next);
-      print(options, { ntfy: { ...next.push.ntfy, token: moved ? "(set)" : null }, subscribe: view.ntfySubscribe }, () => onOrOff === "on"
+      print(options, { ntfy: { ...next.push.ntfy, token: ntfyTokenSet(next) ? "(set)" : null }, subscribe: view.ntfySubscribe }, () => onOrOff === "on"
         ? [`ntfy is on. Topic: ${topic}`, `On the phone: install the ntfy app, tap +, and subscribe to that topic${next.push.ntfy.server === DEFAULT_NTFY_SERVER ? "" : ` on ${next.push.ntfy.server}`} (or open ${view.ntfySubscribe}).`,
           "Keep the topic private: anyone who knows it can read these pings. Try it: arcadia loop notify test"]
         : ["ntfy is off."]);
     })());
   common(notify.command("pushover <onOrOff>").description("Send pings to the Pushover app (https://pushover.net)")
-    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link"))
-    .action((onOrOff: string, options: Opts & { appUrl?: string }) => run(() => {
+    .option("--app-url <url>", "Base URL of the operator web app, for the ping's link")
+    .addOption(new Option("--user <key>").hideHelp())
+    .addOption(new Option("--token <token>").hideHelp()))
+    .action((onOrOff: string, options: Opts & { appUrl?: string; user?: string; token?: string }) => run(() => {
       if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
       const loopApi = api(options);
       const config = loopApi.store.readConfig();
       const file = secretsFilePath();
       // Keys live in the environment or the owner-only secrets file, never in config.json (operator, 2026-12-13).
       // Keys given in this command's environment, or left in an older config.json, move to the secrets file.
-      const user = process.env.ARCADIA_PUSHOVER_USER?.trim() || config.push.pushover.user;
-      const token = process.env.ARCADIA_PUSHOVER_TOKEN?.trim() || config.push.pushover.token;
+      if (options.user !== undefined || options.token !== undefined) throw new Error(`Keys no longer go on the command line. Put ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in ${file} (chmod 600), then run this again.`);
+      // Only turning it on takes keys from this command's environment; an older config.json's keys always move.
+      const on = onOrOff === "on";
+      const user = (on ? process.env.ARCADIA_PUSHOVER_USER?.trim() : undefined) || config.push.pushover.user;
+      const token = (on ? process.env.ARCADIA_PUSHOVER_TOKEN?.trim() : undefined) || config.push.pushover.token;
       saveSecrets(file, { ...(user ? { ARCADIA_PUSHOVER_USER: user } : {}), ...(token ? { ARCADIA_PUSHOVER_TOKEN: token } : {}) });
       const keys = withPushSecrets(config.push, pushSecrets()).pushover;
       if (onOrOff === "on" && (!keys.user || !keys.token)) {

@@ -107,7 +107,10 @@ export function readSecretsFile(file: string): PushSecrets {
 export function saveSecrets(file: string, updates: PushSecrets): void {
   const names = Object.keys(updates) as PushSecretName[];
   if (!names.length) return;
+  if (names.some((name) => /[\r\n]/.test(updates[name] ?? ""))) throw new Error("A key can't contain a line break.");
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  // Tighten an existing file before any key goes into it.
+  if (existsSync(file)) chmodSync(file, 0o600);
   const lines = existsSync(file) ? readFileSync(file, "utf8").replace(/\n+$/, "").split(/\r?\n/) : ["# Arcadia's private keys. Owner-only (chmod 600); never commit or share this file."];
   for (const name of names) {
     const line = `${name}=${updates[name]}`;
@@ -328,7 +331,9 @@ export function pushBackendsReporting(stored: LoopPushConfig, report: (problem: 
     try {
       found = pushSecrets();
     } catch (error) {
+      // A secrets file others can read: send no push at all, and say why once.
       report(error instanceof Error ? error.message : String(error));
+      return [];
     }
   }
   const config = withPushSecrets(stored, found);
