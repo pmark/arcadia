@@ -30,6 +30,7 @@ for evidence, discoverability and channel boundaries.
 
 ## Drafts
 
+- [Borrowed from PAUL and Hermes](2026-12-13-borrowed-from-paul-and-hermes.md) — Field Notes ship note by Clara: what Arcadia took from PAUL and Hermes Agent, with thanks, and how the three differ in users and scenarios. Fact-checked; awaiting the operator's OK to publish.
 - [Way lookup finds words, not answers](2026-11-03-way-lookup-finds-words-not-answers.md) — Field Notes essay draft: what `arcadia way lookup` does, and development-data measurements showing a match means words were found, not that the answer is right. Unreviewed.
 - [Relay mode labels what the agent made up](2026-11-03-relay-mode-labelled-simulation.md) — Field Notes essay draft: the labelled simulation of Relay, which does not exist yet, and how its three labels separate receipts from improvisation. Unreviewed.
 - [Arcadia Design checks the trail, not the truth](2026-11-03-arcadia-design-checked-archive.md) — Field Notes essay draft: what `arcadia design check` proves and does not, using the Relay design's first review. Unreviewed.

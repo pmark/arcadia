@@ -2,7 +2,7 @@
 
 - Type: ship
 - Article: docs/articles/2026-12-13-borrowed-from-paul-and-hermes.md
-- Source repository and pinned revision: pmark/arcadia@d178652 (main with #3521 merged); #3522 code at its head c386c16
+- Source repository and pinned revision: pmark/arcadia@d178652 (main with #3521 merged); #3522 code at c386c16 (later commits through bf0667e change only this article and receipt)
 - Prior art read at: ChristopherKahler/paul@f8552c72d0e69309a0cb61b5de5c85a06838ddcb; NousResearch/hermes-agent@16f2d5e1526fad0ca8a5379929ec005c70eacc45
 - Cadence window: [2026-12-07T08:00:00Z, 2026-12-14T08:00:00Z); timezone: America/Los_Angeles (week in progress)
 - Evidence collection: [2026-12-13T21:00:00Z, 2026-12-13T22:00:00Z): the work in thread "Absorb the best of PAUL into Arcadia"
@@ -38,6 +38,8 @@
 
 - Round 1: independent read-only reviewer (a separate subagent session, not the author), article at e449a59, source d178652 / c386c16. Verdict: HOLD; editorial: REVISE. Findings: table undersold PAUL (C4) and misread Hermes "Research-ready" (C5); Arcadia scenario unlabelled; "In review" not a Clara label; failure sorting overstated (cause is optional) and no fixture label; "front door" metaphor; ❓ items without owner; receipt path and missing suggestion row. All applied in the next revision.
 - Round 2: a second independent read-only reviewer session, article at 5636e73. Verdict: HOLD; editorial: REVISE. Findings: "only code failures retry quietly" false (a failure with no cause also retries); "Proposed" label contradicted "built and tested"; trailing blank line; C11 quote mismatch. All applied in the next revision; advisory on stating where the proof ran in the opening left as is (stated in the Done and What is not done lines).
+
+- Round 3: a third independent read-only reviewer session, article at bf0667e, PAUL f8552c7 and Hermes 16f2d5e1 re-cloned. Reviewer's verdict PASS, editorial APPROVE, no blocking findings. Advisories: thin word-count margin; missing Drafts link in the README (added); receipt pin older than the article head (noted above); ❓ items have no owner (left honest). Not yet recorded as the release verdict: publishing waits for the operator's go-ahead.
 
 ## Delivery handoff
 
