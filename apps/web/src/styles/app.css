@@ -3115,7 +3115,8 @@ main[data-labs] {
   }
 }
 /* Card options: the label for each, the consequence only for the chosen one. The others' consequences stay in the page for screen readers. */
-.option[aria-checked="false"] .option-consequence {
+.option[aria-checked="false"] .option-consequence,
+.option[data-quiet] .option-consequence {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4030,4 +4031,51 @@ span.learned-mark {
 }
 .plan-queue > .row-tight {
   flex-wrap: wrap;
+}
+
+/* One-tap answers (client/answerSoon.ts): the chosen answer waits with Undo while a thin bar runs out. */
+.answer-soon {
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-panel);
+}
+.answer-soon p {
+  margin: 0;
+}
+.answer-soon-bar {
+  display: block;
+  height: 3px;
+  border-radius: var(--radius-round);
+  background: var(--color-line-subtle);
+  overflow: hidden;
+}
+.answer-soon-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-ink-primary);
+  transform-origin: left;
+  animation-name: answer-soon-run;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes answer-soon-run {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .answer-soon-bar > span {
+    animation: none;
+  }
+}
+/* A one-tap option has no dot: label and consequence share one column. */
+.option.option-tap {
+  grid-template-columns: minmax(0, 1fr);
+}
+.option.option-tap .option-consequence {
+  grid-column: 1;
 }
