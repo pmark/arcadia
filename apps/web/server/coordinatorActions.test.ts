@@ -474,3 +474,12 @@ describe("the coordinator's draft plans", () => {
     expect((await s.source.project("ppn")).tasks.find((t) => t.planId === w.id)?.acceptance).toEqual(["Match the regex a|b"]);
   });
 });
+
+describe("list lines", () => {
+  it("drops bullets and numbers, spaced or not, but keeps a leading number that is the text", async () => {
+    const { unbullet } = await import("./coordinatorActions.ts");
+    expect(["- a", "-a", "* a", "• a", "•a", "1. a", "2) a"].map(unbullet)).toEqual(["a", "a", "a", "a", "a", "a", "a"]);
+    const kept = ["-1 errors in the log", "1.5x faster", "10% fewer", "2.js files", "*bold* text", "1.a"];
+    expect(kept.map(unbullet)).toEqual(kept);
+  });
+});

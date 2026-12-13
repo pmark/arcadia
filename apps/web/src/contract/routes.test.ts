@@ -101,3 +101,20 @@ describe("draftPlan route", () => {
     await expect(call({ ...ok, title: "Export notes as PDF" })).rejects.toMatchObject({ code: "conflict" });
   });
 });
+
+describe("plan queue routes", () => {
+  const params = new URLSearchParams();
+  it("moves a plan past the neighbour a view shows, and pauses a started plan", async () => {
+    const s = createFixtureSource();
+    const queue = await ROUTES.movePlan.call(s, { slug: "ppn", id: "invoice-pdf" }, params, { to: "up", past: "sms-reminders" });
+    const order = (queue as { id: string }[]).map((p) => p.id);
+    expect(order.indexOf("invoice-pdf")).toBe(order.indexOf("sms-reminders") - 1);
+    expect(await ROUTES.pausePlan.call(s, { slug: "ppn", id: "sms-reminders" })).toMatchObject({ status: "paused" });
+  });
+
+  it("refuses a bad move", async () => {
+    const s = createFixtureSource();
+    await expect(Promise.resolve().then(() => ROUTES.movePlan.call(s, { slug: "ppn", id: "sms-reminders" }, params, { to: "sideways" }))).rejects.toThrow(/to must be/);
+    await expect(Promise.resolve().then(() => ROUTES.movePlan.call(s, { slug: "ppn", id: "talk" }, params, { to: "up" }))).rejects.toThrow(/one step at a time/);
+  });
+});

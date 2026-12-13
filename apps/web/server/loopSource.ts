@@ -27,6 +27,7 @@ import {
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
+  type PlanMove,
   type LoopProject,
   type LoopProposal,
   type LoopSettings,
@@ -75,6 +76,9 @@ export interface LoopApiLike {
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  /** The plan queue (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  movePlan?(slug: string, planId: string, to: PlanMove, past?: string | null): LoopPlan[];
+  pausePlan?(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
@@ -245,11 +249,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const line = open
           ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.`
           : gate.state === "killed"
-            ? "The loop is off."
+            ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
-              ? "The loop isn't running."
+              ? "Autopilot is off."
               : "Everything is moving.";
-        return { health, line, reasons: [gate.state === "on" ? "Loop on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
+        return { health, line, reasons: [gate.state === "on" ? "Autopilot on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
       }),
 
     portfolio: () =>
@@ -345,6 +349,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+    movePlan: (slug, id, to, past) =>
+      Promise.resolve().then(() => {
+        if (!api.movePlan) throw new OperatorError("unavailable", "This loop can't reorder plans yet; update the Arcadia checkout.");
+        const move = api.movePlan.bind(api);
+        return guard(() => move(slug, id, to, past ?? null));
+      }),
+    pausePlan: (slug, id) =>
+      Promise.resolve().then(() => {
+        if (!api.pausePlan) throw new OperatorError("unavailable", "This loop can't pause plans yet; update the Arcadia checkout.");
+        const pause = api.pausePlan.bind(api);
+        return guard(() => pause(slug, id));
+      }),
 
     draftPlan: (slug, draft) =>
       Promise.resolve().then(() => {
@@ -360,7 +376,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (/is already here/.test(message)) throw new OperatorError("conflict", message);
           // A store failure (a locked or unwritable file) isn't the draft's fault: say the loop couldn't take it.
           const code = (error as { code?: unknown } | null)?.code;
-          if (typeof code === "string" && /^E[A-Z]+$/.test(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
+          if (typeof code === "string" && STORE_ERRORS.has(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
           throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
         }
       }),
@@ -599,6 +615,9 @@ function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): Lo
   return { ...state, on: s.enabled && !s.killed, line: loopSwitchLine(state) };
 }
 
+/** File-system failures a retry can clear: the store was busy, full or not writable for now. */
+const STORE_ERRORS: ReadonlySet<string> = new Set(["EBUSY", "EAGAIN", "EACCES", "EPERM", "ENOSPC", "EROFS", "EMFILE", "ENFILE", "EIO", "EEXIST"]);
+
 function guard<T>(fn: () => T): T {
   try {
     return fn();
@@ -606,7 +625,7 @@ function guard<T>(fn: () => T): T {
     if (error instanceof OperatorError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
-    if (/already|running|only|cannot|can't/i.test(message)) throw new OperatorError("conflict", message);
+    if (/already|running|only|cannot|can't|changed since/i.test(message)) throw new OperatorError("conflict", message);
     throw new OperatorError("invalid", message);
   }
 }

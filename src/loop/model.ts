@@ -165,6 +165,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   const plan = empty ?? addPlan(project, { title, outcome: input.outcome, module: input.module ?? null }, now);
   if (empty) {
     if (!empty.outcome.trim()) empty.outcome = input.outcome;
+    if (input.module && !empty.moduleId) empty.moduleId = resolveModule(project, input.module, true)?.id ?? null;
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;
@@ -322,6 +323,64 @@ export function addQuickTask(project: LoopProject, line: string, now: Date = new
   const acceptance = parsed.acceptance.length > 0 ? parsed.acceptance : [`Done as described: ${parsed.title}`];
   const task = addTask(project, { planId: plan.id, title: parsed.title, acceptance, persona: parsed.persona ?? undefined }, now);
   return { task, plan, createdPlan };
+}
+
+/** Work the operator starts one step at a time where it lives; never part of the plan queue. */
+const ONE_STEP_SOURCES = new Set(["board", "pr-flow", "conversation"]);
+
+/**
+ * The project's plan queue, in the order Autopilot takes it: every plan not
+ * done and not hand-launched, by priority, then when it was approved, then
+ * when it was made. Drafts and paused plans hold their place but start nothing.
+ */
+export function planQueue(project: LoopProject): LoopPlan[] {
+  const made = new Map(project.plans.map((plan, i) => [plan, i]));
+  return project.plans
+    .filter((plan) => plan.status !== "done" && !ONE_STEP_SOURCES.has(plan.source?.kind ?? ""))
+    .sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        // Same tie-break as nextReadyTask, so the queue shown is the order Autopilot takes.
+        (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "") ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        (made.get(a) ?? 0) - (made.get(b) ?? 0)
+    );
+}
+
+/**
+ * Moves a plan one place up or down the queue (or past a named plan), or to the top. Priorities are
+ * renumbered 1..n in the new order, so the order is exact and stable after.
+ */
+export function movePlan(project: LoopProject, planId: string, to: "up" | "down" | "top", now: Date = new Date(), past: string | null = null): LoopPlan[] {
+  const plan = requirePlan(project, planId);
+  if (plan.status === "done") throw new Error(`"${plan.title}" is done; only plans still to do are in the queue.`);
+  if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
+  const queue = planQueue(project);
+  const at = queue.indexOf(plan);
+  queue.splice(at, 1);
+  // "past": move just before (up) or just after (down) that plan, as a view showing part of the queue sees its neighbour.
+  const other = past ? queue.findIndex((p) => p.id === past) : -1;
+  if (past && other < 0) throw new Error(`Plan ${past} isn't in the queue.`);
+  // A view that was behind would move the plan the wrong way: refuse, so it reads the queue again.
+  if (other >= 0 && (to === "up" ? other >= at : other < at)) throw new Error("The queue changed since you looked; look again and move it.");
+  const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
+  queue.splice(target, 0, plan);
+  const stamp = now.toISOString();
+  queue.forEach((p, i) => {
+    if (p.priority !== i + 1) {
+      p.priority = i + 1;
+      p.updatedAt = stamp;
+    }
+  });
+  return queue;
+}
+
+/** Pause: Autopilot starts no next step of this plan; a running step finishes. Start (Resume) undoes it. */
+export function pausePlan(project: LoopProject, planId: string, now: Date = new Date()): LoopPlan {
+  const plan = requirePlan(project, planId);
+  if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; there is nothing to pause.`);
+  if (plan.status !== "approved") throw new Error(`"${plan.title}" is ${plan.status}; only a started plan can be paused.`);
+  return setPlanStatus(project, planId, "paused", now);
 }
 
 /**

@@ -92,6 +92,11 @@ function ppn(): LoopProject {
   const share = task("notes-export", "Add Export PDF to the note screen", "ellis", "ready", ["A practitioner exports a note in two taps", "Passes axe with no serious issues"]);
   share.dependsOn = [pdf.id];
   tasks.push(pdf, share);
+  // Two started plans waiting their turn: the queue Autopilot takes in order.
+  tasks.push(
+    task("sms-reminders", "Send a reminder text a day before", "ellis", "ready", ["A client gets one text 24 hours before", "Opting out stops every text"]),
+    task("invoice-pdf", "Attach the invoice PDF to the receipt email", "ellis", "ready", ["Every receipt email carries its invoice"])
+  );
   return {
     slug: "ppn",
     title: "Private Practice Now",
@@ -117,6 +122,8 @@ function ppn(): LoopProject {
       { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
       { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
       { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
+      { id: "sms-reminders", moduleId: "scheduling", title: "SMS reminders", outcome: "Fewer no-shows.", status: "approved", proposalId: null, priority: 3, approvedAt: t(10) },
+      { id: "invoice-pdf", moduleId: "billing", title: "Invoice PDF on receipts", outcome: "Clients have their invoice without asking.", status: "approved", proposalId: null, priority: 5, approvedAt: t(8) },
       { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", acceptance: ["A practitioner exports any note as a PDF from their phone", "The PDF carries the practice's name, never ours"], status: "draft", proposalId: null, priority: 4, approvedAt: null }
     ],
     tasks

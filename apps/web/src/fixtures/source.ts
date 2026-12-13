@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { nextStep, planCounts, startRefusal } from "../design/plans.ts";
+import { isHandLaunched, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   PLAN_DRAFT_LIMITS,
@@ -396,6 +396,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         source: { kind: "coordinator" }
       };
       plan.acceptance = acceptance;
+      if (empty && !empty.outcome.trim()) empty.outcome = draft.outcome;
       if (!empty) p.plans.push(plan);
       let previous: string | null = null;
       steps.forEach((step, i) => {
@@ -403,6 +404,39 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
         previous = id;
       });
+      return wait(plan);
+    },
+    movePlan: (slug, planId, to, past) => {
+      const p = get(slug);
+      const plan = p.plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (plan.status === "done") throw new OperatorError("invalid", `"${plan.title}" is done; only plans still to do are in the queue.`);
+      if (isHandLaunched(plan)) throw new OperatorError("invalid", `"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
+      // Like the loop (src/loop/model.ts movePlan): move, then renumber 1..n.
+      const queue = planQueue(p.plans);
+      const at = queue.indexOf(plan);
+      queue.splice(at, 1);
+      const other = past ? queue.findIndex((x) => x.id === past) : -1;
+      if (past && other < 0) throw new OperatorError("invalid", `Plan ${past} isn't in the queue.`);
+      if (other >= 0 && (to === "up" ? other >= at : other < at)) throw new OperatorError("conflict", "The queue changed since you looked; look again and move it.");
+      const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
+      queue.splice(target, 0, plan);
+      const stamp = now();
+      queue.forEach((x, i) => {
+        if (x.priority !== i + 1) {
+          x.priority = i + 1;
+          x.updatedAt = stamp;
+        }
+      });
+      return wait(queue);
+    },
+    pausePlan: (slug, planId) => {
+      const plan = get(slug).plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (isHandLaunched(plan)) throw new OperatorError("invalid", `"${plan.title}" holds work you start one step at a time; there is nothing to pause.`);
+      if (plan.status !== "approved") throw new OperatorError("invalid", `"${plan.title}" is ${plan.status}; only a started plan can be paused.`);
+      plan.status = "paused";
+      plan.updatedAt = now();
       return wait(plan);
     },
     startPlan: (slug, planId) => {

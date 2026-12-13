@@ -20,6 +20,9 @@ import {
   requireTask,
   resolveModule,
   setPlanStatus,
+  movePlan,
+  pausePlan,
+  planQueue,
   settlePlanIfComplete,
   type NewProjectInput,
   type PlanDraftInput,
@@ -239,6 +242,21 @@ export class LoopApi {
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
     return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+  }
+
+  /** The plan queue in Autopilot's order (see model.ts planQueue). */
+  planQueue(slug: string): LoopPlan[] {
+    return planQueue(this.store.requireProject(slug));
+  }
+
+  /** The operator reorders the queue: Autopilot takes the next step from the first approved plan that has one. */
+  movePlan(slug: string, planId: string, to: "up" | "down" | "top", past: string | null = null): LoopPlan[] {
+    return this.mutate(slug, (project) => movePlan(project, planId, to, this.clock(), past));
+  }
+
+  /** The operator pauses a started plan; Start resumes it. */
+  pausePlan(slug: string, planId: string): LoopPlan {
+    return this.mutate(slug, (project) => pausePlan(project, planId, this.clock()));
   }
 
   /**
