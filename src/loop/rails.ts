@@ -9,7 +9,7 @@
  * 4. Spend guard: the same check every Arcadia launcher uses; risk or
  *    unknown refuses.
  */
-import { evaluateLaunchSpend, spendProviderFor, spendRefusalMessage } from "../spend/spendGuard.js";
+import { evaluateLaunchSpend, spendProviderFor, spendRefusalMessage, type LaunchSpendResult } from "../spend/spendGuard.js";
 import type { LoopStore } from "./store.js";
 import type { LoopProject } from "./types.js";
 
@@ -50,10 +50,29 @@ export function projectCap(project: LoopProject, now: Date): CapResult {
 
 export type SpendCheck = (provider: string, model?: string) => CapResult;
 
-export const defaultSpendCheck: SpendCheck = (provider, model) => {
-  // The shared guard treats a provider it does not know as clear; the loop refuses instead.
-  if (spendProviderFor(provider) === null) return { ok: false, reason: `Unknown provider "${provider}": the loop only launches claude, codex or opencode, which the spend guard covers.` };
-  const result = evaluateLaunchSpend(provider, model);
-  const refusal = spendRefusalMessage(result, "This loop worker");
-  return refusal === null ? { ok: true } : { ok: false, reason: refusal };
-};
+/** A probe that can fail once and pass on the next try: a check that timed out, or printed nothing readable. */
+const ONE_OFF_PROBE = /:(probe_failed|unreadable)$/;
+
+/** True when the verdict is unknown only because of one-off probe failures, with no spend risk named. */
+export function oneOffSpendUnknown(result: LaunchSpendResult): boolean {
+  return result.verdict === "unknown" && result.codes.length === 0 && result.unknown.length > 0 && result.unknown.every((probe) => ONE_OFF_PROBE.test(probe));
+}
+
+/**
+ * The spend rail over a given evaluator. A verdict that is unknown only
+ * because a probe failed once (e.g. `claude auth status` timed out) is
+ * checked once more before refusing, so the operator isn't left to say
+ * "try now". A risk, or an unknown that a retry can't clear, refuses at once.
+ */
+export function spendCheckWith(evaluate: (provider: string, model?: string) => LaunchSpendResult): SpendCheck {
+  return (provider, model) => {
+    // The shared guard treats a provider it does not know as clear; the loop refuses instead.
+    if (spendProviderFor(provider) === null) return { ok: false, reason: `Unknown provider "${provider}": the loop only launches claude, codex or opencode, which the spend guard covers.` };
+    let result = evaluate(provider, model);
+    if (oneOffSpendUnknown(result)) result = evaluate(provider, model);
+    const refusal = spendRefusalMessage(result, "This loop worker");
+    return refusal === null ? { ok: true } : { ok: false, reason: refusal };
+  };
+}
+
+export const defaultSpendCheck: SpendCheck = spendCheckWith((provider, model) => evaluateLaunchSpend(provider, model));

@@ -29,7 +29,7 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 | Flag | `ARCADIA_LOOP=1` **and** `arcadia loop enable` (a Focus Board press needs neither; see below) | off |
 | Kill switch | `arcadia loop off` (an `OFF` file in the state folder). Running workers finish; nothing new starts. | clear |
 | Per-project cap | `maxConcurrent`, `maxStartsPerDay` (the day ends at midnight in `timeZone`), `maxAttempts`, `paused` | 1, 6, 2, false, America/Los_Angeles |
-| Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. The provider is the worker harness's own (`--provider` overrides it). | on, no bypass |
+| Spend guard | `evaluateLaunchSpend`, the same check every launcher uses. Risk, unknown or an unrecognised provider refuses. An unknown caused only by a probe that failed once (`probe_failed`, `unreadable`) is checked once more before it refuses (`spendCheckWith` in `src/loop/rails.ts`). The provider is the worker harness's own (`--provider` overrides it). | on, no bypass |
 | Stall check | A worker with no output for `stallMinutes` (nothing written to its Claude Code transcript, its subagents' transcripts or its log) is stopped. The first stall restarts the task once, at once, whoever launched it: the same session continues in the same worktree when it can, else a fresh worker starts from the stalled attempt's branch. A second stall, or a restart the rails refuse, raises a Try again / Skip card. | 15 min |
 | Run backstop | A worker still running after `maxRunMinutes` of wall time (never in the first `stallMinutes` after a sleep), output or not, or whose shell died without an exit code, is stopped and failed (retryable). `arcadia loop reset` frees a task by hand. A project saved with the old 120-minute default reads as the new default. | 360 min |
 | One tick at a time | `tick.lock` in the state folder. A lock whose process is gone is broken at once; a live holder keeps it for up to 60 minutes, so a tick caught by the host's sleep isn't joined by a second. | on |
@@ -144,11 +144,21 @@ Print mode can't show a permission prompt, so each default worker also gets `--p
 2. The next poll (the operator app polls every 30 seconds, the timer every 10 minutes) raises a needs-you card: "Ellis wants to run curl", with the exact command, and **Allow once**, **Allow for this run** (that exact command again, any page on that web host, or web search) and **Don't allow**.
 3. The operator's answer goes back on the next poll, and the worker carries on, or is told no and finishes without it.
 
+Merged is not deployed. A worker whose change only takes effect once deployed ends its summary with "Merging doesn't deploy this; to ship it: <command and environment>". When a task finishes with that line, its card leads with it ("Ready to merge (then deploy)") and the Focus Board gets an agent step `DEPLOY-<task>` under "Deploys waiting", for Ellis, naming the command (`src/loop/deployStep.ts`). Nothing launches by itself: the operator launches the step once the pull request merges, and the deploy command still waits for Allow on its card.
+
 Deploys and publishes always ask, even when a task's own `allowTools` or a broad rule such as `Bash(npx:*)` would allow them: the run's `settings.json` lists them under `permissions.ask` (`DEFAULT_WORKER_ASK` in `src/loop/workers.ts`: `wrangler deploy`, `vercel --prod`, `npm publish`, `cargo publish`, `docker push`, `fastlane`, `gh release create` and similar), and Claude Code checks ask rules before allow rules. If the settings file can't be written, those commands are denied outright instead.
 
 Deny rules are checked by Claude Code before it asks, so no card can allow a merge, a force push, `git config` or `git reset --hard`. A question nobody answers within `ARCADIA_PERMIT_WAIT_MINUTES` (default 240) is a no. A waiting question keeps its file fresh, so the stall check doesn't stop a worker that is waiting on the operator; the 360-minute run backstop still applies. When a worker ends with a question still open, its card is closed by Arcadia (`answer.by: "arcadia"`), which allows nothing. `ARCADIA_WORKER_ASKS=0` turns asking off, and workers are refused quietly as before.
 
-### Auto mode (fewer cards)
+### Renaming a project
+
+A project's name is what people see in the app and on the Focus Board. Ask the
+project's coordinator ("rename this project to MIDI Opener"; verb
+`rename_project`) or call `POST /projects/:slug/rename {title}`. Both change the
+title on the loop record and on its board entry. The slug, folder, history and
+settings stay the same. A later board import keeps the new name.
+
+## Auto mode (fewer cards)
 
 Auto mode is on for every project unless turned off. It keeps cards for the steps that matter and lets routine work go ahead:
 

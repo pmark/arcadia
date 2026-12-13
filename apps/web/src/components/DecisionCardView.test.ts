@@ -10,6 +10,8 @@ import type { DecisionCard } from "../contract/operator.ts";
 const render = (card: DecisionCard) =>
   renderToStaticMarkup(createElement(SourceProvider, { source: createFixtureSource(), children: createElement(DecisionCardView, { card }) }));
 const permit = fixtureCards().find((c) => c.id === "card-ppn-permit")!;
+/** Where the options start, one-tap group or deliberate radiogroup. */
+const optionsAt = (html: string) => html.indexOf('class="options"');
 
 describe("DecisionCardView with everyday words", () => {
   it("leads with the plain sentence and the four facts, with the exact command in view and the record behind Details", () => {
@@ -18,25 +20,46 @@ describe("DecisionCardView with everyday words", () => {
     for (const term of ["Happens", "Undo", "Costs", "Seen by"]) expect(html).toContain(`<dt class="t-label">${term}</dt>`);
     // The exact command sits above the options; the worker's record waits inside the Details fold, after them.
     const details = html.indexOf("<summary class=\"t-small\">Details</summary>");
-    expect(details).toBeGreaterThan(html.indexOf('role="radiogroup"'));
-    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(html.indexOf('role="radiogroup"'));
+    expect(details).toBeGreaterThan(optionsAt(html));
+    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(optionsAt(html));
     expect(html.indexOf("Ellis wants to run a shell command")).toBeGreaterThan(details);
   });
 
   it("marks the safe pick in words, announced as recommended, without choosing it", () => {
     const html = render(permit);
-    const safe = /<button[^>]*aria-checked="false"[^>]*data-recommended=""[^>]*>.*?<\/button>/.exec(html)?.[0] ?? "";
+    // A routine ask answers with one tap: plain buttons, no radios and no Answer button.
+    expect(html).toContain('role="group" aria-label="Answer with one tap"');
+    expect(html).not.toContain('role="radio"');
+    expect(html).not.toContain("btn-answer");
+    const safe = /<button[^>]*class="option option-tap"[^>]*data-recommended=""[^>]*>.*?<\/button>/.exec(html)?.[0] ?? "";
     expect(safe).toContain("Allow once");
     expect(safe).toContain("Safe pick");
     expect(safe).toContain('<span class="sr-only">, recommended</span>');
     expect(html.match(/Safe pick/g)).toHaveLength(1);
-    // Nothing is preselected: Answer stays disabled until the operator picks.
-    expect(html).not.toContain('aria-checked="true"');
-    expect(html).toMatch(/<button[^>]*class="btn btn-answer"[^>]*disabled=""/);
+    // The others keep their consequence for screen readers, drawn quiet.
+    expect(html.match(/data-quiet=""/g)?.length).toBe(permit.options.length - 1);
     // The card's own recommendation never stands beside the safe pick.
     const both = render({ ...permit, recommended: "deny" });
     expect(both.match(/data-recommended=""/g)).toHaveLength(1);
     expect(both).not.toContain("★ Recommended");
+  });
+
+  it("keeps pick-then-Answer for asks that must always be asked, with nothing preselected", () => {
+    for (const tier of ["always-ask", "never-routine"] as const) {
+      const html = render({ ...permit, plain: { ...permit.plain!, tier } });
+      expect(html, tier).toContain('role="radiogroup"');
+      expect(html, tier).not.toContain('aria-checked="true"');
+      expect(html, tier).toMatch(/<button[^>]*class="btn btn-answer"[^>]*disabled=""/);
+    }
+    // A permission ask without everyday words is deliberate too.
+    const { plain: _plain, ...bare } = permit;
+    expect(render(bare)).toContain('role="radiogroup"');
+  });
+
+  it("answers an ordinary question with one tap, its recommendation marked", () => {
+    const html = render({ ...permit, questionKey: "coordinator:where-open", plain: undefined, recommended: permit.options[0].id });
+    expect(html).toContain("Answer with one tap");
+    expect(html).toContain("★ </span>Recommended");
   });
 
   it("names a safe pick that no button carries", () => {
@@ -56,7 +79,7 @@ describe("DecisionCardView with everyday words", () => {
     for (const tier of ["routine", "check", "always-ask", "never-routine"] as const) {
       const html = render({ ...permit, plain: { ...permit.plain!, tier } });
       expect(html, tier).toContain(command);
-      expect(html.indexOf(command), tier).toBeLessThan(html.indexOf('role="radiogroup"'));
+      expect(html.indexOf(command), tier).toBeLessThan(optionsAt(html));
     }
     // Sealed, the request waits behind Details again.
     expect(render({ ...permit, plain: { ...permit.plain!, tier: "never-routine" }, answer: { optionId: "deny", note: null, by: "operator", answeredAt: permit.createdAt } })).not.toContain("plain-command");
@@ -78,6 +101,6 @@ describe("DecisionCardView with everyday words", () => {
     expect(html).not.toContain("Details");
     expect(html).not.toContain("Safe pick");
     expect(html).not.toContain("<dl");
-    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(html.indexOf('role="radiogroup"'));
+    expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(optionsAt(html));
   });
 });

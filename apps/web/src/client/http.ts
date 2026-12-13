@@ -51,6 +51,7 @@ export function createHttpSource(base = ""): OperatorSource {
     draftPlan: (slug, draft) => call("draftPlan", { slug }, {}, draft),
     setPaused: (slug, paused) => call("setPaused", { slug }, {}, { paused }),
     setAutoMode: (slug, on) => call("setAutoMode", { slug }, {}, { on }),
+    renameProject: (slug, title) => call("renameProject", { slug }, {}, { title }),
     loopSwitch: () => call("loopSwitch"),
     setLoop: (on) => call("setLoop", {}, {}, { on }),
     docs: (slug) => call("docs", { slug }),

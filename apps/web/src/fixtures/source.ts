@@ -486,6 +486,15 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       p.settings.autoMode = on;
       return wait(p.settings);
     },
+    renameProject: (slug, title) => {
+      const p = get(slug);
+      const name = title.replace(/\s+/g, " ").trim();
+      if (!name || [...name].length > 80) return Promise.reject(new OperatorError("invalid", "A project's name must be 1 to 80 characters."));
+      p.title = name;
+      const entry = board.projects.find((item) => item.slug === slug);
+      if (entry) entry.title = name;
+      return wait({ slug, title: name });
+    },
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;
