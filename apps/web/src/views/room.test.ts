@@ -332,6 +332,17 @@ describe("5. seen, cleared, undone; calm; no Work list", () => {
     expect(roomThreads(after, null, at).map((t) => t.key)).toEqual(roomThreads(after).map((t) => t.key));
   });
 
+  it("a held thread never goes above a question, and a held question stays among them", async () => {
+    const d = await read(createFixtureSource());
+    const rows = roomThreads(d.threads);
+    const questions = rows.filter((t) => t.openCardId).length;
+    expect(questions).toBeGreaterThan(0);
+    const plain = rows.find((t) => !t.openCardId)!;
+    const ask = rows.find((t) => t.openCardId)!;
+    expect(roomThreads(d.threads, plain.key, 0).findIndex((t) => t.key === plain.key)).toBe(questions);
+    expect(roomThreads(d.threads, ask.key, 99).findIndex((t) => t.key === ask.key)).toBe(questions - 1);
+  });
+
   it("when calm, says 'Nothing needs you' beside the working crew's insignia", async () => {
     const { html, d } = await room({
       tweak: (x) => {

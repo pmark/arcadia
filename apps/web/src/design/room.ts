@@ -21,7 +21,8 @@ export const ROOM_MAX = 25;
  *
  * A thread open on screen holds the row it was opened at (`at`): opening it
  * marks it seen, and the host's order would otherwise send it down the list,
- * past the rows shown, the moment it opened.
+ * past the rows shown, the moment it opened. Questions still come first: the
+ * row is kept inside the thread's own block (questions, then the rest).
  */
 export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null): ThreadSummary[] {
   const listed = all.filter((t) => t.key === keep || (!t.cleared && !(t.done && t.unseen === 0 && !t.openCardId)));
@@ -29,7 +30,10 @@ export function roomThreads(all: ThreadSummary[], keep: string | null = null, at
   const i = keep === null || at === null ? -1 : rows.findIndex((t) => t.key === keep);
   if (i < 0) return rows;
   const [held] = rows.splice(i, 1);
-  rows.splice(Math.min(Math.max(at!, 0), rows.length), 0, held);
+  // Questions stay first: a held question stays among them, anything else after them.
+  const questions = rows.filter(asks).length;
+  const [lo, hi] = asks(held) ? [0, questions] : [questions, rows.length];
+  rows.splice(Math.min(Math.max(at!, lo), hi), 0, held);
   return rows;
 }
 

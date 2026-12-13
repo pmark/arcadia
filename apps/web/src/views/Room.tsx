@@ -81,8 +81,9 @@ export function RoomView({
   useEffect(() => {
     if (!here || landed.current === here) return;
     landed.current = here;
-    setOpen(threadKey(here.about));
-    setOpenAt(0);
+    const key = threadKey(here.about);
+    setOpen(key);
+    setOpenAt(placeFor(key));
   }, [here]);
   // The way back is for this visit: leaving the room drops it (deferred, so a development remount keeps it).
   useEffect(() => {
@@ -113,13 +114,20 @@ export function RoomView({
     if (shut?.done && source.unmarkThreadSeen) setUndo(shut);
     seen.current = null;
     setOpen(closing ? null : t.key);
-    // Hold it where it was tapped; one picked from beyond the rows shown comes to the top.
-    const i = rows.findIndex((x) => x.key === t.key);
-    setOpenAt(closing ? null : i >= 0 && i < shown ? i : 0);
+    setOpenAt(closing ? null : placeFor(t.key));
   };
   const putBack = (t: ThreadSummary) => {
     setUndo(null);
     void source.unmarkThreadSeen?.(slug, t.key).then(bump, () => {});
+  };
+
+  // The row a thread holds while open: where it sits now, counted without the
+  // thread it replaces (which may leave as it closes); one beyond the rows shown
+  // comes up to the first row its block allows (design/room.ts roomThreads).
+  const placeFor = (key: string): number => {
+    const natural = roomThreads(summaries, key);
+    const i = natural.findIndex((x) => x.key === key);
+    return i >= 0 && i < roomPage(natural.length, limit).shown ? i : 0;
   };
 
   const cardsById = new Map(cards.map((c) => [c.id, c]));
@@ -268,7 +276,7 @@ export function RoomView({
             setAll(false);
             seen.current = null;
             setOpen(t.key);
-            setOpenAt(0);
+            setOpenAt(placeFor(t.key));
           }}
         />
       )}
