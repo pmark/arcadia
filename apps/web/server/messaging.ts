@@ -56,6 +56,28 @@ type Fetch = typeof fetch;
 const TELEGRAM_MAX = 4096;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 
+const TOO_LONG = "The voice memo is too long to transcribe here.";
+
+/** Reads a download, stopping as soon as it passes max bytes, whether or not Telegram said how big it was. */
+async function readCapped(res: Response, max: number): Promise<Buffer> {
+  if (Number(res.headers.get("content-length") ?? 0) > max) throw new Error(TOO_LONG);
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error(TOO_LONG);
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
+}
+
 export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSeconds = 30, retryMs = 3000): ChatAdapter {
   const api = `https://api.telegram.org/bot${token}`;
   const call = async <T>(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
@@ -83,10 +105,10 @@ export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSec
     async download(fileId) {
       const file = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
       if (!file.file_path) throw new Error("Telegram gave no file path for the voice memo.");
-      if ((file.file_size ?? 0) > MAX_AUDIO_BYTES) throw new Error("The voice memo is too long to transcribe here.");
+      if ((file.file_size ?? 0) > MAX_AUDIO_BYTES) throw new Error(TOO_LONG);
       const res = await fetchImpl(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
       if (!res.ok) throw new Error(`Downloading the voice memo failed: HTTP ${res.status}`);
-      return Buffer.from(await res.arrayBuffer());
+      return readCapped(res, MAX_AUDIO_BYTES);
     }
   };
 }
@@ -351,12 +373,16 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
 
   // Rowan's turns run one at a time, in order, off the poll loop, so /projects, /use and /where answer at once during a long turn.
   let turns: Promise<void> = Promise.resolve();
+  let waiting = 0;
   const turn = (slug: string, text: string) => {
     try {
       writeInflight([...readInflight(), text]);
     } catch (error) {
       log(`${opts.adapter.name}: couldn't record a message for Rowan: ${error instanceof Error ? error.message : String(error)}`);
     }
+    // Turns wait for each other; a message that has to wait says so, so a long turn never looks like a lost message.
+    if (waiting > 0) void say(`Rowan is still on your last message; this one is next in line (${waiting} ahead).`);
+    waiting += 1;
     turns = turns.then(async () => {
       try {
         const answer = await opts.host.ask(slug, text);
@@ -376,6 +402,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         } catch (error) {
           log(`${opts.adapter.name}: couldn't update the unanswered-messages record: ${error instanceof Error ? error.message : String(error)}`);
         }
+        waiting -= 1; // counts the running turn too, until it has answered
       }
     });
   };

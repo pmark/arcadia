@@ -55,6 +55,7 @@ describe("project skills", () => {
     const reader = skillsBrief([], false).join("\n");
     expect(reader).toContain("no skills yet");
     expect(listProjectSkills(undefined as unknown as string)).toEqual([]);
+    expect(listProjectSkills(repoWithSkills({ ".draft": "---\ndescription: hidden\n---\n", real: "---\ndescription: Real.\n---\n" })).map((skill) => skill.name)).toEqual(["real"]);
     expect(reader).not.toContain("Keep a skill");
 
     const project = { slug: "ppn", title: "PPN", repoPath: "/nowhere", memoryIndex: "docs/INDEX.md", modules: [], proposals: [], plans: [plan], tasks: [] } as unknown as LoopProject;
@@ -101,6 +102,9 @@ describe("project skills", () => {
       ]
     } as unknown as LoopProject;
     expect(buildCloseout(project, plan, new Date("2026-12-13T14:00:00Z")).skills).toEqual([{ name: "deploy", action: "created", summary: "newest" }]);
+    // An attempt with no end time stays after the one before it instead of sorting first.
+    const undated = { plans: [plan], tasks: [task({ attempts: [done("a1", "2026-12-13T10:00:00Z", [{ name: "deploy", action: "created", summary: "first" }]), { ...done("a2", "", [{ name: "deploy", action: "updated", summary: "second" }]), endedAt: null }] })] } as unknown as LoopProject;
+    expect(buildCloseout(undated, plan, new Date("2026-12-13T14:00:00Z")).skills).toEqual([{ name: "deploy", action: "created", summary: "second" }]);
   });
 
   it("marks a reported skill whose file is not in the Project's checkout yet", () => {

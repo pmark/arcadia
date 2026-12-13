@@ -150,6 +150,18 @@ describe("plan close-out", () => {
     expect(p.closeout?.headline).toBe("1 of 1 step done; 1 concern.");
   });
 
+  it("lists a doubt once even when the worker repeats it as a concern", () => {
+    const { api } = setup();
+    const { plan: made, tasks } = plan(api, ["A"]);
+    const project = api.getProject("ppn");
+    const p = project.plans.find((item) => item.id === made.id)!;
+    const t = project.tasks.find((item) => item.id === tasks[0].id)!;
+    t.status = "done";
+    t.attempts = [{ id: "a1", persona: "ellis", workerId: "w", startedAt: "x", endedAt: "y", outcome: "done", summary: "ok", links: [], report: { checks: [{ criterion: "Email sends", met: "partly", evidence: "slow" }], concerns: ['"Email sends" partly met.'] } }];
+    settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"));
+    expect(p.closeout?.steps[0].concerns).toHaveLength(1);
+  });
+
   it("keeps the worst result when several steps check the same plan line", () => {
     const { api } = setup();
     const { plan: made, tasks } = plan(api, ["A", "B"]);

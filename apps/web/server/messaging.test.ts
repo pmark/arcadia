@@ -120,6 +120,7 @@ describe("messaging front door", () => {
     await d.settled();
     expect(asked).toEqual(["First", "Second"]);
     expect(sent.filter((line) => line.startsWith("re:"))).toEqual(["re: First", "re: Second"]);
+    expect(sent).toContain("Rowan is still on your last message; this one is next in line (1 ahead).");
   });
 
   it("keeps a memo waiting through a /command, and says so when another message drops it", async () => {
@@ -250,6 +251,13 @@ describe("telegram adapter", () => {
     }) as typeof fetch, 1, 0);
     await tg.send("4242", `${"a".repeat(4000)}\n${"b".repeat(200)}`);
     expect(texts).toEqual(["a", "b"]);
+  });
+
+  it("stops a download past the size cap even when Telegram gave no size", async () => {
+    const big = new Uint8Array(21 * 1024 * 1024);
+    const tg = telegramAdapter("T", (async (url: string) =>
+      url.endsWith("/getFile") ? Response.json({ ok: true, result: { file_path: "voice/1.oga" } }) : new Response(new ReadableStream({ start(c) { c.enqueue(big); c.close(); } }))) as typeof fetch);
+    await expect(tg.download("v1")).rejects.toThrow("too long");
   });
 
   it("names Telegram's own error, never the URL with the token", async () => {

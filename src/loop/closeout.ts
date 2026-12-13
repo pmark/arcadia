@@ -150,13 +150,13 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
       status: task.status === "skipped" ? "skipped" : "done",
       checks: checksFor(task.acceptance, reported),
       // A check the worker reworded matches no criterion; if it wasn't fully met it is still a concern, as on the done card.
-      concerns: [
+      concerns: [...new Map([
         ...(report?.concerns ?? []),
         ...reported
           // A check of a plan-level "Done when" line is shown on the plan's own checks, not repeated here.
           .filter((check) => check.met !== "yes" && ![...task.acceptance, ...(plan.acceptance ?? [])].some((criterion) => norm(criterion) === norm(check.criterion)))
           .map((check) => `"${check.criterion}" ${check.met === "no" ? "not met" : "partly met"}`)
-      ],
+      ].map((concern) => [norm(concern), concern] as const)).values()], // one line per doubt, however the worker repeated it
       deviations: report?.deviations ?? [],
       links
     };
@@ -174,10 +174,14 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   // One line per skill, across every finished attempt (a resumed step that kept no skill doesn't erase one),
   // in the order they finished: the latest change wins, and a skill created then updated still reads as created.
   const skillsByName = new Map<string, SkillChange>();
+  // An attempt with no end time keeps its place after the one before it, rather than sorting first.
+  let lastEnd = "";
   const finished = tasks
     .filter((task) => task.status !== "skipped")
     .flatMap((task) => task.attempts.filter((attempt) => attempt.outcome === "done"))
-    .sort((a, b) => String(a.endedAt ?? "").localeCompare(String(b.endedAt ?? "")));
+    .map((attempt) => ({ attempt, end: (lastEnd = attempt.endedAt ?? lastEnd) }))
+    .sort((a, b) => a.end.localeCompare(b.end))
+    .map((item) => item.attempt);
   for (const change of finished.flatMap((attempt) => attempt.report?.skills ?? [])) {
     const before = skillsByName.get(change.name);
     skillsByName.set(change.name, before?.action === "created" ? { ...change, action: "created" } : change);
