@@ -3,14 +3,16 @@
  *
  * Polled while the page is visible. Once the host comes back running newer
  * code, the page reloads itself onto the new build, but never over something
- * the operator would lose: an answer still in its Undo window, or words typed
- * and not sent. Then it waits for one press. Every open page follows,
+ * the operator would lose: an answer still in its Undo window, words typed
+ * and not sent, or work held in reloadHolds.ts. Until then the button offers
+ * one press, and the page reloads by itself once nothing is held. Every open page follows,
  * whichever device pressed.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
 import { APP_UPDATE_OFF, APP_UPDATE_PATH, type AppUpdateView } from "../contract/appUpdate.ts";
 import { pendingAnswers } from "./answerSoon.ts";
+import { reloadHeld } from "./reloadHolds.ts";
 import { useOverHttp } from "./data.tsx";
 
 export interface AppUpdateClient {
@@ -56,7 +58,7 @@ export function createFixtureAppUpdate(stepMs = 2500): AppUpdateClient {
 
 /** Nothing on the page would be lost by reloading it now. */
 export function safeToReload(doc: Document = document): boolean {
-  if (pendingAnswers() > 0) return false;
+  if (pendingAnswers() > 0 || reloadHeld()) return false;
   for (const el of doc.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>("textarea, input[type=text], input[type=search], input:not([type])")) {
     if (el.value.trim() !== "") return false;
   }
@@ -110,8 +112,11 @@ export function useAppUpdate(pollMs = 60_000, fastMs = 2000): { view: AppUpdateV
 
   useEffect(() => {
     let live = true;
+    // The first read happens even in a hidden tab: it records the commit this page was loaded on.
+    let first = loadedOn.current === null;
     const read = () => {
-      if (document.visibilityState !== "visible") return;
+      if (!first && document.visibilityState !== "visible") return;
+      first = false;
       client.current
         .view()
         .then((v) => live && take(v))
@@ -128,10 +133,16 @@ export function useAppUpdate(pollMs = 60_000, fastMs = 2000): { view: AppUpdateV
   }, [pollMs, fastMs, updating, take]);
 
   // Back on newer code: reload onto the new build when nothing would be lost, else wait for a press.
+  // Held work (a draft, a reply on its way) postpones it; the check repeats until it is safe or pressed.
   useEffect(() => {
     if (!newer) return;
-    if (safeToReload()) window.location.reload();
-  }, [newer]);
+    const tryNow = () => {
+      if (safeToReload()) window.location.reload();
+    };
+    tryNow();
+    const timer = setInterval(tryNow, fastMs);
+    return () => clearInterval(timer);
+  }, [newer, fastMs]);
 
   const press = useCallback(() => {
     if (newer) {

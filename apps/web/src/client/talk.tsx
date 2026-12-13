@@ -12,6 +12,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { About, ConversationMessage } from "../contract/operator.ts";
 import { streamTurn, useCoordinatorStatus } from "./coordinator.ts";
 import { useOverHttp, useWrite } from "./data.tsx";
+import { useHoldReload } from "./reloadHolds.ts";
 
 export interface Pending {
   /** The operator's stored message, once the host confirms it. */
@@ -46,6 +47,8 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const [pending, setPending] = useState<Record<string, Pending | undefined>>({});
   const [failedSlug, setFailedSlug] = useState<string | null>(null);
+  // A turn on its way would be cut off by a reload, and the coordinator's reply with it.
+  useHoldReload("talk", busy || Object.values(pending).some(Boolean));
   const turns = useRef(new Map<string, AbortController>());
   useEffect(() => {
     const open = turns.current;

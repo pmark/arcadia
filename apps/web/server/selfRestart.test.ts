@@ -93,13 +93,13 @@ describe("restarting the app to run newly pulled code", () => {
 });
 
 /** A checkout running aaaaaaa whose upstream has moved to `latest`, with `behind` app changes between. */
-function pressHarness(opts: { latest?: string; behind?: number; pulls?: boolean; busy?: string[]; buildOk?: boolean } = {}) {
+function pressHarness(opts: { latest?: string; behind?: number; pulls?: boolean; busy?: string[]; buildOk?: boolean; head?: string } = {}) {
   const root = mkdtempSync(`${tmpdir()}/app-root-`);
   const ran: string[] = [];
   let exits = 0;
-  let head = "aaaaaaa";
+  let head = opts.head ?? "aaaaaaa";
   let waiting = opts.busy ?? [];
-  const latest = opts.latest ?? "ddddddd";
+  let latest = opts.latest ?? "ddddddd";
   const restart = createSelfRestart({
     root,
     running: "aaaaaaa",
@@ -123,7 +123,7 @@ function pressHarness(opts: { latest?: string; behind?: number; pulls?: boolean;
       return { ok: true, out: "" };
     }
   });
-  return { restart, ran, exits: () => exits, settle: () => new Promise((r) => setTimeout(r, 0)), setWaiting: (w: string[]) => (waiting = w) };
+  return { restart, ran, exits: () => exits, settle: () => new Promise((r) => setTimeout(r, 0)), setWaiting: (w: string[]) => (waiting = w), merge: (sha: string) => (latest = sha) };
 }
 
 describe("the operator's Update press", () => {
@@ -175,6 +175,24 @@ describe("the operator's Update press", () => {
     expect(v.state).toBe("failed");
     expect(v.error).toMatch(/working tree has changes/);
     expect(h.exits()).toBe(0);
+    h.restart.stop();
+  });
+
+  it("never restarts onto a checkout the pull refused to move, even when it differs from what runs", async () => {
+    const h = pressHarness({ pulls: false, head: "lllllll" });
+    const v = await h.restart.update();
+    await h.settle();
+    expect(v.state).toBe("failed");
+    expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual([]);
+    expect(h.exits()).toBe(0);
+    h.restart.stop();
+  });
+
+  it("offers newer merged code afresh after a failure", async () => {
+    const h = pressHarness({ pulls: false });
+    expect((await h.restart.update()).state).toBe("failed");
+    h.merge("eeeeeee");
+    expect((await h.restart.view()).state).toBe("behind");
     h.restart.stop();
   });
 

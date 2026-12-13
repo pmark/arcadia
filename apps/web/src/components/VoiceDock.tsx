@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { setUi, uiNow, useUi } from "../client/ui.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { useHoldReload } from "../client/reloadHolds.ts";
 
 /**
  * The voice controls in the chrome: talk (push to talk, Alt+V), read-back on
@@ -84,6 +85,8 @@ export function CaptionDock() {
   const v = useVoice();
   const { dock: open } = useUi();
   const [typed, setTyped] = useState("");
+  // Typed and folded away, the command line still holds it: no automatic reload over it.
+  useHoldReload("caption-dock", typed.trim() !== "");
   const [fresh, setFresh] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   // Keyed on the latest caption's id: the list is capped, so its length stops changing.
