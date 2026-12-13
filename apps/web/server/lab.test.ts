@@ -389,6 +389,9 @@ describe("Lab pages and the store", () => {
       writeFileSync(join(h.stateDir, "lab-kv/hello.json"), "{broken");
       expect((await own(`${kv}x`, { method: "POST", body: JSON.stringify({ value: 1 }) })).status).toBe(500);
       expect(readFileSync(join(h.stateDir, "lab-kv/hello.json"), "utf8")).toBe("{broken");
+      const unread = await own(`${kv}x`);
+      expect(unread.status).toBe(500);
+      expect(unread.headers.get("access-control-allow-origin")).toBe("null");
       writeFileSync(join(h.stateDir, "lab-kv/hello.json"), "{}");
       // A body past the limit gets its 413 answer, not a broken connection.
       const big = await own(`${kv}big2`, { method: "POST", body: "x".repeat(200_000) });

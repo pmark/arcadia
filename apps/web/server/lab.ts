@@ -302,7 +302,6 @@ export function createLab(opts: LabOptions): Lab {
     const asked = run("gh", ["api", "user", "--jq", ".login"], opts.stateDir).then((got) => (got.ok && /^[A-Za-z0-9-]{1,39}$/.test(got.out) ? got.out : null));
     const entry = { at: Date.now(), keep: 10 * 60_000, login: asked };
     who = entry;
-    // Only an answer is kept: once the operator signs in to gh, the next look finds them.
     // A failed look is kept only briefly: once the operator signs in to gh, a look soon after finds them.
     void asked.then((login) => {
       if (login === null) entry.keep = 30_000;
@@ -331,6 +330,9 @@ export function createLab(opts: LabOptions): Lab {
     if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
     const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
     if (merged.ok) return null;
+    // Uncommitted edits in the folder stop a fast-forward too: say so rather than blame GitHub.
+    const dirty = await run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=no"], folder);
+    if (dirty.ok && dirty.out) return `The Lab's folder has changes that aren't committed, so it didn't take GitHub's latest. Commit or undo them first.`;
     // Only a press mends a folder that has its own commits; just looking at the Lab changes nothing on GitHub.
     if (!mend) return `The Lab's folder has commits GitHub doesn't, and GitHub has new ones too. Starting an experiment puts them together.`;
     // Commits made here that never reached GitHub (a push that failed) go on top of GitHub's latest, then up.
@@ -377,8 +379,7 @@ export function createLab(opts: LabOptions): Lab {
     return join(kvDir, `${name}.json`);
   }
 
-  /** A Map, so any key (even __proto__) is a plain key. */
-  /** The experiment's keys; throws when its file exists but can't be read, so a write never wipes the rest. */
+  /** The experiment's keys, as a Map so any key (even __proto__) is a plain key; throws when its file exists but can't be read, so a write never wipes the rest. */
   function readStore(name: string): Map<string, unknown> {
     if (!existsSync(storeFile(name))) return new Map();
     const kept = readJson<Record<string, unknown>>(storeFile(name));
@@ -426,7 +427,12 @@ export function createLab(opts: LabOptions): Lab {
     if (!EXPERIMENT_NAME.test(name) || !existsSync(join(lab.path, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
     if (key && !keyOk(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
     if (req.method === "GET" || req.method === "HEAD") {
-      const data = readStore(name);
+      let data: Map<string, unknown>;
+      try {
+        data = readStore(name);
+      } catch (error) {
+        return sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+      }
       if (!key) return sendJson(res, 200, { keys: [...data.keys()].slice(0, MAX_KEYS) });
       // A missing key reads as null (not a 404 a page's console would show as an error).
       return sendJson(res, 200, { value: data.has(key) ? data.get(key) : null });
@@ -622,7 +628,6 @@ export function createLab(opts: LabOptions): Lab {
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
         if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
         mkdirSync(dir, { recursive: true });
-        forgetGraduation(req.name);
         writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
         writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
         did.push(`Made experiments/${req.name}/ with a starter page you can open now.`);
@@ -633,6 +638,8 @@ export function createLab(opts: LabOptions): Lab {
           rmSync(dir, { recursive: true, force: true });
           throw new OperatorError("conflict", `Couldn't commit the new experiment, so it was taken back out: ${saved.err}`);
         }
+        // A name started again is a new experiment, no longer the one that graduated.
+        forgetGraduation(req.name);
         if (await origin(lab.path)) {
           const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
           did.push(push.ok ? "Committed and pushed it." : `Committed it, but couldn't push: ${push.err}`);
@@ -808,7 +815,13 @@ export function createLab(opts: LabOptions): Lab {
       // a page in a tab: a foreign page's <script>, <link> or <img> (or a frame) must never be led to it.
       const mode = req.headers["sec-fetch-mode"];
       const dest = req.headers["sec-fetch-dest"];
-      if ((mode !== undefined && mode !== "navigate") || (dest !== undefined && dest !== "document")) return notHere();
+      if ((mode !== undefined && mode !== "navigate") || (dest !== undefined && dest !== "document")) {
+        res.statusCode = 404;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.setHeader("referrer-policy", "no-referrer");
+        res.end("Open a Lab page in its own tab, from the Lab screen.");
+        return true;
+      }
       res.statusCode = 303;
       const query = queryOf(req.url);
       res.setHeader("location", `/lab/${KEYED}/${tokenFor(name)}/${parts.slice(1).join("/") ? `${name}/${parts.slice(1).join("/")}` : `${name}/`}${query}`);
