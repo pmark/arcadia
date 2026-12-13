@@ -11,6 +11,7 @@
  */
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
+import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
 import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
@@ -488,10 +489,22 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   const prs = outcome.kind === "done" ? pullRequestLinks(links) : [];
   if (outcome.kind === "done") {
     nextStatus = "done";
+    // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
+    const ship = deployNote(outcome.summary);
+    let deployLine = "";
+    if (ship) {
+      const code = deployStepCode(taskId);
+      try {
+        addDeployStep(store.stateDir, project, task, ship, prs, at);
+        deployLine = `${deployCardLine(ship, prs.length > 0, code)}\n`;
+      } catch (error) {
+        deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
+      }
+    }
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: prs.length > 0 ? `Ready to merge: ${task.title}` : `Done: ${task.title}`,
-      body: prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary,
+      title: prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}: ${task.title}` : `Done${ship ? " (not deployed)" : ""}: ${task.title}`,
+      body: `${deployLine}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
