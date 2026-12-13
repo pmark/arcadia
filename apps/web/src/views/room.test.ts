@@ -313,6 +313,25 @@ describe("5. seen, cleared, undone; calm; no Work list", () => {
     expect(roomThreads([after]).map((t) => t.key)).toEqual([live.key]);
   });
 
+  it("an opened thread holds its row once seen, so it stays on screen (it used to snap shut)", async () => {
+    const source = createFixtureSource();
+    const d = await read(source);
+    const before = roomThreads(d.threads);
+    const at = before.findIndex((t) => !t.openCardId && t.unseen > 0);
+    const live = before[at];
+    expect(at).toBeLessThan(ROOM_FIRST);
+    await source.markThreadSeen!(SLUG, live.key, seenMark(live));
+    const after = (await read(source)).threads;
+    // The host's order puts a seen thread after the unseen ones: past the rows shown.
+    expect(roomThreads(after, live.key).findIndex((t) => t.key === live.key)).toBeGreaterThanOrEqual(ROOM_FIRST);
+    // Held where it was opened, it stays in the rows shown.
+    expect(roomThreads(after, live.key, at).findIndex((t) => t.key === live.key)).toBe(at);
+    expect(roomThreads(after, live.key, at)).toHaveLength(roomThreads(after, live.key).length);
+    // A row past the end lands last; closed (no key), the host's order returns.
+    expect(roomThreads(after, live.key, 999).at(-1)!.key).toBe(live.key);
+    expect(roomThreads(after, null, at).map((t) => t.key)).toEqual(roomThreads(after).map((t) => t.key));
+  });
+
   it("when calm, says 'Nothing needs you' beside the working crew's insignia", async () => {
     const { html, d } = await room({
       tweak: (x) => {

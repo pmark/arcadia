@@ -18,10 +18,19 @@ export const ROOM_MAX = 25;
  * The threads the room lists: questions first (the first opens as its card),
  * then the host's order (unseen first, then the latest). Cleared threads and
  * finished ones already seen are left out, unless open on screen (`keep`).
+ *
+ * A thread open on screen holds the row it was opened at (`at`): opening it
+ * marks it seen, and the host's order would otherwise send it down the list,
+ * past the rows shown, the moment it opened.
  */
-export function roomThreads(all: ThreadSummary[], keep: string | null = null): ThreadSummary[] {
+export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null): ThreadSummary[] {
   const listed = all.filter((t) => t.key === keep || (!t.cleared && !(t.done && t.unseen === 0 && !t.openCardId)));
-  return [...listed.filter(asks), ...listed.filter((t) => !asks(t))];
+  const rows = [...listed.filter(asks), ...listed.filter((t) => !asks(t))];
+  const i = keep === null || at === null ? -1 : rows.findIndex((t) => t.key === keep);
+  if (i < 0) return rows;
+  const [held] = rows.splice(i, 1);
+  rows.splice(Math.min(Math.max(at!, 0), rows.length), 0, held);
+  return rows;
 }
 
 /** How many rows show, and what '⌄ N' would add (0: no button). */
