@@ -28,7 +28,7 @@ import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
-import { syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
+import { runGit, syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import type { ConversationTaskInput, LoopPlan, TaskNote } from "../src/contract/operator.ts";
@@ -220,13 +220,28 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const flowApi = opts.prFlow ? (opts.api as unknown as Partial<PrFlowApiLike>) : null;
   if (flowApi && (typeof flowApi.prFlowLedger !== "function" || typeof flowApi.launchPrFix !== "function" || typeof flowApi.prFixTried !== "function")) throw new Error("This loop has no PR flow; update the Arcadia checkout.");
   // Restart to run newly pulled code, only under the supervising `loop serve` (ARCADIA_APP_SELF_RESTART=1).
+  // The operator's Update press works under the supervisor too, with or without the PR flow's pull.
   let closeForRestart: () => void = () => process.exit(RESTART_EXIT_CODE);
   let flowBusy = () => false;
+  const appRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  // Work that lives only in this process and would be cut off by a restart. Workers are separate processes
+  // the next app adopts, and clocks (PR waits, escalation, stall checks) are kept on disk, so neither holds it.
+  const waitingOn = (): string[] => {
+    const out: string[] = [];
+    const reviewing = reviews?.active?.() ?? 0;
+    if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
+    if (flowBusy()) out.push("the PR sweep");
+    if ((coordinator?.turns?.() ?? 0) > 0) out.push("Rowan's reply");
+    return out;
+  };
   const selfRestart =
-    opts.prFlow?.pull && env[SUPERVISED_ENV] === "1"
+    env[SUPERVISED_ENV] === "1"
       ? createSelfRestart({
-          root: fileURLToPath(new URL("../../../", import.meta.url)),
-          busy: () => (reviews?.active?.() ?? 0) > 0 || flowBusy(),
+          root: appRoot,
+          busy: () => waitingOn().length > 0,
+          waitingOn,
+          running: await runGit(["rev-parse", "HEAD"], appRoot).then((r) => (r.ok && r.out ? r.out : null)),
+          sync: () => syncDefaultBranch(appRoot),
           exit: () => closeForRestart(),
           log
         })
@@ -273,7 +288,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env);
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env) }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

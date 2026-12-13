@@ -91,3 +91,110 @@ describe("restarting the app to run newly pulled code", () => {
     expect(needsRestart(["apps/web/README.md"])).toBe(false);
   });
 });
+
+/** A checkout running aaaaaaa whose upstream has moved to `latest`, with `behind` app changes between. */
+function pressHarness(opts: { latest?: string; behind?: number; pulls?: boolean; busy?: string[]; buildOk?: boolean } = {}) {
+  const root = mkdtempSync(`${tmpdir()}/app-root-`);
+  const ran: string[] = [];
+  let exits = 0;
+  let head = "aaaaaaa";
+  let waiting = opts.busy ?? [];
+  const latest = opts.latest ?? "ddddddd";
+  const restart = createSelfRestart({
+    root,
+    running: "aaaaaaa",
+    busy: () => waiting.length > 0,
+    waitingOn: () => waiting,
+    sync: async () => {
+      if (opts.pulls === false) return { state: "skipped", why: "the working tree has changes" };
+      head = latest;
+      return { state: "updated" };
+    },
+    exit: () => void (exits += 1),
+    log: () => {},
+    everyMs: 60 * 60_000,
+    run: async (cmd, args) => {
+      ran.push(`${cmd} ${args.join(" ")}`);
+      if (cmd === "git" && args[0] === "rev-parse" && args[1] === "HEAD") return { ok: true, out: `${head}\n` };
+      if (cmd === "git" && args[0] === "rev-parse") return { ok: true, out: `${latest}\n` };
+      if (cmd === "git" && args[0] === "rev-list") return { ok: true, out: `${opts.behind ?? 3}\n` };
+      if (cmd === "git") return { ok: true, out: "" };
+      if (args.includes("build")) return { ok: opts.buildOk ?? true, out: opts.buildOk === false ? "error TS2322" : "" };
+      return { ok: true, out: "" };
+    }
+  });
+  return { restart, ran, exits: () => exits, settle: () => new Promise((r) => setTimeout(r, 0)), setWaiting: (w: string[]) => (waiting = w) };
+}
+
+describe("the operator's Update press", () => {
+  it("counts the merged app changes the running app is behind, docs left out", async () => {
+    const h = pressHarness({ behind: 3 });
+    const v = await h.restart.view();
+    expect(v).toMatchObject({ on: true, running: "aaaaaaa", latest: "ddddddd", behind: 3, state: "behind", waitingOn: [] });
+    expect(h.ran.find((c) => c.startsWith("git rev-list"))).toContain(":(exclude,glob)**/*.md");
+    h.restart.stop();
+  });
+
+  it("reads as current when nothing that changes the app was merged", async () => {
+    const h = pressHarness({ behind: 0 });
+    expect((await h.restart.view()).state).toBe("current");
+    h.restart.stop();
+  });
+
+  it("is off without the commit the app started on", async () => {
+    const restart = createSelfRestart({ root: tmpdir(), busy: () => false, exit: () => {}, log: () => {}, everyMs: 60 * 60_000, run: async () => ({ ok: true, out: "" }) });
+    expect((await restart.view()).on).toBe(false);
+    restart.stop();
+  });
+
+  it("pulls, installs, builds and restarts when nothing is running", async () => {
+    const h = pressHarness();
+    await h.restart.update();
+    await h.settle();
+    expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
+    expect(h.exits()).toBe(1);
+    expect((await h.restart.view()).state).toBe("restarting");
+    h.restart.stop();
+  });
+
+  it("waits for a review or Rowan's reply and says so, then restarts", async () => {
+    const h = pressHarness({ busy: ["a review", "Rowan's reply"] });
+    await h.restart.update();
+    await h.settle();
+    expect(h.exits()).toBe(0);
+    expect(await h.restart.view()).toMatchObject({ state: "waiting", waitingOn: ["a review", "Rowan's reply"] });
+    h.setWaiting([]);
+    await h.restart.moved("/elsewhere", "a", "b"); // not its checkout: changes nothing
+    expect(h.exits()).toBe(0);
+    h.restart.stop();
+  });
+
+  it("says why when the pull can't move the checkout", async () => {
+    const h = pressHarness({ pulls: false });
+    const v = await h.restart.update();
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatch(/working tree has changes/);
+    expect(h.exits()).toBe(0);
+    h.restart.stop();
+  });
+
+  it("keeps the old app and shows the failure when the build fails", async () => {
+    const h = pressHarness({ buildOk: false });
+    await h.restart.update();
+    await h.settle();
+    await h.settle();
+    const v = await h.restart.view();
+    expect(h.exits()).toBe(0);
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatch(/The build failed: error TS2322/);
+    h.restart.stop();
+  });
+
+  it("ignores a second press while one is on its way", async () => {
+    const h = pressHarness({ busy: ["a review"] });
+    await h.restart.update();
+    await h.restart.update();
+    expect(h.ran.filter((c) => c.startsWith("git rev-parse HEAD"))).toHaveLength(1);
+    h.restart.stop();
+  });
+});

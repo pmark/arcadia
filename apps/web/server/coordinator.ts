@@ -123,6 +123,8 @@ export interface CoordinatorChat {
    * `parts` after it. "busy" means a turn is running; try again later.
    */
   report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
+  /** Turns running now, one per Project at most; a restart waits for them (selfRestart.ts). */
+  turns?(): number;
 }
 
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
@@ -263,6 +265,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
   return {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
+    turns: () => busy.size,
 
     async stream(slug, input, req, res) {
       const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;
