@@ -8,7 +8,7 @@
  * repository's .git/config for its origin. A worktree (a .git file, not a
  * folder) is never a candidate, so Arcadia's own worker copies don't count.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { githubOf, projectsRoot, resolveFolder, shownPath } from "./newProject.js";
 
@@ -61,20 +61,32 @@ export function originRepo(folder: string): string | null {
  * shallow checkouts come first.
  */
 export function findCheckouts(repo: string, root: string, options: { cached?: boolean; depth?: number; budget?: number } = {}): Checkout[] {
+  return searchCheckouts(repo, root, options).found;
+}
+
+/** findCheckouts, saying whether the whole root was searched (false when the folder budget ran out). */
+export function searchCheckouts(repo: string, root: string, options: { cached?: boolean; depth?: number; budget?: number } = {}): Search {
   const { depth = SEARCH_DEPTH, budget = SEARCH_FOLDERS } = options;
   const key = `${root}\0${repo.toLowerCase()}\0${depth}\0${budget}`;
   const cached = options.cached ? recent.get(key) : undefined;
-  if (cached && Date.now() - cached.at < SEARCH_CACHE_MS) return cached.found;
-  const found = walk(repo, root, depth, budget);
-  recent.set(key, { at: Date.now(), found });
-  return found;
+  if (cached && Date.now() - cached.at < SEARCH_CACHE_MS) return cached.search;
+  const search = walk(repo, root, depth, budget);
+  // Every search is remembered for automatic set-up; an operator's press never reads it, so a fresh clone is found at once.
+  recent.set(key, { at: Date.now(), search });
+  return search;
+}
+
+interface Search {
+  found: Checkout[];
+  /** False when the folder budget ran out before the whole root was searched. */
+  complete: boolean;
 }
 
 /** Automatic set-up remembers a search this long, so board reads don't walk the disk each time; an operator's press always looks again. */
 const SEARCH_CACHE_MS = 60_000;
-const recent = new Map<string, { at: number; found: Checkout[] }>();
+const recent = new Map<string, { at: number; search: Search }>();
 
-function walk(repo: string, root: string, depth: number, budget: number): Checkout[] {
+function walk(repo: string, root: string, depth: number, budget: number): Search {
   const want = repo.toLowerCase();
   const found: Checkout[] = [];
   let queue: string[] = [root];
@@ -82,7 +94,7 @@ function walk(repo: string, root: string, depth: number, budget: number): Checko
   for (let level = 0; level <= depth && queue.length > 0; level += 1) {
     const next: string[] = [];
     for (const folder of queue) {
-      if (opened >= budget) return found;
+      if (opened >= budget) return { found, complete: false };
       opened += 1;
       let isRepo: boolean;
       try {
@@ -109,7 +121,7 @@ function walk(repo: string, root: string, depth: number, budget: number): Checko
     }
     queue = next;
   }
-  return found;
+  return { found, complete: true };
 }
 
 function realOrSame(p: string): string {
@@ -129,7 +141,7 @@ function realOrSame(p: string): string {
 export function setUpBoardProject(
   entry: { slug: string; title: string; repo?: string },
   loop: SetUpLoop,
-  options: { folder?: string | null; env?: NodeJS.ProcessEnv; cached?: boolean } = {}
+  options: { folder?: string | null; env?: NodeJS.ProcessEnv; cached?: boolean; budget?: number } = {}
 ): SetUpResult {
   const { slug, title } = entry;
   if (loop.listProjects().some((item) => item.slug === slug)) {
@@ -146,8 +158,16 @@ export function setUpBoardProject(
   };
   if (options.folder) {
     const folder = resolveFolder(options.folder, root);
-    if (!existsSync(path.join(folder, ".git"))) throw new Error(`${shownPath(folder)} isn't a git repository, so no worker could branch from it.`);
+    let own: boolean;
+    try {
+      own = statSync(path.join(folder, ".git")).isDirectory();
+    } catch {
+      own = false;
+    }
+    // A worktree (.git is a file) belongs to another checkout: only a repository's own folder can be a Project's.
+    if (!own) throw new Error(`${shownPath(folder)} isn't a git repository of its own (or is a worktree of one), so pick the repository's main folder.`);
     const origin = originRepo(folder);
+    // A GitHub origin must be the board's repo; a clone with another kind of origin (an SSH alias, a mirror) is the operator's call.
     if (entry.repo && origin && origin.toLowerCase() !== entry.repo.toLowerCase()) {
       throw new Error(`${shownPath(folder)} is a checkout of ${origin}, not ${entry.repo}.`);
     }
@@ -155,14 +175,18 @@ export function setUpBoardProject(
   }
   if (!entry.repo) return { state: "choose", slug, title, repo: null, candidates: [], reason: `The board doesn't say which repository ${title} lives in, so pick its folder.` };
   const seen = new Set<string>();
-  const candidates = findCheckouts(entry.repo, root, { cached: options.cached }).filter((c) => {
+  const search = searchCheckouts(entry.repo, root, { cached: options.cached, budget: options.budget });
+  const candidates = search.found.filter((c) => {
     const key = realOrSame(c.path);
     if (seen.has(key) || taken.has(key)) return false;
     seen.add(key);
     return true;
   });
-  if (candidates.length === 1) return register(candidates[0].path);
-  const reason = candidates.length === 0
+  // A search cut short can't say a copy is the only one, so it registers nothing on its own.
+  if (candidates.length === 1 && search.complete) return register(candidates[0].path);
+  const reason = !search.complete
+    ? `The search for ${entry.repo} stopped before it looked everywhere; pick its folder${candidates.length > 0 ? " from what it found, or another" : ""}.`
+    : candidates.length === 0
     ? `No copy of ${entry.repo} was found on this computer, so pick its folder.`
     : `${candidates.length} copies of ${entry.repo} are on this computer; pick the one to work in.`;
   return { state: "choose", slug, title, repo: entry.repo, candidates, reason };

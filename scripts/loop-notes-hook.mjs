@@ -59,7 +59,30 @@ export function hookOutput(event, notes) {
 /** How much of one step the tool log keeps. */
 const LOG_MAX = 2000;
 
-/** One tool-log line: what ran, never a file's new contents. */
+/**
+ * Secrets a command may carry inline, blanked before the log keeps it:
+ * NAME=value where the name says key, token, secret or password; --token and
+ * --password style flags; Authorization/Bearer values; user:password@ in URLs;
+ * and well-known token shapes (GitHub, Anthropic, OpenAI, Slack, AWS).
+ */
+export function redact(text) {
+  return text
+    // NAME=value where one of the name's _-separated words says it holds a secret (GIT_AUTHOR_NAME doesn't).
+    .replace(/\b((?:[A-Za-z0-9]+_)*(?:KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH)(?:_[A-Za-z0-9]+)*)=("[^"]*"|'[^']*'|\S+)/gi, "$1=[redacted]")
+    // "api_key": "..." or "token": 123 in JSON (tool inputs logged whole), plain or escaped inside a JSON string
+    // (a tool argument that itself holds JSON).
+    .replace(/(\\?"[A-Za-z0-9_-]{0,40}(?:key|token|secret|password|passwd|credentials?|authorization)[A-Za-z0-9_-]{0,40}\\?"\s*:\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|[^\s,}\]"\\]+)/gi,
+      (_whole, name, value) => `${name}${value.startsWith("\\") ? '\\"[redacted]\\"' : '"[redacted]"'}`)
+    // --token x, --password=x, --api-key x: a flag at a word start, its name bounded so the match stays linear.
+    .replace(/(^|\s)(--?[a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){0,4}(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, (whole, lead, flag) =>
+      /(?:token|password|passwd|secret|api-?key)(?:=|\s|$)/i.test(flag) ? `${lead}${flag}[redacted]` : whole)
+    .replace(/(authorization:\s*(?:(?:bearer|basic|token)\s+)?|bearer\s+)([^\s'"]+)/gi, "$1[redacted]")
+    // user:password@host, the password allowed to hold '@' (the last '@' before the host ends it).
+    .replace(/(\/\/[^\s:@/]+:)[^\s/]*@/g, "$1[redacted]@")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g, "[redacted]");
+}
+
+/** One tool-log line: what ran, never a file's new contents, with inline secrets blanked. */
 export function toolLogLine(input, at = new Date()) {
   const tool = String(input.tool_name ?? "");
   const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
@@ -71,6 +94,7 @@ export function toolLogLine(input, at = new Date()) {
   else if (typeof args.query === "string") what = args.query;
   else if (typeof args.pattern === "string") what = args.pattern;
   else what = JSON.stringify(args);
+  what = redact(what);
   const line = { at: at.toISOString(), tool, mode: typeof input.permission_mode === "string" ? input.permission_mode : null, what: what.length > LOG_MAX ? `${what.slice(0, LOG_MAX)}…` : what };
   return `${JSON.stringify(line)}\n`;
 }

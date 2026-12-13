@@ -98,12 +98,12 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
-
 ### Every board project has a coordinator
 
 A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.
 
-When there is no copy, or more than one, the step sheet and "Ask about this" show **Set up**, which searches again and offers each copy found as a one-press choice, plus "Pick another folder" (New project). `POST /api/v1/board/projects/:slug/set-up {"folder"?}` is the same call (`src/loop/setUpBoard.ts`).
+When there is no copy, or more than one, the step sheet and "Ask about this" show **Set up**, which searches again and offers each copy found as a one-press choice, plus "Pick another folder" (New project). `POST /api/v1/board/projects/:slug/set-up {"folder"?}` is the same call (`src/loop/setUpBoard.ts`). A search that runs out of its folder budget (20,000) never registers on its own, and a picked folder must be a repository's own folder (not a worktree) whose origin is the board's repo.
+
 ## PR flow (keep every pull request moving)
 
 Done means merged, so nothing ready may sit unmerged. The operator app's host process (not the tick, which stays off) sweeps every open pull request of the registered Projects' repositories every 10 minutes when `ARCADIA_PR_FLOW=1`. `src/loop/prFlow.ts` sorts each into one stage with one owner and one move:
@@ -153,7 +153,7 @@ Auto mode is on for every project unless turned off. It keeps cards for the step
 - **Claude Code's own auto mode.** A default worker runs with `--permission-mode auto` instead of `acceptEdits`, when its `claude --version` is 2.1.228 or later (an older one keeps `acceptEdits`). Claude Code's classifier then approves routine steps the allow list doesn't name (a `for` loop over files, `python3` reading a file, `which`) and blocks risky ones, telling the worker why. Deny rules still refuse, and `permissions.ask` rules (deploys and publishes) still come to the operator as cards. After repeated blocks Claude Code goes back to asking, which reaches the operator through the permit server as before. If auto mode is unavailable to the account or model, Claude Code starts in its default mode and the allow list still applies.
 - **Arcadia's routine reading.** Any ask that still reaches the loop and that the plain-language table (`src/loop/plain.ts`) reads as `routine` (look, test, lint, typecheck or build inside the worker's own copy) is answered "allow" with no card (`answer.by: "auto"`). Anything it reads as `check`, `always-ask` or `never-routine`, or can't read at all, is a card with the same safe pick as before.
 
-Every step a worker takes, auto-approved ones included, is written to `<run folder>/tool-log.jsonl` (time, tool, permission mode, the command or path; never a file's new contents) by the PostToolUse hook. Auto-approved asks also keep their `asks/<id>.answer.json` with `by: "auto"`.
+Every step a worker takes, auto-approved ones included, is written to `<run folder>/tool-log.jsonl` (time, tool, permission mode, the command or path; never a file's new contents) by the PostToolUse hook, with inline secrets (`*TOKEN=`, JSON `"api_key": …`, `--password`, `Bearer`, `user:pass@`, known token shapes) blanked. Auto-approved asks also keep their `asks/<id>.answer.json` with `by: "auto"`.
 
 Turn it off for one project with `autoMode: false` in its settings (the Operator app's `POST /api/v1/projects/:slug/auto-mode {"on": false}`, or tell Rowan "turn off auto mode"), or for the whole host with `ARCADIA_WORKER_AUTO=0`. Off, workers run in `acceptEdits` and every ask is a card.
 
