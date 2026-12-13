@@ -326,7 +326,7 @@ export function parseChecklist(jsonl: string): ChecklistItem[] | null {
         creating.delete(p.tool_use_id);
         if (p.is_error === true) continue;
         const said = resultText(p.content) ?? "";
-        const number = /#(\d+)/.exec(said)?.[1];
+        const number = /^\s*Task #(\d+)\b/.exec(said)?.[1];
         list ??= [];
         // Without a number in the result, the next one after the highest seen, so it never takes a real item's.
         made.id = number ?? String(Math.max(0, ...list.map((x) => Number(x.id) || 0)) + 1);
@@ -347,6 +347,21 @@ export function progressOf(items: ChecklistItem[]): TaskProgress {
   };
 }
 
+const transcriptPaths = new Map<string, string>();
+
+/** findTranscript, remembered per session while the file stays where it was found (rows read on every poll). */
+function cachedTranscript(sessionId: string, configDir: string): string | null {
+  const key = `${configDir}\0${sessionId}`;
+  const known = transcriptPaths.get(key);
+  if (known && existsSync(known)) return known;
+  const found = findTranscript(sessionId, configDir);
+  if (found) {
+    if (transcriptPaths.size > 200) transcriptPaths.clear();
+    transcriptPaths.set(key, found);
+  } else transcriptPaths.delete(key);
+  return found;
+}
+
 const progressCache = new Map<string, { size: number; mtimeMs: number; progress: TaskProgress | null }>();
 
 /**
@@ -358,7 +373,7 @@ export function taskProgress(task: LoopTask, opts: { configDir?: string } = {}):
   if (task.status !== "running") return null;
   const attempt = task.attempts.at(-1);
   if (!attempt?.sessionId || attempt.endedAt !== null) return null;
-  const file = findTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
+  const file = cachedTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
   if (!file) return null;
   let stat;
   try {

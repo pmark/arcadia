@@ -194,7 +194,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
   // Also when it last wrote anything, so a long silence reads as stuck.
   const withProgress = (task: LoopTask): LoopTask => {
-    if (task.status !== "running") return task;
+    // Transcripts are read only where task sessions are on (ARCADIA_TASK_SESSIONS=1).
+    if (task.status !== "running" || !opts.sessions) return task;
     let out = task;
     try {
       const progress = api.taskProgress?.(task) ?? null;
