@@ -14,7 +14,7 @@ const MAX_KEYS = 1000;
 const json = (status, value) =>
   new Response(JSON.stringify(value), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" }
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
   });
 
 export class LabStore extends DurableObject {
@@ -57,11 +57,19 @@ export default {
     const url = new URL(request.url);
     const match = /^\/_lab\/kv\/([^/]+)\/([^/]*)$/.exec(url.pathname);
     if (!match) return env.ASSETS.fetch(request);
+    // Only an experiment's own pages ask (their origin is theirs once deployed); a foreign page's Origin is refused.
+    const from = request.headers.get("origin");
+    if (from && from !== url.origin) return json(403, { message: "The store answers only the Lab's own pages" });
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" } });
+      return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" } });
     }
-    const name = decodeURIComponent(match[1]);
-    const key = decodeURIComponent(match[2]);
+    let name, key;
+    try {
+      name = decodeURIComponent(match[1]);
+      key = decodeURIComponent(match[2]);
+    } catch {
+      return json(400, { message: "That address isn't one the store knows" });
+    }
     // Only an experiment that is really here gets a store, so a stranger can't make stores at will.
     if (!NAME.test(name) || !(await env.ASSETS.fetch(new URL(`/${name}/experiment.json`, url))).ok) return json(404, { message: "No such experiment" });
     if (key && !KEY.test(key)) return json(400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });

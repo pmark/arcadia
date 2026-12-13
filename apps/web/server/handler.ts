@@ -205,17 +205,17 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
   }
 }
 
-/**
- * CSRF and DNS-rebinding guard. A write must be JSON (which a cross-site
- * page can only send after a CORS preflight this server never grants), a
- * browser Origin must be this server's own, and Host must be allowed.
- */
 /** The Host header names this server (loopback or an allowed name): the DNS-rebinding half of the guard. */
 export function hostAllowed(req: IncomingMessage, allowedHosts: string[] = []): boolean {
   const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
   return LOOPBACK.has(host) || allowedHosts.some((h) => h.toLowerCase() === host);
 }
 
+/**
+ * CSRF and DNS-rebinding guard. A write must be JSON (which a cross-site
+ * page can only send after a CORS preflight this server never grants), a
+ * browser Origin must be this server's own, and Host must be allowed.
+ */
 function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
   const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
   if (!hosts.has(host)) return `Host ${host || "(none)"} is not allowed`;

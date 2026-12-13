@@ -171,6 +171,39 @@ describe("experiments", () => {
   });
 });
 
+describe("staying level with GitHub", () => {
+  it("takes the crew's merged work before starting an experiment, and graduates from it", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    // The crew's pull request merges on GitHub: another clone pushes to main.
+    const other = mkdtempSync(join(tmpdir(), "lab-other-"));
+    git(other, "clone", "-q", join(h.bare, "octo/lab.git"), "c");
+    writeFileSync(join(other, "c/experiments/tide/index.html"), "built");
+    git(join(other, "c"), "commit", "-q", "-am", "Build the Tide experiment");
+    git(join(other, "c"), "push", "-q", "origin", "main");
+    const report = await h.lab.newExperiment({ name: "kites", title: "Kites", idea: "" });
+    expect(report.did.join(" ")).toMatch(/pushed it/);
+    expect(readFileSync(join(folder, "experiments/tide/index.html"), "utf8")).toBe("built");
+    expect(git(join(h.bare, "octo/lab.git"), "log", "--format=%s", "-3", "main")).toBe("Start the Kites experiment\nBuild the Tide experiment\nStart the Tide experiment");
+  });
+
+  it("takes away a half-made project's folder when making it fails, so the name can be used again", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const create = h.source.createProject!.bind(h.source);
+    h.source.createProject = async () => {
+      throw new OperatorError("conflict", "There's already a project called Hello.");
+    };
+    await expect(h.lab.graduate({ name: "hello", folder: "hello-app", github: null })).rejects.toThrow(/already a project called/);
+    expect(existsSync(join(h.root, "hello-app"))).toBe(false);
+    h.source.createProject = create;
+    await h.lab.graduate({ name: "hello", folder: "hello-app", github: null });
+    expect(existsSync(join(h.root, "hello-app/index.html"))).toBe(true);
+  });
+});
+
 describe("Lab pages and the store", () => {
   it("serves an experiment in a sandbox, keeps its data, and nothing outside its folder", async () => {
     const h = host();
@@ -187,6 +220,10 @@ describe("Lab pages and the store", () => {
       expect((await fetch(`${s.url}/lab/_lab/lab.js`)).status).toBe(200);
       expect((await fetch(`${s.url}/lab/hello`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/");
       expect((await fetch(`${s.url}/lab/hello/leak.txt`)).status).toBe(404);
+      mkdirSync(join(folder, "experiments/hello/more"));
+      writeFileSync(join(folder, "experiments/hello/more/index.html"), "more");
+      expect((await fetch(`${s.url}/lab/hello/more`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/more/");
+      expect(await (await fetch(`${s.url}/lab/hello/more/`)).text()).toBe("more");
       expect((await fetch(`${s.url}/lab/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
       // A page asked for under a name that isn't this server's (DNS rebinding) is never a Lab page.
       const foreign = await new Promise<number>((resolve) => request(`${s.url}/lab/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
@@ -197,7 +234,14 @@ describe("Lab pages and the store", () => {
       // A sandboxed page writes with a plain-text POST from the opaque origin "null".
       const put = await fetch(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });
       expect(put.status).toBe(200);
-      expect(put.headers.get("access-control-allow-origin")).toBe("*");
+      expect(put.headers.get("access-control-allow-origin")).toBe("null");
+      // Any other page's request is refused, store and files alike.
+      expect((await fetch(`${kv}count`, { method: "POST", headers: { origin: "https://evil.example" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
+      expect((await fetch(`${s.url}/lab/hello/`, { headers: { origin: "https://evil.example" } })).status).toBe(403);
+      // Every key is a plain key, even one an object would take as its prototype.
+      await fetch(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ value: { a: 1 } }) });
+      expect(await (await fetch(`${kv}__proto__`)).json()).toEqual({ value: { a: 1 } });
+      await fetch(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ remove: true }) });
       expect(await (await fetch(`${kv}count`)).json()).toEqual({ value: 3 });
       expect(await (await fetch(kv)).json()).toEqual({ keys: ["count"] });
       await fetch(`${kv}count`, { method: "POST", body: JSON.stringify({ remove: true }) });
