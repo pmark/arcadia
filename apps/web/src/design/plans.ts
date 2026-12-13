@@ -200,14 +200,22 @@ export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonl
     .filter(({ plan, state }) => state === "draft" && canStart(plan, state, project.tasks))
     .map(({ plan }) => ({ id: plan.id, title: plan.title }));
   // Started plans waiting their turn, in the order Autopilot takes them; at most 3 a project.
-  const next = planQueue(project.plans)
+  const queued = planQueue(project.plans)
     .filter((plan) => {
       const state = planState(plan, project.tasks);
       return state === "up-next" || state === "paused";
     })
     .filter((plan) => plan.status === "approved" || plan.status === "paused")
-    .slice(0, 3)
     .map((plan) => ({ id: plan.id, title: plan.title, paused: plan.status === "paused" }));
+  // Waiting plans first; paused ones follow so Focus can count them apart. At most 3 a project.
+  const next = [...queued.filter((p) => !p.paused), ...queued.filter((p) => p.paused)].slice(0, 3);
   // Hand-launched work (board, conversation, PR flow) isn't a plan the operator made: not counted as one.
   return { toStart, running: groups.running.filter(({ plan }) => !isHandLaunched(plan)).length, next };
+}
+
+/** "2 up next", "2 up next, 1 paused" or "1 paused": paused plans aren't counted as waiting their turn. */
+export function queueLine(plans: readonly { paused: boolean }[]): string {
+  const paused = plans.filter((p) => p.paused).length;
+  const ready = plans.length - paused;
+  return [ready > 0 ? `${ready} up next` : "", paused > 0 ? `${paused} paused` : ""].filter(Boolean).join(", ");
 }

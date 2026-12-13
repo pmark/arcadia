@@ -436,6 +436,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (isHandLaunched(plan)) throw new OperatorError("invalid", `"${plan.title}" holds work you start one step at a time; there is nothing to pause.`);
       if (plan.status !== "approved") throw new OperatorError("invalid", `"${plan.title}" is ${plan.status}; only a started plan can be paused.`);
       plan.status = "paused";
+      plan.updatedAt = now();
       return wait(plan);
     },
     startPlan: (slug, planId) => {

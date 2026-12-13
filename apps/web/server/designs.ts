@@ -14,7 +14,7 @@ const DOC_NAMES = ["design.md", "README.md", "brief.md"];
 const SAFE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
 // An explicit ask for the operator's choice speaks first, even beside "built" ("built a prototype; for your review").
-const ASKS = /\b(for (?:the operator's |your )?review|waiting (?:on|for) (?:the operator|you)|choose|choices|to decide|decision (?:needed|pending|wanted)|needs? (?:a |your )?decision)\b/;
+const ASKS = /\b(for (?:the operator's |your )?review|waiting (?:on|for) (?:the operator|you)|choose between|choose (?:one|which)|your (?:choice|pick)|choices for (?:you|the operator)|to decide|decision (?:needed|pending|wanted)|needs? (?:a |your )?decision)\b/;
 const BUILT = /\b(built|shipped|merged|live|done)\b/;
 const CHOSEN = /\b(chosen|chose|approved|decided|accepted|building)\b/;
 // "Decision 0123" names a record, not a question: only asks to choose count.

@@ -293,31 +293,34 @@ function QueueMoves({ project, plan, shown }: { project: FullProject; plan: Loop
 }
 
 /**
- * The plan sheet's place in the queue: "2 of 5 in the queue", up, down, to the
+ * The plan sheet's place in the queue: "2 of 5 started plans" (or drafts), up, down, to the
  * top, and Pause for a started plan. Autopilot takes the first started plan
  * with a step ready; Start takes this one now.
  */
 export function QueueControls({ project, plan }: { project: FullProject; plan: LoopPlan }) {
   const { run, busy, error } = useWrite();
-  const queue = planQueue(project.plans);
+  // Moves stay among the plan's own kind, the rows the operator sees together: started plans
+  // (Up next and paused) or drafts. Each move goes past a named neighbour, so a hidden plan never eats a click.
+  const started = (p: LoopPlan) => p.status === "approved" || p.status === "paused";
+  const queue = planQueue(project.plans).filter((p) => started(p) === started(plan));
   const at = queue.findIndex((p) => p.id === plan.id);
   if (at < 0) return null;
-  const move = (to: PlanMove) => void run((s) => s.movePlan(project.slug, plan.id, to));
+  const move = (to: PlanMove, past: LoopPlan) => void run((s) => s.movePlan(project.slug, plan.id, to, past.id));
   return (
     <section className="stack plan-queue" aria-label="Queue">
       <div className="row-tight">
         <span className="t-small grow">
-          {at + 1} of {queue.length} in the queue
+          {at + 1} of {queue.length} {started(plan) ? "started plans" : "drafts"}
         </span>
         {at > 1 && (
-          <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => move("top")}>
+          <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => move("up", queue[0])}>
             To the top
           </button>
         )}
-        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === 0} onClick={() => move("up")} aria-label="Move up">
+        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === 0} onClick={() => move("up", queue[at - 1])} aria-label="Move up">
           <span aria-hidden="true">↑</span>
         </button>
-        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === queue.length - 1} onClick={() => move("down")} aria-label="Move down">
+        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === queue.length - 1} onClick={() => move("down", queue[at + 1])} aria-label="Move down">
           <span aria-hidden="true">↓</span>
         </button>
         {plan.status === "approved" && (

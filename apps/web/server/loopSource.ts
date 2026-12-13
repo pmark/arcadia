@@ -76,8 +76,9 @@ export interface LoopApiLike {
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
-  movePlan(slug: string, planId: string, to: PlanMove, past?: string | null): LoopPlan[];
-  pausePlan(slug: string, planId: string): LoopPlan;
+  /** The plan queue (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  movePlan?(slug: string, planId: string, to: PlanMove, past?: string | null): LoopPlan[];
+  pausePlan?(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
@@ -348,8 +349,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
-    movePlan: (slug, id, to, past) => Promise.resolve().then(() => guard(() => api.movePlan(slug, id, to, past ?? null))),
-    pausePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.pausePlan(slug, id))),
+    movePlan: (slug, id, to, past) =>
+      Promise.resolve().then(() => {
+        if (!api.movePlan) throw new OperatorError("unavailable", "This loop can't reorder plans yet; update the Arcadia checkout.");
+        const move = api.movePlan.bind(api);
+        return guard(() => move(slug, id, to, past ?? null));
+      }),
+    pausePlan: (slug, id) =>
+      Promise.resolve().then(() => {
+        if (!api.pausePlan) throw new OperatorError("unavailable", "This loop can't pause plans yet; update the Arcadia checkout.");
+        const pause = api.pausePlan.bind(api);
+        return guard(() => pause(slug, id));
+      }),
 
     draftPlan: (slug, draft) =>
       Promise.resolve().then(() => {

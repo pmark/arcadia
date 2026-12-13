@@ -4,6 +4,7 @@ import { useRead, useWrite } from "../client/data.tsx";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { stepPrSentence } from "../design/prs.ts";
+import { queueLine } from "../design/plans.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
@@ -383,7 +384,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
       {next.length > 0 && (
         <button type="button" className="node plans-fold" aria-expanded={showNext} onClick={() => setShowNext(!showNext)}>
           <StatusGlyph status="waiting" size="md" label="Up next" />
-          <span className="grow">{next.length} up next</span>
+          <span className="grow">{queueLine(next.map(({ plan }) => plan))}</span>
           <span aria-hidden="true">{showNext ? "‹" : "›"}</span>
         </button>
       )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoopPlan, LoopTask, TaskStatus } from "../contract/operator.ts";
-import { canStart, groupPlans, nextStep, planCounts, planLine, planState, startBlock, startRefusal } from "./plans.ts";
+import { canStart, groupPlans, nextStep, planCounts, queueLine, planLine, planState, startBlock, startRefusal } from "./plans.ts";
 
 const plan = (id: string, over: Partial<LoopPlan> = {}): LoopPlan => ({
   id,
@@ -116,6 +116,16 @@ describe("Focus's plan lines", () => {
       { id: "b", title: "b", paused: false },
       { id: "p", title: "p", paused: true }
     ]);
+  });
+
+  it("lists paused plans after waiting ones and counts them apart", () => {
+    const plans = [plan("p", { priority: 1, status: "paused" }), plan("a", { priority: 2 })];
+    const tasks = [task("p", 1, "ready"), task("a", 1, "ready")];
+    const next = planCounts({ plans, tasks }).next;
+    expect(next.map((p) => p.id)).toEqual(["a", "p"]);
+    expect(queueLine(next)).toBe("1 up next, 1 paused");
+    expect(queueLine([{ paused: true }])).toBe("1 paused");
+    expect(queueLine([{ paused: false }, { paused: false }])).toBe("2 up next");
   });
 
   it("doesn't count hand-launched work as a running plan", () => {
