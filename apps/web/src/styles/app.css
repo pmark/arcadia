@@ -4161,3 +4161,205 @@ span.learned-mark {
 .work-group[data-state="set-aside"] .node {
   opacity: var(--state-stale);
 }
+
+/* ---------- The room (views/Room.tsx): head, a condensed thread list, the composer ---------- */
+.room {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-group);
+  /* Room under the composer for the floating merge button, so it never covers the field. */
+  padding-bottom: calc(var(--size-target-min) * 2);
+}
+.room-threads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight) var(--space-gap-related);
+}
+.thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.thread-item + .thread-item {
+  border-top: 1px solid var(--color-line-subtle);
+}
+/* One row is 52 units: the 44 target and a status glyph's breath. */
+.thread-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: calc(var(--size-target-min) + var(--size-glyph-status));
+}
+.thread-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: calc(var(--size-target-min) + var(--size-glyph-status));
+  padding: 0 var(--space-gap-related);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.thread-open:hover {
+  background: var(--color-surface-sunken);
+}
+.thread-open:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: -2px;
+}
+.thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--type-body-weight);
+}
+.thread-row[data-unseen] .thread-title,
+.thread-row[data-asks] .thread-title {
+  font-weight: var(--type-heading-weight);
+}
+.thread-age {
+  flex: none;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.thread-dot {
+  flex: none;
+  width: var(--size-glyph-status);
+  height: var(--size-glyph-status);
+  border-radius: var(--radius-round);
+}
+.thread-dot[data-on] {
+  background: var(--color-ink-secondary);
+}
+/* Amber only where a question waits. */
+.thread-row[data-asks] .thread-dot {
+  background: var(--color-status-attention);
+}
+.thread-item[data-asks] > .thread-row {
+  box-shadow: inset var(--space-gap-tight) 0 0 var(--color-status-attention);
+  border-radius: var(--radius-control);
+}
+.thread-merge {
+  flex: none;
+}
+.thread-body {
+  padding: var(--space-gap-related) 0 var(--space-gap-group);
+}
+.thread-msgs {
+  padding-bottom: 0;
+}
+/* The 18-unit plate: who a row is with. */
+.sz-xs {
+  width: calc(var(--size-glyph-status) * 2.25);
+  height: calc(var(--size-glyph-status) * 2.25);
+}
+.insignia-plate.sz-xs {
+  flex: none;
+}
+.insignia-plate.sz-xs > .insignia {
+  width: calc(var(--size-glyph-status) * 1.5);
+  height: calc(var(--size-glyph-status) * 1.5);
+}
+/* A question opened in place: amber edge, ▲, who asks, the question, its options. */
+.thread-card {
+  margin-block: var(--space-gap-related);
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border-left: var(--space-gap-tight) solid var(--color-status-attention);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+}
+.thread-card-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.thread-card-q {
+  margin: 0;
+}
+.thread-card-star {
+  color: var(--color-status-attention);
+}
+.thread-card-send {
+  justify-content: flex-end;
+}
+.thread-card-seen {
+  align-self: flex-start;
+  min-width: var(--size-target-min);
+  justify-content: center;
+}
+.room-calm {
+  margin: 0;
+  min-height: calc(var(--size-target-min) + var(--size-glyph-status));
+  padding: 0 var(--space-gap-related);
+  color: var(--color-ink-secondary);
+}
+.room-list-foot {
+  flex-wrap: nowrap;
+}
+.room-more {
+  gap: var(--space-gap-tight);
+  font-variant-numeric: tabular-nums;
+}
+.room-undo {
+  min-width: 0;
+  color: var(--color-ink-muted);
+}
+.room-undo-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: line-through;
+}
+.room-all,
+.room-more,
+.room-undo .btn {
+  min-width: var(--size-target-min);
+  justify-content: center;
+}
+.room-routed {
+  gap: var(--space-gap-related);
+}
+.room-routed-to {
+  align-self: flex-start;
+  min-height: var(--size-target-min);
+}
+.room-routed .msgs {
+  padding-bottom: 0;
+}
+.project-health {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+}
+/* All threads: a sheet on a phone, a pane at the desk's edge. */
+.threads-sheet-head {
+  flex-wrap: nowrap;
+  position: sticky;
+  top: 0;
+}
+.threads-group-word {
+  margin: var(--space-gap-related) 0 0;
+  color: var(--color-ink-muted);
+}
+.threads-group-ask {
+  color: var(--color-status-attention);
+}
+.history-find {
+  flex-wrap: nowrap;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-gap-tight) 0;
+}

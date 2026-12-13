@@ -323,10 +323,21 @@ describe("threads on the loop host", () => {
       expect(page.next).toBe("1");
       expect((await phone.conversation("ppn", { about: key })).map((m) => m.id)).toEqual(["ask", "reply"]);
 
+      // Every message GET conversation returns carries its thread's key and title, an older one (no about) too.
+      store.append({ id: "old", project: "ppn", at: "2026-12-12T08:00:00.000Z", from: { kind: "persona", persona: "rowan" }, parts: [{ kind: "text", text: "Morning." }] });
+      const taskTitle = loop.projects.find((p) => p.slug === "ppn")!.tasks.find((t) => t.id === taskId)!.title;
+      const everything = await phone.conversation("ppn");
+      expect(everything.length).toBeGreaterThan(2);
+      for (const m of everything) expect(m.thread, m.id).toMatchObject({ key: expect.stringMatching(/^(card|task|step|topic):/), title: expect.any(String) });
+      expect(everything.find((m) => m.id === "ask")!.thread).toEqual({ key, title: taskTitle });
+      expect(everything.find((m) => m.id === "old")!.thread).toEqual({ key: "topic:general", title: "General" });
+
       const topic = await desk.addThread!("ppn", { title: "Launch party" });
       expect(topic.key).toBe("topic:launch-party");
       await phone.addThread!("ppn", { messageId: "reply", to: topic.key });
       expect((await desk.conversation("ppn", { about: topic.key })).map((m) => m.id)).toEqual(["reply"]);
+      // A moved message carries the thread it was put in.
+      expect((await desk.conversation("ppn")).find((m) => m.id === "reply")!.thread).toEqual({ key: topic.key, title: "Launch party" });
 
       const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l).kind);
       expect(lines).toEqual(["seen", "unseen", "topic", "move"]);

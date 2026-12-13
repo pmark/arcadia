@@ -29,7 +29,7 @@ import {
 } from "../contract/operator.ts";
 import { projectHealth } from "../design/status.ts";
 import { withCards } from "../contract/conversation.ts";
-import { checkThreadKey, foldMarks, messagesIn, threadVerbs, type ThreadEvent } from "../contract/threads.ts";
+import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
   BRANDS,
   FIXTURE_CHECKLIST,
@@ -240,8 +240,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {
-      let list = withCards(convo(slug), cards.filter((c) => c.project === slug), slug);
-      if (o?.about) list = messagesIn(checkThreadKey(o.about), list, { tasks: get(slug).tasks, moves: foldMarks(threadEvents, slug).moves });
+      const own = cards.filter((c) => c.project === slug);
+      const steps = board.steps.filter((s) => s.project === slug).map(stepView);
+      let list = withThreads(withCards(convo(slug), own, slug), { tasks: get(slug).tasks, cards: own, steps, marks: foldMarks(threadEvents, slug) });
+      if (o?.about) {
+        const key = checkThreadKey(o.about);
+        list = list.filter((m) => m.thread?.key === key);
+      }
       if (o?.before) {
         const i = list.findIndex((m) => m.id === o.before);
         if (i >= 0) list = list.slice(0, i);

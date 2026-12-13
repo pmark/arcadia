@@ -8,7 +8,7 @@
  *   #/projects                 portfolio
  *   #/new                      New project: pick a folder, name it, theme it, make it
  *   #/p/:slug                  Project (conversation + map)
- *   #/p/:slug/:tab             map | docs | crew | learned
+ *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation)
  *   #/learned                  what Arcadia has learned, across the portfolio
  *   #/p/:slug/task/:id         task sheet over the Project
  *   #/p/:slug/task/:id/session the task's worker session, the sheet's second face
@@ -19,7 +19,7 @@
  */
 import { useEffect, useState } from "react";
 
-export type Tab = "map" | "docs" | "crew" | "learned";
+export type Tab = "map" | "docs" | "crew" | "learned" | "history";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | null;
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
@@ -41,7 +41,7 @@ export function parse(hash: string): Place {
       const session = a === "task" && parts[4] === "session";
       return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };
     }
-    const tab: Tab = a === "docs" || a === "crew" || a === "learned" ? a : "map";
+    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "history" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };

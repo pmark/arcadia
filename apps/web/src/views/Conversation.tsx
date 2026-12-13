@@ -1,9 +1,8 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useRef, useState } from "react";
 import { LearnedMarks } from "./Learned.tsx";
-import { isOpenCard, type ConversationMessage, type DecisionCard, type MessagePart, type Persona, type PersonaId, type RecordRef } from "../contract/operator.ts";
-import { useOverHttp, useRead } from "../client/data.tsx";
-import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { openCompanion, useTalk, useTurn, type Pending } from "../client/talk.tsx";
+import type { ConversationMessage, DecisionCard, MessagePart, Persona, PersonaId, RecordRef } from "../contract/operator.ts";
+import { useRead } from "../client/data.tsx";
+import type { Pending } from "../client/talk.tsx";
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
@@ -13,122 +12,79 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
-import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
+import { rowSource, TaskRow } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { JumpToEnd } from "../components/JumpToEnd.tsx";
-import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
-import { sameItem } from "../client/ask.ts";
-import { CloseGlyph } from "../components/VoiceDock.tsx";
 
 /**
- * The Project's one conversation with its coordinator (Signal, later Relay).
- * Cards appear inline where they were raised; the open one is also pinned
- * above the thread, since at most one thing calls for the operator at a time.
- *
- * The operator writes in the floating companion, not here: a turn sent there
- * streams into this thread as it is written (client/talk.tsx).
+ * Views > History: the Project's whole conversation with its coordinator,
+ * every thread in the order it was said, with Find. The room itself shows
+ * threads (views/Room.tsx); this is where the full record lives.
  */
-export function Conversation({ project, people }: { project: FullProject; people: Persona[] }) {
+export function History({ project, people }: { project: FullProject; people: Persona[] }) {
   const slug = project.slug;
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
-  const { error } = useTalk();
-  const coordinator = useCoordinatorStatus(useOverHttp());
-  const pending = useTurn(slug, messages.data);
-  const replyId = pending?.reply?.id;
+  const [query, setQuery] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const count = (messages.data?.length ?? 0) + (pending ? 1 + Math.floor(pending.text.length / 200) : 0);
-
-  const { arrival } = useUi();
-  const here = arrival?.slug === slug ? arrival : null;
-  // Arriving from a step's ask box: open at the last exchange about it (or the newest words), not wherever the page was.
-  const landed = useRef<Arrival | null>(null);
-  // The way back is for this visit: leaving the room drops it.
-  // (Deferred, so a development remount of the same room keeps it.)
-  useEffect(() => {
-    window.clearTimeout(leaving);
-    return () => {
-      leaving = window.setTimeout(() => {
-        if (uiNow().arrival?.slug === slug) setUi({ arrival: null });
-      }, 0);
-    };
-  }, [slug]);
-  const list = messages.data;
-  useEffect(() => {
-    // Once per arrival, as soon as both the arrival and the messages are here.
-    if (!here || !list || landed.current === here) return;
-    landed.current = here;
-    const target = [...list].reverse().find((m) => m.parts.some((p) => p.kind === "about" && sameItem(p.about, here.about)));
-    const el = (target && document.getElementById(`msg-${target.id}`)) || end.current;
-    el?.scrollIntoView({ block: target ? "start" : "end" });
-  }, [list, here]);
-
-  const seen = useRef(0);
-  useEffect(() => {
-    // Follow new messages, but don't yank the page on first arrival.
-    if (seen.current && count > seen.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-    seen.current = count;
-  }, [count]);
+  const findId = `history-find-${slug}`;
 
   if (!messages.data) return messages.state === "error" ? <Failed error={messages.error} /> : <Reading what="the conversation" />;
   const byId = new Map((cards.data ?? []).map((c) => [c.id, c]));
-  // The newest open question is pinned above the thread; where it was raised, it shows as a chip.
-  const pinned = (cards.data ?? []).filter((c) => isOpenCard(c) && c.kind === "needs-you").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-
-  const coordinatorName = people.find((p) => p.id === (coordinator.persona ?? "rowan"))?.name ?? "The coordinator";
+  const found = findMessages(messages.data, query, (id) => byId.get(id)?.title);
 
   return (
-    <div className="convo">
-      {here && (
-        <p className="arrival row-tight panel">
-          <a className="row-tight grow" href={here.back} onClick={() => setUi({ arrival: null })}>
-            <BackGlyph />
-            <span>
-              <span className="sr-only">Back to </span>
-              {here.label}
-            </span>
-          </a>
-          <button type="button" className="btn btn-quiet" aria-label="Dismiss" title="Stay here" onClick={() => setUi({ arrival: null })}>
-            <CloseGlyph />
-          </button>
-        </p>
-      )}
-      <WorkList project={project} people={people} />
-      {pinned && (
-        <div id={`pinned-${pinned.id}`} tabIndex={-1}>
-          <DecisionCardView key={pinned.id} card={pinned} />
-        </div>
-      )}
+    <div className="convo history">
+      <div className="row-tight history-find">
+        <label className="sr-only" htmlFor={findId}>
+          Find in the conversation
+        </label>
+        <FindGlyph />
+        <input id={findId} className="field grow" type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {query.trim() && (
+          <span className="t-small" role="status">
+            {found.length}
+            <span className="sr-only"> of {messages.data.length} messages</span>
+          </span>
+        )}
+      </div>
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
-        {messages.data
-          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId)
-          .map((m, i, all) => (
-            <Fragment key={m.id}>
-              {dayOf(m.at) !== (i > 0 ? dayOf(all[i - 1].at) : null) && (
-                <li className="msgs-day">
-                  <span className="t-label on-sky">{dayWords(m.at)}</span>
-                </li>
-              )}
-              <Message message={m} project={project} people={people} cards={byId} pinnedId={pinned?.id} />
-            </Fragment>
-          ))}
-        {pending?.said && <Message message={pending.said} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
-        {pending?.reply && <Message message={pending.reply} project={project} people={people} cards={byId} pinnedId={pinned?.id} />}
-        {pending && !pending.reply && <Streaming pending={pending} persona={coordinator.persona ?? "rowan"} people={people} />}
+        {found.map((m, i, all) => (
+          <Fragment key={m.id}>
+            {dayOf(m.at) !== (i > 0 ? dayOf(all[i - 1].at) : null) && (
+              <li className="msgs-day">
+                <span className="t-label on-sky">{dayWords(m.at)}</span>
+              </li>
+            )}
+            <Message message={m} project={project} people={people} cards={byId} />
+          </Fragment>
+        ))}
       </ol>
       <div ref={end} className="convo-end" />
       <JumpToEnd end={end} className="jump-end-page" />
-      {/* The composer lives in the floating companion (components/Companion.tsx), folded until it's wanted. */}
-      <button type="button" className="btn convo-reply" onClick={() => openCompanion({ open: true, slug })}>
-        <ReplyGlyph />
-        {coordinator.actions ? `Ask ${coordinatorName}, or give it work` : coordinator.live ? `Talk to ${coordinatorName}` : `Talk to ${project.title}`}
-      </button>
-      {error?.slug === slug && <Failed error={error.error} />}
     </div>
   );
 }
 
-let leaving = 0;
+/** Messages holding every word searched for, in their words, card titles or thread title. */
+export function findMessages(messages: ConversationMessage[], query: string, cardTitle: (id: string) => string | undefined = () => undefined): ConversationMessage[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return messages;
+  return messages.filter((m) => {
+    const hay = [m.thread?.title ?? "", ...m.parts.map((p) => (p.kind === "text" ? p.text : p.kind === "card" ? (cardTitle(p.cardId) ?? "") : p.kind === "link" ? p.url : ""))].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+function FindGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M10.5 10.5 L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 const dayOf = (at: string) => new Date(at).toDateString();
 /** "Today", "Yesterday", or "Wed, Dec 10": old words look old. */
 export function dayWords(at: string, now = new Date()): string {
@@ -138,23 +94,6 @@ export function dayWords(at: string, now = new Date()): string {
   if (d.toDateString() === now.toDateString()) return "Today";
   if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
-}
-
-function BackGlyph() {
-  return (
-    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** A speech bubble with a tail: the way into the companion's composer. */
-export function ReplyGlyph() {
-  return (
-    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M2.5 3.5 Q2.5 2 4 2 H12 Q13.5 2 13.5 3.5 V9 Q13.5 10.5 12 10.5 H7 L4 13.5 V10.5 Q2.5 10.5 2.5 9 Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-    </svg>
-  );
 }
 
 export const TOOL_WORDS: Record<string, string> = {
@@ -193,18 +132,19 @@ export function Streaming({ pending, persona, people }: { pending: Pending; pers
   );
 }
 
-function Message({
+/** One message as History and the room draw it. `anchor` gives it its msg-<id> (History only, so a page never has two). */
+export function Message({
   message,
   project,
   people,
   cards,
-  pinnedId
+  anchor = true
 }: {
   message: ConversationMessage;
   project: FullProject;
   people: Persona[];
   cards: Map<string, DecisionCard>;
-  pinnedId?: string;
+  anchor?: boolean;
 }) {
   const from = message.from;
   const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
@@ -213,7 +153,7 @@ function Message({
   const rest = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture");
   const pictures = picturesOf(message.parts);
   return (
-    <li className="msg" id={`msg-${message.id}`} data-from={from.kind}>
+    <li className="msg" id={anchor ? `msg-${message.id}` : undefined} data-from={from.kind}>
       {from.kind === "persona" && (
         <span title={who ? `${who.name}, ${who.title}` : from.persona}>
           <Insignia persona={from.persona} size="lg" plate people={people} />
@@ -235,7 +175,7 @@ function Message({
         )}
         <PictureStrip pictures={pictures} />
         {rest.map((part, i) => (
-          <Part key={i} part={part} project={project} cards={cards} pinnedId={pinnedId} people={people} />
+          <Part key={i} part={part} project={project} cards={cards} people={people} anchor={anchor} />
         ))}
         <time className="t-label on-sky" dateTime={message.at} title={at.toLocaleString()} style={{ alignSelf: from.kind === "operator" ? "flex-end" : "flex-start" }}>
           {who ? `${who.name} · ` : ""}
@@ -246,7 +186,7 @@ function Message({
   );
 }
 
-function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; pinnedId?: string; people: Persona[] }) {
+function Part({ part, project, cards, people, anchor }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; people: Persona[]; anchor: boolean }) {
   // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
   if (part.kind === "ref" && part.ref.kind === "task") {
     const id = part.ref.id;
@@ -258,21 +198,8 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
     case "card": {
       const card = cards.get(part.cardId);
       if (!card) return null;
-      if (card.id === pinnedId) {
-        return (
-          <button type="button" className="ref" style={{ alignSelf: "flex-start" }} onClick={() => {
-              const el = document.getElementById(`pinned-${card.id}`);
-              el?.scrollIntoView({ behavior: "smooth", block: "start" });
-              el?.focus({ preventScroll: true });
-            }}>
-            <StatusGlyph status="attention" size="md" />
-            <span className="t-label">Card</span>
-            <span>{card.title}</span>
-          </button>
-        );
-      }
       return (
-        <div key={card.id} id={`card-${card.id}`} tabIndex={-1}>
+        <div key={card.id} id={anchor ? `card-${card.id}` : undefined} tabIndex={-1}>
           <DecisionCardView card={card} compact />
         </div>
       );
@@ -328,7 +255,8 @@ export function RefChip({ refTo, project }: { refTo: RecordRef; project: FullPro
   return (
     <a className="ref" href={to} style={{ alignSelf: "flex-start" }}>
       {status ? <StatusGlyph status={status} size="md" /> : <DocGlyph />}
-      <span className="t-label">{kindWord}</span>
+      {/* The kind is for screen readers: the glyph and the title say it on screen. */}
+      <span className="sr-only">{kindWord}: </span>
       <span>{title}</span>
     </a>
   );
