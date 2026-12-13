@@ -140,6 +140,30 @@ describe("messaging front door", () => {
     expect(logged).toEqual([]);
   });
 
+  it("keeps a memo waiting through a /command, and says so when another message drops it", async () => {
+    const words = ["Start the billing plan"];
+    const { run, sent, asked } = door(
+      [message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "/where"), message(4, "Something else")],
+      {},
+      async () => words.shift()!
+    );
+    await run();
+    expect(sent).toContain("Dropped the memo you didn't confirm (“Start the billing plan”).");
+    expect(asked).toEqual([["ppn", "Something else"]]);
+  });
+
+  it("tells the operator which messages a restart left unanswered", async () => {
+    const { adapter, sent } = fakeAdapter([]);
+    const file = join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json");
+    writeFileSync(`${file}.inflight.json`, JSON.stringify(["How is billing?"]));
+    const d = createFrontDoor({ adapter: { ...adapter, poll: () => new Promise(() => undefined) }, chatId: CHAT, file, retryMs: 0, host: { projects: async () => [], ask: async () => ({ reply: "ok" }) } });
+    const handle = d.start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    handle.stop();
+    expect(sent).toEqual(["The Arcadia host restarted before Rowan answered “How is billing?”. Send it again if it still matters."]);
+    expect(JSON.parse(readFileSync(`${file}.inflight.json`, "utf8"))).toEqual([]);
+  });
+
   it("knows a yes", () => {
     for (const yes of ["yes", "Yes.", "yep, send it", "OK", "go ahead"]) expect(isYes(yes)).toBe(true);
     for (const no of ["no", "yes but change the title", "start it"]) expect(isYes(no)).toBe(false);
@@ -203,6 +227,7 @@ describe("transcription", () => {
     expect(cleanTranscript("hello\n\n  world ")).toBe("hello world");
     expect(splitCommand(`whisper-cli -m "/Users/me/My Models/base.bin" -f {wav}`)).toEqual(["whisper-cli", "-m", "/Users/me/My Models/base.bin", "-f", "{wav}"]);
     expect(cleanTranscript("[00:00:00.000 --> 00:00:03.000]  [BLANK_AUDIO]\n(silence)")).toBe("");
+    expect(cleanTranscript("Rename [old] to new [MUSIC]")).toBe("Rename [old] to new");
     expect(plainLinks("See [the plan](#/plans/p1) and [docs](https://x.dev/a).")).toBe("See the plan and [docs](https://x.dev/a).");
     expect(chunks("abc", 10)).toEqual(["abc"]);
     expect(chunks(`abc${"😀"}`, 4)).toEqual(["abc", "😀"]);
@@ -221,7 +246,9 @@ describe("turning it on", () => {
     expect(frontDoorFromEnv({ ...base, env: { ARCADIA_TELEGRAM: "1", ARCADIA_SECRETS_FILE: secrets }, coordinator })).toMatchObject({ off: expect.stringMatching(/no ARCADIA_TELEGRAM_TOKEN/) });
     writeFileSync(secrets, "ARCADIA_TELEGRAM_TOKEN=abc\n");
     chmodSync(secrets, 0o600);
-    expect(frontDoorFromEnv({ ...base, env: { ARCADIA_TELEGRAM: "1", ARCADIA_SECRETS_FILE: secrets, ARCADIA_TELEGRAM_CHAT: CHAT }, coordinator })).toHaveProperty("door");
+    expect(frontDoorFromEnv({ ...base, env: { ARCADIA_TELEGRAM: "1", ARCADIA_SECRETS_FILE: secrets, ARCADIA_TELEGRAM_CHAT: CHAT }, coordinator })).toHaveProperty("door");    const logged: string[] = [];
+    frontDoorFromEnv({ ...base, log: (line: string) => void logged.push(line), env: { ARCADIA_TELEGRAM: "1", ARCADIA_SECRETS_FILE: secrets, ARCADIA_TELEGRAM_CHAT: "@me" }, coordinator });
+    expect(logged.join("\n")).toMatch(/ARCADIA_TELEGRAM_CHAT is "@me", not a private chat id/);
   });
 });
 

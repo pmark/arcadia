@@ -156,6 +156,9 @@ export function commandTranscriber(command: string, runImpl: typeof run = run): 
   };
 }
 
+/** whisper.cpp's own non-speech markers, and only those: a dictated "[old]" stays. */
+const NON_SPEECH = /[[(]\s*(?:BLANK_AUDIO|NO_SPEECH|SILENCE|MUSIC|NOISE|INAUDIBLE|APPLAUSE|LAUGHTER|LAUGHS|SOUND|BACKGROUND NOISE|blank audio|no speech)\s*[\])]/gi;
+
 /**
  * whisper.cpp prints "[00:00:00.000 --> 00:00:04.000]  words" lines; keep only the words.
  * Its non-speech markers ("[BLANK_AUDIO]", "[MUSIC]", "(silence)") are not words, so a silent memo comes out empty.
@@ -164,7 +167,7 @@ export function cleanTranscript(stdout: string): string {
   return stdout
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*\[[\d:.]+\s*-->\s*[\d:.]+\]\s*/, ""))
-    .map((line) => line.replace(/\[[A-Z_ ]+\]|\((?:silence|music|inaudible|blank audio|no speech)\)/gi, "").trim())
+    .map((line) => line.replace(NON_SPEECH, "").trim())
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")
@@ -212,7 +215,7 @@ export interface FrontDoor {
   once(signal: AbortSignal): Promise<void>;
   /** Resolves when every Rowan turn started so far has answered. */
   settled(): Promise<void>;
-  /** Polls until stopped; a failed poll waits and tries again. */
+  /** First says which messages a restart left unanswered, then polls until stopped; a failed poll waits and tries again. */
   start(): { stop(): void };
 }
 
@@ -264,15 +267,14 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       }
       if (!heard) return void (await say("I couldn't make out any words in that memo."));
     }
-    // A memo waiting for its yes: a yes (typed or said) sends it; anything else drops it and is read on its own.
+    // A memo waiting for its yes: a yes (typed or said) sends it; a /command leaves it waiting; anything else drops it, says so, and is read on its own.
     const pending = state.pending;
-    if (pending) {
+    if (pending && !(text.startsWith("/") && !message.audio)) {
       state.pending = null;
       write(state);
-      if (!message.audio || heard) {
-        const answer = (heard ?? text).trim();
-        if (isYes(answer) && !(text && heard)) return turn(pending.project, pending.text);
-      }
+      const answer = (heard ?? text).trim();
+      if (isYes(answer) && !(text && heard)) return turn(pending.project, pending.text);
+      await say(`Dropped the memo you didn't confirm (“${pending.text}”).`);
     }
     if (heard) {
       const here = await current(state);
@@ -313,9 +315,26 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     turn(here.slug, text);
   };
 
+  // Messages handed to Rowan but not yet answered, kept on disk: a restart says which were lost instead of dropping them silently.
+  const inflightFile = `${opts.file}.inflight.json`;
+  const readInflight = (): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(inflightFile, "utf8"));
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeInflight = (items: string[]) => {
+    mkdirSync(dirname(inflightFile), { recursive: true });
+    writeFileSync(`${inflightFile}.tmp`, `${JSON.stringify(items)}\n`, "utf8");
+    renameSync(`${inflightFile}.tmp`, inflightFile);
+  };
+
   // Rowan's turns run one at a time, in order, off the poll loop, so /projects, /use and /where answer at once during a long turn.
   let turns: Promise<void> = Promise.resolve();
   const turn = (slug: string, text: string) => {
+    writeInflight([...readInflight(), text]);
     turns = turns.then(async () => {
       try {
         const answer = await opts.host.ask(slug, text);
@@ -325,6 +344,11 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       } catch (error) {
         log(`${opts.adapter.name}: a turn failed: ${error instanceof Error ? error.message : String(error)}`);
         await say("Something went wrong on the Arcadia host with that message. It's in the host's log.");
+      } finally {
+        const left = readInflight();
+        const at = left.indexOf(text);
+        if (at >= 0) left.splice(at, 1);
+        writeInflight(left);
       }
     });
   };
@@ -351,6 +375,11 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     start() {
       const abort = new AbortController();
       void (async () => {
+        const lost = readInflight();
+        if (lost.length > 0) {
+          writeInflight([]);
+          await say(`The Arcadia host restarted before Rowan answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`);
+        }
         while (!abort.signal.aborted) {
           try {
             await once(abort.signal);
@@ -392,7 +421,12 @@ export function frontDoorFromEnv(input: {
   if (!token) return { off: "no ARCADIA_TELEGRAM_TOKEN in the environment or the secrets file" };
   const chatId = (env.ARCADIA_TELEGRAM_CHAT ?? "").trim();
   // A private chat's id is the person's own user id, a positive number; a group's is negative and is refused.
-  if (!/^\d+$/.test(chatId)) input.log("Telegram: ARCADIA_TELEGRAM_CHAT is not set, so every message is ignored. Send the bot a message and read your chat id in this log.");
+  if (!/^\d+$/.test(chatId))
+    input.log(
+      chatId
+        ? `Telegram: ARCADIA_TELEGRAM_CHAT is "${chatId}", not a private chat id (digits only), so every message is ignored. Send the bot a message and read your chat id in this log.`
+        : "Telegram: ARCADIA_TELEGRAM_CHAT is not set, so every message is ignored. Send the bot a message and read your chat id in this log."
+    );
   let transcribe: Transcriber | null = null;
   if (env.ARCADIA_TRANSCRIBE_CMD?.trim()) {
     try {

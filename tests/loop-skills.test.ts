@@ -89,4 +89,11 @@ describe("project skills", () => {
     expect(closeout.skills).toEqual([{ name: "deploy-workers", action: "created", summary: "second" }]);
     expect(closeout.headline).toBe("2 of 2 steps done; no concerns; 1 skill learned.");
   });
+
+  it("counts a reported skill only when its file is in the Project's checkout", () => {
+    const repoPath = repoWithSkills({ "deploy-workers": "---\nname: deploy-workers\ndescription: Deploy.\n---\n" });
+    const report = { skills: [{ name: "deploy-workers", action: "created" as const, summary: "real" }, { name: "never-written", action: "created" as const, summary: "claimed" }] };
+    const project = { repoPath, plans: [plan], tasks: [task({ attempts: [{ id: "a1", persona: "ellis", workerId: "w", startedAt: "x", endedAt: "y", outcome: "done", summary: "", links: [], report }] })] } as unknown as LoopProject;
+    expect(buildCloseout(project, plan, new Date("2026-12-13T12:00:00Z")).skills?.map((skill) => skill.name)).toEqual(["deploy-workers"]);
+  });
 });

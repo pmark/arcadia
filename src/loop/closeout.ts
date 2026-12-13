@@ -11,6 +11,8 @@
  * proposal, so nothing a worker noticed is lost.
  */
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { listProjectSkills } from "./skills.js";
 import {
   FAILURE_CAUSES,
   type CloseoutStep,
@@ -175,7 +177,9 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
     const before = skillsByName.get(change.name);
     skillsByName.set(change.name, before?.action === "created" ? { ...change, action: "created" } : change);
   }
-  const skills = [...skillsByName.values()];
+  // A skill counts only if its SKILL.md is in the Project's checkout; a host without the checkout takes the reports as given.
+  const onDisk = project.repoPath && existsSync(project.repoPath) ? new Set(listProjectSkills(project.repoPath).map((skill) => skill.name)) : null;
+  const skills = [...skillsByName.values()].filter((change) => !onDisk || onDisk.has(change.name));
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
   const parts = [
