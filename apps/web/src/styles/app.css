@@ -4019,3 +4019,15 @@ span.learned-mark {
   display: flex;
   justify-content: center;
 }
+
+/* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */
+.plan-moves {
+  flex: none;
+}
+.plan-moves .btn,
+.plan-queue .btn {
+  min-width: var(--size-target-min);
+}
+.plan-queue > .row-tight {
+  flex-wrap: wrap;
+}

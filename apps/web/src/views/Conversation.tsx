@@ -164,7 +164,7 @@ export const TOOL_WORDS: Record<string, string> = {
   mcp__arcadia__merge_pull_request: "Merging the pull request",
   mcp__arcadia__answer_card: "Answering the card",
   mcp__arcadia__launch_step: "Launching the step",
-  mcp__arcadia__set_loop: "Switching the loop"
+  mcp__arcadia__set_loop: "Switching Autopilot"
 };
 
 /** The coordinator's reply while it is being written: its insignia, the text so far, and what it is doing. */

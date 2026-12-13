@@ -3,7 +3,7 @@
  * `ROUTES[name].call`, and the browser client builds requests with `ROUTES[name]`
  * metadata, so the two can't drift.
  */
-import { OperatorError, PLAN_DRAFT_LIMITS, TASK_WORKERS, type OperatorSource, type PersonaId } from "./operator.ts";
+import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove } from "./operator.ts";
 
 type Params = Record<string, string>;
 
@@ -113,6 +113,20 @@ export const ROUTES = {
     method: "POST",
     path: "/projects/:slug/plans/:id/start",
     call: (s, pr) => s.startPlan(p(pr, "slug"), p(pr, "id"))
+  },
+  movePlan: {
+    method: "POST",
+    path: "/projects/:slug/plans/:id/move",
+    call: (s, pr, _q, b) => {
+      const to = (b as Record<string, unknown> | null)?.to;
+      if (typeof to !== "string" || !(PLAN_MOVES as readonly string[]).includes(to)) throw new OperatorError("invalid", `to must be one of ${PLAN_MOVES.join(", ")}`);
+      return s.movePlan(p(pr, "slug"), p(pr, "id"), to as PlanMove);
+    }
+  },
+  pausePlan: {
+    method: "POST",
+    path: "/projects/:slug/plans/:id/pause",
+    call: (s, pr) => s.pausePlan(p(pr, "slug"), p(pr, "id"))
   },
   setPaused: {
     method: "POST",

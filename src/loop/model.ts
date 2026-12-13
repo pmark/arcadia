@@ -324,6 +324,58 @@ export function addQuickTask(project: LoopProject, line: string, now: Date = new
   return { task, plan, createdPlan };
 }
 
+/** Work the operator starts one step at a time where it lives; never part of the plan queue. */
+const ONE_STEP_SOURCES = new Set(["board", "pr-flow", "conversation"]);
+
+/**
+ * The project's plan queue, in the order Autopilot takes it: every plan not
+ * done and not hand-launched, by priority, then when it was approved, then
+ * when it was made. Drafts and paused plans hold their place but start nothing.
+ */
+export function planQueue(project: LoopProject): LoopPlan[] {
+  const made = new Map(project.plans.map((plan, i) => [plan, i]));
+  return project.plans
+    .filter((plan) => plan.status !== "done" && !ONE_STEP_SOURCES.has(plan.source?.kind ?? ""))
+    .sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        (a.approvedAt ?? "\uffff").localeCompare(b.approvedAt ?? "\uffff") ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        (made.get(a) ?? 0) - (made.get(b) ?? 0)
+    );
+}
+
+/**
+ * Moves a plan one place up or down the queue, or to the top. Priorities are
+ * renumbered 1..n in the new order, so the order is exact and stable after.
+ */
+export function movePlan(project: LoopProject, planId: string, to: "up" | "down" | "top", now: Date = new Date()): LoopPlan[] {
+  const plan = requirePlan(project, planId);
+  if (plan.status === "done") throw new Error(`"${plan.title}" is done; only plans still to do are in the queue.`);
+  if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
+  const queue = planQueue(project);
+  const at = queue.indexOf(plan);
+  const target = to === "top" ? 0 : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length - 1, at + 1);
+  queue.splice(at, 1);
+  queue.splice(target, 0, plan);
+  const stamp = now.toISOString();
+  queue.forEach((p, i) => {
+    if (p.priority !== i + 1) {
+      p.priority = i + 1;
+      p.updatedAt = stamp;
+    }
+  });
+  return queue;
+}
+
+/** Pause: Autopilot starts no next step of this plan; a running step finishes. Start (Resume) undoes it. */
+export function pausePlan(project: LoopProject, planId: string, now: Date = new Date()): LoopPlan {
+  const plan = requirePlan(project, planId);
+  if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; there is nothing to pause.`);
+  if (plan.status !== "approved") throw new Error(`"${plan.title}" is ${plan.status}; only a started plan can be paused.`);
+  return setPlanStatus(project, planId, "paused", now);
+}
+
 /**
  * The next task the loop may start for this project: in an approved plan, in
  * plan priority then task order, status ready, all dependencies done.

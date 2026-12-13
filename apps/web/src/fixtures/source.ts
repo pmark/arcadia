@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { nextStep, planCounts, startRefusal } from "../design/plans.ts";
+import { isHandLaunched, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   PLAN_DRAFT_LIMITS,
@@ -403,6 +403,29 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
         previous = id;
       });
+      return wait(plan);
+    },
+    movePlan: (slug, planId, to) => {
+      const p = get(slug);
+      const plan = p.plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (plan.status === "done") throw new OperatorError("invalid", `"${plan.title}" is done; only plans still to do are in the queue.`);
+      if (isHandLaunched(plan)) throw new OperatorError("invalid", `"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
+      // Like the loop (src/loop/model.ts movePlan): move, then renumber 1..n.
+      const queue = planQueue(p.plans);
+      const at = queue.indexOf(plan);
+      const target = to === "top" ? 0 : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length - 1, at + 1);
+      queue.splice(at, 1);
+      queue.splice(target, 0, plan);
+      queue.forEach((x, i) => (x.priority = i + 1));
+      return wait(queue);
+    },
+    pausePlan: (slug, planId) => {
+      const plan = get(slug).plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (isHandLaunched(plan)) throw new OperatorError("invalid", `"${plan.title}" holds work you start one step at a time; there is nothing to pause.`);
+      if (plan.status !== "approved") throw new OperatorError("invalid", `"${plan.title}" is ${plan.status}; only a started plan can be paused.`);
+      plan.status = "paused";
       return wait(plan);
     },
     startPlan: (slug, planId) => {

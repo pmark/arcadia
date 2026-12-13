@@ -50,6 +50,8 @@ function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards:
       return { id: "plan-new", moduleId: pr.moduleId, title: pr.title, outcome: pr.body, status: "draft", proposalId: id, priority: 9, approvedAt: null };
     },
     setPlanStatus: (slug, id, status) => ({ ...get(slug).plans.find((p) => p.id === id)!, status }),
+    movePlan: (slug) => get(slug).plans,
+    pausePlan: (slug, id) => ({ ...get(slug).plans.find((p) => p.id === id)!, status: "paused" as const }),
     updateSettings: (slug, s) => Object.assign(get(slug).settings, s)
   };
 }

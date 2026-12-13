@@ -85,7 +85,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           aria-pressed={p.settings.paused}
           disabled={busy}
           onClick={() => void run((s) => s.setPaused(slug, !p.settings.paused))}
-          title={p.settings.paused ? "Resume: the loop may start this project's tasks again." : "Pause: the loop starts no new tasks here. Running ones finish."}
+          title={p.settings.paused ? "Resume: Autopilot may start this project's next steps again." : "Pause: Autopilot starts nothing new here. Running steps finish."}
         >
           <PauseGlyph paused={p.settings.paused} />
           <span className="pause-word">{p.settings.paused ? "Resume" : "Pause"}</span>

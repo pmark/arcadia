@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, Status } from "../contract/operator.ts";
+import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, PlanMove, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
-import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
+import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, planQueue, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
@@ -53,6 +53,8 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   );
   const designs = useRead(`designs:${project.slug}`, (s) => s.designs(project.slug));
   const [showIdeas, setShowIdeas] = useState(false);
+  // Up next is the queue: compact rows by default; Reorder shows each row's up and down.
+  const [reorder, setReorder] = useState(false);
   // Designs with choices waiting stand with the plans that need the operator; the rest sit with the ideas.
   const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
   const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
@@ -83,9 +85,16 @@ export function PlansList({ project, people, current }: { project: FullProject; 
       <Stale read={designs} />
       {PLAN_GROUPS.filter((g) => g !== "done" && groups[g].length + (g === "needs-you" ? choosing.length : 0) > 0).map((g) => (
         <section key={g} className="stack plans-group" aria-label={`${GROUP_WORD[g]}, ${groups[g].length + (g === "needs-you" ? choosing.length : 0)}`}>
-          <h3 className="t-label plans-group-head" aria-hidden="true">
-            {GROUP_WORD[g]} <span className="plans-count">{groups[g].length + (g === "needs-you" ? choosing.length : 0)}</span>
-          </h3>
+          <div className="row plans-group-head">
+            <h3 className="t-label grow" aria-hidden="true" style={{ margin: 0 }}>
+              {GROUP_WORD[g]} <span className="plans-count">{groups[g].length + (g === "needs-you" ? choosing.length : 0)}</span>
+            </h3>
+            {g === "up-next" && groups[g].length > 1 && (
+              <button type="button" className="btn btn-quiet btn-sm" aria-pressed={reorder} onClick={() => setReorder(!reorder)}>
+                {reorder ? "Done" : "Reorder"}
+              </button>
+            )}
+          </div>
           {g === "needs-you" && choosing.map((d) => <DesignRow key={d.slug} slug={project.slug} design={d} />)}
           {groups[g].map(({ plan, state }, i) =>
             withNote(
@@ -93,7 +102,15 @@ export function PlansList({ project, people, current }: { project: FullProject; 
               g === "running" && i === 0 ? (
                 <FeaturedPlan project={project} people={people} plan={plan} state={state} />
               ) : (
-                <PlanRow project={project} people={people} plan={plan} state={state} current={current?.kind === "plan" && current.id === plan.id} onNote={noteFor(plan.id)} />
+                <PlanRow
+                  project={project}
+                  people={people}
+                  plan={plan}
+                  state={state}
+                  current={current?.kind === "plan" && current.id === plan.id}
+                  onNote={noteFor(plan.id)}
+                  reorder={reorder && g === "up-next"}
+                />
               ),
               state
             )
@@ -187,7 +204,8 @@ function PlanRow({
   plan,
   state,
   current,
-  onNote
+  onNote,
+  reorder = false
 }: {
   project: FullProject;
   people: Persona[];
@@ -195,6 +213,8 @@ function PlanRow({
   state: PlanState;
   current: boolean;
   onNote: (note: string) => void;
+  /** Show the row's up and down in place of Start (Up next's Reorder). */
+  reorder?: boolean;
 }) {
   const steps = stepsOf(project, plan);
   const line = planLine(plan, project.tasks, state, nameFor(people));
@@ -213,7 +233,7 @@ function PlanRow({
           </span>
         )}
       </a>
-      {canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} compact onNote={onNote} />}
+      {reorder ? <QueueMoves project={project} plan={plan} /> : canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} compact onNote={onNote} />}
     </div>
   );
 }
@@ -245,6 +265,69 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
 }
 
 /** Start: approves the plan and launches its next ready step now. The loop's answer is shown word for word. */
+/** Up and down for one plan in the queue; each end's button is off. */
+function QueueMoves({ project, plan }: { project: FullProject; plan: LoopPlan }) {
+  const { run, busy, error } = useWrite();
+  const queue = planQueue(project.plans);
+  const at = queue.findIndex((p) => p.id === plan.id);
+  if (at < 0) return null;
+  const move = (to: PlanMove) => void run((s) => s.movePlan(project.slug, plan.id, to));
+  return (
+    <span className="row-tight plan-moves">
+      <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === 0} onClick={() => move("up")} aria-label={`Move ${plan.title} up`}>
+        <span aria-hidden="true">↑</span>
+      </button>
+      <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === queue.length - 1} onClick={() => move("down")} aria-label={`Move ${plan.title} down`}>
+        <span aria-hidden="true">↓</span>
+      </button>
+      {error && (
+        <span className="t-small plan-note" role="alert">
+          {error.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The plan sheet's place in the queue: "2 of 5 in the queue", up, down, to the
+ * top, and Pause for a started plan. Autopilot takes the first started plan
+ * with a step ready; Start takes this one now.
+ */
+export function QueueControls({ project, plan }: { project: FullProject; plan: LoopPlan }) {
+  const { run, busy, error } = useWrite();
+  const queue = planQueue(project.plans);
+  const at = queue.findIndex((p) => p.id === plan.id);
+  if (at < 0) return null;
+  const move = (to: PlanMove) => void run((s) => s.movePlan(project.slug, plan.id, to));
+  return (
+    <section className="stack plan-queue" aria-label="Queue">
+      <div className="row-tight">
+        <span className="t-small grow">
+          {at + 1} of {queue.length} in the queue
+        </span>
+        {at > 1 && (
+          <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => move("top")}>
+            To the top
+          </button>
+        )}
+        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === 0} onClick={() => move("up")} aria-label="Move up">
+          <span aria-hidden="true">↑</span>
+        </button>
+        <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === queue.length - 1} onClick={() => move("down")} aria-label="Move down">
+          <span aria-hidden="true">↓</span>
+        </button>
+        {plan.status === "approved" && (
+          <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => void run((s) => s.pausePlan(project.slug, plan.id))}>
+            Pause
+          </button>
+        )}
+      </div>
+      {error && <Failed error={error} />}
+    </section>
+  );
+}
+
 export function StartButton({
   project,
   plan,

@@ -27,6 +27,7 @@ import {
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
+  type PlanMove,
   type LoopProject,
   type LoopProposal,
   type LoopSettings,
@@ -75,6 +76,8 @@ export interface LoopApiLike {
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  movePlan(slug: string, planId: string, to: PlanMove): LoopPlan[];
+  pausePlan(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
@@ -245,11 +248,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const line = open
           ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.`
           : gate.state === "killed"
-            ? "The loop is off."
+            ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
-              ? "The loop isn't running."
+              ? "Autopilot is off."
               : "Everything is moving.";
-        return { health, line, reasons: [gate.state === "on" ? "Loop on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
+        return { health, line, reasons: [gate.state === "on" ? "Autopilot on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
       }),
 
     portfolio: () =>
@@ -345,6 +348,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     promoteProposal: (slug, id) => Promise.resolve().then(() => guard(() => api.promoteProposal(slug, id))),
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
+    movePlan: (slug, id, to) => Promise.resolve().then(() => guard(() => api.movePlan(slug, id, to))),
+    pausePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.pausePlan(slug, id))),
 
     draftPlan: (slug, draft) =>
       Promise.resolve().then(() => {

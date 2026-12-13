@@ -73,6 +73,9 @@ export interface LoopPlan {
   updatedAt?: string;
 }
 
+export type PlanMove = "up" | "down" | "top";
+export const PLAN_MOVES: readonly PlanMove[] = ["up", "down", "top"];
+
 /** The loop's caps on a draft plan (src/loop/model.ts PLAN_LIMITS, MAX_PLAN_STEPS); a test keeps the two equal. */
 export const PLAN_DRAFT_LIMITS = { title: 200, outcome: 500, line: 300, checks: 6, criteria: 8, steps: 12 } as const;
 
@@ -502,7 +505,11 @@ export interface ProjectSummary {
   paused: boolean;
   lastActivityAt: string | null;
   /** Plans waiting for the operator's Start, and how many are running (Focus's plan lines). Absent from older hosts. */
-  plans?: { toStart: { id: string; title: string }[]; running: number };
+  /**
+   * Focus's plan lines: drafts waiting for Start, how many run, and the next
+   * few in the queue (started plans with nothing running, in Autopilot's order).
+   */
+  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
@@ -615,12 +622,12 @@ export interface LoopSwitch {
 export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
   if (s.enabled && !s.killed) {
     return s.flag
-      ? "On. Each loop tick starts ready tasks from approved plans, within the caps."
-      : "On. Ticks may start ready tasks from approved plans. This app doesn't run ticks itself (ARCADIA_LOOP isn't set for it); work starts on its own only where `ARCADIA_LOOP=1 arcadia loop run` is running.";
+      ? "On. Arcadia starts the next steps of approved plans by itself, within the caps."
+      : "On. This app doesn't start work by itself, though (ARCADIA_LOOP isn't set for it); next steps start on their own only where `ARCADIA_LOOP=1 arcadia loop run` is running. Start still works.";
   }
   return s.killed
-    ? "Off. The OFF switch is also set, so Focus Board launches are stopped too. Turning the loop on clears it."
-    : "Off. The loop starts nothing on its own; Focus Board launches still work.";
+    ? "Off. The OFF switch is also set, so Start and Focus Board launches are stopped too. Turning Autopilot on clears it."
+    : "Off. Nothing new starts by itself; press Start on a plan, or launch from the Focus Board.";
 }
 
 /** The personas that take work from the conversation. */
@@ -693,6 +700,14 @@ export interface OperatorSource {
    * host without launching keeps the step from starting; the note says why.
    */
   startPlan(slug: string, planId: string): Promise<PlanStart>;
+  /**
+   * The plan queue: moves a plan one place up or down, or to the top. Autopilot
+   * takes the next step from the first started plan that has one. Returns the
+   * queue (plans not done and not hand-launched) in its new order.
+   */
+  movePlan(slug: string, planId: string, to: PlanMove): Promise<LoopPlan[]>;
+  /** Pauses a started plan: no next step starts until Start (Resume). A running step finishes. */
+  pausePlan(slug: string, planId: string): Promise<LoopPlan>;
   /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */
   draftPlan?(slug: string, draft: PlanDraft): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;

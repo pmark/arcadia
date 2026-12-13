@@ -105,7 +105,17 @@ describe("Focus's plan lines", () => {
   it("counts drafts waiting for Start and plans running", () => {
     const plans = [plan("d", { status: "draft" }), plan("empty", { status: "draft" }), plan("r")];
     const tasks = [task("d", 1, "ready"), task("r", 1, "running")];
-    expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1 });
+    expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1, next: [] });
+  });
+
+  it("lists the next started plans in queue order, paused ones marked", () => {
+    const plans = [plan("b", { priority: 2 }), plan("a", { priority: 1 }), plan("p", { priority: 3, status: "paused" }), plan("run", { priority: 0 })];
+    const tasks = [task("a", 1, "ready"), task("b", 1, "ready"), task("p", 1, "ready"), task("run", 1, "running")];
+    expect(planCounts({ plans, tasks }).next).toEqual([
+      { id: "a", title: "a", paused: false },
+      { id: "b", title: "b", paused: false },
+      { id: "p", title: "p", paused: true }
+    ]);
   });
 
   it("doesn't count hand-launched work as a running plan", () => {

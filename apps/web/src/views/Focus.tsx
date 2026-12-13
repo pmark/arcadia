@@ -175,7 +175,7 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
 function Notices({ board }: { board: Board }) {
   const launchOff = !board.launch.on && board.steps.some((s) => s.kind !== "you");
   if (!board.killed && !launchOff) return null;
-  const reason = board.killed ? "the loop's OFF switch is set" : (board.launch.reason?.replace(/\.$/, "") ?? "launching is off on this host");
+  const reason = board.killed ? "the OFF switch is set" : (board.launch.reason?.replace(/\.$/, "") ?? "launching is off on this host");
   return (
     <details className="panel notice-line">
       <summary className="row-tight">
@@ -346,11 +346,14 @@ function Stage({
 function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
   const drafts = portfolio.projects.flatMap((proj) => (proj.plans?.toStart ?? []).map((plan) => ({ plan, proj })));
   const running = portfolio.projects.reduce((n, proj) => n + (proj.plans?.running ?? 0), 0);
-  if (drafts.length === 0 && running === 0) return null;
+  // The queue across projects: what Autopilot (or Start) takes next, folded to a count until asked.
+  const next = portfolio.projects.flatMap((proj) => (proj.plans?.next ?? []).map((plan) => ({ plan, proj })));
+  const [showNext, setShowNext] = useState(false);
+  if (drafts.length === 0 && running === 0 && next.length === 0) return null;
   return (
     <section className="panel stack index-section" aria-labelledby="plans-title">
       <div className="row">
-        <StatusGlyph status={drafts.length > 0 ? "attention" : "working"} size="md" />
+        <StatusGlyph status={drafts.length > 0 ? "attention" : running > 0 ? "working" : "idle"} size="md" />
         <h2 id="plans-title" className="t-heading grow">
           Plans
         </h2>
@@ -370,6 +373,32 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
                   </Scope>
                   <span className="step-title">{plan.title}</span>
                   <span className="t-small step-latest">Draft plan</span>
+                </span>
+              </a>
+              <span className="chevron" aria-hidden="true" />
+            </li>
+          ))}
+        </ul>
+      )}
+      {next.length > 0 && (
+        <button type="button" className="node plans-fold" aria-expanded={showNext} onClick={() => setShowNext(!showNext)}>
+          <StatusGlyph status="waiting" size="md" label="Up next" />
+          <span className="grow">{next.length} up next</span>
+          <span aria-hidden="true">{showNext ? "‹" : "›"}</span>
+        </button>
+      )}
+      {showNext && (
+        <ul className="steps" aria-label="Up next, in order">
+          {next.map(({ plan, proj }) => (
+            <li key={`${proj.slug}/${plan.id}`} className="step-row compact">
+              <StatusGlyph status={plan.paused ? "idle" : "waiting"} size="md" label={plan.paused ? "Paused" : "Up next"} />
+              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })}>
+                <span className="step-line">
+                  <Scope kind="project" brand={proj.brand}>
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                  </Scope>
+                  <span className="step-title">{plan.title}</span>
+                  <span className="t-small step-latest">{plan.paused ? "Paused" : "Up next"}</span>
                 </span>
               </a>
               <span className="chevron" aria-hidden="true" />
@@ -688,7 +717,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
       );
     }
   } else if (launchable(step)) {
-    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The loop's OFF switch is set." : null;
+    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The OFF switch is set." : null;
     action = (
       <button
         type="button"

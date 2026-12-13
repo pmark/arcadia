@@ -15,7 +15,7 @@ import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts";
-import { STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
+import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
@@ -236,6 +236,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           {!note && <span className="t-small muted">{startConsequence(project, plan)}</span>}
         </div>
       )}
+      <QueueControls project={project} plan={plan} />
       {startBlock(plan, state, project.tasks) && (
         <p className="t-small muted" style={{ margin: 0 }}>
           {startBlock(plan, state, project.tasks)}
