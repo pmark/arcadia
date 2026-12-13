@@ -12,7 +12,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
-import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
+import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
 import { Message, Streaming } from "./Conversation.tsx";
 import type { FullProject } from "./Project.tsx";
 
@@ -103,6 +103,8 @@ export function RoomView({
     if (!open || seen.current === open || !source.markThreadSeen) return;
     const t = byKey.get(open);
     if (!t) return;
+    // Opened before it was listed: hold its row now, before the seen mark moves it.
+    if (openAt === null) setOpenAt(placeFor(open));
     seen.current = open;
     void source.markThreadSeen(slug, open, seenMark(t)).then(bump, () => {});
   });
@@ -124,21 +126,21 @@ export function RoomView({
   // The row a thread holds while open (design/room.ts roomThreads): the row it
   // is drawn at, counted without an open thread that leaves as it closes; one
   // not on screen comes up to the first row its block allows; one not listed
-  // yet takes its own place (null) once it is.
+  // yet is placed once it is (the seen effect above).
   const placeFor = (key: string): number | null => {
     const leaving = open && open !== key && !roomThreads(summaries).some((x) => x.key === open) ? open : null;
     const drawn = rows.filter((x) => x.key !== leaving);
     const i = drawn.findIndex((x) => x.key === key);
-    if (i >= 0 && i < shown) return i;
+    if (i >= 0 && i < page.shown) return i;
     return byKey.has(key) ? 0 : null;
   };
 
   const cardsById = new Map(cards.map((c) => [c.id, c]));
   const rows = roomThreads(summaries, open, openAt);
   const page = roomPage(rows.length, limit);
-  const more = page.more;
-  // The open thread is always drawn, even when the questions above it fill the rows shown.
-  const shown = Math.max(page.shown, open ? rows.findIndex((t) => t.key === open) + 1 : 0);
+  // The open thread is always drawn, even when the questions above it fill the rows shown (up to ROOM_MAX).
+  const shown = Math.min(Math.max(page.shown, open ? rows.findIndex((t) => t.key === open) + 1 : 0), Math.max(page.shown, ROOM_MAX));
+  const more = Math.max(0, Math.min(ROOM_STEP, Math.min(rows.length, ROOM_MAX) - shown));
   // The first question opens in place as its card; an open thread is drawn as its row and messages instead.
   const firstAsk = rows.find((t) => t.key !== open && asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
   const calm = !rows.some((t) => t.needsYou);
