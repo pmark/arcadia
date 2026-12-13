@@ -5,8 +5,8 @@
  *
  * Order: agent guidance (fingerprints, instruction caps), eslint on the files
  * changed against origin/main, tsc --noEmit, the authority-classifier
- * coverage test, check:operator-scripts, check:plan-close-outs,
- * check:frozen-records.
+ * coverage test, the notes-to-self test, check:operator-scripts,
+ * check:plan-close-outs, check:decision-ids, check:frozen-records.
  *
  * Library use (tests): runPrePr(root, { run }) with an injected command runner.
  */
@@ -213,6 +213,23 @@ export function checkClassification(root: string, run: CommandRunner): PreprFail
   };
 }
 
+/**
+ * docs/notes-to-self.md's capacity, `keys:` lines and repository paths are checked only by this unit test,
+ * which CI runs in a unit shard (#2789: PR #3340 passed pre-pr, then failed CI at 26 entries).
+ */
+export const NOTES_TEST = "tests/notes-to-self.test.ts";
+
+export function checkNotes(root: string, run: CommandRunner): PreprFailure | null {
+  if (!existsSync(path.join(root, NOTES_TEST))) return null;
+  const r = run("pnpm", ["exec", "vitest", "run", NOTES_TEST], root);
+  if (r.status === 0) return null;
+  return {
+    step: NOTES_TEST,
+    problems: tail(`${r.stdout}\n${r.stderr}`, 8),
+    fixes: [`Fix docs/notes-to-self.md (at most 25 entries, each with a keys: line, only paths that exist; fold a new entry into an existing one rather than add one), then rerun pnpm exec vitest run ${NOTES_TEST}`],
+  };
+}
+
 function checkScript(root: string, run: CommandRunner, script: string, fix: string): PreprFailure | null {
   const r = run("pnpm", [script], root);
   if (r.status === 0) return null;
@@ -228,6 +245,7 @@ export function runPrePr(root: string, options: PrePrOptions = {}): PreprFailure
     () => checkLint(root, run, options.changedFiles ?? changedLintFiles(root, run, base)),
     () => checkTsc(root, run),
     () => checkClassification(root, run),
+    () => checkNotes(root, run),
     () => checkScript(root, run, "check:operator-scripts", "Regenerate or fix the operator script named in the output, then rerun pnpm check:operator-scripts"),
     () => checkScript(root, run, "check:plan-close-outs", "Add or correct the close-out for the plan named in the output, then rerun pnpm check:plan-close-outs"),
     () => checkScript(root, run, "check:decision-ids", "Renumber the newer Decision file named in the output to the next free id, then rerun pnpm check:decision-ids"),

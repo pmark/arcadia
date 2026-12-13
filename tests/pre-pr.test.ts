@@ -134,4 +134,30 @@ describe("pre-pr", () => {
     expect(failure?.step).toBe("tsc");
     expect(failure?.fixes[0]).toContain("src/a.ts:7");
   });
+
+  it("reproduces #2789 (notes-to-self): runs the notes-to-self test and stops on an over-capacity notes file", () => {
+    write("tests/notes-to-self.test.ts", "// fixture\n");
+    const calls: string[] = [];
+    const run: CommandRunner = (_c, args) => {
+      calls.push(args.join(" "));
+      return args.includes("tests/notes-to-self.test.ts")
+        ? { status: 1, stdout: "AssertionError: expected 26 to be less than or equal to 25", stderr: "" }
+        : ok;
+    };
+    const failure = runPrePr(root, { run, changedFiles: [] });
+    expect(failure?.step).toBe("tests/notes-to-self.test.ts");
+    expect(failure?.problems.join("\n")).toContain("expected 26 to be less than or equal to 25");
+    expect(failure?.fixes[0]).toContain("at most 25 entries");
+    // It runs after the classification test and before the check:* scripts.
+    expect(calls.indexOf("exec vitest run tests/notes-to-self.test.ts")).toBeGreaterThan(calls.indexOf("exec vitest run tests/authority-classifier-coverage.test.ts"));
+    expect(calls).not.toContain("check:operator-scripts");
+  });
+
+  it("passes once the notes-to-self test passes", () => {
+    write("tests/notes-to-self.test.ts", "// fixture\n");
+    const calls: string[] = [];
+    const run: CommandRunner = (_c, args) => { calls.push(args.join(" ")); return ok; };
+    expect(runPrePr(root, { run, changedFiles: [] })).toBeNull();
+    expect(calls).toContain("exec vitest run tests/notes-to-self.test.ts");
+  });
 });
