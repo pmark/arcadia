@@ -379,6 +379,6 @@ export function StartButton({
 export function startConsequence(project: FullProject, plan: LoopPlan): string {
   const first = nextStep(plan.id, project.tasks);
   const now = first ? `Starts "${first.title}" now` : "Approves it";
-  return plan.status === "paused" ? `${now}, and lets its steps run again.` : `${now}. The loop carries on with the rest while it is on.`;
+  return plan.status === "paused" ? `${now}, and lets its steps run again.` : `${now}. Autopilot carries on with the rest while it is on.`;
 }
 

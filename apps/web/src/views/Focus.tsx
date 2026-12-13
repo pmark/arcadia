@@ -778,7 +778,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
   if (prs && !busy) return prs;
   if (!task) {
     const project = board.projects.find((p) => p.slug === step.project);
-    if (project && !project.registered) return "Register this project with the loop to launch it.";
+    if (project && !project.registered) return "Register this project with Arcadia to launch it.";
     return step.kind === "agent-mac" ? "Runs on your Mac when you launch it." : "Ready when you are.";
   }
   const name = people.find((p) => p.id === task.persona)?.name ?? task.persona;
