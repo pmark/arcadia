@@ -54,9 +54,10 @@ export function aboutLabel(about: About, look: { step?: BoardStep; card?: Decisi
     return n && about.at !== undefined ? `${about.code} · part ${about.at + 1} of ${n}` : about.code;
   }
   if (about.kind === "card") return look.card ? `Card: ${look.card.title}` : "A card";
+  if (about.kind === "topic") return about.id === "general" ? "General" : `Thread: ${about.id}`;
   return look.task ? `Task: ${look.task.title}` : "A task";
 }
 
 /** The same step (any part), task or card. */
 export const sameItem = (a: About, b: About) =>
-  a.kind === b.kind && (a.kind === "step" ? b.kind === "step" && a.code.toUpperCase() === b.code.toUpperCase() : a.kind === "task" ? b.kind === "task" && a.id === b.id : b.kind === "card" && a.id === b.id);
+  a.kind === b.kind && (a.kind === "step" ? b.kind === "step" && a.code.toUpperCase() === b.code.toUpperCase() : b.kind !== "step" && a.id === b.id);

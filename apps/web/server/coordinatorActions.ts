@@ -21,9 +21,10 @@ import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
 import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.ts";
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
+import { GENERAL_TOPIC, ownAbout, taskOfPr } from "../src/contract/threads.ts";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, TASK_WORKERS, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 
@@ -46,6 +47,8 @@ export interface ActionTurn {
   stepCode?: string;
   /** Told of each learning a verb saves, proposes or changes this turn, so the reply carries its mark. */
   onLearned?: (mark: LearnedMark) => void;
+  /** The thread this turn is in; a verb's note joins it unless the verb names its own item. */
+  about?: About;
 }
 
 /** A pull request, as the merge verb needs it. */
@@ -92,6 +95,14 @@ export interface CoordinatorActionsOptions {
 }
 
 export type ActionsFactory = (turn: ActionTurn) => CoordinatorAction[];
+
+/** The item a note's own parts name (a card, a task), if any. */
+function partsAbout(parts: MessagePart[] = []): About | undefined {
+  return ownAbout({ id: "", project: "", at: "", from: { kind: "system" }, parts }) ?? undefined;
+}
+
+/** What a verb did: Rowan's words, the note's words and parts, and the thread the note belongs to when the verb names an item. */
+type VerbResult = { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean; about?: About };
 
 const QUOTE: ParamSpec = {
   type: "string",
@@ -157,7 +168,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       return false;
     }
   };
-  const note = async (slug: string, text: string, extra: MessagePart[] = []) => {
+  /** A system note in a Project's conversation, in the thread of what it is about (the item it names, else the turn's thread, else General). */
+  const note = async (slug: string, text: string, extra: MessagePart[] = [], about?: About) => {
     const message: ConversationMessage = {
       id: `coord-act-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
       project: slug,
@@ -165,6 +177,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       from: { kind: "system" },
       parts: [{ kind: "text", text }, ...extra]
     };
+    message.about = about ?? ownAbout(message) ?? { kind: "topic", id: GENERAL_TOPIC };
     await opts.log.append(message);
   };
 
@@ -176,7 +189,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
     };
     /** Runs one verb behind the quote gate, logging every attempt. */
     const gated =
-      (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean }>) =>
+      (name: string, body: (args: Record<string, unknown>) => Promise<VerbResult>) =>
       async (args: Record<string, unknown>): Promise<string> => {
         const { quote, ...raw } = args;
         // The log never keeps a secret-looking value, whatever the verb (a refused learn included).
@@ -193,7 +206,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         } catch (error) {
           return `Not done. The action log couldn't be written: ${error instanceof Error ? error.message : String(error)}`;
         }
-        let result: { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean };
+        let result: VerbResult;
         try {
           // The body sees the operator's quote too (tell_worker and remember_preference keep their words); the log keeps it apart.
           result = await body({ ...raw, quote });
@@ -207,12 +220,20 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
           // A quiet verb's mark rides on the coordinator's reply instead of a note of its own.
-          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts);
+          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts, result.about ?? partsAbout(result.parts) ?? turn.about);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
         return problems.length ? `${result.done} (Done, but ${problems.join(" and ")}.)` : result.done;
       };
+
+    /** A pull request's thread is its task's, when a task of this Project opened it. */
+    const prThread = async (url: unknown): Promise<About | undefined> => {
+      if (typeof url !== "string") return undefined;
+      const project = await opts.source.project(turn.slug).catch(() => null);
+      const task = project ? taskOfPr(project.tasks, url) : null;
+      return task ? { kind: "task", id: task } : undefined;
+    };
 
     /** owner/name and number of a PR address in one of this host's Project repositories. */
     const allowedPull = async (url: unknown): Promise<{ repo: string; number: number }> => {
@@ -233,7 +254,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("merge_pull_request", async ({ url }) => {
           const { repo, number } = await allowedPull(url);
           let pr = await opts.pulls.read(repo, number);
-          if (pr.merged) return { done: `#${number} was already merged.`, noteText: `#${number} in ${repo} was already merged` };
+          if (pr.merged) return { done: `#${number} was already merged.`, noteText: `#${number} in ${repo} was already merged`, about: await prThread(url) };
           if (pr.state !== "open") throw new Error(`#${number} is closed.`);
           let readied = false;
           if (pr.draft) {
@@ -262,7 +283,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             if (!after?.merged || after.headSha !== pr.headSha) throw error;
           }
           const what = `Merged ${repo}#${number} “${pr.title}”${readied ? " (marked ready first)" : ""}, reviewed at ${pr.headSha.slice(0, 7)}`;
-          return { done: `${what}.`, noteText: what };
+          return { done: `${what}.`, noteText: what, about: await prThread(url) };
         })
       },
       {
@@ -276,10 +297,10 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (pr.merged || pr.state !== "open") throw new Error(`#${number} is ${pr.merged ? "already merged" : "closed"}.`);
           const request: ReviewRequest = { slug: turn.slug, repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef };
           const now = opts.reviews.status(request);
-          if (now.state === "done" && now.receipt.verdict !== "failed") return { done: describeReceipt(now.receipt), noteText: `Looked up the review of #${number} at ${pr.headSha.slice(0, 7)}` };
+          if (now.state === "done" && now.receipt.verdict !== "failed") return { done: describeReceipt(now.receipt), noteText: `Looked up the review of #${number} at ${pr.headSha.slice(0, 7)}`, about: await prThread(url) };
           const started = opts.reviews.start(request);
           const what = `Independent review of ${repo}#${number} at ${pr.headSha.slice(0, 7)} ${started.state === "running" && now.state === "running" ? "is already running" : "started"}`;
-          return { done: `${what}; its result will appear in the conversation.`, noteText: what };
+          return { done: `${what}; its result will appear in the conversation.`, noteText: what, about: await prThread(url) };
         })
       },
       {
@@ -301,7 +322,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (!option) throw new Error(`“${card.title}” has no option ${optionId}; its options are ${card.options.map((o) => `${o.id} (${o.label})`).join(", ")}.`);
           const noteText = [typeof extra === "string" && extra.trim() ? extra.trim() : null, `Answered in the conversation by the coordinator.`].filter(Boolean).join(" ");
           await opts.source.answerCard(cardId, { optionId, note: noteText });
-          return { done: `Answered “${card.title}”: ${option.label}.`, noteText: `Answered the card “${card.title}”: ${option.label}` };
+          return { done: `Answered “${card.title}”: ${option.label}.`, noteText: `Answered the card “${card.title}”: ${option.label}`, about: { kind: "card", id: card.id } };
         })
       },
       {
@@ -312,7 +333,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("launch_step", async ({ code }) => {
           if (typeof code !== "string" || !code.trim()) throw new Error("code is required.");
           const step = await opts.source.launchStep(code.trim());
-          return { done: `Launched ${step.code}: ${step.title}.`, noteText: `Launched ${step.code}, “${step.title}”` };
+          return { done: `Launched ${step.code}: ${step.title}.`, noteText: `Launched ${step.code}, “${step.title}”`, about: { kind: "step", code: step.code } };
         })
       },
       {
@@ -490,7 +511,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed });
             safeRecord({ ...attempt, outcome: "done", planId: plan.id });
             try {
-              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you press Start.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }]);
+              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you press Start.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
             } catch {
               return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
             }
@@ -605,7 +626,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                   const step = await opts.source.reviseStep!(code, revision);
                   safeRecord({ ...attempt, outcome: "done" });
                   try {
-                    await note(turn.slug, `${personaName(persona)} rewrote ${step.code}, “${step.title}”: ${revision.why}`);
+                    await note(turn.slug, `${personaName(persona)} rewrote ${step.code}, “${step.title}”: ${revision.why}`, [], { kind: "step", code: step.code });
                   } catch {
                     return `Rewrote ${step.code}, but its note couldn't be added to the conversation; mention it in your reply.`;
                   }
@@ -844,7 +865,7 @@ const idOf = (value: unknown): string => {
 };
 const markOf = (l: Learning, change: LearnedMark["change"]): LearnedMark => ({ id: l.id, change, text: l.text, scope: l.scope });
 
-type Gate = (name: string, body: (args: Record<string, unknown>) => Promise<{ done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean }>) => (args: Record<string, unknown>) => Promise<string>;
+type Gate = (name: string, body: (args: Record<string, unknown>) => Promise<VerbResult>) => (args: Record<string, unknown>) => Promise<string>;
 
 /**
  * learn and its kin (learned.ts). Saving, changing and forgetting need the

@@ -29,6 +29,7 @@ import {
 } from "../contract/operator.ts";
 import { projectHealth } from "../design/status.ts";
 import { withCards } from "../contract/conversation.ts";
+import { checkThreadKey, foldMarks, messagesIn, threadVerbs, type ThreadEvent } from "../contract/threads.ts";
 import {
   BRANDS,
   FIXTURE_CHECKLIST,
@@ -93,6 +94,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   const titleOf = (slug: string) => projects.get(slug)?.title ?? slug;
   opts.exposeLog?.((message) => void convo(message.project).push(message));
   const board = fixtureBoard();
+  // The operator's thread marks, as the host keeps them in threads.jsonl: one ledger every client of this source shares.
+  const threadEvents: ThreadEvent[] = [];
 
   /** The fixture's stand-in for a worker: running until FIXTURE_WORK_MS has passed, then done with a PR. */
   function settleWorkers(): void {
@@ -238,12 +241,32 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {
       let list = withCards(convo(slug), cards.filter((c) => c.project === slug), slug);
+      if (o?.about) list = messagesIn(checkThreadKey(o.about), list, { tasks: get(slug).tasks, moves: foldMarks(threadEvents, slug).moves });
       if (o?.before) {
         const i = list.findIndex((m) => m.id === o.before);
         if (i >= 0) list = list.slice(0, i);
       }
       return wait(o?.limit ? list.slice(-o.limit) : list);
     },
+    ...(() => {
+      const verbs = threadVerbs({
+        read: (slug) =>
+          Promise.resolve().then(() => {
+            const p = get(slug);
+            const own = cards.filter((c) => c.project === slug);
+            return { messages: withCards(convo(slug), own, slug), tasks: p.tasks, cards: own, steps: board.steps.filter((s) => s.project === slug).map(stepView) };
+          }),
+        events: () => threadEvents,
+        append: (event) => void threadEvents.push(event),
+        now
+      });
+      return {
+        threads: (slug: string, o?: Parameters<typeof verbs.threads>[1]) => verbs.threads(slug, o).then(wait),
+        markThreadSeen: (slug: string, key: string, input?: Parameters<typeof verbs.markThreadSeen>[2]) => verbs.markThreadSeen(slug, key, input).then(wait),
+        unmarkThreadSeen: (slug: string, key: string) => verbs.unmarkThreadSeen(slug, key).then(wait),
+        addThread: (slug: string, input: Parameters<typeof verbs.addThread>[1]) => verbs.addThread(slug, input).then(wait)
+      };
+    })(),
     say: (slug, text) => {
       const list = convo(slug);
       const message: ConversationMessage = { id: id("msg"), project: slug, at: now(), from: { kind: "operator" }, parts: [{ kind: "text", text }] };

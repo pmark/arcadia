@@ -13,6 +13,7 @@
  * loop decides what it permits.
  */
 import type { LearnedMark } from "./learned.ts";
+import type { ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
 
@@ -565,7 +566,9 @@ export type About =
   /** A Focus Board step; `at` is the instruction in focus (0-based), when the step has instructions. */
   | { kind: "step"; code: string; at?: number }
   | { kind: "card"; id: string }
-  | { kind: "task"; id: string };
+  | { kind: "task"; id: string }
+  /** A subject of the operator's own (a room thread they started), or General; see contract/threads.ts. */
+  | { kind: "topic"; id: string };
 
 export type RecordRef =
   | { kind: "module"; id: string }
@@ -580,6 +583,8 @@ export interface ConversationMessage {
   at: string;
   from: Speaker;
   parts: MessagePart[];
+  /** The thread it belongs to (contract/threads.ts threadKey). Older messages have none; their thread is inferred when drawn. */
+  about?: About;
 }
 
 export interface Persona {
@@ -705,7 +710,16 @@ export interface OperatorSource {
   project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
   personas(): Promise<Persona[]>;
 
-  conversation(slug: string, opts?: { before?: string; limit?: number }): Promise<ConversationMessage[]>;
+  /** With `about` (a thread key, e.g. task:t1), only that thread's messages. */
+  conversation(slug: string, opts?: { before?: string; limit?: number; about?: string }): Promise<ConversationMessage[]>;
+  /** The room's threads: needs-you first, then by last activity, one page at a time. Absent on hosts without threads. */
+  threads?(slug: string, opts?: ThreadListOptions): Promise<ThreadPage>;
+  /** The operator saw a thread (up to a message, by default its newest); with clear, it also leaves the list until something new. Shared by every client. */
+  markThreadSeen?(slug: string, key: string, input?: { upTo?: string; clear?: boolean }): Promise<ThreadSummary>;
+  /** Takes the seen mark (and a clear) back: the thread is unread again. */
+  unmarkThreadSeen?(slug: string, key: string): Promise<ThreadSummary>;
+  /** Starts a topic thread, or moves a message into a thread. */
+  addThread?(slug: string, input: ThreadInput): Promise<ThreadSummary>;
   /** Operator speaks in the Project's one conversation. Returns the stored message. */
   say(slug: string, text: string): Promise<ConversationMessage>;
 

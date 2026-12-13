@@ -13,8 +13,8 @@ export function createHttpSource(base = ""): OperatorSource {
     const res = await fetch(url, {
       method: def.method,
       // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
-      headers: def.method === "POST" ? { "content-type": "application/json" } : undefined,
-      body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+      headers: def.method !== "GET" ? { "content-type": "application/json" } : undefined,
+      body: def.method !== "GET" ? JSON.stringify(body ?? {}) : undefined,
       // A card answer is small and may be sent as the page goes away (client/answerSoon.ts): let it outlive the page.
       keepalive: name === "answerCard"
     });
@@ -38,7 +38,11 @@ export function createHttpSource(base = ""): OperatorSource {
     portfolio: () => call("portfolio"),
     personas: () => call("personas"),
     project: (slug) => call("project", { slug }),
-    conversation: (slug, opts) => call("conversation", { slug }, { before: opts?.before, limit: opts?.limit }),
+    conversation: (slug, opts) => call("conversation", { slug }, { before: opts?.before, limit: opts?.limit, about: opts?.about }),
+    threads: (slug, opts) => call("threads", { slug }, { limit: opts?.limit, cursor: opts?.cursor, all: opts?.all ? 1 : undefined }),
+    markThreadSeen: (slug, key, input) => call("markThreadSeen", { slug, key }, {}, input ?? {}),
+    unmarkThreadSeen: (slug, key) => call("unmarkThreadSeen", { slug, key }),
+    addThread: (slug, input) => call("addThread", { slug }, {}, input),
     say: (slug, text) => call("say", { slug }, {}, { text }),
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
