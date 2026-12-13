@@ -125,7 +125,46 @@ export interface CoordinatorChat {
   report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
   /** Turns running now, one per Project at most; a restart waits for them (selfRestart.ts). */
   turns?(): number;
+  /**
+   * One operator turn from outside the app (the messaging front door,
+   * messaging.ts): the same turn stream() runs, written to the conversation
+   * the same way, with the reply's text handed back instead of streamed.
+   */
+  ask?(slug: string, text: string): Promise<{ reply: string } | { busy: true } | { failed: string }>;
 }
+
+/** A stand-in for an HTTP response that keeps the turn's events (ask). */
+class EventSink {
+  statusCode = 200;
+  writableEnded = false;
+  writableFinished = false;
+  readonly events: { kind: string; data: Record<string, unknown> }[] = [];
+  private readonly listeners = new Map<string, Set<() => void>>();
+  setHeader(): void {}
+  flushHeaders(): void {}
+  write(chunk: string): boolean {
+    const match = /^event: (\w+)\ndata: (.*)\n\n$/s.exec(chunk);
+    if (match) this.events.push({ kind: match[1], data: JSON.parse(match[2]) as Record<string, unknown> });
+    return true;
+  }
+  end(): void {
+    this.writableEnded = true;
+    this.writableFinished = true;
+  }
+  on(event: string, fn: () => void): this {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)!.add(fn);
+    return this;
+  }
+  off(event: string, fn: () => void): this {
+    this.listeners.get(event)?.delete(fn);
+    return this;
+  }
+}
+
+/** The text of a reply message's text parts. */
+const replyText = (message: unknown): string =>
+  ((message as ConversationMessage | undefined)?.parts ?? []).flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n").trim();
 
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
   const persona = opts.persona ?? "rowan";
@@ -263,7 +302,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
   };
 
-  return {
+  const chat: CoordinatorChat = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
     turns: () => busy.size,
 
@@ -386,6 +425,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
     },
 
+    async ask(slug, text) {
+      if (busy.has(slug)) return { busy: true };
+      const sink = new EventSink();
+      try {
+        await chat.stream(slug, { text }, {} as IncomingMessage, sink as unknown as ServerResponse);
+      } catch (error) {
+        if (error instanceof OperatorError && error.code === "conflict") return { busy: true };
+        return { failed: error instanceof Error ? error.message : String(error) };
+      }
+      const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
+      if (last?.kind === "reply") return { reply: replyText(last.data.message) || "(Rowan sent an empty reply.)" };
+      return { failed: typeof last?.data.message === "string" ? last.data.message : "no reply" };
+    },
+
     async report(slug, report) {
       if (busy.has(slug)) return "busy";
       busy.add(slug);
@@ -423,6 +476,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
     }
   };
+  return chat;
 }
 
 /** A follow-up about work the room started minutes ago: Rowan passes it on to the worker. */

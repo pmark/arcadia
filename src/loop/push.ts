@@ -69,7 +69,8 @@ export function normalizePushConfig(stored: Partial<{ ntfy: Partial<NtfyConfig>;
 }
 
 /** The push keys this module reads from the environment or the secrets file. */
-export const PUSH_SECRET_NAMES = ["ARCADIA_PUSHOVER_USER", "ARCADIA_PUSHOVER_TOKEN", "ARCADIA_NTFY_TOKEN"] as const;
+/** Every key the secrets file may hold: the push keys, and the messaging front door's bot token (apps/web/server/messaging.ts). */
+export const PUSH_SECRET_NAMES = ["ARCADIA_PUSHOVER_USER", "ARCADIA_PUSHOVER_TOKEN", "ARCADIA_NTFY_TOKEN", "ARCADIA_TELEGRAM_TOKEN"] as const;
 type PushSecretName = (typeof PUSH_SECRET_NAMES)[number];
 export type PushSecrets = Partial<Record<PushSecretName, string>>;
 

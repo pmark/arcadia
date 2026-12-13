@@ -78,6 +78,21 @@ Discord is one way to hear from the loop, not a requirement. The same one-line d
 
 The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default. Pilot installs follow the `beta` branch, promoted from `main` by hand with `scripts/pilot/promote-beta.sh`.
 
+## Talk to Rowan from a chat app (Telegram, voice memos)
+
+Borrowed from Hermes Agent's messaging gateway. Code: `apps/web/server/messaging.ts`. Off by default.
+
+The operator writes, or sends a voice memo, to a private Telegram bot, and the current Project's Rowan answers there. Each message is an ordinary turn of that Project's conversation: it shows in the Operator app too, and every verb keeps its gates. The host long-polls Telegram, so no port is opened.
+
+Set up on the Arcadia host:
+
+1. In Telegram, talk to @BotFather, send `/newbot`, and copy the token. Put it in `~/.config/arcadia/secrets.env` (owner-only) as `ARCADIA_TELEGRAM_TOKEN=...`, never in Arcadia's JSON or on a command line.
+2. Start the app with `ARCADIA_TELEGRAM=1` and Rowan's live conversation on (`ARCADIA_COORDINATOR_CHAT`). Send the bot any message: the app's log names your chat id. Set `ARCADIA_TELEGRAM_CHAT=<that id>` and restart. Only that chat is ever answered; any other is dropped and only logged.
+3. Optional: `ARCADIA_TELEGRAM_PROJECT=<slug>` picks the Project a fresh chat starts on.
+4. Voice memos: set `ARCADIA_TRANSCRIBE_CMD`, run without a shell. `{wav}` becomes a 16 kHz mono WAV made with `ffmpeg`; `{audio}` is the file as sent. With whisper.cpp (`brew install whisper-cpp ffmpeg`, then download a model): `ARCADIA_TRANSCRIBE_CMD="whisper-cli -m /path/to/ggml-base.en.bin -nt -np -f {wav}"`. Audio stays on the Mac. The bot says back what it heard before Rowan acts on it.
+
+In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/use <slug>` switches, `/where` names the current one. A second message while Rowan is still answering on that Project is refused with a note, not queued.
+
 ## Focus Board (hand launches)
 
 The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).

@@ -1,0 +1,348 @@
+/**
+ * A messaging front door to Rowan (after Hermes Agent's gateway,
+ * github.com/NousResearch/hermes-agent): the operator writes, or sends a voice
+ * memo, to a private Telegram bot, and Rowan answers there. Each message is an
+ * ordinary turn of the Project's conversation, so it shows in the Operator app
+ * too and every verb keeps its gates.
+ *
+ * Off unless ARCADIA_TELEGRAM=1, a bot token (ARCADIA_TELEGRAM_TOKEN, in the
+ * environment or ~/.config/arcadia/secrets.env, never in Arcadia's JSON) and
+ * the one chat allowed to use it (ARCADIA_TELEGRAM_CHAT). Messages from any
+ * other chat are dropped and only logged on the host, with the chat id, so the
+ * operator can find their own. Long polling: the host opens no port.
+ *
+ * Voice memos are transcribed on the host by the command in
+ * ARCADIA_TRANSCRIBE_CMD (for example whisper.cpp's whisper-cli), so audio
+ * never leaves the Mac. "{wav}" in the command is a 16 kHz mono WAV made with
+ * ffmpeg; "{audio}" is the file as it arrived.
+ *
+ * In the chat: plain words go to the current Project's Rowan. "/projects"
+ * lists Projects, "/use <slug>" switches, "/where" says which is current.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { pushSecrets } from "../../../src/loop/push.ts";
+import type { OperatorSource } from "../src/contract/operator.ts";
+import type { CoordinatorChat } from "./coordinator.ts";
+
+const run = promisify(execFile);
+
+/** One message from the chat app, already reduced to what Arcadia uses. */
+export interface Inbound {
+  /** The app's update id: processed in order, each once. */
+  updateId: number;
+  chatId: string;
+  text: string | null;
+  /** A voice memo or audio file to transcribe, by the app's file id. */
+  audio: { fileId: string; ext: string } | null;
+}
+
+/** The seam a chat app plugs into: Telegram now, Signal (signal-cli) later. */
+export interface ChatAdapter {
+  readonly name: string;
+  /** New messages after `offset`, waiting up to the adapter's long-poll time. */
+  poll(offset: number, signal: AbortSignal): Promise<Inbound[]>;
+  send(chatId: string, text: string): Promise<void>;
+  download(fileId: string): Promise<Buffer>;
+}
+
+type Fetch = typeof fetch;
+const TELEGRAM_MAX = 4096;
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+
+export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSeconds = 30): ChatAdapter {
+  const api = `https://api.telegram.org/bot${token}`;
+  const call = async <T>(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
+    const res = await fetchImpl(`${api}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+    const json = (await res.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;
+    // The token is part of the URL: never echo the request, only Telegram's own words.
+    if (!json?.ok) throw new Error(`Telegram ${method} failed: ${json?.description ?? `HTTP ${res.status}`}`);
+    return json.result as T;
+  };
+  return {
+    name: "telegram",
+    async poll(offset, signal) {
+      const updates = await call<TelegramUpdate[]>("getUpdates", { offset, timeout: pollSeconds, allowed_updates: ["message"] }, signal);
+      return updates.map(fromTelegram);
+    },
+    async send(chatId, text) {
+      for (const chunk of chunks(text, TELEGRAM_MAX)) await call("sendMessage", { chat_id: chatId, text: chunk, link_preview_options: { is_disabled: true } });
+    },
+    async download(fileId) {
+      const file = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
+      if (!file.file_path) throw new Error("Telegram gave no file path for the voice memo.");
+      if ((file.file_size ?? 0) > MAX_AUDIO_BYTES) throw new Error("The voice memo is too long to transcribe here.");
+      const res = await fetchImpl(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
+      if (!res.ok) throw new Error(`Downloading the voice memo failed: HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    }
+  };
+}
+
+interface TelegramUpdate {
+  update_id: number;
+  message?: {
+    chat?: { id?: number };
+    text?: string;
+    caption?: string;
+    voice?: { file_id: string };
+    audio?: { file_id: string; mime_type?: string };
+  };
+}
+
+function fromTelegram(update: TelegramUpdate): Inbound {
+  const message = update.message;
+  const audio = message?.voice ? { fileId: message.voice.file_id, ext: "ogg" } : message?.audio ? { fileId: message.audio.file_id, ext: extFor(message.audio.mime_type) } : null;
+  return { updateId: update.update_id, chatId: String(message?.chat?.id ?? ""), text: message?.text ?? message?.caption ?? null, audio };
+}
+
+const extFor = (mime: string | undefined) => (mime?.includes("mpeg") ? "mp3" : mime?.includes("mp4") || mime?.includes("m4a") ? "m4a" : mime?.includes("wav") ? "wav" : "ogg");
+
+/** Splits text into pieces of at most `max` characters, at a line break where it can. */
+export function chunks(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > max) {
+    const cut = rest.lastIndexOf("\n", max);
+    const at = cut > max / 2 ? cut : max;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at).replace(/^\n/, "");
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+/** Turns an audio file into words, on the host; null when transcription isn't set up. */
+export type Transcriber = (audio: Buffer, ext: string) => Promise<string>;
+
+/**
+ * The host's transcriber from ARCADIA_TRANSCRIBE_CMD, split on spaces (no
+ * shell). "{wav}" gets a 16 kHz mono WAV converted with ffmpeg first;
+ * "{audio}" gets the file as it came. Its standard output is the transcript.
+ */
+export function commandTranscriber(command: string, runImpl: typeof run = run): Transcriber {
+  const argv = command.trim().split(/\s+/);
+  if (argv.length === 0 || !argv[0]) throw new Error("ARCADIA_TRANSCRIBE_CMD is empty.");
+  if (!argv.some((arg) => arg.includes("{wav}") || arg.includes("{audio}"))) throw new Error("ARCADIA_TRANSCRIBE_CMD must name the file as {wav} or {audio}.");
+  return async (audio, ext) => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-voice-"));
+    try {
+      const input = join(dir, `memo.${ext.replace(/[^a-z0-9]/g, "") || "ogg"}`);
+      writeFileSync(input, audio, { mode: 0o600 });
+      const wav = join(dir, "memo.wav");
+      if (argv.some((arg) => arg.includes("{wav}"))) await runImpl("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-ar", "16000", "-ac", "1", wav], { timeout: 60_000 });
+      const args = argv.slice(1).map((arg) => arg.replaceAll("{wav}", wav).replaceAll("{audio}", input));
+      const { stdout } = await runImpl(argv[0], args, { timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
+      return cleanTranscript(String(stdout));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+/** whisper.cpp prints "[00:00:00.000 --> 00:00:04.000]  words" lines; keep only the words. */
+export function cleanTranscript(stdout: string): string {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*\[[\d:.]+\s*-->\s*[\d:.]+\]\s*/, "").trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** What the front door needs from the host: Projects, and one Rowan turn. */
+export interface FrontDoorHost {
+  projects(): Promise<{ slug: string; title: string }[]>;
+  /** One turn of the Project's conversation; the reply's text, or why there is none. */
+  ask(slug: string, text: string): Promise<{ reply: string } | { busy: true } | { failed: string }>;
+}
+
+export interface FrontDoorOptions {
+  adapter: ChatAdapter;
+  host: FrontDoorHost;
+  /** The one chat allowed in. */
+  chatId: string;
+  /** Where the poll offset and the current Project are kept. */
+  file: string;
+  transcribe?: Transcriber | null;
+  defaultProject?: string | null;
+  log?: (line: string) => void;
+}
+
+interface DoorState {
+  offset: number;
+  project: string | null;
+}
+
+export interface FrontDoor {
+  /** One poll and everything it brought, in order. */
+  once(signal: AbortSignal): Promise<void>;
+  /** Polls until stopped; a failed poll waits and tries again. */
+  start(): { stop(): void };
+}
+
+export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
+  const log = opts.log ?? (() => undefined);
+  const read = (): DoorState => {
+    if (!existsSync(opts.file)) return { offset: 0, project: opts.defaultProject ?? null };
+    try {
+      const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<DoorState>;
+      return { offset: typeof parsed.offset === "number" ? parsed.offset : 0, project: typeof parsed.project === "string" ? parsed.project : (opts.defaultProject ?? null) };
+    } catch {
+      return { offset: 0, project: opts.defaultProject ?? null };
+    }
+  };
+  const write = (state: DoorState) => {
+    mkdirSync(dirname(opts.file), { recursive: true });
+    writeFileSync(`${opts.file}.tmp`, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    renameSync(`${opts.file}.tmp`, opts.file);
+  };
+  const say = (text: string) => opts.adapter.send(opts.chatId, text).catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
+
+  const current = async (state: DoorState): Promise<{ slug: string; title: string } | null> => {
+    const projects = await opts.host.projects();
+    return projects.find((p) => p.slug === state.project) ?? (projects.length === 1 ? projects[0] : null);
+  };
+
+  const handle = async (message: Inbound, state: DoorState) => {
+    if (message.chatId !== opts.chatId) {
+      // Never answered: a stranger learns nothing, not even that the bot is Arcadia.
+      log(`${opts.adapter.name}: ignored a message from chat ${message.chatId}; only ${opts.chatId || "(none set)"} is allowed (ARCADIA_TELEGRAM_CHAT).`);
+      return;
+    }
+    let text = message.text?.trim() ?? "";
+    if (message.audio) {
+      if (!opts.transcribe) return void (await say("Voice memos need ARCADIA_TRANSCRIBE_CMD set on the Arcadia host. Type it for now."));
+      try {
+        const heard = await opts.transcribe(await opts.adapter.download(message.audio.fileId), message.audio.ext);
+        if (!heard) return void (await say("I couldn't make out any words in that memo."));
+        // Said back first, so a mishearing is caught before Rowan acts on it.
+        await say(`Heard: “${heard}”`);
+        text = [text, heard].filter(Boolean).join("\n");
+      } catch (error) {
+        log(`${opts.adapter.name}: transcribing failed: ${error instanceof Error ? error.message : String(error)}`);
+        return void (await say("I couldn't transcribe that memo. Try again, or type it."));
+      }
+    }
+    if (!text) return;
+    const command = /^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/.exec(text);
+    if (command) {
+      const [, name, arg] = command;
+      const projects = await opts.host.projects();
+      if (name === "projects" || name === "start" || name === "help") {
+        const here = await current(state);
+        return void (await say([
+          projects.length ? `Projects: ${projects.map((p) => `${p.slug}${p.slug === here?.slug ? " (current)" : ""}`).join(", ")}` : "No Projects yet.",
+          "Write or send a voice memo to talk to Rowan. /use <project> switches; /where says which one."
+        ].join("\n")));
+      }
+      if (name === "where") {
+        const here = await current(state);
+        return void (await say(here ? `Talking to Rowan on ${here.title} (${here.slug}).` : "No Project chosen. Send /use <project>."));
+      }
+      if (name === "use") {
+        const wanted = (arg ?? "").trim().toLowerCase();
+        const found = projects.find((p) => p.slug === wanted) ?? projects.find((p) => p.title.toLowerCase() === wanted);
+        if (!found) return void (await say(`No Project "${wanted}". Send /projects to see them.`));
+        state.project = found.slug;
+        write(state);
+        return void (await say(`Now talking to Rowan on ${found.title}.`));
+      }
+      return void (await say("I know /projects, /use <project> and /where. Anything else, just say it."));
+    }
+    const here = await current(state);
+    if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
+    const answer = await opts.host.ask(here.slug, text);
+    if ("reply" in answer) await say(answer.reply);
+    else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
+    else await say(`Rowan couldn't answer: ${answer.failed}`);
+  };
+
+  const once = async (signal: AbortSignal) => {
+    const state = read();
+    const messages = await opts.adapter.poll(state.offset, signal);
+    for (const message of messages.sort((a, b) => a.updateId - b.updateId)) {
+      // The offset moves first: a message that breaks something is never replayed forever.
+      state.offset = message.updateId + 1;
+      write(state);
+      try {
+        await handle(message, state);
+      } catch (error) {
+        log(`${opts.adapter.name}: a message failed: ${error instanceof Error ? error.message : String(error)}`);
+        await say("Something went wrong on the Arcadia host with that message. It's in the host's log.");
+      }
+    }
+  };
+
+  return {
+    once,
+    start() {
+      const abort = new AbortController();
+      void (async () => {
+        while (!abort.signal.aborted) {
+          try {
+            await once(abort.signal);
+          } catch (error) {
+            if (abort.signal.aborted) break;
+            log(`${opts.adapter.name}: polling failed: ${error instanceof Error ? error.message : String(error)}`);
+            await new Promise((resolve) => setTimeout(resolve, 15_000));
+          }
+        }
+      })();
+      return { stop: () => abort.abort() };
+    }
+  };
+}
+
+/**
+ * The front door from the environment, or null with the reason it stays shut.
+ * Needs ARCADIA_TELEGRAM=1, the bot token, the allowed chat, and Rowan's
+ * live conversation on this host.
+ */
+export function frontDoorFromEnv(input: {
+  env: NodeJS.ProcessEnv;
+  source: Pick<OperatorSource, "portfolio">;
+  coordinator: CoordinatorChat | null | undefined;
+  file: string;
+  log: (line: string) => void;
+  fetchImpl?: Fetch;
+}): { door: FrontDoor } | { off: string } {
+  const { env } = input;
+  if (env.ARCADIA_TELEGRAM !== "1") return { off: "ARCADIA_TELEGRAM is not 1" };
+  const coordinator = input.coordinator;
+  if (!coordinator?.ask) return { off: "Rowan's live conversation is off on this host (ARCADIA_COORDINATOR_CHAT)" };
+  let token: string | undefined;
+  try {
+    token = pushSecrets(env).ARCADIA_TELEGRAM_TOKEN;
+  } catch (error) {
+    return { off: error instanceof Error ? error.message : String(error) };
+  }
+  if (!token) return { off: "no ARCADIA_TELEGRAM_TOKEN in the environment or the secrets file" };
+  const chatId = (env.ARCADIA_TELEGRAM_CHAT ?? "").trim();
+  if (!/^-?\d+$/.test(chatId)) input.log("Telegram: ARCADIA_TELEGRAM_CHAT is not set, so every message is ignored. Send the bot a message and read your chat id in this log.");
+  let transcribe: Transcriber | null = null;
+  if (env.ARCADIA_TRANSCRIBE_CMD?.trim()) {
+    try {
+      transcribe = commandTranscriber(env.ARCADIA_TRANSCRIBE_CMD);
+    } catch (error) {
+      input.log(`Telegram: voice memos are off: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const door = createFrontDoor({
+    adapter: telegramAdapter(token, input.fetchImpl),
+    chatId,
+    file: input.file,
+    transcribe,
+    defaultProject: env.ARCADIA_TELEGRAM_PROJECT?.trim() || null,
+    log: input.log,
+    host: {
+      projects: async () => (await input.source.portfolio()).projects.map((p) => ({ slug: p.slug, title: p.title })),
+      ask: (slug, text) => coordinator.ask!(slug, text)
+    }
+  });
+  return { door };
+}
