@@ -478,8 +478,8 @@ describe("the coordinator's draft plans", () => {
 describe("list lines", () => {
   it("drops bullets and numbers, spaced or not, but keeps a leading number that is the text", async () => {
     const { unbullet } = await import("./coordinatorActions.ts");
-    expect(["- a", "-a", "* a", "• a", "•a", "1. a", "2) a"].map(unbullet)).toEqual(["a", "a", "a", "a", "a", "a", "a"]);
-    const kept = ["-1 errors in the log", "1.5x faster", "10% fewer", "2.js files", "*bold* text", "1.a"];
+    expect(["- a", "* a", "• a", "•a", "1. a", "2) a"].map(unbullet)).toEqual(["a", "a", "a", "a", "a", "a"]);
+    const kept = ["-ve balances are rejected", "-1 errors in the log", "1.5x faster", "10% fewer", "2.js files", "*bold* text", "1.a"];
     expect(kept.map(unbullet)).toEqual(kept);
   });
 });
