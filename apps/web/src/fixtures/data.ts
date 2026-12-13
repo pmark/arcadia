@@ -83,9 +83,14 @@ function ppn(): LoopProject {
       id: "talk-email",
       ask: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?",
       progress: { done: 2, total: 4, now: "Running the tests" }
-    })
+    }),
+    // A worker that went quiet a day and a half ago, which no loop tick stopped: the Work list calls it stuck.
+    task("talk", "Add the practice's logo to the intake email", "ellis", "running", ["The logo shows at the top of the email"], { id: "talk-logo", activeAt: t(36) }),
+    // Finished, with its pull request still waiting to merge.
+    task("talk", "Fix the typo on the booking page", "ellis", "done", ["The booking page says 'appointment'"], { id: "talk-typo", pendingMerges: ["https://github.com/pmark/example/pull/3399"] })
   ];
-  Object.assign(tasks[tasks.length - 1].attempts[0], { startedAt: t(0.4), links: [] });
+  Object.assign(tasks.find((x) => x.id === "talk-email")!.attempts[0], { startedAt: t(0.4), links: [] });
+  Object.assign(tasks.find((x) => x.id === "talk-logo")!.attempts[0], { startedAt: t(38), links: [] });
   tasks[3].dependsOn = [tasks[1].id, tasks[2].id];
   tasks[5].dependsOn = [tasks[4].id];
   // A draft plan with steps, so the Plans view's Start has something to begin.

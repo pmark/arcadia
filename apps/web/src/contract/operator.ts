@@ -31,6 +31,10 @@ export interface LoopSettings {
    * anything unclear still ask. false: every ask is a card.
    */
   autoMode?: boolean;
+  /** A running worker silent this long is stalled (src/loop/types.ts); absent from older hosts. */
+  stallMinutes?: number;
+  /** A run longer than this is overdue, whatever it writes (src/loop/types.ts); absent from older hosts. */
+  maxRunMinutes?: number;
 }
 
 export interface LoopModule {
@@ -216,6 +220,8 @@ export interface LoopTask {
   pendingMerges?: string[];
   /** A running worker's progress through its own to-do list; added by the host on read, absent when it keeps none. */
   progress?: TaskProgress;
+  /** When a running worker last wrote to its transcript; added by the host on read, absent when unknown. */
+  activeAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

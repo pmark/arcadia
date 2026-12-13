@@ -4143,3 +4143,21 @@ span.learned-mark {
 .option.option-tap .option-consequence {
   grid-column: 1;
 }
+/* The Work list's groups (design/work.ts): a label each, Done folded to one quiet line. */
+.work-list .work-group + .work-group,
+.work-list .work-done {
+  padding-top: var(--space-gap-related);
+  border-top: 1px solid var(--color-line-subtle);
+}
+.work-list .work-group > h3 {
+  margin: 0;
+}
+.work-done-toggle {
+  justify-content: flex-start;
+  gap: var(--space-gap-tight);
+  align-self: flex-start;
+}
+.work-group[data-state="done"] .node,
+.work-group[data-state="set-aside"] .node {
+  opacity: var(--state-stale);
+}

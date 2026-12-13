@@ -17,7 +17,7 @@ export { runLoopTimer, summarizeTick, type TimerOptions } from "./timer.js";
 export { importGovernedPlan, readGovernedPlan, type ImportReport } from "./governed.js";
 export { inferPersona } from "./personas.js";
 export { type MergeCheck, type MergeState } from "./tick.js";
-export { claudeConfigDir, findTranscript, parseChecklist, parseTranscript, progressOf, readTaskSession, taskProgress, type ChecklistItem, type SessionEntry, type TaskProgress, type TaskSession } from "./session.js";
+export { claudeConfigDir, findTranscript, parseChecklist, parseTranscript, progressOf, readTaskSession, taskActiveAt, taskProgress, type ChecklistItem, type SessionEntry, type TaskProgress, type TaskSession } from "./session.js";
 export { githubOpenPrs, githubPrFiles } from "./github.js";
 export * from "./prFlow.js";
 export * from "./conversation.js";
