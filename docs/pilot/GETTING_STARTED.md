@@ -44,7 +44,7 @@ You can run the same line again at any time. It skips what is done and offers wh
 
 Treat the topic like a password: anyone who knows it can read your pings. Each ping is one line, such as "Arcadia: 1 needs you in ios-app.", and tapping it opens the app (over Tailscale). The pings pass through the public ntfy.sh server; your code and conversations never do. (A self-hosted ntfy server doesn't avoid ntfy.sh on an iPhone: Apple's push still goes through it.)
 
-**Pushover** (about $5 once): choose it in the installer and paste your Pushover user key and an application token (create one at <https://pushover.net/apps/build>, name it Arcadia).
+**Pushover** (about $5 once): choose it in the installer and paste your Pushover user key and an application token (create one at <https://pushover.net/apps/build>, name it Arcadia). The installer keeps them in `~/.config/arcadia/secrets.env`, readable only by you, never in Arcadia's settings.
 
 Change your mind later:
 
@@ -52,7 +52,7 @@ Change your mind later:
 arcadia loop notify                 # what's on
 arcadia loop notify ntfy on         # turn on ntfy (keeps your topic)
 arcadia loop notify ntfy on --new-topic   # a fresh topic; subscribe again on the phone
-ARCADIA_PUSHOVER_USER=<key> ARCADIA_PUSHOVER_TOKEN=<token> arcadia loop notify pushover on
+arcadia loop notify pushover on    # after putting your Pushover keys in ~/.config/arcadia/secrets.env (chmod 600)
 arcadia loop notify ntfy off
 arcadia loop notify test            # send a test ping
 ```

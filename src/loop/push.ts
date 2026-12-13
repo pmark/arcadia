@@ -10,9 +10,17 @@
  *
  * Both are off by default. Decisions are still made in the app, never in a
  * notification: the link opens the card.
+ *
+ * Keys live in the environment, never in the loop's config.json (operator,
+ * 2026-12-13): ARCADIA_PUSHOVER_USER, ARCADIA_PUSHOVER_TOKEN and
+ * ARCADIA_NTFY_TOKEN, read at each send. The app and the tick timer start
+ * from different places, so the same names are also read from one private
+ * env file, ~/.config/arcadia/secrets.env (or ARCADIA_SECRETS_FILE), which
+ * must be readable by its owner only. A real environment variable wins.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { withFileLock, writeJsonAtomic } from "./store.js";
 
@@ -57,6 +65,82 @@ export function normalizePushConfig(stored: Partial<{ ntfy: Partial<NtfyConfig>;
   return {
     ntfy: { ...DEFAULT_PUSH_CONFIG.ntfy, ...(stored?.ntfy ?? {}) },
     pushover: { ...DEFAULT_PUSH_CONFIG.pushover, ...(stored?.pushover ?? {}) }
+  };
+}
+
+/** The push keys this module reads from the environment or the secrets file. */
+export const PUSH_SECRET_NAMES = ["ARCADIA_PUSHOVER_USER", "ARCADIA_PUSHOVER_TOKEN", "ARCADIA_NTFY_TOKEN"] as const;
+type PushSecretName = (typeof PUSH_SECRET_NAMES)[number];
+export type PushSecrets = Partial<Record<PushSecretName, string>>;
+
+export function secretsFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ARCADIA_SECRETS_FILE?.trim() || path.join(homedir(), ".config", "arcadia", "secrets.env");
+}
+
+/**
+ * Reads the push keys from a `NAME=value` env file. Only the push names are
+ * taken; comments, blank lines, `export ` and surrounding quotes are allowed.
+ * A file that group or others can read is refused, so a key never sits in a
+ * file other accounts can open.
+ */
+export function readSecretsFile(file: string): PushSecrets {
+  if (!existsSync(file)) return {};
+  const mode = statSync(file).mode;
+  if (process.platform !== "win32" && (mode & 0o077) !== 0) {
+    throw new Error(`${file} is readable by other accounts; run: chmod 600 ${file}`);
+  }
+  const secrets: PushSecrets = {};
+  for (const raw of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const line = raw.trim().replace(/^export\s+/, "");
+    const match = /^([A-Z_][A-Z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match || !(PUSH_SECRET_NAMES as readonly string[]).includes(match[1])) continue;
+    const value = match[2].trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+    if (value) secrets[match[1] as PushSecretName] = value;
+  }
+  return secrets;
+}
+
+/**
+ * Saves push keys into the secrets file (created 0600 in a 0700 folder),
+ * replacing a name already there and keeping every other line.
+ */
+export function saveSecrets(file: string, updates: PushSecrets): void {
+  const names = Object.keys(updates) as PushSecretName[];
+  if (!names.length) return;
+  if (names.some((name) => /[\r\n]/.test(updates[name] ?? ""))) throw new Error("A key can't contain a line break.");
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  // Tighten an existing file before any key goes into it.
+  if (existsSync(file)) chmodSync(file, 0o600);
+  const lines = existsSync(file) ? readFileSync(file, "utf8").replace(/\n+$/, "").split(/\r?\n/) : ["# Arcadia's private keys. Owner-only (chmod 600); never commit or share this file."];
+  for (const name of names) {
+    const line = `${name}=${updates[name]}`;
+    const at = lines.findIndex((raw) => new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(raw));
+    if (at >= 0) lines[at] = line;
+    else lines.push(line);
+  }
+  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+}
+
+/** The push keys: each environment variable, else the secrets file. */
+export function pushSecrets(env: NodeJS.ProcessEnv = process.env): PushSecrets {
+  const fromFile = readSecretsFile(secretsFilePath(env));
+  const secrets: PushSecrets = {};
+  for (const name of PUSH_SECRET_NAMES) {
+    const value = env[name]?.trim() || fromFile[name];
+    if (value) secrets[name] = value;
+  }
+  return secrets;
+}
+
+/**
+ * The push config with its keys filled from the environment. A key the
+ * environment has wins over one an older config.json still holds.
+ */
+export function withPushSecrets(config: LoopPushConfig, secrets: PushSecrets): LoopPushConfig {
+  return {
+    ntfy: { ...config.ntfy, token: secrets.ARCADIA_NTFY_TOKEN ?? config.ntfy.token },
+    pushover: { ...config.pushover, user: secrets.ARCADIA_PUSHOVER_USER ?? config.pushover.user, token: secrets.ARCADIA_PUSHOVER_TOKEN ?? config.pushover.token }
   };
 }
 
@@ -134,7 +218,7 @@ export function ntfyBackend(config: NtfyConfig, fetchImpl: Fetch = fetch): PushB
 }
 
 export function pushoverBackend(config: PushoverConfig, fetchImpl: Fetch = fetch): PushBackend {
-  if (!config.user || !config.token) throw new Error("Pushover is on but needs both --user and --token.");
+  if (!config.user || !config.token) throw new Error(`Pushover is on but needs ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in the environment or in ${secretsFilePath()}.`);
   const user = config.user;
   const token = config.token;
   return {
@@ -152,7 +236,8 @@ export function pushoverBackend(config: PushoverConfig, fetchImpl: Fetch = fetch
 }
 
 /** The push backends switched on in this config. A backend that is on but misconfigured throws, so the operator hears why (see pushBackendsReporting). */
-export function pushBackends(config: LoopPushConfig, fetchImpl: Fetch = fetch): PushBackend[] {
+export function pushBackends(stored: LoopPushConfig, fetchImpl: Fetch = fetch, secrets?: PushSecrets): PushBackend[] {
+  const config = withPushSecrets(stored, secrets ?? (anyPushOn(stored) ? pushSecrets() : {}));
   const backends: PushBackend[] = [];
   if (config.ntfy.enabled) backends.push(ntfyBackend(config.ntfy, fetchImpl));
   if (config.pushover.enabled) backends.push(pushoverBackend(config.pushover, fetchImpl));
@@ -238,8 +323,20 @@ export async function sendToAll(backends: PushBackend[], message: PushMessage): 
  * Like pushBackends, but a misconfigured backend is left out and reported
  * instead of throwing, so the others (and Discord) still send.
  */
-export function pushBackendsReporting(config: LoopPushConfig, report: (problem: string) => void, fetchImpl: Fetch = fetch): PushBackend[] {
+export function pushBackendsReporting(stored: LoopPushConfig, report: (problem: string) => void, fetchImpl: Fetch = fetch, secrets?: PushSecrets): PushBackend[] {
   const backends: PushBackend[] = [];
+  let found: PushSecrets = {};
+  if (secrets) found = secrets;
+  else if (anyPushOn(stored)) {
+    try {
+      found = pushSecrets();
+    } catch (error) {
+      // A secrets file others can read: send no push at all, and say why once.
+      report(error instanceof Error ? error.message : String(error));
+      return [];
+    }
+  }
+  const config = withPushSecrets(stored, found);
   const build = (on: boolean, make: () => PushBackend) => {
     if (!on) return;
     try {
