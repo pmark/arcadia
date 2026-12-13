@@ -17,14 +17,14 @@
 | --- | --- | --- | --- |
 | C1 | "This week Arcadia built five ideas from two open-source projects; three are merged." | Both repos carry an MIT LICENSE; #3521 (close-out, done with concerns, failure sorting = 3) and #3522 (project skills, Telegram front door = 2), both opened 2026-12-13 | Counts the ideas built, not every idea considered |
 | C2 | PAUL is by Christopher Kahler; Hermes Agent is by Nous Research | github.com/ChristopherKahler/paul; hermes-agent README "built by Nous Research" | Authorship as the repos state it |
-| C3 | "We read their source code before building." | PAUL `src/workflows/apply-phase.md`, `unify-phase.md`, `src/templates/SUMMARY.md`; Hermes `agent/background_review.py`, `tools/skill_manager_tool.py`, `plugins/platforms/telegram/adapter.py`, `gateway/run_inbound_transcription.py`; cited in both PR descriptions | Read before the code was written in this thread; not an audit of either project |
+| C3 | "We read their source before building." | PAUL `src/workflows/apply-phase.md`, `unify-phase.md`, `src/templates/SUMMARY.md`; Hermes `agent/background_review.py`, `tools/skill_manager_tool.py`, `plugins/platforms/telegram/adapter.py`, `gateway/run_inbound_transcription.py`; cited in both PR descriptions | Read before the code was written in this thread; not an audit of either project |
 | C4 | PAUL: a builder in Claude Code, shipping software, campaigns or automations; plan, apply and close one piece of work at a time | PAUL README: "Plan-Apply-Unify Loop — Structured AI-assisted development for Claude Code"; "Who This Is For": "Builders who use AI to ship — software, campaigns, workflows, automations"; "Every plan closes with UNIFY"; `workflows/unify-phase.md` | Our summary of its stated purpose |
 | C5 | Hermes: one person, with an agent that runs on any model; a personal agent on a laptop or server, reached by terminal or chat apps, that runs scheduled jobs and writes its own skills | Hermes README: "Use any model you want"; "Telegram, Discord, Slack, WhatsApp, Signal, and CLI"; "Built-in cron scheduler"; "Autonomous skill creation after complex tasks"; "Runs anywhere, not just your laptop" | Our summary of its stated purpose |
 | C6 | Arcadia: a solo operator with a portfolio of projects; many workers build and maintain many projects in parallel, with the operator deciding | `docs/loop.md` (per-project caps, decision cards, personas); `MISSION_LOG.md`/project memory on the portfolio goal | Describes the design; parallel portfolio use is not yet proven at scale |
 | C7 | #3521: plans close with a planned-against-actual record; "done, with concerns"; a failing worker can name the cause code, spec, intent or blocked, and spec, intent and blocked go to the operator (no cause or code still retries); tested with a fake worker | `src/loop/closeout.ts`, `src/loop/tick.ts` (applyOutcome) at d178652; `tests/loop-closeout.test.ts` | Merged; tested with a fake launcher, not yet in real use |
 | C8 | #3522: workers keep project skills inside reviewed pull requests | `src/loop/skills.ts` (skillsBrief: "Commit it in your pull request"), `tests/loop-skills.test.ts` at c386c16 | Open PR; the brief instructs this, nothing enforces it beyond review |
 | C9 | #3522: a private Telegram bot carries typed messages and voice memos to Rowan | `apps/web/server/messaging.ts`, `apps/web/server/messaging.test.ts` at c386c16 | Open PR; tested with a faked Telegram API |
-| C10 | "The Telegram bot is off by default and has not run against Telegram itself; voice memos need a transcription command on the host." | `frontDoorFromEnv` returns off unless `ARCADIA_TELEGRAM=1`; memos refused without `ARCADIA_TRANSCRIBE_CMD` (`createFrontDoor`); the cloud container cannot reach api.telegram.org | Limit stated |
+| C10 | "The Telegram bot is off by default and untested against Telegram itself; voice memos need a transcription command on the host." | `frontDoorFromEnv` returns off unless `ARCADIA_TELEGRAM=1`; memos refused without `ARCADIA_TRANSCRIBE_CMD` (`createFrontDoor`); the cloud container cannot reach api.telegram.org | Limit stated |
 | C11 | "No worker has written a report or skill in real use." | Both features were merged or opened on 2026-12-13; no live run is recorded | Absence claim as of 2026-12-13 22:00Z |
 | C12 | Operator suggestion: a closed plan's sheet shows "How it went" with each Done when line marked | `apps/web/src/components/Closeout.tsx`, `apps/web/src/views/Sheets.tsx` at d178652 | Merged UI; shown only while the plan is done |
 | S1 | Summary sentence | C7, C8, C9 | As above |
@@ -32,7 +32,7 @@
 ## Mechanical checks
 
 - Front matter: type ship, status draft, channels [site, rss], not_done true, 2 existing tags, writer clara, operator_suggestion set.
-- Body: 248 words excluding the H1, link URLs, emoji and the table rule (100–250 allowed); "What is not done" section present; no placeholders.
+- Body: about 245 words excluding the H1, link URLs, emoji and the table rule (100–250 allowed); "What is not done" section present; no placeholders.
 
 ## Independent review
 

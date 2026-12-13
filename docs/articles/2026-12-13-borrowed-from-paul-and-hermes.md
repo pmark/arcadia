@@ -17,7 +17,7 @@ tags: [agent-workflows, automation]
 
 # Borrowed with thanks: what Arcadia took from PAUL and Hermes Agent
 
-🔎 **Checked.** This week Arcadia built five ideas from two open-source projects; three are merged. Thank you to Christopher Kahler for [PAUL](https://github.com/ChristopherKahler/paul) and to Nous Research for [Hermes Agent](https://github.com/NousResearch/hermes-agent). We read their source code before building.
+🔎 **Checked.** This week Arcadia built five ideas from two open-source projects; three are merged. Thank you to Christopher Kahler for [PAUL](https://github.com/ChristopherKahler/paul) and to Nous Research for [Hermes Agent](https://github.com/NousResearch/hermes-agent). We read their source before building.
 
 | | PAUL | Hermes Agent | Arcadia |
 | --- | --- | --- | --- |
@@ -30,5 +30,5 @@ tags: [agent-workflows, automation]
 
 ## What is not done
 
-- ❓ #3522 is not merged. The Telegram bot is off by default and has not run against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
+- ❓ #3522 is not merged. The Telegram bot is off by default and untested against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
 - ❓ No worker has written a report or skill in real use. No owner assigned.
