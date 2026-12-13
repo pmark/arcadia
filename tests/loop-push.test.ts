@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { digestBackends, loopDigestNotifier } from "../src/loop/notify.js";
-import { guardedBackends, newNtfyTopic, ntfyBackend, ntfySubscribeUrl, pushBackends, pushoverBackend, PUSH_HOURLY_CAP, sendToAll, type PushBackend } from "../src/loop/push.js";
+import { guardedBackends, newNtfyTopic, ntfyBackend, ntfySubscribeUrl, pushBackends, pushoverBackend, pushSecrets, PUSH_HOURLY_CAP, readSecretsFile, saveSecrets, sendToAll, withPushSecrets, type PushBackend } from "../src/loop/push.js";
 import { pollWorkers } from "../src/loop/tick.js";
 import type { CardBatch, DecisionCard, WorkerLauncher } from "../src/loop/types.js";
 
@@ -78,7 +78,40 @@ describe("Pushover", () => {
   });
 
   it("needs both keys", () => {
-    expect(() => pushoverBackend({ enabled: true, user: "u1", token: null })).toThrow(/--user and --token/);
+    expect(() => pushoverBackend({ enabled: true, user: "u1", token: null })).toThrow(/ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN/);
+  });
+});
+
+describe("keys in the environment", () => {
+  it("reads the keys from an owner-only secrets file, and an environment variable wins", () => {
+    const file = path.join(tempDir(), "secrets.env");
+    writeFileSync(file, "# keys\nexport ARCADIA_PUSHOVER_USER=\"u-file\"\nARCADIA_PUSHOVER_TOKEN=t-file\nOTHER=ignored\n", { mode: 0o600 });
+    expect(readSecretsFile(file)).toEqual({ ARCADIA_PUSHOVER_USER: "u-file", ARCADIA_PUSHOVER_TOKEN: "t-file" });
+    const secrets = pushSecrets({ ARCADIA_SECRETS_FILE: file, ARCADIA_PUSHOVER_TOKEN: "t-env" });
+    expect(secrets).toEqual({ ARCADIA_PUSHOVER_USER: "u-file", ARCADIA_PUSHOVER_TOKEN: "t-env" });
+    const config = withPushSecrets({ ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, token: null }, pushover: { enabled: true, user: null, token: null } }, secrets);
+    expect(config.pushover).toEqual({ enabled: true, user: "u-file", token: "t-env" });
+    expect(pushBackends(config, fakeFetch().impl, {}).map((b) => b.name)).toEqual(["pushover"]);
+  });
+
+  it("refuses a secrets file other accounts can read", () => {
+    const file = path.join(tempDir(), "secrets.env");
+    writeFileSync(file, "ARCADIA_PUSHOVER_USER=u\n");
+    chmodSync(file, 0o644);
+    expect(() => readSecretsFile(file)).toThrow(/chmod 600/);
+  });
+
+  it("saves keys owner-only, replacing a name and keeping other lines", () => {
+    const file = path.join(tempDir(), "nested", "secrets.env");
+    saveSecrets(file, { ARCADIA_PUSHOVER_USER: "u1" });
+    writeFileSync(file, readFileSync(file, "utf8") + "LITELLM_KEY=keep\n", { mode: 0o600 });
+    saveSecrets(file, { ARCADIA_PUSHOVER_USER: "u2", ARCADIA_PUSHOVER_TOKEN: "t2" });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain("ARCADIA_PUSHOVER_USER=u2");
+    expect(text).not.toContain("u1");
+    expect(text).toContain("LITELLM_KEY=keep");
+    expect(readSecretsFile(file)).toEqual({ ARCADIA_PUSHOVER_USER: "u2", ARCADIA_PUSHOVER_TOKEN: "t2" });
   });
 });
 

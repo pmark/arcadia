@@ -427,13 +427,13 @@ setup_notifications() {
         send_test
       fi ;;
     pushover)
-      if ! interactive; then warn "Pushover needs keys; run: arcadia loop notify pushover on --user <key> --token <token>"; return; fi
+      if ! interactive; then warn "Pushover needs keys: put ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in ~/.config/arcadia/secrets.env (chmod 600), then run: arcadia loop notify pushover on"; return; fi
       note "In the Pushover app or at https://pushover.net: copy your User Key. Then create an application at"
       note "https://pushover.net/apps/build (name it Arcadia) and copy its API token."
       ask "Pushover user key:" ""; local user="$REPLY"
       ask "Pushover API token:" ""; local token="$REPLY"
       if [ -n "$user" ] && [ -n "$token" ] && ARCADIA_PUSHOVER_USER="$user" ARCADIA_PUSHOVER_TOKEN="$token" arcadia loop notify pushover on ${url_args[@]+"${url_args[@]}"} >/dev/null; then ok "Pushover is on"; send_test
-      else warn "Pushover isn't on. Later: arcadia loop notify pushover on --user <key> --token <token>"; fi ;;
+      else warn "Pushover isn't on. Later: put ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in ~/.config/arcadia/secrets.env (chmod 600), then run: arcadia loop notify pushover on"; fi ;;
     *) note "No notifications for now. Later: arcadia loop notify ntfy on" ;;
   esac
 }
