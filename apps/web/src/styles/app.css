@@ -3931,6 +3931,26 @@ span.learned-mark {
   flex-direction: column;
   gap: var(--space-gap-tight);
 }
+
+/* A finished plan's "How it went" (Closeout.tsx): each check with its met glyph. */
+.closeout-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+
+.closeout-checks .glyph {
+  flex: none;
+  margin-top: 0.2em;
+}
+
+.closeout-checks .row {
+  align-items: flex-start;
+}
+
 /* A design's first picture on its row: a small phone-shaped crop, picture before words. */
 .design-thumb {
   flex: none;

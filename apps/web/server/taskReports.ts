@@ -14,7 +14,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { DecisionCard, LoopProject, LoopTask, OperatorSource, Persona } from "../src/contract/operator.ts";
+import { hasDoubts, type DecisionCard, type LoopProject, type LoopTask, type OperatorSource, type Persona } from "../src/contract/operator.ts";
 import type { CoordinatorChat, CoordinatorReport } from "./coordinator.ts";
 
 export interface TaskReporterOptions {
@@ -33,6 +33,8 @@ export interface TaskReporter {
 
 interface Ledger {
   reported: string[];
+  /** Plan close-outs already reported, as "<planId>@<closedAt>": a plan that closes again is news again. */
+  closed?: string[];
   /** Endings before this time were before reporting began (or before a kind of work joined it), so they are never news. */
   since: string;
 }
@@ -51,15 +53,16 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<Ledger>;
       // A ledger from before `since` existed: from now on is new; what ended before stays unreported.
       const since = typeof parsed.since === "string" ? parsed.since : now().toISOString();
-      return { reported: Array.isArray(parsed.reported) ? parsed.reported.filter((id): id is string => typeof id === "string") : [], since };
+      const strings = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
+      return { reported: strings(parsed.reported), closed: strings(parsed.closed), since };
     } catch {
-      return { reported: [], since: now().toISOString() };
+      return { reported: [], closed: [], since: now().toISOString() };
     }
   };
   const write = (ledger: Ledger) => {
     mkdirSync(dirname(opts.file), { recursive: true });
     const tmp = `${opts.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ since: ledger.since, reported: ledger.reported.slice(-KEEP) }, null, 2)}\n`, "utf8");
+    writeFileSync(tmp, `${JSON.stringify({ since: ledger.since, reported: ledger.reported.slice(-KEEP), closed: (ledger.closed ?? []).slice(-KEEP) }, null, 2)}\n`, "utf8");
     renameSync(tmp, opts.file);
   };
 
@@ -70,24 +73,34 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
     const ledger = read();
     if (!ledger) {
       // First run: what already ended was before this feature; only later endings are news.
-      write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)) });
+      write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)), closed: projects.flatMap(closedPlanKeys) });
       return;
     }
     write(ledger);
     const done = new Set(ledger.reported);
     const people = await opts.source.personas().catch(() => [] as Persona[]);
-    for (const project of projects) {
+    const closed = new Set(ledger.closed ?? []);
+    projects: for (const project of projects) {
       const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id) && (attempt.endedAt ?? "") >= ledger.since);
-      if (endings.length === 0) continue;
-      const cards = await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]);
+      const cards = endings.length > 0 ? await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]) : [];
       for (const { task, attempt } of endings) {
         // A stop the operator pressed needs no report; they know.
         if (attempt.summary !== CANCELLED) {
           const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people));
-          if (result === "busy") break; // the operator is talking with Rowan; report after that turn
+          if (result === "busy") continue projects; // the operator is talking with Rowan; report after that turn
         }
         done.add(attempt.id);
         ledger.reported.push(attempt.id);
+        write(ledger);
+      }
+      // A plan closes when its last step settles, often when a PR merges long after the ending: its close-out is reported once, on its own.
+      for (const plan of closedPlans(project)) {
+        const key = closedKey(plan);
+        if (closed.has(key) || (plan.closeout?.closedAt ?? "") < ledger.since) continue;
+        const result = await opts.chat.report(project.slug, closeoutReport(plan));
+        if (result === "busy") continue projects;
+        closed.add(key);
+        ledger.closed = [...(ledger.closed ?? []), key];
         write(ledger);
       }
     }
@@ -125,12 +138,14 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
   const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
   const pr = pullOf(attempt.links);
   const summary = clip((attempt.summary ?? "").trim(), 600);
-  const how = attempt.outcome === "done" ? "finished" : attempt.outcome === "needs-you" ? "stopped to ask the operator something" : "couldn't finish";
+  const doubts = attempt.outcome === "done" && hasDoubts(attempt.report);
+  const how = attempt.outcome === "done" ? (doubts ? "finished, with concerns" : "finished") : attempt.outcome === "needs-you" ? "stopped to ask the operator something" : "couldn't finish";
   const facts = [
     `Task ${task.id}, “${task.title}”, done by ${who}, ${how}.`,
     `Done when: ${task.acceptance.join("; ")}`,
     ...(summary ? [`${who}'s summary: ${summary}`] : []),
     ...(attempt.links.length ? [`Links: ${attempt.links.slice(0, 5).join(" ")}`] : []),
+    ...reportFacts(attempt, who),
     ...(card ? [`Open card ${card.id} (${card.kind}): “${card.title}”${card.options.length ? `; options: ${card.options.map((o) => o.label).join(", ")}` : ""}`] : []),
     `The task is now ${task.status}.`
   ];
@@ -139,13 +154,66 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
     "",
     ...facts,
     "",
-    "Tell the operator in one sentence what happened and what, if anything, is theirs to decide. A worker's card already asks its own question: point to it, never raise a second one. If it couldn't finish, add one short sentence on what you would do next, and wait for their word. Use raise_card only for a decision no card asks yet."
+    "Tell the operator in one sentence what happened and what, if anything, is theirs to decide. If the worker had concerns or left a criterion unmet, name the one that matters most. A worker's card already asks its own question: point to it, never raise a second one. If it couldn't finish, add one short sentence on what you would do next (a spec cause means the step's \"Done when\" should change first; intent means the plan needs rethinking; blocked means something outside the work needs fixing), and wait for their word. Use raise_card only for a decision no card asks yet."
   ].join("\n");
   const fallback =
     attempt.outcome === "done"
-      ? `${who} finished “${task.title}”.${pr ? ` ${pr} is yours to decide.` : ""}`
+      ? `${who} finished “${task.title}”${doubts ? ", with concerns" : ""}.${pr ? ` ${pr} is yours to decide.` : ""}`
       : attempt.outcome === "needs-you"
         ? `${who} needs you on “${task.title}”${card ? `: ${card.title}` : "."}`
         : `${who} couldn't finish “${task.title}”${summary ? `: ${clip(summary, 200)}` : "."}`;
   return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"], about: { kind: "task", id: task.id } };
+}
+
+const CAUSES: Record<NonNullable<Attempt["cause"]>, string> = {
+  code: "the code doesn't meet the step yet",
+  spec: "the step's \"Done when\" is wrong or missing something",
+  intent: "the step asks for the wrong thing",
+  blocked: "something outside the work blocks it"
+};
+
+/** What the worker's own report adds: unmet criteria, concerns, deviations, and where a failure lives. */
+function reportFacts(attempt: Attempt, who: string): string[] {
+  const report = attempt.report;
+  const facts: string[] = [];
+  if (attempt.cause) facts.push(`${who} says the problem is ${attempt.cause}: ${CAUSES[attempt.cause]}.`);
+  const unmet = (report?.checks ?? []).filter((check) => check.met !== "yes");
+  if (unmet.length) facts.push(`Not fully met: ${unmet.map((check) => `“${clip(check.criterion, 160)}” (${check.met})`).join("; ")}`);
+  if (report?.concerns?.length) facts.push(`Concerns: ${report.concerns.map((line) => clip(line, 200)).join("; ")}`);
+  if (report?.deviations?.length) facts.push(`Did differently: ${report.deviations.map((line) => clip(line, 200)).join("; ")}`);
+  return facts;
+}
+
+type ClosedPlan = LoopProject["plans"][number] & { closeout: NonNullable<LoopProject["plans"][number]["closeout"]> };
+
+/**
+ * Plans that closed with a close-out. Only approved plans close (the
+ * conversation's and the board's own plans are standing holders that never
+ * do), so this is every real plan of the Project: Rowan's drafts, promoted
+ * ideas, imported plans. The PR flow's holder is left out.
+ */
+function closedPlans(project: Pick<LoopProject, "plans">): ClosedPlan[] {
+  return project.plans.filter((plan): plan is ClosedPlan => plan.status === "done" && plan.closeout !== undefined && plan.source?.kind !== "pr-flow");
+}
+
+const closedKey = (plan: ClosedPlan) => `${plan.id}@${plan.closeout.closedAt}`;
+const closedPlanKeys = (project: Pick<LoopProject, "plans">) => closedPlans(project).map(closedKey);
+
+/** The report turn for a plan that closed: its planned-against-actual headline, and what it saved for later. */
+export function closeoutReport(plan: ClosedPlan): CoordinatorReport {
+  const { closeout } = plan;
+  const facts = [
+    `The plan “${plan.title}” is finished: ${closeout.headline}`,
+    ...(closeout.concerns.length ? [`Concerns: ${closeout.concerns.map((line) => clip(line, 200)).join("; ")}`] : []),
+    ...(closeout.decisions.length ? [`Decisions: ${closeout.decisions.map((line) => clip(line, 200)).join("; ")}`] : []),
+    ...(closeout.deferred.length ? [`Saved as proposals for later: ${closeout.deferred.map((line) => clip(line, 120)).join("; ")}`] : [])
+  ];
+  const text = [
+    "The host reports: a plan in this Project's conversation has closed. This turn has no operator message, so don't start, stop, merge or answer anything.",
+    "",
+    ...facts,
+    "",
+    "Tell the operator in one or two sentences that it is finished and how it went, naming the concern that matters most, if any, and that ideas were saved for later, if any. Raise no card."
+  ].join("\n");
+  return { text, fallback: `“${plan.title}” is finished: ${closeout.headline}`, parts: [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], verbs: [] };
 }

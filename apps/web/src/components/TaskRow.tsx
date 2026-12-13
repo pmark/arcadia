@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { LoopProject, LoopTask, Persona } from "../contract/operator.ts";
+import { hasDoubts, type LoopProject, type LoopTask, type Persona } from "../contract/operator.ts";
 import { groupWork, quietWords, stuckFor, WORK_HEADING, WORK_STATUS, type WorkState } from "../design/work.ts";
 import { useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
@@ -55,8 +55,11 @@ export function taskStatusWords(task: LoopTask, now = Date.now()): string {
       // The loop records a failed attempt as needs-you with a failed card; say which it is.
       if (last?.outcome === "failed") return `couldn't finish${last.summary ? `: ${last.summary}` : ""}`;
       return pr ? `finished; ${linkLabel(pr)} is yours to decide` : "needs you";
-    case "done":
-      return pr && task.pendingMerges?.length ? `finished; ${linkLabel(pr)} waits to merge` : "done";
+    case "done": {
+      // "Done, but…": the worker's own doubts are part of the status, not hidden under it.
+      const doubts = last?.outcome === "done" && hasDoubts(last.report) ? ", with concerns" : "";
+      return pr && task.pendingMerges?.length ? `finished${doubts}; ${linkLabel(pr)} waits to merge` : `done${doubts}`;
+    }
     case "skipped":
       return "set aside";
     default:
@@ -69,7 +72,7 @@ export function taskSentence(task: LoopTask, people: Persona[], now = Date.now()
   const who = people.find((p) => p.id === task.persona)?.name ?? task.persona;
   const words = taskStatusWords(task, now);
   if (task.status === "running") return `${who} is ${words}`;
-  if (task.status === "needs-you" || (task.status === "done" && words !== "done")) return `${who} ${words}`;
+  if (task.status === "needs-you" || (task.status === "done" && words.startsWith("finished"))) return `${who} ${words}`;
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

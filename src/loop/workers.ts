@@ -9,6 +9,7 @@
  *   out.log      stdout and stderr
  *   exit         the exit code, written when the process ends
  */
+import { parseFailureCause, parseWorkReport } from "./closeout.js";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -55,9 +56,17 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
   const summary = typeof record.summary === "string" ? record.summary : "";
   const links = Array.isArray(record.links) ? record.links.filter((link): link is string => typeof link === "string") : [];
   // Checked when the card imports them (artifacts.ts): a bad picture never loses the outcome.
-  const extra = Array.isArray(record.artifacts) && record.artifacts.length > 0 ? { artifacts: record.artifacts as unknown[] } : {};
+  const report = parseWorkReport(record.report);
+  const extra = {
+    ...(Array.isArray(record.artifacts) && record.artifacts.length > 0 ? { artifacts: record.artifacts as unknown[] } : {}),
+    // A malformed report is dropped, never the outcome it came with.
+    ...(report ? { report } : {})
+  };
   if (record.kind === "done") return { kind: "done", summary, links, ...extra };
-  if (record.kind === "failed") return { kind: "failed", summary, links, retryable: record.retryable !== false, ...extra };
+  if (record.kind === "failed") {
+    const cause = parseFailureCause(record.cause);
+    return { kind: "failed", summary, links, retryable: record.retryable !== false, ...(cause ? { cause } : {}), ...extra };
+  }
   if (record.kind === "needs-you") {
     if (typeof record.question !== "string" || typeof record.questionKey !== "string" || !Array.isArray(record.options)) return null;
     const options = record.options

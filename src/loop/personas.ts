@@ -143,6 +143,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     `## Task: ${task.title}`,
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,
     `Plan outcome: ${plan.outcome}`,
+    ...((plan.acceptance ?? []).length > 0 ? [`The whole plan is done when: ${(plan.acceptance ?? []).join("; ")}`] : []),
     "",
     "Acceptance criteria (prove each one):",
     ...task.acceptance.map((line, index) => `${index + 1}. ${line}`),
@@ -161,12 +162,15 @@ export function buildPersonaBrief(input: BriefInput): string {
     "",
     ...(input.artifacts ? [ARTIFACTS_BRIEF, ""] : []),
     "## How to finish",
+    "Before you say done, check your work fresh: re-read the files you changed and re-run each check now, not from memory. Compare the result with each acceptance criterion word by word: close is not met.",
     "End by writing exactly one JSON object on the last line of your output, with no code fence:",
-    "{\"kind\":\"done\",\"summary\":\"…\",\"links\":[\"https://…\"]}",
-    "or, when only the operator can decide something:",
+    "{\"kind\":\"done\",\"summary\":\"…\",\"links\":[\"https://…\"],\"report\":{\"checks\":[{\"criterion\":\"<each acceptance criterion, as written>\",\"met\":\"yes\",\"evidence\":\"<what you ran or read, and what it showed>\"}],\"concerns\":[],\"deviations\":[],\"decisions\":[],\"deferred\":[]}}",
+    "In report: met is yes, partly or no. concerns: any doubt about the finished work; never say a plain done while you have one. deviations: what you did differently from this task as written, and why. decisions: choices later work should know. deferred: things worth doing that are outside this task; each becomes a proposal. Leave a list empty when you have nothing for it. If your task bears on a line of the whole plan's done-when, check that line too, word for word as written.",
+    "or, when only the operator can decide something (including information you need that isn't in the repo or this brief: ask, don't guess):",
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
     "or, when you could not finish:",
-    "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true}",
+    "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
+    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Only code is retried by another worker; the others go to the operator.",
     `Attempt id: ${input.attemptId}`
   );
   return lines.join("\n");
