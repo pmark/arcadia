@@ -16,7 +16,7 @@ export const TINT_ALPHA_MAX = 0.08;
 
 // Panel colours composited over canvas, from the base tokens (light, dark).
 const PANEL_LIGHT: RGB = hexToRgb("#fbf9f6");
-const PANEL_DARK: RGB = hexToRgb("#0c0b0f");
+const PANEL_DARK: RGB = hexToRgb("#282731"); // the raised surface, the lighter of panel and raised
 const INK_DARK: RGB = hexToRgb("#1a0a04");
 const WHITE: RGB = [1, 1, 1];
 
@@ -71,12 +71,14 @@ export function fromOklch([L, C, H]: [number, number, number]): RGB {
 export function walkTo(color: RGB, bg: RGB, min: number, direction: "darker" | "lighter"): RGB {
   const [, , H] = toOklch(color);
   let [L, C] = toOklch(color);
-  let out = color;
+  // Check the colour as it will be written (rounded to #rrggbb), so a value
+  // that passes only before rounding never ships.
+  let out = hexToRgb(rgbToHex(color));
   for (let i = 0; i < 100 && contrast(out, bg) < min; i += 1) {
     L = direction === "darker" ? L - 0.01 : L + 0.01;
     if (L <= 0 || L >= 1) break;
     C *= 0.99;
-    out = fromOklch([L, C, H]);
+    out = hexToRgb(rgbToHex(fromOklch([L, C, H])));
   }
   return out;
 }

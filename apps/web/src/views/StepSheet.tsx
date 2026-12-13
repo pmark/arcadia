@@ -165,8 +165,6 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
         <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Part ${i + 1}` }))} label="Its parts" />
       </header>
 
-      <ReadAloud step={step} index={current} />
-
       <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
           <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)} />
@@ -274,44 +272,6 @@ function safeHost(url: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Reads the step in focus out loud (the browser's own voice), so eyes can stay on the task. */
-function ReadAloud({ step, index }: { step: BoardStep; index: number }) {
-  const [speaking, setSpeaking] = useState(false);
-  useEffect(() => () => window.speechSynthesis?.cancel(), []);
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const lines = step.instructions ?? [];
-  const line = index >= 0 ? lines[index] : undefined;
-  const words = line
-    ? `Part ${index + 1} of ${lines.length}. ${line.text}${line.command ? ` The text to copy is: ${line.command}` : ""}`
-    : `${step.title}. Every part is ticked. Mark it done when you're happy.`;
-  const toggle = () => {
-    const synth = window.speechSynthesis;
-    if (speaking) {
-      synth.cancel();
-      setSpeaking(false);
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(words);
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    synth.cancel();
-    synth.speak(utterance);
-    setSpeaking(true);
-  };
-  return (
-    <div className="row">
-      <button type="button" className="btn" aria-pressed={speaking} onClick={toggle}>
-        <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M2 6 H5 L9 2.5 V13.5 L5 10 H2 Z" fill="currentColor" />
-          {!speaking && <path d="M11 5.5 Q13 8 11 10.5 M12.5 3.5 Q16 8 12.5 12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
-          {speaking && <path d="M11.5 5.5 L15 10.5 M15 5.5 L11.5 10.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
-        </svg>
-        {speaking ? "Stop reading" : index >= 0 ? `Read part ${index + 1} aloud` : "Read aloud"}
-      </button>
-    </div>
-  );
 }
 
 /* ---------- An agent's step ---------- */

@@ -4074,6 +4074,29 @@ span.learned-mark {
   color: var(--color-ink-secondary);
 }
 
+/* ---------- Session: new lines spring in, the list glides up to keep them in view ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .msg-enter {
+    /* A damped spring: a small overshoot, then settles. */
+    animation: msg-spring calc(var(--motion-duration-settle) * 1.8)
+      linear(0, 0.03 2%, 0.13 5%, 0.5 11%, 0.82 17%, 1.02 23%, 1.07 27%, 1.08 30%, 1.05 36%, 1.01 43%, 0.99 52%, 1 70%, 1);
+    transform-origin: bottom center;
+  }
+  .msg[data-from="operator"].msg-enter {
+    transform-origin: bottom right;
+  }
+}
+@keyframes msg-spring {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* One-tap answers (client/answerSoon.ts): the chosen answer waits with Undo while a thin bar runs out. */
 .answer-soon {
   padding: var(--space-inset-control);
