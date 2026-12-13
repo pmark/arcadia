@@ -167,7 +167,27 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: mise exec -- pnpm exec playwright install --with-deps chromium
+      # Chromium's system packages come from apt (#1697: slow azure.archive.ubuntu.com
+      # Get/Ign retries took 11m43s of this job's 15 minutes). Every apt fetch gives up on a
+      # stalled connection after 30s and retries 3 times, and each of up to 3 install
+      # attempts is bounded at 4 minutes, as the tmux step does for apt's exit 100.
+      - name: Install Chromium system dependencies (bounded, retried)
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' |
+            sudo tee /etc/apt/apt.conf.d/80-ci-bounded-fetch > /dev/null
+          for attempt in 1 2 3; do
+            if timeout 240 mise exec -- pnpm exec playwright install-deps chromium; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::Chromium system dependency install failed after 3 attempts"
+              exit 1
+            fi
+            echo "::warning::Chromium system dependency install failed or passed 4 minutes (attempt $attempt); retrying"
+            sudo dpkg --configure -a || true
+            sleep 10
+          done
+      - run: mise exec -- pnpm exec playwright install chromium
       - run: mise exec -- pnpm dashboard:build
       - run: mise exec -- pnpm test:e2e
       - name: Upload E2E failure evidence
