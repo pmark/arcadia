@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { LoopModule, Persona } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
+import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
 import { isBlocked, planStatus, proposalStatus, rollUp, taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
@@ -17,7 +18,7 @@ const UNFILED = "__unfiled";
 export function ProjectMap({ project, people, current }: { project: FullProject; people: Persona[]; current: Sheet }) {
   const [adding, setAdding] = useState<string | null>(null);
   // Plans and proposals not filed under a module yet get a place of their own.
-  const unfiled = project.plans.some((p) => !p.moduleId) || project.proposals.some((p) => !p.moduleId && p.status === "exploring");
+  const unfiled = project.plans.some((p) => !p.moduleId) || (IDEAS && project.proposals.some((p) => !p.moduleId && p.status === "exploring"));
   const modules: LoopModule[] = unfiled ? [...project.modules, { id: UNFILED, title: "Unfiled" }] : project.modules;
   return (
     <div className="stack-group">
@@ -45,7 +46,7 @@ function ModuleNode({
   onAdd: (v: boolean) => void;
 }) {
   const plans = project.plans.filter((p) => (p.moduleId ?? UNFILED) === m.id).sort((a, b) => a.priority - b.priority);
-  const proposals = project.proposals.filter((p) => (p.moduleId ?? UNFILED) === m.id && p.status === "exploring");
+  const proposals = IDEAS ? project.proposals.filter((p) => (p.moduleId ?? UNFILED) === m.id && p.status === "exploring") : [];
   const moduleTasks = project.tasks.filter((t) => plans.some((p) => p.id === t.planId));
   const status = rollUp(plans.map((pl) => planStatus(pl.status, project.tasks.filter((t) => t.planId === pl.id))));
   const byId = new Map(project.tasks.map((t) => [t.id, t]));
@@ -56,10 +57,12 @@ function ModuleNode({
       <div className="row">
         <StatusGlyph status={moduleTasks.length || plans.length ? status : "idle"} size="md" />
         <h3 className="t-heading grow">{m.title}</h3>
-        <button type="button" className="btn btn-quiet" onClick={() => onAdd(!adding)} aria-expanded={adding} title="New idea in this module">
-          <PlusGlyph />
-          <span className="sr-only">New idea</span>
-        </button>
+        {IDEAS && (
+          <button type="button" className="btn btn-quiet" onClick={() => onAdd(!adding)} aria-expanded={adding} title="New idea in this module">
+            <PlusGlyph />
+            <span className="sr-only">New idea</span>
+          </button>
+        )}
       </div>
       <div className="indent stack">
         {plans.map((pl) => {

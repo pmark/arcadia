@@ -21,6 +21,11 @@ describe("designs from docs/design", () => {
   it("maps status words", () => {
     expect(designState("Chosen by the operator")).toBe("chosen");
     expect(designState("")).toBe("exploring");
+    expect(designState("Approved by the operator (Decision 0123).")).toBe("chosen");
+    expect(designState("not accepted")).toBe("exploring");
+    expect(designState("Not building yet; waiting for the operator")).toBe("choosing");
+    expect(designState("Chosen, to be built next.")).toBe("chosen");
+    expect(designState("Built. Reviewed in Decision 0200.")).toBe("built");
     expect(designState("Shipped in #3469")).toBe("built");
     // The real project-coordinator status: waiting on the operator, never "built".
     expect(designState("design for the operator's review, 2026-12-11. Nothing is built from it until the operator approves. It grants no authority.")).toBe("choosing");
@@ -32,5 +37,6 @@ describe("designs from docs/design", () => {
     const md = "# D\n\n![x](asset:other/shots/a.png)\n";
     expect(readDesign("d", "p", md, null, "mine").image).toBeNull();
     expect(readDesign("d", "p", md.replace("other", "mine"), null, "mine").image).toEqual({ project: "mine", key: "shots/a.png" });
+    expect(readDesign("d", "p", md + "![y](asset:Mine/shots/b.png)\n", null, "mine").image).toEqual({ project: "mine", key: "shots/b.png" });
   });
 });

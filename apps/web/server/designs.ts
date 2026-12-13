@@ -13,22 +13,31 @@ import { safePath } from "./safePath.ts";
 const DOC_NAMES = ["design.md", "README.md", "brief.md"];
 const SAFE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
-const CHOOSING = /\b(review|choose|choices?|decide|decision|waiting|for the operator)\b/;
+const BUILT = /\b(built|shipped|merged|live|done)\b/;
+const CHOSEN = /\b(chosen|chose|approved|decided|accepted|building)\b/;
+// "Decision 0123" names a record, not a question: only asks to choose count.
+const CHOOSING = /\b(review|choose|choices?|decide|waiting|for the operator)\b/;
+const NEGATED =
+  /\b(?:not|nothing is|nothing has been|isn't|is not|has not been|hasn't been|not been|never|not yet|to be)\s+(?:yet\s+)?(?:built|shipped|merged|live|done|chosen|approved|decided|accepted|building)\b/g;
+
+function stateOf(text: string): DesignState | null {
+  const said = text.replace(NEGATED, " ");
+  if (BUILT.test(said)) return "built";
+  if (CHOSEN.test(said)) return "chosen";
+  if (CHOOSING.test(said)) return "choosing";
+  return null;
+}
 
 /**
  * Where a design stands, from its front matter `status:` or its "**Status:**"
- * line. Its first sentence speaks first ("design for the operator's review"),
- * and negated words never count ("nothing is built until …").
+ * line. Its first sentence speaks first ("design for the operator's review",
+ * "Approved by the operator (Decision 0123)"), then the rest; negated words
+ * never count ("nothing is built until …", "not accepted").
  */
 export function designState(status: string): DesignState {
   const s = status.toLowerCase();
   const first = s.split(/\.(?:\s|$)/)[0] ?? "";
-  if (CHOOSING.test(first)) return "choosing";
-  const said = s.replace(/\b(?:not|nothing is|nothing has been|isn't|is not|has not been|hasn't been|not been|never|not yet)\s+(?:yet\s+)?(?:built|shipped|merged|live|done|chosen|approved|decided)\b/g, " ");
-  if (/\b(built|shipped|merged|live|done)\b/.test(said)) return "built";
-  if (/\b(chosen|chose|approved|decided|accepted|building)\b/.test(said)) return "chosen";
-  if (CHOOSING.test(said)) return "choosing";
-  return "exploring";
+  return stateOf(first) ?? stateOf(s) ?? "exploring";
 }
 
 /** One design doc summarized: pure, so it is tested without a disk. */
@@ -53,10 +62,15 @@ export function readDesign(slug: string, path: string, markdown: string, updated
       .map((block) => block.trim())
       .find((block) => block && !/^(?:#|\||!|<|>|```|~~~|---)/.test(block) && !/^\*\*Status:\*\*/i.test(block)) ||
     "";
-  const asset = /asset:([a-z0-9][a-z0-9-]*)\/([^\s)"'`]+\.(?:png|jpe?g|webp|gif))/i.exec(body);
-  // A picture only from this project's own asset store: a design can't show another project's images.
-  const ownProject = !project || asset?.[1] === project;
-  const image = asset && ownProject && SAFE_KEY.test(asset[2]) && !asset[2].split("/").includes("..") ? { project: asset[1], key: asset[2] } : null;
+  // The first picture from this project's own asset store: a design can't show another project's images.
+  let image: DesignEntry["image"] = null;
+  for (const m of body.matchAll(/asset:([a-z0-9][a-z0-9-]*)\/([^\s)"'`]+\.(?:png|jpe?g|webp|gif))/gi)) {
+    const owner = m[1].toLowerCase();
+    if (project && owner !== project.toLowerCase()) continue;
+    if (!SAFE_KEY.test(m[2]) || m[2].split("/").includes("..")) continue;
+    image = { project: owner, key: m[2] };
+    break;
+  }
   return {
     slug,
     path,

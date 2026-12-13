@@ -358,6 +358,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (error instanceof OperatorError) throw error;
           const message = error instanceof Error ? error.message : String(error);
           if (/is already here/.test(message)) throw new OperatorError("conflict", message);
+          // A store failure (a locked or unwritable file) isn't the draft's fault: say the loop couldn't take it.
+          const code = (error as { code?: unknown } | null)?.code;
+          if (typeof code === "string" && /^E[A-Z]+$/.test(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
           throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
         }
       }),
