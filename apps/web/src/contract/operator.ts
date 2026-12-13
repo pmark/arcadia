@@ -715,6 +715,8 @@ export interface OperatorSource {
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
   /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
+  /** Renames a project for people (title on the loop record and the Focus Board). Its slug and folder stay. */
+  renameProject(slug: string, title: string): Promise<{ slug: string; title: string }>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

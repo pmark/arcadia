@@ -191,6 +191,30 @@ export class LoopApi {
     });
   }
 
+  /**
+   * Renames a Project for people: its title on the loop record and on its
+   * Focus Board entry. The slug, folder, history and settings stay as they are.
+   */
+  renameProject(slug: string, title: string): { slug: string; title: string; before: string } {
+    const name = projectTitle(title);
+    let before = "";
+    const project = this.mutate(slug, (fresh) => {
+      before = fresh.title;
+      fresh.title = name;
+      return fresh;
+    });
+    const board = readBoard(this.store.stateDir);
+    const entry = board?.projects.find((item) => item.slug === slug);
+    if (board && entry) {
+      const at = this.clock().toISOString();
+      entry.title = name;
+      entry.renamedAt = at;
+      board.updatedAt = at;
+      writeBoard(this.store.stateDir, board);
+    }
+    return { slug: project.slug, title: project.title, before };
+  }
+
   /** Creates the project's memory index (docs/INDEX.md) if it does not exist. Returns its path. */
   ensureMemoryIndex(slug: string): { path: string; created: boolean } {
     const project = this.store.requireProject(slug);
@@ -842,4 +866,13 @@ function nothingToStart(project: LoopProject, planId: string): string {
 
 function isOpen(card: DecisionCard): boolean {
   return card.answer === null && card.options.length > 0;
+}
+
+/** A Project's new name: one line, 1 to 80 characters. */
+export function projectTitle(title: unknown): string {
+  if (typeof title !== "string") throw new Error("A project's name must be text.");
+  const name = title.replace(/\s+/g, " ").trim();
+  if (!/[\p{L}\p{N}]/u.test(name)) throw new Error("A project's name needs at least one letter or digit.");
+  if ([...name].length > 80) throw new Error("A project's name must be 80 characters or fewer.");
+  return name;
 }

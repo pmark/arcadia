@@ -148,6 +148,15 @@ export const ROUTES = {
       return s.setAutoMode(p(pr, "slug"), on);
     }
   },
+  renameProject: {
+    method: "POST",
+    path: "/projects/:slug/rename",
+    call: (s, pr, _q, b) => {
+      const title = (b as Record<string, unknown> | null)?.title;
+      if (typeof title !== "string" || !title.trim()) throw new OperatorError("invalid", "title must be a name");
+      return s.renameProject(p(pr, "slug"), title);
+    }
+  },
   folders: {
     method: "GET",
     path: "/folders",
