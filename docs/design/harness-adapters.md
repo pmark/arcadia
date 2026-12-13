@@ -1,0 +1,120 @@
+# Harness adapters: one worker launcher for every coding agent
+
+Status: design, 2026-12-12. Thread "Make workers harness-neutral".
+
+## Why
+
+Arcadia must run workers on any coding-agent harness: Claude Code and Codex
+first, then OpenCode and others. Today the loop's worker launcher
+(`src/loop/workers.ts`, `CliWorkerLauncher`) is Claude Code with a side door.
+The default command is `claude -p`; anything else is a custom `--worker` shell
+command, which loses every feature Arcadia layers on a worker:
+
+| Feature | Claude Code today | Custom command (how Codex runs today) |
+|---|---|---|
+| Deploy/publish guard (`DEFAULT_WORKER_ASK`) | `permissions.ask` in `--settings` | none |
+| Allow/deny lists (no merges, no force pushes) | `--allowedTools`, `--disallowedTools` | none |
+| Mid-run asks (Allow cards) | `--permission-prompt-tool mcp__arcadia__ask` | none |
+| Operator notes to a running worker | PostToolUse + Stop hooks | none |
+| Resume a stalled or answered session | `--session-id`, `--resume` | refused |
+| Stall check (last activity) | Claude transcript mtime | `out.log` only |
+| Commit author | Claudia Atlas | Claudia Atlas (wrong) |
+| Spend guard provider | `--provider claude` | `--provider` typed by hand, unchecked against the command |
+
+Review, CI and auto-merge already run outside the worker and don't care which
+harness wrote the code.
+
+## The interface
+
+One adapter per harness, in `src/loop/harness/`. The launcher keeps the
+harness-neutral work (run folder, worktree, brief, pid/exit files, process
+group stop, retry continuation, pictures folder, billing scrub) and asks the
+adapter only what differs:
+
+```ts
+interface HarnessAdapter {
+  id: "claude" | "codex" | ...;
+  label: string;                 // "Claude Code", "Codex"
+  spendProvider: string;         // what the spend guard checks
+  identityAgent: string;         // agentIdentity platform: commit author
+  capabilities: { guard; asks; notes; resume; transcript };
+  preflight(env): string | null; // why this host can't run it (old version, missing binary)
+  launch(ctx): { argv; sessionId; capabilities in effect };
+  sessionIdOf?(runDir): string | null;      // harnesses that name their own session
+  outcomeText(runDir): string;              // where the outcome line is
+  transcriptOf?(sessionId, env): string | null; // stall check
+}
+```
+
+`guard` is required. The launcher refuses an adapter whose guard isn't in
+effect for a run, and a custom `--worker` command (no guard) only runs with
+`ARCADIA_ALLOW_UNGUARDED_WORKER=1`.
+
+The rule lists (`DEFAULT_WORKER_ALLOW`, `DEFAULT_WORKER_DENY`,
+`DEFAULT_WORKER_ASK`) stay one harness-neutral policy, in Claude Code's rule
+syntax. Each adapter turns it into the harness's own mechanism:
+
+- **Claude Code** passes it natively (flags and `permissions.ask`), exactly as
+  today. No behavior change; the conformance tests pin today's argv.
+- **Codex** gets the same policy enforced by Arcadia's own PreToolUse hook
+  (`scripts/loop-guard-hook.mjs`): deny rules deny, ask rules and anything
+  outside the allow list become an operator question through the same asks
+  folder the Claude permit server writes (so the same cards, Allow and Allow
+  always), and with asks off they are refused. The hook is configured with
+  `onFailure: "block"`, so a broken hook blocks the command instead of letting
+  it through.
+
+Shared pieces both harnesses use unchanged: the notes hook
+(`scripts/loop-notes-hook.mjs`, Codex's PostToolUse/Stop hook format matches
+Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
+
+## Codex specifics (checked against openai/codex main, 2026-12-12)
+
+- `codex exec --json --output-last-message <run>/last-message.txt ... -` with
+  the brief on stdin. Outcome is read from `last-message.txt`, then `out.log`.
+- Hooks come from `-c hooks.<Event>=[...]` (the session-flags config layer)
+  plus `--dangerously-bypass-hook-trust`, so nothing is written to the
+  operator's `~/.codex`. PreToolUse sees shell commands as tool `Bash` with
+  `tool_input.command`; it honors only `deny` (allow/ask fail open), so the
+  hook waits for the operator itself and answers deny or nothing.
+- Session id: Codex names its own thread; the adapter reads it from the
+  `thread.started` event in `out.log`. Resume is
+  `codex exec [options] resume <id> -`. Transcript for the stall check:
+  `$CODEX_HOME/sessions/**/rollout-*-<id>.jsonl`.
+- Sandbox: `-s workspace-write` with network on and `--add-dir` for the
+  repository's Git folder (a worktree commits into the main `.git`).
+- Preflight refuses a Codex older than 0.173.0, the first whose hooks take
+  `onFailure` (older ones let a call through when the guard crashes).
+- Preflight also refuses a host whose Codex requirements set
+  `allow_managed_hooks_only = true`, read as TOML from
+  `/etc/codex/requirements.toml`, `$CODEX_HOME/requirements.toml` and, on
+  macOS, the MDM-forced `com.openai.codex` `requirements_toml_base64`
+  preference. Policy delivered any other way is caught only by the check below.
+- `-c features.hooks=true` turns hooks on whatever the operator's config says.
+  The guard marks every call it sees (`<run>/guard-seen`); a tool call in the
+  event log with no mark (hooks excluded by a managed policy, say) stops the
+  worker at once, without a retry.
+- Commit author: Cody Atlas (`agentIdentity`, codex/heavy).
+
+## Choosing the harness
+
+`--harness claude|codex` on `loop tick`, `loop run` and `loop launch`, or
+`ARCADIA_WORKER_HARNESS`; default `claude`. `loop serve` takes no flag: the
+app's workers follow `ARCADIA_WORKER_HARNESS`. The spend-guard provider comes
+from the adapter, so `--provider` is no longer needed (kept as an override).
+Per-project and per-task harness choice in the Operator app comes later, on
+top of the same registry.
+
+## Adding a harness
+
+One file implementing `HarnessAdapter`, one line in the registry, and the
+shared conformance suite (`tests/loop-harness-conformance.test.ts`) run
+against it: guard in effect, deny and ask rules enforced, asks wired, notes
+wired, resume argv, session id, outcome parsing, preflight refusal.
+
+## Steps
+
+1. Claude Code becomes the first adapter. No behavior change (argv pinned by tests).
+2. Codex adapter, guard hook, conformance suite.
+3. `--harness` switch; custom commands need the unguarded opt-in.
+4. Later: OpenCode, harness per project/task in the app, a smoke test on the Mac.

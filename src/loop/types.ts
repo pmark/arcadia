@@ -348,6 +348,12 @@ export interface WorkerLauncher {
    */
   findByAttempt?(attemptId: string): WorkerHandle | null;
   /**
+   * The session id of a started worker whose harness names its own session
+   * (Codex), once it is known; null until then. Saved on the attempt so the
+   * session can be resumed.
+   */
+  sessionOf?(handle: WorkerHandle): string | null;
+  /**
    * The folder this worker writes its permission questions to (permit.ts), or
    * null. A launcher without it has workers that can't ask.
    */
