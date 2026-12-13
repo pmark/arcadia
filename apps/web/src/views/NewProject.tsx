@@ -22,6 +22,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
 import type { Status } from "../contract/operator.ts";
+import { useHoldReload } from "../client/reloadHolds.ts";
 
 const STEPS = ["Where does it live?", "What's it called?", "How should it look?", "What's it for?", "Ready to make it"] as const;
 
@@ -130,6 +131,8 @@ export function NewProject() {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [made, setMade] = useState<NewProjectReport | null>(null);
+  // A draft kept while its step is off screen is held against an automatic reload onto a new build.
+  useHoldReload("new-project", !made && draft !== EMPTY_DRAFT);
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
 
