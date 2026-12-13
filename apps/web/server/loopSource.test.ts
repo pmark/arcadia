@@ -1,5 +1,10 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createOperatorHandler } from "./handler.ts";
+import { createHttpSource } from "../src/client/http.ts";
+import { ThreadStore, threadsFile } from "./threads.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
@@ -269,5 +274,75 @@ describe("work from the conversation", () => {
     refuse = null;
     expect((await source.restartTask("ppn", taskId)).id).toBe(taskId);
     await expect(source.restartTask("ppn", "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("threads on the loop host", () => {
+  let repo: string;
+  let dir: string;
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "arcadia-web-repo-"));
+    dir = mkdtempSync(join(tmpdir(), "arcadia-web-threads-"));
+  });
+
+  it("shares one seen mark across clients and restarts, through the HTTP routes", async () => {
+    const file = threadsFile(join(dir, "operators"));
+    const loop = fakeLoop(repo);
+    const source = createLoopSource(loop, { conversationsDir: join(dir, "conversations"), threadsFile: file });
+    const store = new ConversationStore(join(dir, "conversations"));
+    const taskId = loop.projects.find((p) => p.slug === "ppn")!.tasks.find((t) => t.openCardId === "card-ppn-email")!.id;
+    store.append({ id: "ask", project: "ppn", at: "2026-12-12T09:00:00.000Z", from: { kind: "operator" }, parts: [{ kind: "text", text: "Where is the email task?" }], about: { kind: "task", id: taskId } });
+    store.append({ id: "reply", project: "ppn", at: "2026-12-12T09:00:30.000Z", from: { kind: "persona", persona: "rowan" }, parts: [{ kind: "text", text: "Waiting on your card." }], about: { kind: "task", id: taskId } });
+    const handle = createOperatorHandler(source);
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const phone = createHttpSource(base);
+      const desk = createHttpSource(base);
+      const key = `task:${taskId}`;
+      const before = await desk.threads!("ppn", { limit: 100 });
+      expect(before.threads.find((t) => t.key === key)).toMatchObject({ needsYou: true, unseen: 1 });
+      // Needs-you first: nothing that needs the operator comes after something that doesn't.
+      const flags = before.threads.map((t) => t.needsYou);
+      expect(flags).toEqual([...flags].sort((a, b) => Number(b) - Number(a)));
+
+      await phone.markThreadSeen!("ppn", key);
+      expect((await desk.threads!("ppn", { limit: 100 })).threads.find((t) => t.key === key)).toMatchObject({ unseen: 0 });
+      // The task still waits on a card, so it still needs the operator; seen only cleared the unread reply.
+      expect((await desk.threads!("ppn", { limit: 100 })).threads.find((t) => t.key === key)).toMatchObject({ needsYou: true, openCardId: "card-ppn-email" });
+
+      const restarted = createLoopSource(fakeLoop(repo), { conversationsDir: join(dir, "conversations"), threadsFile: file });
+      expect((await restarted.threads!("ppn", { limit: 100 })).threads.find((t) => t.key === key)).toMatchObject({ unseen: 0 });
+
+      await desk.unmarkThreadSeen!("ppn", key);
+      expect((await phone.threads!("ppn", { limit: 100 })).threads.find((t) => t.key === key)).toMatchObject({ unseen: 1 });
+
+      const page = await phone.threads!("ppn", { limit: 1 });
+      expect(page.threads).toHaveLength(1);
+      expect(page.next).toBe("1");
+      expect((await phone.conversation("ppn", { about: key })).map((m) => m.id)).toEqual(["ask", "reply"]);
+
+      const topic = await desk.addThread!("ppn", { title: "Launch party" });
+      expect(topic.key).toBe("topic:launch-party");
+      await phone.addThread!("ppn", { messageId: "reply", to: topic.key });
+      expect((await desk.conversation("ppn", { about: topic.key })).map((m) => m.id)).toEqual(["reply"]);
+
+      const lines = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l).kind);
+      expect(lines).toEqual(["seen", "unseen", "topic", "move"]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("has no thread routes without a threads file, and skips torn ledger lines", async () => {
+    const source = createLoopSource(fakeLoop(repo), { conversationsDir: join(dir, "conversations") });
+    expect("threads" in source).toBe(false);
+    const file = threadsFile(join(dir, "operators"));
+    const store = new ThreadStore(file);
+    store.append({ kind: "topic", at: "2026-12-12T09:00:00.000Z", project: "ppn", key: "topic:a", title: "A" });
+    appendFileSync(file, '{"kind":"seen","at":');
+    store.append({ kind: "topic", at: "2026-12-12T09:01:00.000Z", project: "ppn", key: "topic:b", title: "B" });
+    expect(store.read().map((e) => (e.kind === "topic" ? e.title : e.kind))).toEqual(["A", "B"]);
   });
 });

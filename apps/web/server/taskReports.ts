@@ -147,5 +147,5 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
       : attempt.outcome === "needs-you"
         ? `${who} needs you on “${task.title}”${card ? `: ${card.title}` : "."}`
         : `${who} couldn't finish “${task.title}”${summary ? `: ${clip(summary, 200)}` : "."}`;
-  return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"] };
+  return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"], about: { kind: "task", id: task.id } };
 }

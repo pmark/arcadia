@@ -11,7 +11,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OperatorError, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, type About, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
@@ -23,6 +23,7 @@ import type { TurnInput } from "../src/contract/ask.ts";
 import { pictureRef } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
+import { GENERAL_TOPIC } from "../src/contract/threads.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -102,6 +103,8 @@ export interface CoordinatorReport {
   fallback: string;
   parts?: MessagePart[];
   verbs?: string[];
+  /** The thread the reply belongs to (e.g. the task that ended). Absent: General. */
+  about?: About;
 }
 
 export interface CoordinatorChat {
@@ -237,8 +240,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         });
         const parts: MessagePart[] = [{ kind: "text", text }];
         if (about) parts.push({ kind: "about", about });
+        // Every message of the turn knows its thread: what the operator asked about, or General.
+        const turnThread: About = about ?? { kind: "topic", id: GENERAL_TOPIC };
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
-        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts };
+        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread };
         await opts.log.append(said);
 
         res.statusCode = 200;
@@ -256,11 +261,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           context,
           resume,
           signal: abort.signal,
-          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, onLearned: (mark) => void marks.push(mark) }),
+          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: aboutRead?.lines,
+          about: aboutRead?.lines.length ? aboutRead.lines : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined
         };
         const { final, failed } = await run(turn, (ev) => {
@@ -269,7 +274,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         });
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])] });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])], about: turnThread });
           return;
         }
 
@@ -283,7 +288,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : [])]
+          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : [])],
+          about: turnThread
         };
         await opts.log.append(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
@@ -307,7 +313,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const project = await opts.source.project(slug);
         const { thread, resume, context, memory } = await prepare(slug, project);
         // Only the verbs that need no operator words (raise_card): a report has no operator message to quote.
-        const verbs = opts.actions?.({ slug, operatorWords: "" }).filter((verb) => report.verbs?.includes(verb.name));
+        const verbs = opts.actions?.({ slug, operatorWords: "", about: report.about }).filter((verb) => report.verbs?.includes(verb.name));
         let outcome: { final: string; failed: string | null };
         try {
           outcome = await run({ slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined });
@@ -322,7 +328,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: said.text }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])]
+          parts: [{ kind: "text", text: said.text }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])],
+          about: report.about ?? { kind: "topic", id: GENERAL_TOPIC }
         });
         // It has seen everything up to the report; its own reply is in its session.
         const last = thread.at(-1);

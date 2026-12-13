@@ -5,6 +5,7 @@
  * means, how its last attempt ended). The coordinator gets these lines before
  * the operator's words.
  */
+import { GENERAL_TOPIC } from "../src/contract/threads.ts";
 import { OperatorError, type About, type Board, type BoardStep, type DecisionCard, type LoopProject } from "../src/contract/operator.ts";
 
 export interface AboutRead {
@@ -39,6 +40,10 @@ export function readAbout(about: About, ctx: { slug: string; project: LoopProjec
         answer
       ]
     };
+  }
+  if (about.kind === "topic") {
+    // A topic names a thread of the room, not a record: nothing to read but its name.
+    return about.id === GENERAL_TOPIC ? { label: "the room", lines: [] } : { label: `the thread “${about.id}”`, lines: [`The operator is writing in the room's thread “${about.id}”.`] };
   }
   const task = ctx.project.tasks.find((t) => t.id === about.id);
   if (!task) throw new OperatorError("not_found", "That task isn't in this Project.");
