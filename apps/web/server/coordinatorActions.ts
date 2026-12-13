@@ -608,6 +608,20 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           ]
         : []),
       {
+        name: "set_auto_mode",
+        description:
+          "Turn this project's auto mode on or off when the operator's latest message asks for it. On (the default): routine worker steps (looking, testing, building inside its own copy) are approved with no card; going live, deleting, keys and anything unclear still come to the operator. Off: every worker request is a card.",
+        params: { on: { type: "boolean", description: "true to turn auto mode on, false to turn it off." }, quote: QUOTE },
+        run: gated("set_auto_mode", async ({ on }) => {
+          if (typeof on !== "boolean") throw new Error("on must be true or false.");
+          await opts.source.setAutoMode(turn.slug, on);
+          const line = on
+            ? "Auto mode is on here: routine worker steps go ahead without a card; going live, deleting, keys and anything unclear still ask you."
+            : "Auto mode is off here: every worker request comes to you as a card.";
+          return { done: line, noteText: `Turned auto mode ${on ? "on" : "off"}` };
+        })
+      },
+      {
         name: "set_loop",
         description:
           "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",

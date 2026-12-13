@@ -25,6 +25,12 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /**
+   * Auto mode; unset means on. Routine worker steps (look, test, build inside
+   * its own copy) are approved with no card; going live, deleting, keys and
+   * anything unclear still ask. false: every ask is a card.
+   */
+  autoMode?: boolean;
 }
 
 export interface LoopModule {
@@ -123,12 +129,33 @@ export interface TaskAttempt {
 }
 
 /** One entry of a worker's session (copies src/loop/session.ts). */
+/** One tool call in a session: what it touched, and what it said back (trimmed), when it did. */
+export interface SessionStep {
+  tool: string;
+  target: string | null;
+  output?: string;
+  failed?: true;
+}
+
 export type SessionEntry =
   | { kind: "brief"; text: string; at: string | null }
   | { kind: "said"; text: string; at: string | null }
   | { kind: "text"; text: string; at: string | null }
-  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "tools"; steps: SessionStep[]; at: string | null }
   | { kind: "outcome"; outcome: { kind: "done" | "needs-you" | "failed"; summary: string; links?: string[] }; at: string | null };
+
+/**
+ * The operator's words to a running worker (src/loop/notes.ts): queued until
+ * the worker reads them after its next step, then delivered; missed when the
+ * worker ended first. Only a queued note can be edited or deleted.
+ */
+export interface TaskNote {
+  id: string;
+  text: string;
+  /** When it was sent. */
+  at: string;
+  state: "queued" | "delivered" | "missed";
+}
 
 /** A task's worker session, read from the agent's own transcript. */
 export interface TaskSession {
@@ -144,6 +171,8 @@ export interface TaskSession {
   truncated: boolean;
   /** Why Resume is refused right now, or null when it would start. */
   resumeRefusal: string | null;
+  /** Notes the operator sent while the worker ran. Absent on a host that can't list them. */
+  notes?: TaskNote[];
 }
 
 export interface LoopTask {
@@ -229,9 +258,28 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /** The ask in everyday words (mirror src/loop/plain.ts). Absent on older cards: show the card's own words. */
+  plain?: PlainAsk;
   createdAt: string;
   batchId: string | null;
   answer: CardAnswer | null;
+}
+
+/** routine and check may be pre-allowed one day; always-ask and never-routine never are. */
+export type PlainTier = "routine" | "check" | "always-ask" | "never-routine";
+
+/** An ask in everyday words: one sentence, the four facts, a tier and the safe pick (mirror src/loop/plain.ts PlainAsk). */
+export interface PlainAsk {
+  sentence: string;
+  happens: string;
+  undo: string;
+  cost: string;
+  seenBy: string;
+  tier: PlainTier;
+  /** The safe pick's words, and the option it means when the card has one. */
+  safe: { label: string; optionId: string | null };
+  /** The worker's exact request, carried apart from the card's prose and shown whole above the options. */
+  request?: string;
 }
 
 export interface CardBatch {
@@ -326,6 +374,11 @@ export interface BoardProject {
   /** Registered with the loop, so its agent steps can launch. */
   registered: boolean;
 }
+
+/** The answer to setUpProject. */
+export type ProjectSetUp =
+  | { state: "registered"; slug: string; title: string; path: string; shown: string; already: boolean }
+  | { state: "choose"; slug: string; title: string; repo: string | null; candidates: { path: string; shown: string }[]; reason: string };
 
 export interface Board {
   title: string;
@@ -640,6 +693,8 @@ export interface OperatorSource {
   /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */
   draftPlan?(slug: string, draft: PlanDraft): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+  /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
+  setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;
@@ -657,6 +712,13 @@ export interface OperatorSource {
   launchStep(code: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
+  /**
+   * Gives a board project its coordinator: registers it with the loop on its
+   * local checkout. With no folder, the only checkout of its repo on this
+   * computer; when there is none or several, nothing changes and the answer
+   * lists what was found so the operator can pick.
+   */
+  setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
   /**
@@ -697,6 +759,8 @@ export interface OperatorSource {
    * continues its latest session with them, as a new attempt, under the loop's rails.
    */
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  /** Edits (text) or deletes (null) a note the running worker hasn't read yet. */
+  changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */

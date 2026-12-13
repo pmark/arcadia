@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DecisionCard, Persona, ProjectSummary } from "../contract/operator.ts";
+import type { DecisionCard, Persona, PlainAsk, ProjectSummary } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
@@ -50,9 +50,25 @@ export function DecisionCardView({
   // DESIGN.md §5: one plain sentence on screen; a worker's longer record waits behind a fold.
   // A permission card ("permit:…") shows the worker's exact command right above Allow, so it is never folded.
   const permit = card.questionKey.startsWith("permit:");
-  const recordOnly = !sealed && !permit && (artifacts.length > 0 || card.body.length > SHORT_BODY);
+  // The ask in everyday words, when the host wrote them: the sentence leads, the request moves behind "Details".
+  // Everyday words only with the exact request beside them: an older card without it reads as it always did.
+  const plain = card.plain?.request ? card.plain : undefined;
+  const safe = plain?.safe.optionId ?? null;
+  const recordOnly = !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
+  // The exact request always stays in view, one compact line above the options: the sentence explains it, never replaces it.
+  // Shown whole: a long request (a whole file to write) scrolls inside its own short box, so the options stay close.
+  const exact = plain && !sealed ? plain.request : null;
+
+  // The technical request stays one tap away: the card's own title and the worker's exact words.
+  const details = plain && (
+    <details className="record">
+      <summary className="t-small">Details</summary>
+      <p className="t-small">{card.title}</p>
+      {card.body && <Markdown text={card.body} compact className="t-small" />}
+    </details>
+  );
 
   const body = (
     <article className="panel card stack" data-kind={card.kind} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
@@ -60,14 +76,23 @@ export function DecisionCardView({
         <StatusGlyph status={status} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
         <h3 id={qid} className="t-heading grow">
-          {card.title}
+          {plain ? plain.sentence : card.title}
         </h3>
       </div>
+      {plain && !sealed && <PlainFacts plain={plain} />}
+      {exact && (
+        <code className="plain-command t-small" tabIndex={0}>
+          {exact}
+        </code>
+      )}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && (!compact || permit) && !recordOnly && <Markdown text={card.body} compact className="t-small" />}
+      {card.body && (!compact || permit) && !recordOnly && !plain && <Markdown text={card.body} compact className="t-small" />}
 
       {sealed ? (
-        <Sealed card={card} />
+        <>
+          <Sealed card={card} />
+          {details}
+        </>
       ) : (
         <>
           {!info && (
@@ -80,16 +105,22 @@ export function DecisionCardView({
                 role="radio"
                 aria-checked={choice === o.id}
                 aria-pressed={choice === o.id}
-                data-recommended={card.recommended === o.id ? "" : undefined}
+                data-recommended={(plain ? safe === o.id : card.recommended === o.id) ? "" : undefined}
                 onClick={() => setChoice(o.id)}
               >
                 <span className="option-dot" aria-hidden="true" />
                 <span className="row">
                   <span className="option-label grow">{o.label}</span>
-                  {card.recommended === o.id && (
+                  {safe === o.id ? (
                     <span className="t-label recommend" title="Recommended">
-                      ★ Recommended
+                      <span aria-hidden="true">★ </span>Safe pick{plain && plain.safe.label !== o.label ? `: ${plain.safe.label}` : ""}<span className="sr-only">, recommended</span>
                     </span>
+                  ) : (
+                    !plain && card.recommended === o.id && (
+                      <span className="t-label recommend" title="Recommended">
+                        ★ Recommended
+                      </span>
+                    )
                   )}
                 </span>
                 <span className="option-consequence">{o.consequence}</span>
@@ -102,6 +133,7 @@ export function DecisionCardView({
             )}
           </div>
           )}
+          {details}
           {card.body && !compact && recordOnly && (
             <details className="record">
               <summary className="t-small">Read the full record</summary>
@@ -155,6 +187,39 @@ export function DecisionCardView({
     </Scope>
   ) : (
     body
+  );
+}
+
+
+/** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */
+function PlainFacts({ plain }: { plain: PlainAsk }) {
+  const rows: [string, string][] = [
+    ["Happens", plain.happens],
+    ["Undo", plain.undo],
+    ["Costs", plain.cost],
+    ["Seen by", plain.seenBy]
+  ];
+  return (
+    <dl className="plain-facts t-small">
+      {rows.map(([term, value]) => (
+        <div key={term} className="plain-fact">
+          <dt className="t-label">{term}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+      {(plain.tier === "always-ask" || plain.tier === "never-routine") && (
+        <div className="plain-fact">
+          <dt className="t-label">Rule</dt>
+          <dd>Always ask</dd>
+        </div>
+      )}
+      {plain.safe.optionId === null && (
+        <div className="plain-fact">
+          <dt className="t-label">Safe pick</dt>
+          <dd>{plain.safe.label}</dd>
+        </div>
+      )}
+    </dl>
   );
 }
 

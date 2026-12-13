@@ -26,6 +26,7 @@ import {
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
@@ -53,7 +54,7 @@ import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { readTaskSession, type TaskSession } from "./session.js";
-import { launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -69,6 +70,7 @@ import type {
 } from "./types.js";
 import { reviewSkillProblem } from "./types.js";
 import { createProjectFromFolder, listFolders, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
+import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 
 export interface ProjectSummary {
   slug: string;
@@ -467,6 +469,16 @@ export class LoopApi {
     return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
   }
 
+  /** The operator's notes to the task's session: queued, delivered or missed (notes.ts). Read-only. */
+  taskNotes(slug: string, taskId: string, deps: Pick<TickDeps, "launcher">): NoteView[] {
+    return taskNotes({ ...deps, store: this.store }, slug, taskId);
+  }
+
+  /** Edits (text) or withdraws (null) a note the running worker hasn't read yet. */
+  changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null, deps: Pick<TickDeps, "launcher">): NoteView[] {
+    return changeTaskNote({ ...deps, store: this.store }, slug, taskId, noteId, text);
+  }
+
   // ---- the Focus Board ----
 
   board(): BoardView {
@@ -477,6 +489,8 @@ export class LoopApi {
   importBoard(input: unknown): BoardImportReport {
     const { board, report } = mergeBoard(readBoard(this.store.stateDir), parseBoard(input, this.clock()));
     writeBoard(this.store.stateDir, board);
+    // A project the import brings in gets its coordinator now, when its checkout is the only one found.
+    this.autoSetUpBoard();
     return report;
   }
 
@@ -496,6 +510,32 @@ export class LoopApi {
     board.updatedAt = now;
     writeBoard(this.store.stateDir, board);
     return { added: true };
+  }
+
+  /**
+   * Gives a board project its coordinator: registers it on its checkout
+   * (setUpBoard.ts), the given folder or the only one found. Writes nothing
+   * inside the checkout.
+   */
+  setUpBoardProject(slug: string, folder?: string | null): SetUpResult {
+    const entry = readBoard(this.store.stateDir)?.projects.find((item) => item.slug === slug);
+    if (!entry) throw new Error(`${slug} isn't on the Focus Board.`);
+    return setUpBoardProject(entry, this, { folder, env: this.env });
+  }
+
+  /** Sets up every unregistered board project whose checkout is the only one found. The rest are left for the operator's "Set up". */
+  autoSetUpBoard(): SetUpResult[] {
+    const board = readBoard(this.store.stateDir);
+    const out: SetUpResult[] = [];
+    for (const entry of board?.projects ?? []) {
+      if (this.store.readProject(entry.slug) || !entry.repo) continue;
+      try {
+        out.push(setUpBoardProject(entry, this, { env: this.env, cached: true }));
+      } catch {
+        // One project that can't be set up never keeps the others from it.
+      }
+    }
+    return out;
   }
 
   // ---- new projects (newProject.ts) ----
@@ -575,10 +615,12 @@ export class LoopApi {
       const board = readBoard(this.store.stateDir);
       const step = findStep(board, code);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
-      const project = this.store.readProject(step.project);
+      let project = this.store.readProject(step.project);
       if (!project) {
-        const title = board!.projects.find((item) => item.slug === step.project)?.title ?? step.project;
-        throw new Error(`${title} isn't registered with the loop yet. On the Mac run: pnpm arcadia loop register ${step.project} <repo folder> --title "${title}"`);
+        // Not set up yet: find its checkout and set it up now, so the press still starts the step.
+        const set = this.setUpBoardProject(step.project);
+        if (set.state !== "registered") throw new Error(`${set.title} isn't set up yet. ${set.reason} Use "Set up" on its step.`);
+        project = this.store.requireProject(step.project);
       }
       if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
       // Refuse before creating anything, so a refused press leaves the board as it was.

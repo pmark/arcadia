@@ -54,7 +54,12 @@ function projectsLine(projects: ProjectSummary[]): string {
 /** A Card read aloud: where, the question, each option by number with its consequence, the recommendation. */
 export function cardSentence(card: DecisionCard, projectTitle?: string): string {
   const where = projectTitle ? `${projectTitle}. ` : "";
-  const head = `${where}${card.title.replace(/[.?!]?$/, card.options.length ? "?" : ".")}`.replace(/\?\?$/, "?");
+  // A card with everyday words (card.plain) is read by its sentence, never by the technical title.
+  // Only with the exact request, as on screen, so voice and screen always agree.
+  const plain = card.plain?.request ? card.plain : undefined;
+  const head = plain
+    ? `${where}${plain.sentence.replace(/[.?!]?$/, (end) => end || ".")}`
+    : `${where}${card.title.replace(/[.?!]?$/, card.options.length ? "?" : ".")}`.replace(/\?\?$/, "?");
   if (card.answer?.by === "arcadia") return `${head} Closed by Arcadia${card.answer.note ? `: ${card.answer.note.replace(/\.?$/, "")}` : ""}.`;
   if (card.answer) {
     const chosen = card.options.find((o) => o.id === card.answer!.optionId);
@@ -65,6 +70,13 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
     return `${head}${body} Say seen to clear it.`;
   }
   const options = card.options.map((o, i) => `Option ${i + 1}, ${o.label}: ${o.consequence.replace(/\.?$/, ".")}`);
+  if (plain) {
+    // The technical title names the programs, so a listener knows what they are approving.
+    const facts = `It happens: ${dot(plain.happens)} Undo: ${dot(plain.undo)} Costs: ${dot(plain.cost)} Seen by: ${dot(plain.seenBy)} In technical words: ${dot(card.title)}${plain.tier === "always-ask" || plain.tier === "never-routine" ? " Rule: always ask." : ""}`;
+    const safe = card.options.findIndex((o) => o.id === plain.safe.optionId);
+    const tail = ` Safe pick: ${plain.safe.label}${safe >= 0 ? `, option ${safe + 1}` : ""}.`;
+    return `${head} ${facts} ${options.join(" ")}${tail}`;
+  }
   const rec = card.options.findIndex((o) => o.id === card.recommended);
   const tail = rec >= 0 ? ` Recommended: option ${rec + 1}.` : "";
   return `${head} ${options.join(" ")}${tail}`;
@@ -74,6 +86,10 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
 export function confirmSentence(card: DecisionCard, optionIndex: number): string {
   const o = card.options[optionIndex];
   return `Option ${optionIndex + 1}, ${o.label}. ${o.consequence.replace(/\.?$/, ".")} Say yes to answer, or cancel.`;
+}
+
+function dot(text: string): string {
+  return text.replace(/[.?!]?$/, (end) => end || ".");
 }
 
 function firstSentence(text: string): string {

@@ -22,6 +22,7 @@ import {
   type LoopTask,
   type ProjectSummary,
   type SessionEntry,
+  type TaskNote,
   type TaskSession,
   type TaskStatus
 } from "../contract/operator.ts";
@@ -108,6 +109,19 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
   /** Each task's fixture session: a canned transcript, plus whatever Resume added. */
   const sessionExtras = new Map<string, SessionEntry[]>();
+  // Notes to a running worker; the fixture worker reads one about half a minute after it is sent.
+  const sessionNotes = new Map<string, TaskNote[]>();
+  const NOTE_READ_MS = 30_000;
+  function notesOf(task: LoopTask): TaskNote[] {
+    const list = sessionNotes.get(task.id) ?? [];
+    const running = task.status === "running";
+    for (const note of list) {
+      if (note.state !== "queued") continue;
+      if (!running) note.state = "missed";
+      else if (Date.now() - Date.parse(note.at) > NOTE_READ_MS) note.state = "delivered";
+    }
+    return list.map((n) => ({ ...n }));
+  }
 
   /** A resumed fixture worker answers the operator and finishes after FIXTURE_WORK_MS. */
   function settleResumed(task: LoopTask): void {
@@ -134,7 +148,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       { kind: "text", text: "I'll read how this part of the app works first, then make the smallest change that meets each criterion.", at },
       { kind: "tools", steps: [{ tool: "Read", target: "README.md" }, { tool: "Grep", target: "intake" }, { tool: "Read", target: "IntakePage.tsx" }], at },
       { kind: "text", text: "Found it. Making the change now, then running the checks.", at },
-      { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Edit", target: "useIntakeDraft.ts" }, { tool: "Bash", target: "Run the tests" }], at }
+      { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Edit", target: "useIntakeDraft.ts" }, { tool: "Bash", target: "Run the tests", output: "> vitest run\n\n ✓ IntakePage.test.tsx (6 tests)\n ✓ useIntakeDraft.test.ts (4 tests)\n\n Test Files  2 passed (2)\n      Tests  10 passed (10)" }], at }
     ];
     if (first.endedAt) {
       entries.push({ kind: "text", text: "That's everything the criteria ask for.", at: first.endedAt });
@@ -149,7 +163,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       : task.status === "skipped" ? `"${task.title}" is skipped, so there's nothing to resume.`
       : task.openCardId && cards.some((c) => c.id === task.openCardId && isOpenCard(c) && c.kind === "needs-you") ? `"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`
       : null;
-    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal };
+    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal, notes: notesOf(task) };
   }
 
   function stepView(step: Omit<BoardStep, "task">): BoardStep {
@@ -408,6 +422,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       p.settings.paused = paused;
       return wait(p.settings);
     },
+    setAutoMode: (slug, on) => {
+      const p = get(slug);
+      p.settings.autoMode = on;
+      return wait(p.settings);
+    },
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;
@@ -596,9 +615,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const session = fixtureSession(slug, task);
       if (task.status === "running") {
         // A running worker takes the words as a note after its next step, as on a real host.
-        const extras = sessionExtras.get(task.id) ?? [];
-        extras.push({ kind: "said", text: message.trim(), at: now() });
-        sessionExtras.set(task.id, extras);
+        const list = sessionNotes.get(task.id) ?? [];
+        list.push({ id: id("note"), text: message.trim(), at: now(), state: "queued" });
+        sessionNotes.set(task.id, list);
         return wait(task);
       }
       if (session.resumeRefusal) throw new OperatorError("conflict", session.resumeRefusal);
@@ -614,6 +633,27 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       extras.push({ kind: "said", text: message.trim(), at: now() }, { kind: "text", text: "Got it. Picking this up from where I stopped.", at: now() }, { kind: "tools", steps: [{ tool: "Edit", target: "IntakePage.tsx" }, { tool: "Bash", target: "Run the tests" }], at: now() });
       sessionExtras.set(task.id, extras);
       return wait(task);
+    },
+    changeTaskNote: async (slug, taskId, noteId, text) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      notesOf(task);
+      const list = sessionNotes.get(task.id) ?? [];
+      const note = list.find((n) => n.id === noteId);
+      if (!note || note.state !== "queued") throw new OperatorError("conflict", "The worker already has this note, so it can't be changed now.");
+      if (text === null) list.splice(list.indexOf(note), 1);
+      else note.text = text.trim();
+      return wait(notesOf(task));
+    },
+    setUpProject: (slug, folder) => {
+      const entry = board.projects.find((item) => item.slug === slug);
+      if (!entry) return Promise.reject(new OperatorError("not_found", `${slug} isn't on the Focus Board.`));
+      if (!folder && entry.repo) {
+        return wait({ state: "choose" as const, slug, title: entry.title, repo: entry.repo, candidates: [{ path: `/Users/you/Dev/${slug}`, shown: `~/Dev/${slug}` }, { path: `/Users/you/old/${slug}`, shown: `~/old/${slug}` }], reason: `2 copies of ${entry.repo} are on this computer; pick the one to work in.` });
+      }
+      entry.registered = true;
+      const where = folder ?? `/Users/you/Dev/${slug}`;
+      return wait({ state: "registered" as const, slug, title: entry.title, path: where, shown: where.replace(/^\/Users\/you/, "~"), already: false });
     },
     markStep: (code, patch) => {
       const step = findStep(code);

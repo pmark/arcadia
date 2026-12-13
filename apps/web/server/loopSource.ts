@@ -37,9 +37,11 @@ import {
   type Persona,
   type PersonaId,
   type Portfolio,
+  type ProjectSetUp,
   type ProjectSummary,
   type RaisedCard,
   type Status,
+  type TaskNote,
   type TaskSession,
   type TaskStatus,
   type StepRevisionInput
@@ -79,6 +81,9 @@ export interface LoopApiLike {
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
+  setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
+  autoSetUpBoard?(): unknown;
   reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
@@ -97,6 +102,12 @@ export type PlanStarter = (slug: string, planId: string) => Promise<{ plan: Loop
 
 /** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
 export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
+
+/** The operator's notes to a running worker (LoopApi.taskNotes / changeTaskNote with the host's launcher). */
+export interface SessionNotes {
+  list(slug: string, taskId: string): TaskNote[];
+  change(slug: string, taskId: string, noteId: string, text: string | null): TaskNote[];
+}
 
 /**
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
@@ -132,6 +143,8 @@ export interface LoopSourceOptions {
   sessions?: boolean;
   /** Present only when sessions and launching are both on. */
   resume?: SessionResumer;
+  /** Present with resume, on a loop that can list notes: queued notes show in the session and can be edited or deleted. */
+  notes?: SessionNotes;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -170,7 +183,20 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
+  // Board projects with no coordinator yet are set up on their own when their only checkout is found (setUpBoard.ts),
+  // at most every ten minutes, so the board never asks the operator to register a project by hand.
+  let autoSetUpAt = 0;
+  const autoSetUp = () => {
+    if (!api.autoSetUpBoard || Date.now() - autoSetUpAt < 10 * 60_000) return;
+    autoSetUpAt = Date.now();
+    try {
+      api.autoSetUpBoard();
+    } catch {
+      // Setting up is a help, never a reason the board can't be read.
+    }
+  };
   const readBoard = (): Board => {
+    autoSetUp();
     const view = api.board
       ? guard(() => api.board!())
       : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
@@ -356,6 +382,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     },
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
+    setAutoMode: (slug, on) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { autoMode: on }))),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
@@ -422,6 +449,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       return readBoard();
     },
 
+    setUpProject: (slug, folder) =>
+      Promise.resolve().then(() => {
+        if (!api.setUpBoardProject) throw new OperatorError("unavailable", "This loop can't set up projects; update the Arcadia checkout.");
+        return guard(() => api.setUpBoardProject!(slug, folder));
+      }),
+
     markStep: (code, patch) =>
       Promise.resolve().then(() => {
         if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
@@ -448,7 +481,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     taskSession: (slug, taskId, attemptId) =>
       Promise.resolve().then((): TaskSession => {
         if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
-        const session = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        const read = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        // A note list that can't be read leaves the session as it was, without notes.
+        let notes: TaskNote[] | undefined;
+        try {
+          notes = opts.notes?.list(slug, taskId);
+        } catch {
+          notes = undefined;
+        }
+        const session = notes ? { ...read, notes } : read;
         // Resume starts a worker, so it also needs the host's launcher.
         return opts.resume || session.resumeRefusal ? session : { ...session, resumeRefusal: RESUME_OFF_REASON };
       }),
@@ -509,6 +550,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }
       return project(slug).tasks.find((t) => t.id === taskId) ?? task;
     },
+
+    changeTaskNote: (slug, taskId, noteId, text) =>
+      Promise.resolve().then(() => {
+        if (!opts.notes) throw new OperatorError("unavailable", RESUME_OFF_REASON);
+        if (!project(slug).tasks.some((t) => t.id === taskId)) throw new OperatorError("not_found", `No task ${taskId}`);
+        try {
+          return opts.notes.change(slug, taskId, noteId, text);
+        } catch (error) {
+          // Already read by the worker, or the worker stopped: the operator's to read, word for word.
+          throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        }
+      }),
 
     docs: (slug) =>
       Promise.resolve().then(() => {

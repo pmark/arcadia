@@ -563,6 +563,29 @@ a {
 .recommend {
   color: var(--color-ink-primary);
 }
+/* An ask in everyday words (card.plain): the four facts, two to a row on a phone. */
+.plain-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-related);
+}
+.plain-fact dt {
+  color: var(--color-ink-secondary);
+}
+.plain-fact dd {
+  margin: 0;
+}
+/* The exact request on every open ask: compact and wrapping; a long one scrolls inside its box. */
+.plain-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10lh;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  color: var(--color-ink-secondary);
+}
 .seal {
   display: flex;
   align-items: center;
@@ -3782,4 +3805,217 @@ span.learned-mark {
   object-position: top;
   border-radius: var(--radius-control);
   border: 1px solid var(--color-line-subtle);
+}
+
+/* ---------- Crew: busy rows, idle folded, graph as the expanded form ---------- */
+.crew-head {
+  align-items: center;
+}
+.crew-idle {
+  align-self: flex-start;
+  gap: var(--space-gap-related);
+  color: var(--color-ink-secondary);
+}
+.crew-idle .insignia {
+  color: var(--color-ink-secondary);
+}
+.persona[data-idle] {
+  opacity: var(--state-stale);
+}
+.crew-task {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+  border-radius: var(--radius-round);
+}
+.persona .crew-task {
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-gap-tight);
+}
+.crew-graph {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+}
+.crew-graph[data-phone] {
+  aspect-ratio: 4 / 5;
+}
+.crew-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.crew-edges line {
+  stroke: var(--color-line-strong);
+  stroke-width: 1.5;
+}
+.crew-edges line[data-kind="holds"] {
+  stroke: var(--color-line-subtle);
+  stroke-width: 2;
+}
+.crew-edges line[data-kind="needs"] {
+  stroke-dasharray: 4 4;
+}
+.crew-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.crew-persona {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-gap-tight);
+  pointer-events: none;
+}
+.crew-persona .insignia-plate {
+  background: var(--color-surface-raised);
+}
+.crew-persona .t-label {
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-round);
+  padding: 0 var(--space-gap-tight);
+}
+.crew-graph .crew-task:hover,
+.crew-graph .crew-task:focus-visible {
+  background: var(--color-surface-raised);
+}
+.crew-graph-empty {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-inset-control);
+  text-align: center;
+  color: var(--color-ink-secondary);
+}
+
+/* ---------- Session: queued notes above the field, latest steps first ---------- */
+.msg[data-note="queued"] .bubble {
+  border-style: dashed;
+}
+.note-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+}
+.btn-small {
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-gap-related);
+}
+.composer.note-edit {
+  position: static;
+  flex-wrap: wrap;
+  box-shadow: none;
+  z-index: auto;
+}
+.composer.note-edit textarea {
+  flex-basis: 100%;
+}
+.session-more {
+  align-self: center;
+}
+/* Clear of the sticky field below when it scrolls into view. */
+.msg[data-note="queued"],
+.composer.note-edit {
+  scroll-margin-bottom: calc(var(--size-target-min) * 3);
+}
+/* Each tool call in an opened run: its output folded under it, trimmed, scrolling inside its box. */
+.session-steps {
+  list-style: none;
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: var(--space-gap-related);
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.session-steps summary {
+  cursor: pointer;
+}
+.session-step-name {
+  overflow-wrap: anywhere;
+}
+.session-output {
+  margin: var(--space-gap-tight) 0 0;
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: calc(var(--type-small-size) * 0.9);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16lh;
+  overflow-y: auto;
+}
+
+/* ---------- Zen Mode (?zen=1): the calm home and its one-at-a-time asks ---------- */
+.zen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-section);
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: var(--space-gap-section) 0;
+}
+/* Text always sits on a panel or a filled button: the sky is dark at night even in the light scheme. */
+.zen-panel {
+  gap: var(--space-gap-group);
+}
+.zen-sentence {
+  margin: 0;
+}
+/* The sentence takes focus by script (back from an ask) to be heard, not to be outlined. */
+.zen-sentence:focus:not(:focus-visible) {
+  outline: none;
+}
+.zen-line {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+/* Amber means only "needs you". */
+.zen-amber {
+  color: var(--color-status-attention);
+}
+.zen-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-group);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.zen-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.zen-mark[aria-expanded="true"] {
+  border-color: var(--color-line-subtle);
+}
+.zen-mark-glyph {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  line-height: 1;
+}
+.zen-said {
+  margin: var(--space-gap-group) 0 0;
+  min-height: 1lh;
+}
+.zen-said:empty {
+  display: none;
+}
+.zen-more {
+  color: var(--color-ink-secondary);
+}
+.zen-foot {
+  display: flex;
+  justify-content: center;
 }

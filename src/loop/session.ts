@@ -20,9 +20,38 @@ export type SessionEntry =
   /** What the worker wrote. */
   | { kind: "text"; text: string; at: string | null }
   /** A run of tool calls, folded into one entry. */
-  | { kind: "tools"; steps: { tool: string; target: string | null }[]; at: string | null }
+  | { kind: "tools"; steps: SessionStep[]; at: string | null }
   /** The worker's closing outcome line. */
   | { kind: "outcome"; outcome: WorkerOutcome; at: string | null };
+
+/** One tool call: what it touched and, once it came back, what it said (trimmed), and whether it failed. */
+export interface SessionStep {
+  tool: string;
+  target: string | null;
+  output?: string;
+  failed?: true;
+}
+
+/** Tool output kept per step: the start and, mostly, the end, where results and errors land. */
+export const OUTPUT_HEAD = 500;
+export const OUTPUT_TAIL = 1500;
+
+/** Keeps a long output's first and last parts, saying how much was left out between them. */
+export function trimOutput(text: string): string {
+  const body = text.replace(/\s+$/, "");
+  if (body.length <= OUTPUT_HEAD + OUTPUT_TAIL) return body;
+  const head = body.slice(0, OUTPUT_HEAD);
+  const tail = body.slice(-OUTPUT_TAIL);
+  const lines = body.slice(OUTPUT_HEAD, -OUTPUT_TAIL).split("\n").length;
+  return `${head}\n… ${lines} ${lines === 1 ? "line" : "lines"} left out …\n${tail}`;
+}
+
+function resultText(content: unknown): string | null {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return null;
+  const parts = content.flatMap((part) => (part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string" ? [(part as { text: string }).text] : []));
+  return parts.length ? parts.join("\n") : null;
+}
 
 export interface TaskSession {
   project: string;
@@ -120,10 +149,14 @@ function textOf(content: unknown): string | null {
 export function parseTranscript(jsonl: string): SessionEntry[] {
   const entries: SessionEntry[] = [];
   let sawBrief = false;
-  const pushTool = (tool: string, target: string | null, at: string | null) => {
+  // Tool calls by id, so each result lands on its own step.
+  const byId = new Map<string, SessionStep>();
+  const pushTool = (tool: string, target: string | null, at: string | null, id: unknown) => {
+    const step: SessionStep = { tool, target };
+    if (typeof id === "string") byId.set(id, step);
     const last = entries.at(-1);
-    if (last?.kind === "tools") last.steps.push({ tool, target });
-    else entries.push({ kind: "tools", steps: [{ tool, target }], at });
+    if (last?.kind === "tools") last.steps.push(step);
+    else entries.push({ kind: "tools", steps: [step], at });
   };
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
@@ -137,6 +170,17 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
     const at = typeof entry.timestamp === "string" ? entry.timestamp : null;
     const content = entry.message?.content;
     if (entry.type === "user") {
+      if (Array.isArray(content)) {
+        for (const part of content) {
+          const r = part as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown } | null;
+          if (!r || r.type !== "tool_result" || typeof r.tool_use_id !== "string") continue;
+          const step = byId.get(r.tool_use_id);
+          const out = resultText(r.content);
+          if (!step) continue;
+          if (out && out.trim()) step.output = trimOutput(out);
+          if (r.is_error === true) step.failed = true;
+        }
+      }
       const text = textOf(content);
       if (text === null || !text.trim()) continue; // tool results and empty turns
       if (!sawBrief) {
@@ -149,14 +193,14 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
     } else if (entry.type === "assistant" && Array.isArray(content)) {
       for (const part of content) {
         if (!part || typeof part !== "object") continue;
-        const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown };
+        const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; id?: unknown };
         if (p.type === "text" && typeof p.text === "string" && p.text.trim()) {
           const outcome = parseWorkerOutcome(p.text);
           const prose = outcome ? p.text.split("\n").filter((l) => !(l.trim().startsWith("{") && parseWorkerOutcome(l.trim()))).join("\n").trim() : p.text.trim();
           if (prose) entries.push({ kind: "text", text: clip(prose), at });
           if (outcome) entries.push({ kind: "outcome", outcome, at });
         } else if (p.type === "tool_use" && typeof p.name === "string") {
-          pushTool(p.name, toolTarget(p.input), at);
+          pushTool(p.name, toolTarget(p.input), at, p.id);
         }
       }
     }

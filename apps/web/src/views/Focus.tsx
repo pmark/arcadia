@@ -675,7 +675,6 @@ export function launchable(step: BoardStep): boolean {
 
 export function StepAction({ step, board, large = false }: { step: BoardStep; board: Board; large?: boolean }) {
   const { run, busy, error } = useWrite();
-  const project = board.projects.find((p) => p.slug === step.project);
   const open = href({ name: "board", step: step.code });
   // One accent button on screen at a time: the hero's. Row actions stay neutral.
   const size = large ? " btn-primary btn-large" : "";
@@ -689,7 +688,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
       );
     }
   } else if (launchable(step)) {
-    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The loop's OFF switch is set." : project && !project.registered ? `${project.title} isn't registered with the loop yet.` : null;
+    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The loop's OFF switch is set." : null;
     action = (
       <button
         type="button"

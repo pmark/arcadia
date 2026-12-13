@@ -9,6 +9,7 @@
  * Tasks carry acceptance criteria and a persona. Only approved Plans feed the
  * loop. Everything here is plain JSON so the web app can consume it directly.
  */
+import type { PlainAsk } from "./plain.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -159,6 +160,14 @@ export interface LoopProjectSettings {
    * .md procedure. Swapping it changes which review runs, never whether one runs.
    */
   reviewSkill?: string;
+  /**
+   * Auto mode (unset means on): routine worker requests are approved without
+   * a card. Claude Code workers run with its own auto mode (a classifier
+   * approves low-risk steps), and Arcadia approves asks its plain-language
+   * table reads as routine. Deploys, publishing, deleting, keys and anything
+   * unclear still come to the operator. false: every ask is a card, as before.
+   */
+  autoMode?: boolean;
 }
 
 export const REVIEW_SKILL_AUTO = "auto";
@@ -238,6 +247,12 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /**
+   * The ask in everyday words (plain.ts): one sentence, four facts, a tier and
+   * a safe pick. Words only: it changes no option and allows nothing. Absent on
+   * older cards and on cards the table has no row for.
+   */
+  plain?: PlainAsk;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
@@ -337,6 +352,8 @@ export interface WorkerLauncher {
    * null. A launcher without it has workers that can't ask.
    */
   asksDir?(handle: WorkerHandle): string | null;
+  /** The worker's own copy (its worktree), or null: a write inside it isn't "outside its workspace" (plain.ts). */
+  worktreeOf?(workerId: string): string | null;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

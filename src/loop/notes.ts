@@ -47,16 +47,16 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Writes <run folder>/settings.json with the two hooks and returns the Claude
- * Code flags that load it. Empty when notes are off or the hook can't be
- * found, so the worker still starts.
+ * Writes <run folder>/settings.json with the hooks and returns the Claude
+ * Code flags that load it. Empty when the hook can't be found, so the worker
+ * still starts. With notes off, only the tool log is kept.
  */
 export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
   return workerSettingsFlags(runDir, [], env, nodePath);
 }
 
 /**
- * The worker's settings.json: the notes hooks (when notes are on) and
+ * The worker's settings.json: the tool log, the notes hooks (when notes are on) and
  * `permissions.ask` rules, which Claude Code checks before allow rules, so a
  * matching command always comes to the operator as a card (permit.ts), or
  * is refused when nobody can be asked. Empty when there is nothing to write.
@@ -64,21 +64,27 @@ export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env,
 export function workerSettingsFlags(runDir: string, ask: readonly string[], env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
   const hook = notesHookPath();
   const notes = hook !== null && workerNotesEnabled(env);
-  if (!notes && ask.length === 0) return [];
+  if (hook === null && ask.length === 0) return [];
   const settings: { permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
   if (ask.length > 0) settings.permissions = { ask: [...ask] };
-  if (notes) {
-    const dir = notesDirOf(runDir);
-    mkdirSync(dir, { recursive: true });
-    const command = [nodePath, hook, dir].map(shellQuote).join(" ");
+  if (hook !== null) {
+    const dir = notes ? notesDirOf(runDir) : "-";
+    if (notes) mkdirSync(dir, { recursive: true });
+    // Every step the worker takes is written to the run's tool log (auto-approved ones included), notes or not.
+    const command = [nodePath, hook, dir, toolLogOf(runDir)].map(shellQuote).join(" ");
     settings.hooks = {
       PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }],
-      Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }]
+      ...(notes ? { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } : {})
     };
   }
   const file = path.join(runDir, "settings.json");
   writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
   return ["--settings", file];
+}
+
+/** The run's tool log: one JSON line per step the worker took (scripts/loop-notes-hook.mjs). */
+export function toolLogOf(runDir: string): string {
+  return path.join(runDir, "tool-log.jsonl");
 }
 
 /** Leaves a note for a running worker. Returns the note's file name. */
@@ -120,4 +126,68 @@ export function missedNotes(notesDir: string): string[] {
     }
   }
   return texts;
+}
+
+/** A note as the operator sees it: still queued, taken by the worker, or never read before it ended. */
+export interface NoteView {
+  /** The file's stem: <time>-<id>. */
+  id: string;
+  text: string;
+  /** When it was sent. */
+  at: string;
+  state: "queued" | "delivered" | "missed";
+}
+
+const NOTE_ID = /^\d{15}-[0-9a-f]{8}$/;
+const NOTE_FILE = /^(\d{15}-[0-9a-f]{8})\.(md|md\.delivered|missed)$/;
+
+/** Every note in a worker's notes folder, oldest first. A withdrawn note is left out. */
+export function listNotes(notesDir: string): NoteView[] {
+  if (!existsSync(notesDir)) return [];
+  const notes: NoteView[] = [];
+  for (const name of readdirSync(notesDir).sort()) {
+    const match = NOTE_FILE.exec(name);
+    if (!match) continue;
+    let text: string;
+    try {
+      text = readFileSync(path.join(notesDir, name), "utf8").trim();
+    } catch {
+      continue; // taken or withdrawn a moment ago
+    }
+    const state = match[2] === "md" ? "queued" : match[2] === "missed" ? "missed" : "delivered";
+    notes.push({ id: match[1], text, at: new Date(Number(match[1].slice(0, 15))).toISOString(), state });
+  }
+  return notes;
+}
+
+/**
+ * Takes a queued note back out of the worker's reach so it can be changed or
+ * dropped. The rename is the claim, the same one the hook makes, so the worker
+ * and the operator can never both have it. Returns the claimed file's path.
+ */
+function claimQueued(notesDir: string, noteId: string, as: string): string {
+  if (!NOTE_ID.test(noteId)) throw new Error("No such note.");
+  const to = path.join(notesDir, `.${noteId}.${as}`);
+  try {
+    renameSync(path.join(notesDir, `${noteId}.md`), to);
+  } catch {
+    throw new Error("The worker already has this note, so it can't be changed now.");
+  }
+  return to;
+}
+
+/** Changes a note the worker hasn't read yet; it keeps its place in line. */
+export function editNote(notesDir: string, noteId: string, text: string): void {
+  const body = text.trim();
+  if (!body) throw new Error("Say something for the worker to pick up, or delete the note.");
+  if (body.length > NOTE_MAX) throw new Error(`Keep the note under ${NOTE_MAX} characters.`);
+  const held = claimQueued(notesDir, noteId, "editing");
+  writeFileSync(held, `${body}\n`, "utf8");
+  renameSync(held, path.join(notesDir, `${noteId}.md`));
+}
+
+/** Drops a note the worker hasn't read yet. Kept on disk as .withdrawn, out of every list. */
+export function withdrawNote(notesDir: string, noteId: string): void {
+  const held = claimQueued(notesDir, noteId, "withdrawing");
+  renameSync(held, path.join(notesDir, `${noteId}.withdrawn`));
 }

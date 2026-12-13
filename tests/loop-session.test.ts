@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findTranscript, operatorWords, parseTranscript, toolTarget } from "../src/loop/session.js";
+import { findTranscript, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseTranscript, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -83,6 +83,22 @@ describe("session transcript", () => {
     expect(entries[3]).toMatchObject({ kind: "text", text: "Opened the PR." });
     expect(entries[4]).toMatchObject({ kind: "outcome", outcome: { kind: "done", summary: "Page built" } });
     expect(entries[5]).toEqual({ kind: "said", text: "Save on every step.", at: "t5" });
+  });
+
+  it("puts each tool call's output on its own step, trimmed, and marks failures", () => {
+    const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n");
+    const entries = parseTranscript([
+      line({ type: "user", timestamp: "t0", message: { content: "brief" } }),
+      line({ type: "assistant", timestamp: "t1", message: { content: [{ type: "tool_use", id: "a", name: "Bash", input: { command: "pnpm test" } }, { type: "tool_use", id: "b", name: "Bash", input: { command: "pnpm build" } }] } }),
+      line({ type: "user", timestamp: "t2", message: { content: [{ type: "tool_result", tool_use_id: "b", is_error: true, content: [{ type: "text", text: "Build failed\n" }] }, { type: "tool_result", tool_use_id: "a", content: long }] } })
+    ].join("\n"));
+    const [a, b] = (entries[1] as Extract<SessionEntry, { kind: "tools" }>).steps;
+    expect(b).toEqual({ tool: "Bash", target: "pnpm build", output: "Build failed", failed: true });
+    expect(a.output).toMatch(/^line 0\n/);
+    expect(a.output).toMatch(/lines left out/);
+    expect(a.output).toMatch(/line 399$/);
+    expect(a.output!.length).toBeLessThan(OUTPUT_HEAD + OUTPUT_TAIL + 40);
+    expect(trimOutput("short\n\n")).toBe("short");
   });
 
   it("reads only the operator's words back out of a resume prompt", () => {

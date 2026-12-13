@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { notesFlags, notesHookPath, waitingNotes, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
+import { editNote, listNotes, notesFlags, notesHookPath, waitingNotes, withdrawNote, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
 import { DEFAULT_WORKER_ASK } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -49,6 +49,19 @@ describe("notes hook", () => {
     expect(readdirSync(dir).filter((name) => name.endsWith(".delivered"))).toHaveLength(3);
   });
 
+  it("logs every step to the run's tool log, never a file's new contents", () => {
+    const run = tempDir();
+    const log = path.join(run, "tool-log.jsonl");
+    const step = (input: Record<string, unknown>) => spawnSync(process.execPath, [notesHookPath() ?? "", "-", log], { input: JSON.stringify({ hook_event_name: "PostToolUse", permission_mode: "auto", ...input }), encoding: "utf8" });
+    expect(step({ tool_name: "Bash", tool_input: { command: "pnpm test" } }).status).toBe(0);
+    expect(step({ tool_name: "Write", tool_input: { file_path: "/w/a.ts", content: "SECRET BODY" } }).status).toBe(0);
+    // A Stop event writes nothing to the log.
+    spawnSync(process.execPath, [notesHookPath() ?? "", "-", log], { input: JSON.stringify({ hook_event_name: "Stop" }), encoding: "utf8" });
+    const lines = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { tool: string; mode: string; what: string });
+    expect(lines.map((line) => [line.tool, line.mode, line.what])).toEqual([["Bash", "auto", "pnpm test"], ["Write", "auto", "/w/a.ts"]]);
+    expect(readFileSync(log, "utf8")).not.toContain("SECRET BODY");
+  });
+
   it("is importable without running, and refuses empty or long notes", async () => {
     const hook = (await import(pathToFileURL(notesHookPath() ?? "").href)) as { hookOutput: (event: string, notes: string[]) => unknown };
     expect(hook.hookOutput("PostToolUse", [])).toBeNull();
@@ -65,9 +78,15 @@ describe("notes hook", () => {
     const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
     expect(Object.keys(settings.hooks)).toEqual(["PostToolUse", "Stop"]);
     expect(settings.hooks.PostToolUse[0].matcher).toBe("*");
-    expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes'$/);
+    expect(settings.hooks.Stop[0].hooks[0].command).toMatch(/^'\/usr\/bin\/node' '.+loop-notes-hook\.mjs' '.+\/notes' '.+\/tool-log\.jsonl'$/);
     expect(existsSync(path.join(run, "notes"))).toBe(true);
-    expect(notesFlags(tempDir(), { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+    // Notes off: no notes folder and no Stop hook, but every step still reaches the tool log.
+    const quiet = tempDir();
+    expect(notesFlags(quiet, { ARCADIA_WORKER_NOTES: "0" }, "/usr/bin/node")).toEqual(["--settings", path.join(quiet, "settings.json")]);
+    const logOnly = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+    expect(Object.keys(logOnly.hooks)).toEqual(["PostToolUse"]);
+    expect(logOnly.hooks.PostToolUse[0].hooks[0].command).toMatch(/' '-' '.+\/tool-log\.jsonl'$/);
+    expect(existsSync(path.join(quiet, "notes"))).toBe(false);
   });
 
   it("puts deploys on the ask list, with or without notes", () => {
@@ -80,8 +99,8 @@ describe("notes hook", () => {
     const quiet = tempDir();
     workerSettingsFlags(quiet, DEFAULT_WORKER_ASK, { ARCADIA_WORKER_NOTES: "0" });
     const only = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as Record<string, unknown>;
-    expect(Object.keys(only)).toEqual(["permissions"]);
-    expect(workerSettingsFlags(tempDir(), [], { ARCADIA_WORKER_NOTES: "0" })).toEqual([]);
+    expect(Object.keys(only)).toEqual(["permissions", "hooks"]);
+    expect(Object.keys(only.hooks as Record<string, unknown>)).toEqual(["PostToolUse"]);
   });
 });
 
@@ -141,5 +160,41 @@ describe("telling a running worker", () => {
     const { api, task, deps } = setup(null);
     await api.launchTask("ppn", task.id, deps);
     await expect(api.resumeTask("ppn", task.id, "hello", deps)).rejects.toThrow(/can't take notes while it runs/);
+  });
+
+  it("lists, edits and withdraws a queued note until the worker takes it", async () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    const { api, task, deps } = setup(dir);
+    await api.launchTask("ppn", task.id, deps);
+    await api.resumeTask("ppn", task.id, "Use pnpm.", deps);
+    await api.resumeTask("ppn", task.id, "Skip the preview.", deps);
+    // The test clock stands still, so both notes carry the same time: find them by their words.
+    const notes = api.taskNotes("ppn", task.id, deps);
+    const first = notes.find((n) => n.text === "Use pnpm.")!;
+    const second = notes.find((n) => n.text === "Skip the preview.")!;
+    expect([first.state, second.state, first.at]).toEqual(["queued", "queued", "2026-12-12T08:00:00.000Z"]);
+
+    const edited = api.changeTaskNote("ppn", task.id, first.id, "Use pnpm, not npm.", deps);
+    expect(edited.map((n) => n.text).sort()).toEqual(["Skip the preview.", "Use pnpm, not npm."]);
+    expect(api.changeTaskNote("ppn", task.id, second.id, null, deps).map((n) => n.id)).toEqual([first.id]);
+
+    runHook(dir, "PostToolUse");
+    expect(api.taskNotes("ppn", task.id, deps)).toEqual([{ ...first, text: "Use pnpm, not npm.", state: "delivered" }]);
+    expect(() => api.changeTaskNote("ppn", task.id, first.id, "too late", deps)).toThrow(/already has this note/);
+    expect(() => api.changeTaskNote("ppn", task.id, "../x", null, deps)).toThrow(/No such note/);
+  });
+});
+
+describe("notes folder", () => {
+  it("never lets the hook and an edit both have one note", () => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    writeNote(dir, "One", new Date("2026-12-12T08:00:00Z"));
+    const [note] = listNotes(dir);
+    withdrawNote(dir, note.id);
+    expect(listNotes(dir)).toEqual([]);
+    expect(runHook(dir, "PostToolUse")).toBeNull();
+    expect(() => editNote(dir, note.id, "Two")).toThrow(/already has this note/);
   });
 });
