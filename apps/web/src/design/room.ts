@@ -53,9 +53,17 @@ export function shippedThreads(all: ThreadSummary[], byYou: (t: ThreadSummary) =
   return all.filter((t) => finished(t) && !t.cleared && !byYou(t)).sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
 }
 
-/** Answered by the operator: they know, so it never shows as news. */
-export const answeredByYou = (t: ThreadSummary, card: (id: string) => { answer: { by: string } | null } | undefined) =>
-  t.about.kind === "card" && card(t.about.id)?.answer?.by === "operator";
+/**
+ * Not news: a card the operator answered (they know), or a worker's settled
+ * permission ask ("permit:…"), whoever settled it: granted, denied, or closed
+ * by Arcadia when the worker ended first. A permission is how work ran, not
+ * what it produced; the work's own thread says what came of it.
+ */
+export const answeredByYou = (t: ThreadSummary, card: (id: string) => { answer: { by: string } | null; questionKey?: string } | undefined) => {
+  if (t.about.kind !== "card") return false;
+  const c = card(t.about.id);
+  return !!c?.answer && (c.answer.by === "operator" || !!c.questionKey?.startsWith("permit:"));
+};
 
 /** How many rows show, and what '⌄ N' would add (0: no button). */
 export function roomPage(count: number, limit: number): { shown: number; more: number } {

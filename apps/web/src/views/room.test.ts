@@ -307,6 +307,15 @@ describe("5. seen, cleared, undone; calm; no Work list", () => {
     expect(shippedThreads((await read(source)).threads).map((t) => t.key)).toContain(done.key);
   });
 
+  it("never shows a settled permission ask as news, whoever settled it", () => {
+    const t = { about: { kind: "card", id: "p" } } as Parameters<typeof answeredByYou>[0];
+    const answer = (by: string) => ({ optionId: "deny", note: null, answeredAt: "2026-12-13T00:00:00Z", by });
+    expect(answeredByYou(t, () => ({ questionKey: "permit:w-1:ask_1", answer: answer("arcadia") }))).toBe(true);
+    expect(answeredByYou(t, () => ({ questionKey: "permit:w-1:ask_1", answer: answer("operator") }))).toBe(true);
+    expect(answeredByYou(t, () => ({ questionKey: "permit:w-1:ask_1", answer: null }))).toBe(false);
+    expect(answeredByYou(t, () => ({ questionKey: "ppn.copy", answer: answer("arcadia") }))).toBe(false);
+  });
+
   it("leaves out of the ✓ N row what the operator did themselves, and clears the rest with one press", async () => {
     const source = createFixtureSource();
     const d = await read(source);
