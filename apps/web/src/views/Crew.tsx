@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { Persona, PersonaId } from "../contract/operator.ts";
 import { STATUS_WORD, taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
@@ -90,13 +90,19 @@ function CrewGraphView({ project, people }: { project: FullProject; people: Pers
   const [all, setAll] = useState(false);
   const at = new Map(g.nodes.map((n) => [n.persona, n]));
   const name = (id: string) => people.find((p) => p.id === id)?.name ?? id;
-  const picked = chosen ? at.get(chosen) : undefined;
+  const found = chosen ? at.get(chosen) : undefined;
+  // A persona whose work all finished on a refresh has nothing left to list.
+  const picked = found && found.tasks.length > 0 ? found : undefined;
   const listId = useId();
   const total = g.nodes.reduce((n, x) => n + x.tasks.length, 0);
-  const summary = `${g.nodes
-    .filter((n) => n.tasks.length > 0)
-    .map((n) => `${name(n.persona)} ${n.tasks.length}`)
-    .join(", ")}; ${total} open ${total === 1 ? "task" : "tasks"}`;
+  const summary =
+    total === 0
+      ? "Nobody is at work right now"
+      : `${g.nodes
+          .filter((n) => n.tasks.length > 0)
+          .map((n) => `${name(n.persona)} ${n.tasks.length} open`)
+          .join(", ")}`;
+  const list = useRef<HTMLUListElement>(null);
   return (
     <div className="stack">
       <div className="crew-graph panel-sunken" role="group" aria-label={summary}>
@@ -149,9 +155,10 @@ function CrewGraphView({ project, people }: { project: FullProject; people: Pers
             </button>
           );
         })}
+        {total === 0 && <span className="crew-graph-empty t-small" aria-hidden="true">Nobody is at work right now</span>}
       </div>
       {picked && (
-        <ul id={listId} className="crew-held stack" aria-label={`${name(picked.persona)}'s open tasks`}>
+        <ul ref={list} id={listId} className="crew-held stack" aria-label={`${name(picked.persona)}'s open tasks`}>
           {(all ? picked.tasks : picked.tasks.slice(0, FIRST)).map((t) => (
             <li key={t.id}>
               <a className="crew-held-row" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
@@ -162,7 +169,15 @@ function CrewGraphView({ project, people }: { project: FullProject; people: Pers
           ))}
           {!all && picked.tasks.length > FIRST && (
             <li>
-              <button type="button" className="btn btn-quiet crew-more" onClick={() => setAll(true)}>
+              <button
+                type="button"
+                className="btn btn-quiet crew-more"
+                onClick={() => {
+                  setAll(true);
+                  // This button leaves with the click: hand focus to the first row it uncovered.
+                  requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>("a")[FIRST]?.focus());
+                }}
+              >
                 {picked.tasks.length - FIRST} more
               </button>
             </li>

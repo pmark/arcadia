@@ -1206,7 +1206,6 @@ a {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
-  scroll-padding-inline: var(--size-target-min);
 }
 .pane-map-head .tabs[data-more="end"] {
   mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
@@ -4024,6 +4023,13 @@ button.crew-persona {
   :root:not([data-scheme="light"]) .crew-count.nav-badge {
     color: var(--color-ink-inverse);
   }
+}
+.crew-graph-empty {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: var(--space-inset-control);
+  text-align: center;
+  color: var(--color-ink-secondary);
 }
 .crew-held {
   list-style: none;
