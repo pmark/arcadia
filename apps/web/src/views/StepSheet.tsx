@@ -10,6 +10,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Route } from "../components/Route.tsx";
 import { Scope } from "../components/Scope.tsx";
+import { SheetBack } from "../components/BackButton.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
@@ -84,6 +85,7 @@ export function StepSheet({
         <div className="sheet sheet-wide stack-group" role="dialog" aria-modal="true" aria-labelledby="step-title" tabIndex={-1} ref={ref}>
           <div className="spread">
             <span className="row-tight">
+              <SheetBack />
               <Mark brand={brand} size="md" fallback={project?.title ?? code} />
               <span className="t-label">
                 {project?.title ?? ""} · {code}
