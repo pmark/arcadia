@@ -21,7 +21,7 @@ jobs:
           install: true
           cache: true
       - name: Fetch pnpm through Corepack (bounded, retried; #1347)
-        run: mise exec -- bash scripts/ci-fetch-pnpm.sh
+        run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise exec -- pnpm lint
       - name: Validate default agent instruction delivery
@@ -75,7 +75,7 @@ jobs:
           install: true
           cache: true
       - name: Fetch pnpm through Corepack (bounded, retried; #1347)
-        run: mise exec -- bash scripts/ci-fetch-pnpm.sh
+        run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       # tmux-gated tests (describe.skipIf(!tmuxBinary)) skip silently without tmux
       # (#2515). Retry apt up to 3 times (#1697 flake: apt can exit 100).
@@ -139,7 +139,7 @@ jobs:
           install: true
           cache: true
       - name: Fetch pnpm through Corepack (bounded, retried; #1347)
-        run: mise exec -- bash scripts/ci-fetch-pnpm.sh
+        run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise exec -- pnpm build:artifacts
       - run: mise exec -- pnpm dashboard:build
@@ -156,7 +156,7 @@ jobs:
           install: true
           cache: true
       - name: Fetch pnpm through Corepack (bounded, retried; #1347)
-        run: mise exec -- bash scripts/ci-fetch-pnpm.sh
+        run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise exec -- pnpm build:artifacts
       - name: Cache Next build cache

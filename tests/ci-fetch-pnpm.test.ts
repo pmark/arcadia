@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 // #1347: a CI job stalled after "Corepack is about to download .../pnpm-11.7.0.tgz" until its
-// 10-minute limit. scripts/ci-fetch-pnpm.sh fetches pnpm with a bound per attempt and retries.
+// 10-minute limit. .github/scripts/ci-fetch-pnpm.sh fetches pnpm with a bound per attempt and retries.
 const root = path.resolve(__dirname, "..");
-const script = path.join(root, "scripts/ci-fetch-pnpm.sh");
+const script = path.join(root, ".github/scripts/ci-fetch-pnpm.sh");
 const hasTimeout = spawnSync("timeout", ["--version"]).status === 0;
 
 let bin: string;
@@ -39,7 +39,7 @@ esac
   return { status: r.status, out: `${r.stdout}${r.stderr}`, calls, ms: Date.now() - started };
 }
 
-describe.skipIf(!hasTimeout)("scripts/ci-fetch-pnpm.sh (#1347)", () => {
+describe.skipIf(!hasTimeout)(".github/scripts/ci-fetch-pnpm.sh (#1347)", () => {
   it("enables pnpm without a download prompt and succeeds on the first fetch", () => {
     const r = run(["ok"]);
     expect(r.status).toBe(0);
@@ -70,7 +70,7 @@ describe("CI workflow fetches pnpm before every install (#1347)", () => {
 
   it.each(jobs.map(([name]) => name))("job %s runs the bounded fetch, not a bare corepack enable, before pnpm install", (name) => {
     const runs = (workflow.jobs[name].steps ?? []).map((s) => s.run ?? "");
-    const fetch = runs.findIndex((r) => r.includes("bash scripts/ci-fetch-pnpm.sh"));
+    const fetch = runs.findIndex((r) => r.includes("bash .github/scripts/ci-fetch-pnpm.sh"));
     expect(fetch).toBeGreaterThanOrEqual(0);
     expect(fetch).toBeLessThan(runs.findIndex((r) => r.includes("pnpm install")));
     expect(runs.some((r) => /corepack enable/.test(r))).toBe(false);
