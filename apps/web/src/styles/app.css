@@ -1199,6 +1199,33 @@ a {
 .pane-map-head {
   flex-wrap: nowrap;
 }
+/* Five views in one pill: on a narrow phone the pill scrolls sideways (the chosen one kept in view) and never runs under the close button. */
+.pane-map-head .tabs {
+  min-inline-size: 0;
+  gap: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.pane-map-head .tabs[data-more="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs[data-more="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs[data-more="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs::-webkit-scrollbar {
+  display: none;
+}
+.pane-map-head .tabs .seg-item {
+  flex: 1 0 auto;
+  padding-inline: var(--space-gap-related);
+}
+.pane-map-head > .btn {
+  flex: none;
+}
 @media (max-width: 900px) {
   .project[data-pane="map"] .pane-talk {
     display: none;
@@ -3945,11 +3972,11 @@ span.learned-mark {
 .crew-graph {
   position: relative;
   aspect-ratio: 1;
+  max-inline-size: 28rem;
+  inline-size: 100%;
+  margin-inline: auto;
   padding: 0;
   overflow: hidden;
-}
-.crew-graph[data-phone] {
-  aspect-ratio: 4 / 5;
 }
 .crew-edges {
   position: absolute;
@@ -3961,42 +3988,111 @@ span.learned-mark {
   stroke: var(--color-line-strong);
   stroke-width: 1.5;
 }
-.crew-edges line[data-kind="holds"] {
-  stroke: var(--color-line-subtle);
-  stroke-width: 2;
-}
-.crew-edges line[data-kind="needs"] {
-  stroke-dasharray: 4 4;
-}
 .crew-node {
   position: absolute;
   transform: translate(-50%, -50%);
 }
+/* Centred on the plate, not on plate + name: the lines meet the plate's middle. */
 .crew-persona {
   display: grid;
   justify-items: center;
-  gap: var(--space-gap-tight);
-  pointer-events: none;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  translate: 0 calc(1lh / 2);
+  min-inline-size: var(--size-target-min);
+}
+.crew-persona[data-above] {
+  translate: 0 calc(-1lh / 2);
+}
+.crew-persona[data-above] .t-label {
+  order: -1;
+}
+button.crew-persona {
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.crew-plate {
+  position: relative;
+  display: inline-grid;
 }
 .crew-persona .insignia-plate {
   background: var(--color-surface-raised);
 }
+.crew-persona[aria-expanded="true"] .insignia-plate {
+  box-shadow: 0 0 0 2px var(--color-ink-primary);
+}
+.crew-persona[data-lead] .insignia-plate {
+  box-shadow: inset 0 0 0 1px var(--color-line-strong);
+}
 .crew-persona .t-label {
-  background: var(--color-surface-sunken);
+  background: var(--color-surface-raised);
   border-radius: var(--radius-round);
   padding: 0 var(--space-gap-tight);
+  white-space: nowrap;
 }
-.crew-graph .crew-task:hover,
-.crew-graph .crew-task:focus-visible {
-  background: var(--color-surface-raised);
+/* The count rides the plate's shoulder; amber (nav-badge) only when something needs the operator. Never drawn at zero. */
+.crew-count {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -8px;
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding-inline: 4px;
+  border-radius: var(--radius-round);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-inverse);
+  background: var(--color-ink-primary);
+}
+.crew-count.nav-badge {
+  background: var(--color-status-attention);
+  color: var(--color-ink-primary);
+}
+:root[data-scheme="dark"] .crew-count.nav-badge {
+  color: var(--color-ink-inverse);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .crew-count.nav-badge {
+    color: var(--color-ink-inverse);
+  }
 }
 .crew-graph-empty {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: var(--space-inset-control);
+  inset-inline: 0;
+  inset-block-end: var(--space-inset-control);
   text-align: center;
   color: var(--color-ink-secondary);
+}
+.crew-held {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+}
+.crew-held-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-block-size: var(--size-target-min);
+  padding-inline: var(--space-gap-tight);
+  border-radius: var(--radius-control);
+  color: inherit;
+  text-decoration: none;
+}
+.crew-more {
+  color: var(--color-ink-secondary);
+}
+.crew-held-row:hover,
+.crew-held-row:focus-visible {
+  background: var(--color-surface-raised);
 }
 
 /* ---------- Session: queued notes above the field, latest steps first ---------- */

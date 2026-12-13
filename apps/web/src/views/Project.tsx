@@ -121,13 +121,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
       {pane === "map" && (
         <aside className="panel side stack pane-map" aria-label="Project views">
           <div className="row pane-map-head">
-            <nav className="seg tabs grow" role="tablist" aria-label="Views">
-              {VIEWS.map((t) => (
-                <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>
-                  {VIEW_WORD[t]}
-                </a>
-              ))}
-            </nav>
+            <ViewTabs slug={slug} tab={tab} />
             <button type="button" className="btn btn-quiet" onClick={() => {
                 // Leave Docs or Crew in the address and a reload would open them again.
                 if (tab !== "map") go({ name: "project", slug, tab: "map", sheet });
@@ -187,6 +181,47 @@ function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[];
         </span>
       )}
     </a>
+  );
+}
+
+/**
+ * The views pill. On a narrow phone the five names don't fit: the pill scrolls
+ * sideways, keeps the chosen one in view, and fades the edge that has more
+ * (data-more), so nothing runs under the close button or reads as cut off.
+ */
+function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const chosen = el.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (chosen && el.scrollWidth > el.clientWidth) {
+      const left = chosen.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+      if (left < el.scrollLeft || left + chosen.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left - (el.clientWidth - chosen.offsetWidth) / 2;
+    }
+    const mark = () => {
+      const start = el.scrollLeft > 2;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      if (start || end) el.dataset.more = start && end ? "both" : start ? "start" : "end";
+      else delete el.dataset.more;
+    };
+    mark();
+    el.addEventListener("scroll", mark, { passive: true });
+    const seen = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(mark);
+    seen?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", mark);
+      seen?.disconnect();
+    };
+  }, [tab]);
+  return (
+    <nav ref={strip} className="seg tabs grow" role="tablist" aria-label="Views">
+      {VIEWS.map((t) => (
+        <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>
+          {VIEW_WORD[t]}
+        </a>
+      ))}
+    </nav>
   );
 }
 
