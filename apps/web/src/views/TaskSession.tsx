@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OperatorError, type LoopTask, type Persona, type SessionEntry, type TaskNote, type TaskSession } from "../contract/operator.ts";
 import { useRead, useRefreshEvery, useWrite, type Read } from "../client/data.tsx";
 import { href } from "../client/router.ts";
@@ -131,6 +131,56 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
   );
 }
 
+/**
+ * New lines in the session arrive with a spring and, when the operator is
+ * already at the newest line, the list glides up to keep them in view. Lines
+ * already there on first draw don't animate; someone reading further up is
+ * never pulled down. Reduced motion: no spring, and the list jumps instead.
+ */
+function useArrivals(list: React.RefObject<HTMLOListElement | null>, end: React.RefObject<HTMLDivElement | null>) {
+  const seen = useRef<WeakSet<Element> | null>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const el = end.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    // A little slack: a line or two above the very end still counts as following along.
+    const io = new IntersectionObserver(([entry]) => {
+      atEnd.current = entry.isIntersecting;
+    }, { rootMargin: "0% 0% 25% 0%" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [end]);
+  useLayoutEffect(() => {
+    const ol = list.current;
+    if (!ol) return;
+    const first = seen.current === null;
+    const known = (seen.current ??= new WeakSet());
+    const children = Array.from(ol.children);
+    // Lines that appear above every known line were unfolded ("Show the whole session"), not sent.
+    const firstKnown = children.findIndex((li) => known.has(li));
+    const fresh = children.filter((li, i) => !known.has(li) && !first && (firstKnown < 0 || i > firstKnown));
+    for (const li of children) known.add(li);
+    if (!fresh.length) return;
+    const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // A handful of lines spring in; a whole batch at once (a reload, a long gap) just appears.
+    if (!still && fresh.length <= ARRIVAL_BATCH) {
+      for (const li of fresh) {
+        li.classList.add("msg-enter");
+        const done = (e: Event) => {
+          if (e.target !== li) return;
+          li.classList.remove("msg-enter");
+          li.removeEventListener("animationend", done);
+        };
+        li.addEventListener("animationend", done);
+      }
+    }
+    if (atEnd.current) end.current?.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
+  });
+}
+
+/** More new lines than this at once is a load, not an arrival: they appear without the spring. */
+const ARRIVAL_BATCH = 3;
+
 /** How many of the latest entries the session shows before "Show the whole session". */
 const RECENT = 6;
 
@@ -156,6 +206,11 @@ export function timeline(entries: SessionEntry[], notes: TaskNote[]): Item[] {
 
 function SessionBody({ session, who, people, slug, task }: { session: TaskSession; who: string; people: Persona[]; slug: string; task: LoopTask }) {
   const [all, setAll] = useState(false);
+  // An edit in progress outlives its note's queue: if the worker reads the note first, the words aren't lost.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const list = useRef<HTMLOListElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  useArrivals(list, end);
   if (!session.found) {
     return (
       <p className="t-small" style={{ margin: 0 }}>
@@ -167,8 +222,6 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
   const notes = session.notes ?? [];
   const items = timeline(session.entries, notes);
   const hidden = all ? 0 : Math.max(0, items.length - RECENT);
-  // An edit in progress outlives its note's queue: if the worker reads the note first, the words aren't lost.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const queued = notes.filter((n) => n.state === "queued" || drafts[n.id] !== undefined);
   const draftFor = (noteId: string) => (text: string | null) =>
     setDrafts((all) => {
@@ -185,7 +238,7 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
         </button>
       )}
       {all && session.truncated && <p className="t-small" style={{ margin: 0 }}>The very first steps are too long ago to show.</p>}
-      <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} role="log" aria-label={`${who}'s session`}>
+      <ol ref={list} className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} role="log" aria-label={`${who}'s session`}>
         {items.slice(hidden).map((item) =>
           item.kind === "note" ? (
             <NoteBubble key={item.note.id} note={item.note} who={who} />
@@ -206,6 +259,7 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
           <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} draft={drafts[note.id] ?? null} setDraft={draftFor(note.id)} />
         ))}
       </ol>
+      <div ref={end} className="convo-end" />
       <Resume slug={slug} task={task} who={who} session={session} />
     </>
   );

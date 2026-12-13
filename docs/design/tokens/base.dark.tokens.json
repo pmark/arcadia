@@ -6,23 +6,23 @@
       "canvas": {
         "$value": {
           "colorSpace": "srgb",
-          "components": [0.0471, 0.0588, 0.1137],
-          "hex": "#0c0f1d"
+          "components": [0.0902, 0.1059, 0.1804],
+          "hex": "#171b2e"
         }
       },
       "panel": {
         "$value": {
           "colorSpace": "srgb",
-          "components": [0.0471, 0.0431, 0.0588],
-          "hex": "#0c0b0f",
-          "alpha": 0.82
+          "components": [0.1216, 0.1176, 0.1529],
+          "hex": "#1f1e27",
+          "alpha": 0.86
         }
       },
       "raised": {
         "$value": {
           "colorSpace": "srgb",
-          "components": [0.0627, 0.0588, 0.0745],
-          "hex": "#100f13",
+          "components": [0.1569, 0.1529, 0.1922],
+          "hex": "#282731",
           "alpha": 0.92
         }
       },
@@ -53,8 +53,8 @@
       "featured": {
         "$value": {
           "colorSpace": "srgb",
-          "components": [0.102, 0.0941, 0.2196],
-          "hex": "#1a1838",
+          "components": [0.1686, 0.1569, 0.3373],
+          "hex": "#2b2856",
           "alpha": 0.92
         }
       }
