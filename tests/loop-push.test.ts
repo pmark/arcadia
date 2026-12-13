@@ -198,6 +198,17 @@ describe("review follow-ups", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("logs a partly sent digest, naming the backend that failed", async () => {
+    const api = new LoopApi(tempDir(), {});
+    const { impl } = fakeFetch(400);
+    const lines: string[] = [];
+    const config = { ...api.store.readConfig(), push: { ntfy: { enabled: true, server: "https://ntfy.sh", topic: "t1", token: null }, pushover: { enabled: false, user: null, token: null } } };
+    const notify = loopDigestNotifier(config, { stateDir: api.store.stateDir, workspace: null, fetchImpl: impl, log: (line) => lines.push(line) })!;
+    await expect(notify(batch, [card({})])).rejects.toThrow(/ntfy answered 400/);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^Digest batch_1 \(1 card\): ".*": Not sent through ntfy/);
+  });
+
   it("a failed send doesn't count against the duplicate window", async () => {
     const dir = tempDir();
     let fail = true;
