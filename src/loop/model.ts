@@ -403,6 +403,16 @@ export function planInTheWay(project: LoopProject, plan: LoopPlan): LoopPlan | n
   return null;
 }
 
+/** The project's held plan, said plainly, when other plans are the only thing in the way; else null. */
+export function heldReason(project: LoopProject): string | null {
+  for (const plan of project.plans) {
+    if (plan.status !== "approved" || !nextReadyTaskIn(project, plan.id)) continue;
+    const inTheWay = planInTheWay(project, plan);
+    if (inTheWay) return `"${plan.title}" waits for "${inTheWay.title}", which works the same part of the project`;
+  }
+  return null;
+}
+
 /**
  * The next task the loop may start for this project: in an approved plan, in
  * plan priority then task order, status ready, all dependencies done.

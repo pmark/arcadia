@@ -14,6 +14,7 @@ import {
   createProject,
   draftPlan,
   nextReadyTask,
+  heldReason,
   planInTheWay,
   nextReadyTaskIn,
   promoteProposal,
@@ -799,10 +800,10 @@ export class LoopApi {
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
       if (!next) return { plan, launch: null, note: nothingToStart(project, planId) };
-      const inTheWay = planInTheWay(project, plan);
-      if (inTheWay) return { plan, launch: null, note: `Started, and waiting its turn: "${inTheWay.title}" is working on the same part of ${project.title}, and two plans there at once would edit the same files. Autopilot starts it when that step finishes, or press Start again then.` };
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+      const inTheWay = planInTheWay(project, plan);
+      if (inTheWay) return { plan, launch: null, note: heldNote(project, inTheWay) };
       const railRefusal = launchRefusal(full, project, this.clock());
       if (railRefusal) return { plan, launch: null, note: `Approved, but nothing started: ${railRefusal}` };
       try {
@@ -848,7 +849,7 @@ export class LoopApi {
       openProposals: project.proposals.filter((proposal) => proposal.status === "exploring").length,
       openCards: cards.filter((card) => card.project === project.slug && isOpen(card)).length,
       next: next ? { planId: next.plan.id, taskId: next.task.id, title: next.task.title, persona: next.task.persona } : null,
-      blockedBy: cap.ok ? (next ? null : "no ready task in an approved plan") : cap.reason
+      blockedBy: cap.ok ? (next ? null : heldReason(project) ?? "no ready task in an approved plan") : cap.reason
     };
   }
 }
@@ -867,6 +868,11 @@ export function startPlanRefusal(plan: LoopPlan): string | null {
   if (plan.status === "done") return `"${plan.title}" is already done.`;
   if (HAND_LAUNCHED_SOURCES.has(plan.source?.kind ?? "")) return `"${plan.title}" holds work you start one step at a time; start its steps from where they live.`;
   return null;
+}
+
+/** Why an approved plan with a ready step didn't start: another plan works the same part of the project. */
+function heldNote(project: LoopProject, inTheWay: LoopPlan): string {
+  return `Approved, but nothing started yet: "${inTheWay.title}" is working on the same part of ${project.title}, and two plans there at once would edit the same files. When its step finishes, Autopilot (if on) or another Start press begins this one.`;
 }
 
 function nothingToStart(project: LoopProject, planId: string): string {
