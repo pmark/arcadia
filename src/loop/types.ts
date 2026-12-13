@@ -131,6 +131,16 @@ export interface WorkReport {
   decisions?: string[];
   /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
   deferred?: string[];
+  /** Project skills it created or updated in its change (skills.ts). */
+  skills?: SkillChange[];
+}
+
+/** A project skill a worker wrote, in its own pull request (skills.ts). */
+export interface SkillChange {
+  name: string;
+  action: "created" | "updated";
+  /** What it learned, in a line. */
+  summary: string;
 }
 
 /** One step of a finished plan, as the close-out shows it. */
@@ -159,6 +169,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** Project skills the plan's workers created or updated; absent on older close-outs. */
+  skills?: SkillChange[];
   /** The exploring proposals opened for the deferred items. */
   proposalIds: string[];
 }

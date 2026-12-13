@@ -181,6 +181,7 @@ function reportFacts(attempt: Attempt, who: string): string[] {
   if (unmet.length) facts.push(`Not fully met: ${unmet.map((check) => `“${clip(check.criterion, 160)}” (${check.met})`).join("; ")}`);
   if (report?.concerns?.length) facts.push(`Concerns: ${report.concerns.map((line) => clip(line, 200)).join("; ")}`);
   if (report?.deviations?.length) facts.push(`Did differently: ${report.deviations.map((line) => clip(line, 200)).join("; ")}`);
+  if (report?.skills?.length) facts.push(`Skills it kept for next time: ${report.skills.map((skill) => `${skill.name} (${skill.action})`).join(", ")}`);
   return facts;
 }
 
@@ -206,6 +207,7 @@ export function closeoutReport(plan: ClosedPlan): CoordinatorReport {
     `The plan “${plan.title}” is finished: ${closeout.headline}`,
     ...(closeout.concerns.length ? [`Concerns: ${closeout.concerns.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.decisions.length ? [`Decisions: ${closeout.decisions.map((line) => clip(line, 200)).join("; ")}`] : []),
+    ...(closeout.skills?.length ? [`Skills learned: ${closeout.skills.map((skill) => `${skill.name} (${skill.action})`).join(", ")}`] : []),
     ...(closeout.deferred.length ? [`Saved as proposals for later: ${closeout.deferred.map((line) => clip(line, 120)).join("; ")}`] : [])
   ];
   const text = [

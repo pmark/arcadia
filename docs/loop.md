@@ -135,6 +135,15 @@ Borrowed from PAUL (github.com/ChristopherKahler/paul): its UNIFY close-out, its
 - **Sort the failure.** A failed worker may give `cause`: `code` (retried quietly as before), `spec` (the step's Done when must change first), `intent` (the step asks for the wrong thing) or `blocked` (access, a tool or a service). Anything but `code` goes to the operator at once with a card that says which, instead of burning attempts on a plan that is wrong. Missing information is still a `needs-you` question, never a guess.
 - **Close-out.** When a plan's last step settles, the loop writes `plan.closeout` once, with no model call: the plan's and each step's Done when as the workers checked them (a line no worker checked reads "Not checked", never met), concerns, decisions, and one exploring proposal per deferred idea in the plan's module. The plan sheet shows it as "How it went" while the plan is done, and Rowan reports it once, on its own, when the plan closes (often when the last PR merges). A plan that closes again gets a fresh close-out; an idea already saved isn't saved twice.
 
+### Project skills: workers keep their own
+
+Borrowed from Hermes Agent (github.com/NousResearch/hermes-agent), whose agent writes and improves its own skills after hard tasks. Code: `src/loop/skills.ts`.
+
+- A project's skills are its procedural memory ("how to do this kind of task here"), beside `docs/` (what is true). They live in the project repo at `.agents/skills/<name>/SKILL.md` (Codex reads it) with a link at `.claude/skills/<name>` (Claude Code reads it).
+- Every brief lists the project's skills by name and description, so a worker reads the one that covers its task first.
+- A worker that may change the repo keeps a skill when the task taught it something the next worker needs: a hard-won technique or fix, an operator's correction, or a skill that proved wrong. It patches the skill it used before creating one, names new skills for a class of work, never writes up failed attempts, and keeps secrets out. It lists them in its report's `skills`.
+- Unlike Hermes, nothing is written outside a reviewed change: the skill rides in the worker's pull request and merges with the code or not at all. The done card, Rowan's report and the plan's close-out ("Skills learned") say which skills changed.
+
 ### Telling a running worker something
 
 The operator can say something to a worker while it works: in the task session ("Tell Ellis"), or by asking Rowan in the Project's conversation (`tell_worker`, on the operator's own words). A running worker takes it as a note; a stopped one picks its session back up with it, as before (Resume).

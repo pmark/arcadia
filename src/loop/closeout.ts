@@ -20,12 +20,15 @@ import {
   type LoopProject,
   type LoopTask,
   type PlanCloseout,
+  type SkillChange,
   type WorkReport
 } from "./types.js";
 
 const MAX_ITEMS = 12;
 const MAX_TEXT = 400;
 const MET = ["yes", "partly", "no"] as const;
+/** A skill folder name: lowercase words joined by hyphens. */
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const clip = (text: string, max = MAX_TEXT) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -46,7 +49,15 @@ export function parseWorkReport(value: unknown): WorkReport | undefined {
       .map((item) => ({ criterion: clip(String(item.criterion).trim()), met: item.met as CriterionCheck["met"], evidence: clip(typeof item.evidence === "string" ? item.evidence.trim() : "") }))
       .slice(0, MAX_ITEMS)
     : [];
+  const skills = Array.isArray(record.skills)
+    ? record.skills
+      .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+      .filter((item) => typeof item.name === "string" && SKILL_NAME.test(item.name) && (item.action === "created" || item.action === "updated"))
+      .map((item) => ({ name: String(item.name), action: item.action as SkillChange["action"], summary: clip(typeof item.summary === "string" ? item.summary.trim() : "", 200) }))
+      .slice(0, MAX_ITEMS)
+    : [];
   const report: WorkReport = {
+    ...(skills.length > 0 ? { skills } : {}),
     ...(checks.length > 0 ? { checks } : {}),
     ...optional("concerns", lines(record.concerns)),
     ...optional("deviations", lines(record.deviations)),
@@ -80,6 +91,11 @@ export function concernLines(report: WorkReport | undefined): string[] {
   for (const check of unmetChecks(report)) out.push(`Not fully met (${check.met}): ${check.criterion}${check.evidence ? ` (${check.evidence})` : ""}`);
   for (const concern of report?.concerns ?? []) out.push(`Concern: ${concern}`);
   return out;
+}
+
+/** The plain lines a done card adds for skills the worker kept. Empty when it kept none. */
+export function skillLines(report: WorkReport | undefined): string[] {
+  return (report?.skills ?? []).map((skill) => `Skill ${skill.action}: ${skill.name}${skill.summary ? ` (${skill.summary})` : ""}`);
 }
 
 /** The card title and the first body line for a failure, by where it lives. */
@@ -145,11 +161,19 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   const decisions = unique(reports.flatMap((report) => report?.decisions ?? []));
   // Ideas an earlier close of this plan saved stay listed, so the headline and the list agree.
   const deferred = unique([...savedBefore, ...reports.flatMap((report) => report?.deferred ?? [])]);
+  // One line per skill: the latest change to it wins, and a skill created then updated still reads as created.
+  const skillsByName = new Map<string, SkillChange>();
+  for (const change of reports.flatMap((report) => report?.skills ?? [])) {
+    const before = skillsByName.get(change.name);
+    skillsByName.set(change.name, before?.action === "created" ? { ...change, action: "created" } : change);
+  }
+  const skills = [...skillsByName.values()];
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
   const parts = [
     `${done} of ${steps.length} step${steps.length === 1 ? "" : "s"} done${skipped > 0 ? `, ${skipped} skipped` : ""}`,
     concerns.length > 0 ? `${concerns.length} concern${concerns.length === 1 ? "" : "s"}` : "no concerns",
+    ...(skills.length > 0 ? [`${skills.length} skill${skills.length === 1 ? "" : "s"} learned`] : []),
     ...(deferred.length > 0 ? [`${deferred.length} idea${deferred.length === 1 ? "" : "s"} saved for later`] : [])
   ];
   return {
@@ -159,7 +183,8 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
     steps,
     concerns,
     decisions,
-    deferred
+    deferred,
+    ...(skills.length > 0 ? { skills } : {})
   };
 }
 

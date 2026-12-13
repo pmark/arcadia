@@ -97,6 +97,15 @@ export interface WorkReport {
   deviations?: string[];
   decisions?: string[];
   deferred?: string[];
+  /** Project skills it created or updated in its pull request. */
+  skills?: SkillChange[];
+}
+
+/** A project skill a worker wrote (copies src/loop/types.ts). */
+export interface SkillChange {
+  name: string;
+  action: "created" | "updated";
+  summary: string;
 }
 
 /** A worker's doubts about finished work: concerns, or a criterion it checked and didn't fully meet (src/loop/closeout.ts hasConcerns). */
@@ -115,6 +124,7 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  skills?: SkillChange[];
   proposalIds: string[];
 }
 

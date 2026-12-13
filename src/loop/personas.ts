@@ -4,6 +4,7 @@
  * short brief, not an authority: it shapes how the worker approaches the task.
  * Roles follow docs/arcadia-semantics.md.
  */
+import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
@@ -109,6 +110,8 @@ export interface BriefInput {
   memoryIndex?: string | null;
   /** Pictures on cards are on (ARCADIA_CARD_ARTIFACTS=1): tell the worker how to show its work. */
   artifacts?: boolean;
+  /** The project's skills; read from its repo when absent. */
+  skills?: ProjectSkill[];
 }
 
 /**
@@ -156,6 +159,7 @@ export function buildPersonaBrief(input: BriefInput): string {
   if (input.history && input.history.length > 0) {
     lines.push("## Earlier on this task", ...input.history.map((line) => `- ${line}`), "");
   }
+  lines.push(...skillsBrief(input.skills === undefined ? listProjectSkills(project.repoPath) : input.skills, persona.mutates));
   lines.push(
     "## Project memory",
     memory ?? `No memory index yet at ${project.memoryIndex}. If you learn something a later worker needs, create it and add one line per note.`,
@@ -164,8 +168,8 @@ export function buildPersonaBrief(input: BriefInput): string {
     "## How to finish",
     "Before you say done, check your work fresh: re-read the files you changed and re-run each check now, not from memory. Compare the result with each acceptance criterion word by word: close is not met.",
     "End by writing exactly one JSON object on the last line of your output, with no code fence:",
-    "{\"kind\":\"done\",\"summary\":\"…\",\"links\":[\"https://…\"],\"report\":{\"checks\":[{\"criterion\":\"<each acceptance criterion, as written>\",\"met\":\"yes\",\"evidence\":\"<what you ran or read, and what it showed>\"}],\"concerns\":[],\"deviations\":[],\"decisions\":[],\"deferred\":[]}}",
-    "In report: met is yes, partly or no. concerns: any doubt about the finished work; never say a plain done while you have one. deviations: what you did differently from this task as written, and why. decisions: choices later work should know. deferred: things worth doing that are outside this task; each becomes a proposal. Leave a list empty when you have nothing for it. If your task bears on a line of the whole plan's done-when, check that line too, word for word as written.",
+    "{\"kind\":\"done\",\"summary\":\"…\",\"links\":[\"https://…\"],\"report\":{\"checks\":[{\"criterion\":\"<each acceptance criterion, as written>\",\"met\":\"yes\",\"evidence\":\"<what you ran or read, and what it showed>\"}],\"concerns\":[],\"deviations\":[],\"decisions\":[],\"deferred\":[],\"skills\":[]}}",
+    "In report: met is yes, partly or no. concerns: any doubt about the finished work; never say a plain done while you have one. deviations: what you did differently from this task as written, and why. decisions: choices later work should know. deferred: things worth doing that are outside this task; each becomes a proposal. skills: each project skill you created or updated, as {\"name\":\"<skill>\",\"action\":\"created\" or \"updated\",\"summary\":\"<what it now says, in a line>\"}. Leave a list empty when you have nothing for it. If your task bears on a line of the whole plan's done-when, check that line too, word for word as written.",
     "or, when only the operator can decide something (including information you need that isn't in the repo or this brief: ask, don't guess):",
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
     "or, when you could not finish:",
