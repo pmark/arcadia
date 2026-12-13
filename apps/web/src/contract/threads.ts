@@ -259,7 +259,7 @@ const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, 
 function titleOf(about: About, ctx: ThreadContext): string {
   switch (about.kind) {
     case "card":
-      return ctx.cards.find((c) => c.id === about.id)?.title.replace(KIND_PREFIX, "") ?? "A card";
+      return ctx.cards.find((c) => c.id === about.id)?.title.replace(KIND_PREFIX, "").trim() || "A card";
     case "task":
       return ctx.tasks.find((t) => t.id === about.id)?.title ?? "A task";
     case "step": {

@@ -171,7 +171,9 @@ export function RoomView({
   const toggle = (t: ThreadSummary) => show(open === t.key ? null : t.key);
   const putBack = (threads: ThreadSummary[]) => {
     setUndo(null);
-    void Promise.all(threads.map((t) => source.unmarkThreadSeen?.(slug, t.key))).then(bump, () => {});
+    if (!source.unmarkThreadSeen) return;
+    // Each one on its own: one failure still refreshes the room for the rest.
+    void Promise.allSettled(threads.map((t) => source.unmarkThreadSeen!(slug, t.key))).then(bump);
   };
   // The ✓ N row: finished work in one place, put away with one press (each thread seen and cleared, for every client).
   const shipped = shippedThreads(summaries, (t) => answeredByYou(t, (id) => cardsById.get(id))).filter((t) => t.key !== open);
@@ -179,8 +181,8 @@ export function RoomView({
     if (!source.markThreadSeen) return;
     const list = shipped;
     setShippedOpen(false);
-    setUndo({ title: list.map((t) => t.title).join(", "), threads: list });
-    void Promise.all(list.map((t) => source.markThreadSeen!(slug, t.key, { clear: true }))).then(bump, () => {});
+    if (source.unmarkThreadSeen) setUndo({ title: titlesOf(list), threads: list });
+    void Promise.allSettled(list.map((t) => source.markThreadSeen!(slug, t.key, { clear: true }))).then(bump);
   };
 
   // The row a thread holds while open (design/room.ts roomThreads): the row it
@@ -334,11 +336,11 @@ export function RoomView({
                 className="thread-open"
                 aria-expanded={shippedOpen}
                 onClick={() => setShippedOpen((v) => !v)}
-                aria-label={`Finished, ${shipped.length}: ${shipped.map((t) => t.title).join(", ")}`}
+                aria-label={`Finished, ${shipped.length}: ${titlesOf(shipped)}`}
               >
                 <StatusGlyph status="done" size="xs" />
                 <span className="room-shipped-count">{shipped.length}</span>
-                <span className="thread-title room-shipped-titles">{shipped.map((t) => t.title).join(", ")}</span>
+                <span className="thread-title room-shipped-titles">{titlesOf(shipped)}</span>
               </button>
               {source.markThreadSeen && (
                 <button type="button" className="btn btn-quiet room-shipped-clear" onClick={clearShipped} aria-label={`Mark all ${shipped.length} seen`} title="Mark all seen">
@@ -585,6 +587,12 @@ function ListGlyph() {
       <path d="M2.5 4 H13.5 M2.5 8 H13.5 M2.5 12 H13.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
+}
+
+/** The first few titles, for the ✓ N row and its undo (the count says how many). */
+function titlesOf(list: ThreadSummary[], max = 3): string {
+  const head = list.slice(0, max).map((t) => t.title).join(", ");
+  return list.length > max ? `${head}, …` : head;
 }
 
 /** ✓ : mark all seen. */
