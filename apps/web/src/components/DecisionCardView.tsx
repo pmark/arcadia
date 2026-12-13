@@ -53,6 +53,10 @@ export function DecisionCardView({
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
   const sealed = !!card.answer;
+  // Answered elsewhere (another device, voice, Arcadia) while one waited here: the waiting one is dropped, never sent.
+  useEffect(() => {
+    if (sealed && soon && soon.kind !== "sending") undoAnswer(card.id);
+  }, [sealed, soon, card.id]);
   const status = card.answer?.by === "arcadia" ? "idle" : sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
   // DESIGN.md §6.4: up to four options. If the loop sends more, keep the
   // recommended one in view; the rest stay reachable behind "More".

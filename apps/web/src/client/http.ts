@@ -14,7 +14,9 @@ export function createHttpSource(base = ""): OperatorSource {
       method: def.method,
       // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
       headers: def.method === "POST" ? { "content-type": "application/json" } : undefined,
-      body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined
+      body: def.method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+      // A card answer is small and may be sent as the page goes away (client/answerSoon.ts): let it outlive the page.
+      keepalive: name === "answerCard"
     });
     let json: { error?: string; message?: string };
     try {
