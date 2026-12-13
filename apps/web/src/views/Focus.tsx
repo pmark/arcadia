@@ -236,7 +236,7 @@ function Stage({
 
   const label = chosen ? "In focus" : "Do this next";
   const nextButton = pick && !(stage.kind === "step" && stage.step.code === pick.code) && (
-    <a className="btn" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
+    <a className="btn btn-wrap" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
       Next: {pick.code} {pick.title}
     </a>
   );
