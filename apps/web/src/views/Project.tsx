@@ -51,7 +51,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     const narrow = typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches;
     if (threadShowsRoom(sheet, narrow)) setPane("talk");
-  }, [threadOpen, tab]);
+  }, [threadOpen, sheet?.id, tab]);
   // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
   // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
   // One pending focus move at a time, dropped if another choice or a navigation comes first.
