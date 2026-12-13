@@ -24,12 +24,11 @@ tags: [agent-workflows, automation]
 | Who uses it | A builder in Claude Code, shipping software, campaigns or automations | One person, with an agent that runs on any model | A solo operator with a portfolio of projects |
 | Typical scenario | Plan, apply and close one piece of work at a time | A personal agent on a laptop or server, reached by terminal or chat apps, that runs scheduled jobs and writes its own skills | Workers build and maintain many projects in parallel; the operator decides (the design, not proven at scale) |
 
-✅ **Done, from PAUL** ([#3521](https://github.com/pmark/arcadia/pull/3521)): each plan now closes with a planned-against-actual record, workers can finish "done, with concerns", and a failing worker can name the cause (code, spec, intent or blocked), so only code failures retry quietly. Tested with a fake worker only.
+✅ **Done, from PAUL** ([#3521](https://github.com/pmark/arcadia/pull/3521)): each plan now closes with a planned-against-actual record, workers can finish "done, with concerns", and a failing worker can name the cause (code, spec, intent or blocked), so spec, intent and blocked failures go to the operator. Tested with a fake worker only.
 
-📐 **Proposed, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested, not merged): workers keep project skills in reviewed pull requests, and a private Telegram bot carries typed and voice messages to Rowan, Arcadia's coordinator.
+🔎 **Checked, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested, not merged): workers keep project skills in reviewed pull requests, and a private Telegram bot carries typed and voice messages to Rowan, Arcadia's coordinator.
 
 ## What is not done
 
 - ❓ #3522 is not merged. The Telegram bot is off by default and has not run against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
 - ❓ No worker has written a report or skill in real use. No owner assigned.
-
