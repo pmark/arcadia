@@ -703,9 +703,11 @@ export interface OperatorSource {
   /**
    * The plan queue: moves a plan one place up or down, or to the top. Autopilot
    * takes the next step from the first started plan that has one. Returns the
-   * queue (plans not done and not hand-launched) in its new order.
+   * queue (plans not done and not hand-launched) in its new order. With
+   * `past`, up lands just before that plan and down just after it: a view
+   * showing part of the queue moves a plan past the neighbour it shows.
    */
-  movePlan(slug: string, planId: string, to: PlanMove): Promise<LoopPlan[]>;
+  movePlan(slug: string, planId: string, to: PlanMove, past?: string | null): Promise<LoopPlan[]>;
   /** Pauses a started plan: no next step starts until Start (Resume). A running step finishes. */
   pausePlan(slug: string, planId: string): Promise<LoopPlan>;
   /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */

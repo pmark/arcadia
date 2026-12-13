@@ -118,9 +118,11 @@ export const ROUTES = {
     method: "POST",
     path: "/projects/:slug/plans/:id/move",
     call: (s, pr, _q, b) => {
-      const to = (b as Record<string, unknown> | null)?.to;
+      const body = (b ?? {}) as Record<string, unknown>;
+      const to = body.to;
       if (typeof to !== "string" || !(PLAN_MOVES as readonly string[]).includes(to)) throw new OperatorError("invalid", `to must be one of ${PLAN_MOVES.join(", ")}`);
-      return s.movePlan(p(pr, "slug"), p(pr, "id"), to as PlanMove);
+      if (body.past != null && (typeof body.past !== "string" || body.past.length > 200)) throw new OperatorError("invalid", "past must be a plan id");
+      return s.movePlan(p(pr, "slug"), p(pr, "id"), to as PlanMove, typeof body.past === "string" ? body.past : null);
     }
   },
   pausePlan: {

@@ -346,17 +346,20 @@ export function planQueue(project: LoopProject): LoopPlan[] {
 }
 
 /**
- * Moves a plan one place up or down the queue, or to the top. Priorities are
+ * Moves a plan one place up or down the queue (or past a named plan), or to the top. Priorities are
  * renumbered 1..n in the new order, so the order is exact and stable after.
  */
-export function movePlan(project: LoopProject, planId: string, to: "up" | "down" | "top", now: Date = new Date()): LoopPlan[] {
+export function movePlan(project: LoopProject, planId: string, to: "up" | "down" | "top", now: Date = new Date(), past: string | null = null): LoopPlan[] {
   const plan = requirePlan(project, planId);
   if (plan.status === "done") throw new Error(`"${plan.title}" is done; only plans still to do are in the queue.`);
   if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
   const queue = planQueue(project);
   const at = queue.indexOf(plan);
-  const target = to === "top" ? 0 : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length - 1, at + 1);
   queue.splice(at, 1);
+  // "past": move just before (up) or just after (down) that plan, as a view showing part of the queue sees its neighbour.
+  const other = past ? queue.findIndex((p) => p.id === past) : -1;
+  if (past && other < 0) throw new Error(`Plan ${past} isn't in the queue.`);
+  const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
   queue.splice(target, 0, plan);
   const stamp = now.toISOString();
   queue.forEach((p, i) => {

@@ -109,7 +109,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
                   state={state}
                   current={current?.kind === "plan" && current.id === plan.id}
                   onNote={noteFor(plan.id)}
-                  reorder={reorder && g === "up-next"}
+                  reorder={reorder && g === "up-next" ? groups[g].map(({ plan: p }) => p.id) : null}
                 />
               ),
               state
@@ -205,7 +205,7 @@ function PlanRow({
   state,
   current,
   onNote,
-  reorder = false
+  reorder = null
 }: {
   project: FullProject;
   people: Persona[];
@@ -213,8 +213,8 @@ function PlanRow({
   state: PlanState;
   current: boolean;
   onNote: (note: string) => void;
-  /** Show the row's up and down in place of Start (Up next's Reorder). */
-  reorder?: boolean;
+  /** Show the row's up and down in place of Start (Up next's Reorder), among these plan ids in order. */
+  reorder?: readonly string[] | null;
 }) {
   const steps = stepsOf(project, plan);
   const line = planLine(plan, project.tasks, state, nameFor(people));
@@ -233,7 +233,7 @@ function PlanRow({
           </span>
         )}
       </a>
-      {reorder ? <QueueMoves project={project} plan={plan} /> : canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} compact onNote={onNote} />}
+      {reorder ? <QueueMoves project={project} plan={plan} shown={reorder} /> : canStart(plan, state, project.tasks) && <StartButton project={project} plan={plan} compact onNote={onNote} />}
     </div>
   );
 }
@@ -265,13 +265,17 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
 }
 
 /** Start: approves the plan and launches its next ready step now. The loop's answer is shown word for word. */
-/** Up and down for one plan in the queue; each end's button is off. */
-function QueueMoves({ project, plan }: { project: FullProject; plan: LoopPlan }) {
+/**
+ * Up and down for one plan among the plans its group shows (Up next): each
+ * moves it past the neighbour you see, so the list changes as pressed. Each
+ * end's button is off.
+ */
+function QueueMoves({ project, plan, shown }: { project: FullProject; plan: LoopPlan; shown: readonly string[] }) {
   const { run, busy, error } = useWrite();
-  const queue = planQueue(project.plans);
-  const at = queue.findIndex((p) => p.id === plan.id);
+  const at = shown.indexOf(plan.id);
   if (at < 0) return null;
-  const move = (to: PlanMove) => void run((s) => s.movePlan(project.slug, plan.id, to));
+  const queue = shown;
+  const move = (to: PlanMove) => void run((s) => s.movePlan(project.slug, plan.id, to, to === "up" ? shown[at - 1] : shown[at + 1]));
   return (
     <span className="row-tight plan-moves">
       <button type="button" className="btn btn-quiet btn-sm" disabled={busy || at === 0} onClick={() => move("up")} aria-label={`Move ${plan.title} up`}>

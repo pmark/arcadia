@@ -250,8 +250,8 @@ export class LoopApi {
   }
 
   /** The operator reorders the queue: Autopilot takes the next step from the first approved plan that has one. */
-  movePlan(slug: string, planId: string, to: "up" | "down" | "top"): LoopPlan[] {
-    return this.mutate(slug, (project) => movePlan(project, planId, to, this.clock()));
+  movePlan(slug: string, planId: string, to: "up" | "down" | "top", past: string | null = null): LoopPlan[] {
+    return this.mutate(slug, (project) => movePlan(project, planId, to, this.clock(), past));
   }
 
   /** The operator pauses a started plan; Start resumes it. */

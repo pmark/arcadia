@@ -43,6 +43,13 @@ describe("the plan queue", () => {
     expect(nextReadyTask(api.getProject("arc"))?.plan.title).toBe("C");
   });
 
+  it("moves past a named neighbour, as a view showing part of the queue does", () => {
+    const { api, a, c } = setup();
+    expect(titles(api.movePlan("arc", c.id, "up", a.id))).toEqual(["C", "A", "B"]);
+    expect(() => api.movePlan("arc", c.id, "down", "nope")).toThrow(/isn't in the queue/);
+    expect(titles(api.movePlan("arc", c.id, "down", api.planQueue("arc")[2].id))).toEqual(["A", "B", "C"]);
+  });
+
   it("pauses a started plan so Autopilot skips it, and refuses what can't pause", () => {
     const { api, a } = setup();
     expect(api.pausePlan("arc", a.id).status).toBe("paused");

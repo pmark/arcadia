@@ -405,7 +405,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       });
       return wait(plan);
     },
-    movePlan: (slug, planId, to) => {
+    movePlan: (slug, planId, to, past) => {
       const p = get(slug);
       const plan = p.plans.find((x) => x.id === planId);
       if (!plan) throw new OperatorError("not_found", "No such plan");
@@ -414,8 +414,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       // Like the loop (src/loop/model.ts movePlan): move, then renumber 1..n.
       const queue = planQueue(p.plans);
       const at = queue.indexOf(plan);
-      const target = to === "top" ? 0 : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length - 1, at + 1);
       queue.splice(at, 1);
+      const other = past ? queue.findIndex((x) => x.id === past) : -1;
+      if (past && other < 0) throw new OperatorError("invalid", `Plan ${past} isn't in the queue.`);
+      const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
       queue.splice(target, 0, plan);
       queue.forEach((x, i) => (x.priority = i + 1));
       return wait(queue);
