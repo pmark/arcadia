@@ -195,6 +195,15 @@ describe("experiments", () => {
     await h.lab.graduate({ name: "tide", folder: "tide-2", github: null });
   });
 
+  it("graduates only what is committed", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    writeFileSync(join(h.root, "lab/experiments/tide/extra.js"), "1");
+    await expect(h.lab.graduate({ name: "tide", folder: "tide-app", github: null })).rejects.toThrow(/aren't committed/);
+    expect(existsSync(join(h.root, "tide-app"))).toBe(false);
+  });
+
   it("starts and graduates nothing when it can't tell the Lab's branch", async () => {
     const refuseBranch = { on: false };
     const h = host({ refuseBranch });
@@ -277,10 +286,17 @@ describe("Lab pages and the store", () => {
     const s = await serve(h);
     try {
       // /lab/<name>/ sends the page to its keyed address; every relative address on the page then carries the token.
-      const opened = await fetch(`${s.url}/lab/hello/?x=1`, { redirect: "manual" });
+      // Opened as a browser opens a tab (fetch here would say it's a cors request).
+      const navigate = (path: string) =>
+        new Promise<{ status: number; location: string; acao: unknown }>((resolve) =>
+          request(`${s.url}${path}`, { headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } }, (r) =>
+            resolve({ status: r.statusCode ?? 0, location: String(r.headers.location ?? ""), acao: r.headers["access-control-allow-origin"] })
+          ).end()
+        );
+      const opened = await navigate("/lab/hello/?x=1");
       expect(opened.status).toBe(303);
-      expect(opened.headers.get("access-control-allow-origin")).toBeNull();
-      const keyed = /^\/lab\/_\/([A-Za-z0-9_-]+)\/hello\/\?x=1$/.exec(opened.headers.get("location") ?? "");
+      expect(opened.acao).toBeUndefined();
+      const keyed = /^\/lab\/_\/([A-Za-z0-9_-]+)\/hello\/\?x=1$/.exec(opened.location);
       expect(keyed).not.toBeNull();
       const token = keyed?.[1] ?? "";
       const at = `${s.url}/lab/_/${token}`;
@@ -289,10 +305,10 @@ describe("Lab pages and the store", () => {
       expect(page.headers.get("content-security-policy")).toBe(LAB_PAGE_CSP);
       expect(page.headers.get("referrer-policy")).toBe("no-referrer");
       expect(await page.text()).toContain("Hello, Lab");
-      expect((await fetch(`${s.url}/lab/hello/`)).url).toBe(`${at}/hello/`);
+      expect((await navigate("/lab/hello/")).location).toBe(`/lab/_/${token}/hello/`);
       expect((await fetch(`${at}/hello`, { redirect: "manual" })).headers.get("location")).toBe(`/lab/_/${token}/hello/`);
       expect((await fetch(`${at}/hello/leak.txt`)).status).toBe(404);
-      expect((await fetch(`${s.url}/lab/_/${(await fetch(`${s.url}/lab/leak/`, { redirect: "manual" })).headers.get("location")?.split("/")[3]}/leak/secret.txt`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/${(await navigate("/lab/leak/")).location.split("/")[3]}/leak/secret.txt`)).status).toBe(404);
       mkdirSync(join(folder, "experiments/hello/more"));
       writeFileSync(join(folder, "experiments/hello/more/index.html"), "more");
       expect((await fetch(`${at}/hello/more`, { redirect: "manual" })).headers.get("location")).toBe(`/lab/_/${token}/hello/more/`);
@@ -305,6 +321,21 @@ describe("Lab pages and the store", () => {
       const folderHop = await fetch(`${at}/hello/more?x=2`, { redirect: "manual", headers: { origin: "null" } });
       expect(folderHop.headers.get("location")).toBe(`/lab/_/${token}/hello/more/?x=2`);
       expect(folderHop.headers.get("access-control-allow-origin")).toBe("null");
+      // Only opening a page in a tab is led to its keyed address; a foreign page's script or frame gets nothing.
+      // (Raw requests: fetch here won't send the browser's Sec-Fetch headers as given.)
+      const asked = (path: string, mode: string, dest: string) =>
+        new Promise<number>((resolve) => request(`${s.url}${path}`, { headers: { "sec-fetch-mode": mode, "sec-fetch-dest": dest } }, (r) => resolve(r.statusCode ?? 0)).end());
+      expect(await asked("/lab/hello/part.js", "no-cors", "script")).toBe(404);
+      expect(await asked("/lab/hello/", "navigate", "iframe")).toBe(404);
+      expect(await asked("/lab/hello/", "navigate", "document")).toBe(303);
+      // Pieces of a file, for audio and video.
+      writeFileSync(join(folder, "experiments/hello/clip.mp3"), "0123456789");
+      const piece = await fetch(`${at}/hello/clip.mp3`, { headers: { range: "bytes=2-4" } });
+      expect(piece.status).toBe(206);
+      expect(piece.headers.get("content-range")).toBe("bytes 2-4/10");
+      expect(await piece.text()).toBe("234");
+      expect((await fetch(`${at}/hello/clip.mp3`, { headers: { range: "bytes=-3" } }).then((r) => r.text()))).toBe("789");
+      expect((await fetch(`${at}/hello/clip.mp3`, { headers: { range: "bytes=20-" } })).status).toBe(416);
       // Fonts and data files are served like once deployed.
       writeFileSync(join(folder, "experiments/hello/f.woff"), "w");
       writeFileSync(join(folder, "experiments/hello/d.csv"), "a,b");
@@ -354,6 +385,11 @@ describe("Lab pages and the store", () => {
       // A key with a colon travels encoded (as lab.js sends it) and is still a plain key.
       expect((await own(`${kv}a%3Ab`, { method: "POST", body: JSON.stringify({ value: 1 }) })).status).toBe(200);
       expect(await (await own(`${kv}a%3Ab`)).json()).toEqual({ value: 1 });
+      // A store file that can't be read is never overwritten by the next write.
+      writeFileSync(join(h.stateDir, "lab-kv/hello.json"), "{broken");
+      expect((await own(`${kv}x`, { method: "POST", body: JSON.stringify({ value: 1 }) })).status).toBe(500);
+      expect(readFileSync(join(h.stateDir, "lab-kv/hello.json"), "utf8")).toBe("{broken");
+      writeFileSync(join(h.stateDir, "lab-kv/hello.json"), "{}");
       // A body past the limit gets its 413 answer, not a broken connection.
       const big = await own(`${kv}big2`, { method: "POST", body: "x".repeat(200_000) });
       expect(big.status).toBe(413);

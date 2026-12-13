@@ -272,10 +272,14 @@ export function createLab(opts: LabOptions): Lab {
     if (!add.ok) return add;
     const staged = await run("git", ["-C", folder, "diff", "--cached", "--quiet", "--", ...paths], folder);
     if (staged.ok) return { ok: true, err: "" }; // nothing to commit
+    return run("git", ["-C", folder, ...(await identityFor(folder)), "commit", "-q", "-m", message, "--", ...paths], folder);
+  }
+
+  /** The host's own git identity, filled in with Arcadia's only where it has none. */
+  async function identityFor(folder: string): Promise<string[]> {
     const email = await run("git", ["-C", folder, "config", "user.email"], folder);
     const name = await run("git", ["-C", folder, "config", "user.name"], folder);
-    const identity = [...(name.ok && name.out ? [] : ["-c", "user.name=Arcadia"]), ...(email.ok && email.out ? [] : ["-c", "user.email=arcadia@localhost"])];
-    return run("git", ["-C", folder, ...identity, "commit", "-q", "-m", message, "--", ...paths], folder);
+    return [...(name.ok && name.out ? [] : ["-c", "user.name=Arcadia"]), ...(email.ok && email.out ? [] : ["-c", "user.email=arcadia@localhost"])];
   }
 
   /** A private repository from the folder, pushed; or the reason it couldn't be. */
@@ -292,15 +296,16 @@ export function createLab(opts: LabOptions): Lab {
   }
 
   /** gh's signed-in account, asked once in a while (it is a network call). */
-  let who: { at: number; login: Promise<string | null> } | null = null;
+  let who: { at: number; keep: number; login: Promise<string | null> } | null = null;
   function login(): Promise<string | null> {
-    if (who && Date.now() - who.at < 10 * 60_000) return who.login;
+    if (who && Date.now() - who.at < who.keep) return who.login;
     const asked = run("gh", ["api", "user", "--jq", ".login"], opts.stateDir).then((got) => (got.ok && /^[A-Za-z0-9-]{1,39}$/.test(got.out) ? got.out : null));
-    const entry = { at: Date.now(), login: asked };
+    const entry = { at: Date.now(), keep: 10 * 60_000, login: asked };
     who = entry;
     // Only an answer is kept: once the operator signs in to gh, the next look finds them.
+    // A failed look is kept only briefly: once the operator signs in to gh, a look soon after finds them.
     void asked.then((login) => {
-      if (login === null && who === entry) who = null;
+      if (login === null) entry.keep = 30_000;
     });
     return asked;
   }
@@ -329,7 +334,7 @@ export function createLab(opts: LabOptions): Lab {
     // Only a press mends a folder that has its own commits; just looking at the Lab changes nothing on GitHub.
     if (!mend) return `The Lab's folder has commits GitHub doesn't, and GitHub has new ones too. Starting an experiment puts them together.`;
     // Commits made here that never reached GitHub (a push that failed) go on top of GitHub's latest, then up.
-    const rebased = await run("git", ["-C", folder, "-c", "user.name=Arcadia", "-c", "user.email=arcadia@localhost", "rebase", "-q", "FETCH_HEAD"], folder);
+    const rebased = await run("git", ["-C", folder, ...(await identityFor(folder)), "rebase", "-q", "FETCH_HEAD"], folder);
     if (!rebased.ok) {
       await run("git", ["-C", folder, "rebase", "--abort"], folder);
       return `The Lab's folder and GitHub both changed and couldn't be put together: ${rebased.err}`;
@@ -373,8 +378,12 @@ export function createLab(opts: LabOptions): Lab {
   }
 
   /** A Map, so any key (even __proto__) is a plain key. */
+  /** The experiment's keys; throws when its file exists but can't be read, so a write never wipes the rest. */
   function readStore(name: string): Map<string, unknown> {
-    return new Map(Object.entries(readJson<Record<string, unknown>>(storeFile(name)) ?? {}));
+    if (!existsSync(storeFile(name))) return new Map();
+    const kept = readJson<Record<string, unknown>>(storeFile(name));
+    if (!kept || typeof kept !== "object" || Array.isArray(kept)) throw new OperatorError("unavailable", `The Lab's store for ${name} can't be read (${storeFile(name)}); it was left as it is.`);
+    return new Map(Object.entries(kept));
   }
 
   function writeStore(name: string, data: Map<string, unknown>): void {
@@ -445,13 +454,18 @@ export function createLab(opts: LabOptions): Lab {
       return 200;
     });
     storeChain = result.catch(() => undefined);
-    const status = await result;
+    let status: number;
+    try {
+      status = await result;
+    } catch (error) {
+      return sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
     return status === 200 ? sendJson(res, 200, { ok: true }) : sendJson(res, 413, { message: "An experiment keeps up to 1,000 keys" });
   }
 
   // ---- pages ----
 
-  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean, query: string): void {
+  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean, query: string, rangeHeader?: string): void {
     const notFound = () => {
       res.statusCode = 404;
       res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -493,7 +507,26 @@ export function createLab(opts: LabOptions): Lab {
       // The page is an opaque origin, so its own modules, fonts and fetches are cross-origin (origin "null").
       // Only an address with the right token gets here, so they may be read.
       res.setHeader("access-control-allow-origin", "null");
-      res.end(readFileSync(real));
+      res.setHeader("accept-ranges", "bytes");
+      const body = readFileSync(real);
+      // Audio and video (Safari above all) ask for pieces.
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader ?? ""));
+      if (range && (range[1] || range[2])) {
+        const size = body.length;
+        let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+        let end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (!range[1]) end = size - 1;
+        if (start >= size || start > end) {
+          res.statusCode = 416;
+          res.setHeader("content-range", `bytes */${size}`);
+          return void res.end();
+        }
+        start = Math.max(0, start);
+        res.statusCode = 206;
+        res.setHeader("content-range", `bytes ${start}-${end}/${size}`);
+        return void res.end(body.subarray(start, end + 1));
+      }
+      res.end(body);
     } catch {
       notFound();
     }
@@ -645,6 +678,10 @@ export function createLab(opts: LabOptions): Lab {
         const meta = readJson<{ title?: string; about?: string }>(join(from, "experiment.json")) ?? {};
         const title = (typeof meta.title === "string" && meta.title.trim()) || req.name;
 
+        // Only what is committed graduates: edits still lying in the folder would be left behind.
+        const dirty = await run("git", ["-C", lab.path, "status", "--porcelain", "--", `experiments/${req.name}`], lab.path);
+        if (!dirty.ok) throw new OperatorError("unavailable", `git couldn't check the experiment: ${dirty.err}`);
+        if (dirty.out) throw new OperatorError("conflict", `experiments/${req.name} has changes that aren't committed yet. Commit them (or let the crew finish) and graduate it again.`);
         // Its history: the experiment's folder as its own line of commits, through a short-lived branch.
         const split = await run("git", ["-C", lab.path, "subtree", "split", "-q", `--prefix=experiments/${req.name}`, "HEAD"], lab.path);
         const init = await run("git", ["init", "-q", "-b", "main", folder], dirname(lab.path));
@@ -761,13 +798,17 @@ export function createLab(opts: LabOptions): Lab {
           res.end();
           return true;
         }
-        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url));
+        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url), req.headers.range);
         return true;
       }
       if (req.method !== "GET" && req.method !== "HEAD") return false;
       const name = decoded[0] ?? "";
       if (!EXPERIMENT_NAME.test(name)) return notHere();
-      // The address to open or share on this host: it sends the page to its keyed address.
+      // The address to open or share on this host: it sends the page to its keyed address. Only for opening
+      // a page in a tab: a foreign page's <script>, <link> or <img> (or a frame) must never be led to it.
+      const mode = req.headers["sec-fetch-mode"];
+      const dest = req.headers["sec-fetch-dest"];
+      if ((mode !== undefined && mode !== "navigate") || (dest !== undefined && dest !== "document")) return notHere();
       res.statusCode = 303;
       const query = queryOf(req.url);
       res.setHeader("location", `/lab/${KEYED}/${tokenFor(name)}/${parts.slice(1).join("/") ? `${name}/${parts.slice(1).join("/")}` : `${name}/`}${query}`);
