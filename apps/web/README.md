@@ -50,6 +50,7 @@ http.createServer(operatorAppHandler({ source })).listen(3031, "127.0.0.1");
 
 - keeps each Project's conversation as append-only JSON lines (`ConversationStore`), which the coordinator appends to as well;
 - shows every card in its Project's conversation at the moment it was raised, unless a message already carries it;
+- keeps every message in a thread (`src/contract/threads.ts`): `card:<id>`, `task:<id>` (a pull request's thread is its task's), `step:<CODE>` or `topic:<id>` (`topic:general` for the rest). New messages carry `about`; an older one is placed only when drawn: a reply within five minutes joins the thread of the operator's message it answers. The operator's marks (topics, seen, cleared, moves) are one ledger per operator, `<stateDir>/operators/operator/threads.jsonl`, so a thread seen on the phone is seen everywhere. `GET /projects/:slug/threads` lists needs-you first (an open card, or something unseen), then by last activity, paged with `limit` and `cursor`; `GET /projects/:slug/conversation?about=<key>` reads one thread; `POST` / `DELETE /projects/:slug/threads/:key/seen` mark or unmark it seen (`{ clear: true }` also puts it away until something new); `POST /projects/:slug/threads` starts a topic (`{ title }`) or moves a message (`{ messageId, to }`);
 - reads the docs index (`## Section` + `- [Title](path): description`) and serves only `.md` files inside the repo, symlinks included;
 - reads a Project's brand from `<repo>/docs/design/theme.json` (DTCG, DESIGN.md §4).
 

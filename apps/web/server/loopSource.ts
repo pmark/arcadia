@@ -53,6 +53,8 @@ import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
 import { withCards } from "../src/contract/conversation.ts";
+import { checkThreadKey, foldMarks, messagesIn, threadVerbs } from "../src/contract/threads.ts";
+import { ThreadStore } from "./threads.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
 export { safePath };
@@ -135,6 +137,8 @@ export type TaskStopper = (slug: string, taskId: string) => Promise<unknown>;
 export interface LoopSourceOptions {
   /** Where project conversations are kept: <dir>/<slug>.jsonl. */
   conversationsDir: string;
+  /** The operator's thread marks (server/threads.ts threadsFile). Absent: the room has no thread routes. */
+  threadsFile?: string;
   portfolio?: { id: string; title: string; brand: Brand | null };
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
@@ -188,6 +192,7 @@ const REGISTERED_ROLE: Record<PersonaId, string> = {
 export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): OperatorSource {
   const now = opts.now ?? (() => new Date());
   const conversations = new ConversationStore(opts.conversationsDir);
+  const threads = opts.threadsFile ? new ThreadStore(opts.threadsFile) : null;
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
@@ -321,11 +326,29 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     folders,
     createProject,
+    ...(threads ? threadVerbs({
+      read: (slug) =>
+        Promise.resolve().then(() => {
+          const p = project(slug);
+          const cards = api.listCards({ project: slug });
+          let steps: BoardStep[] = [];
+          try {
+            steps = readBoard().steps.filter((s) => s.project === slug);
+          } catch {
+            // Without the board, a step's thread is titled by its code.
+          }
+          return { messages: withCards(conversations.read(slug), cards, slug), tasks: p.tasks, cards, steps };
+        }),
+      events: () => threads.read(),
+      append: (event) => threads.append(event),
+      now: () => now().toISOString()
+    }) : {}),
 
     conversation: (slug, o) =>
       Promise.resolve().then(() => {
-        project(slug);
+        const p = project(slug);
         let list = withCards(conversations.read(slug), api.listCards({ project: slug }), slug);
+        if (o?.about) list = messagesIn(checkThreadKey(o.about), list, { tasks: p.tasks, moves: threads ? foldMarks(threads.read(), slug).moves : undefined });
         if (o?.before) {
           const i = list.findIndex((m) => m.id === o.before);
           if (i >= 0) list = list.slice(0, i);

@@ -165,7 +165,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (picture) return await sendArtifact(res, source, decodeURIComponent(picture[1]), decodeURIComponent(picture[2]));
       const hit = matchRoute(req.method ?? "GET", path);
       if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
-      const body = req.method === "POST" ? await readJson(req) : undefined;
+      const body = req.method === "POST" || req.method === "DELETE" ? await readJson(req) : undefined;
       const result = await ROUTES[hit.name].call(source, hit.params, url.searchParams, body);
       send(res, 200, result);
     } catch (error) {
@@ -198,7 +198,7 @@ function crossSite(req: IncomingMessage, hosts: Set<string>): string | null {
       return "Bad Origin";
     }
   }
-  if (req.method === "POST" && !(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+  if ((req.method === "POST" || req.method === "DELETE") && !(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
     return "Writes must be application/json";
   }
   return null;

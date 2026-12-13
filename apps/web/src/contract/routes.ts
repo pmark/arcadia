@@ -3,12 +3,13 @@
  * `ROUTES[name].call`, and the browser client builds requests with `ROUTES[name]`
  * metadata, so the two can't drift.
  */
+import { checkThreadInput } from "./threads.ts";
 import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove } from "./operator.ts";
 
 type Params = Record<string, string>;
 
 interface RouteDef {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   /** Path below the API prefix, with :params. */
   path: string;
   call(source: OperatorSource, params: Params, query: URLSearchParams, body: unknown): Promise<unknown>;
@@ -52,8 +53,47 @@ export const ROUTES = {
     call: (s, pr, q) =>
       s.conversation(p(pr, "slug"), {
         before: q.get("before") ?? undefined,
-        limit: positiveInt(q.get("limit"))
+        limit: positiveInt(q.get("limit")),
+        about: q.get("about") || undefined
       })
+  },
+  threads: {
+    method: "GET",
+    path: "/projects/:slug/threads",
+    call: (s, pr, q) => {
+      if (!s.threads) throw new OperatorError("unavailable", "This host has no threads yet.");
+      const cursor = q.get("cursor") || undefined;
+      if (cursor && !/^\d{1,6}$/.test(cursor)) throw new OperatorError("invalid", "cursor is invalid");
+      const limit = positiveInt(q.get("limit"));
+      if (limit && limit > 100) throw new OperatorError("invalid", "limit must be 1 to 100");
+      return s.threads(p(pr, "slug"), { limit, cursor, all: q.get("all") === "1" || q.get("all") === "true" });
+    }
+  },
+  addThread: {
+    method: "POST",
+    path: "/projects/:slug/threads",
+    call: (s, pr, _q, b) => {
+      if (!s.addThread) throw new OperatorError("unavailable", "This host has no threads yet.");
+      return s.addThread(p(pr, "slug"), checkThreadInput(b));
+    }
+  },
+  markThreadSeen: {
+    method: "POST",
+    path: "/projects/:slug/threads/:key/seen",
+    call: (s, pr, _q, b) => {
+      if (!s.markThreadSeen) throw new OperatorError("unavailable", "This host has no threads yet.");
+      const clear = (b as Record<string, unknown> | null)?.clear;
+      if (clear !== undefined && typeof clear !== "boolean") throw new OperatorError("invalid", "clear must be true or false");
+      return s.markThreadSeen(p(pr, "slug"), p(pr, "key"), { upTo: optStr(b, "upTo", 200), ...(clear ? { clear } : {}) });
+    }
+  },
+  unmarkThreadSeen: {
+    method: "DELETE",
+    path: "/projects/:slug/threads/:key/seen",
+    call: (s, pr) => {
+      if (!s.unmarkThreadSeen) throw new OperatorError("unavailable", "This host has no threads yet.");
+      return s.unmarkThreadSeen(p(pr, "slug"), p(pr, "key"));
+    }
   },
   say: { method: "POST", path: "/projects/:slug/conversation", call: (s, pr, _q, b) => s.say(p(pr, "slug"), str(b, "text")) },
   cards: {

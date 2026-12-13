@@ -91,6 +91,6 @@ export function checkAbout(value: unknown): About | string {
     if (a.at !== undefined && !(Number.isInteger(a.at) && (a.at as number) >= 0 && (a.at as number) < 100)) return "about.at is invalid";
     return { kind: "step", code: a.code as string, ...(a.at !== undefined ? { at: a.at as number } : {}) };
   }
-  if ((a.kind === "card" || a.kind === "task") && id("id")) return { kind: a.kind, id: a.id as string };
-  return "about must name a step (code), card (id) or task (id)";
+  if ((a.kind === "card" || a.kind === "task" || a.kind === "topic") && id("id")) return { kind: a.kind, id: a.id as string };
+  return "about must name a step (code), card (id), task (id) or topic (id)";
 }
