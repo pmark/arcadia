@@ -634,6 +634,17 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       {
+        name: "rename_project",
+        description:
+          "Rename this project (the name people see in the app and on the Focus Board) when the operator's latest message asks for it. Its short name, folder, history and settings stay as they are.",
+        params: { title: { type: "string", description: "The new name, as the operator gave it (1 to 80 characters)." }, quote: QUOTE },
+        run: gated("rename_project", async ({ title }) => {
+          if (typeof title !== "string" || !title.trim()) throw new Error("title must be the new name.");
+          const renamed = await opts.source.renameProject(turn.slug, title);
+          return { done: `Renamed. This project is now called “${renamed.title}”.`, noteText: `Renamed the project to “${renamed.title}”` };
+        })
+      },
+      {
         name: "set_loop",
         description:
           "Turn the loop's own ticks on or off (the app's Loop switch) when the operator's latest message asks for it. Never runs a tick.",

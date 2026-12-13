@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DecisionCard, Persona, PlainAsk, ProjectSummary } from "../contract/operator.ts";
-import { useWrite } from "../client/data.tsx";
+import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
+import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
@@ -18,7 +19,19 @@ const SHORT_BODY = 160;
  * options with a one-line consequence, a marked recommendation, answered in
  * place, then sealed with who and when. Answer buttons never take the brand
  * accent (DESIGN.md §4).
+ *
+ * One tap answers (client/answerSoon.ts): the answer waits a few seconds with
+ * Undo, then goes. Asks that must always be asked (risky permission asks, and
+ * permission asks without everyday words) keep the deliberate form: pick, then
+ * Answer.
  */
+/** True when a card keeps pick-then-Answer instead of one tap. */
+export function isDeliberate(card: Pick<DecisionCard, "questionKey" | "plain">): boolean {
+  const plain = card.plain?.request ? card.plain : undefined;
+  if (plain) return plain.tier === "always-ask" || plain.tier === "never-routine";
+  return card.questionKey.startsWith("permit:");
+}
+
 export function DecisionCardView({
   card,
   project,
@@ -33,7 +46,10 @@ export function DecisionCardView({
   ask?: boolean;
 }) {
   const { run, busy, error } = useWrite();
+  const source = useSource();
+  const bump = useBump();
   const [choice, setChoice] = useState<string | null>(card.recommended);
+  const soon = usePendingAnswer(card.id);
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
   const sealed = !!card.answer;
@@ -60,6 +76,17 @@ export function DecisionCardView({
   // The exact request always stays in view, one compact line above the options: the sentence explains it, never replaces it.
   // Shown whole: a long request (a whole file to write) scrolls inside its own short box, so the options stay close.
   const exact = plain && !sealed ? plain.request : null;
+  const deliberate = isDeliberate(card);
+  const oneTap = !deliberate && !info;
+  // One tap: the option's label answers; the note, when one is open, goes with it.
+  const tap = (o: { id: string; label: string; consequence: string }) => {
+    const words = note.trim() || undefined;
+    answerSoon({ cardId: card.id, optionId: o.id, label: o.label, consequence: o.consequence }, async () => {
+      await source.answerCard(card.id, { optionId: o.id, note: words });
+      bump();
+      notifyWrote();
+    });
+  };
 
   // The technical request stays one tap away: the card's own title and the worker's exact words.
   const details = plain && (
@@ -95,7 +122,42 @@ export function DecisionCardView({
         </>
       ) : (
         <>
-          {!info && (
+          {oneTap && soon ? (
+            <PendingStrip state={soon} cardId={card.id} />
+          ) : oneTap ? (
+          <div className="options" role="group" aria-label="Answer with one tap">
+            {shown.map((o) => {
+              const marked = plain ? safe === o.id : card.recommended === o.id;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  className="option option-tap"
+                  data-recommended={marked ? "" : undefined}
+                  data-quiet={marked ? undefined : ""}
+                  onClick={() => tap(o)}
+                >
+                  <span className="row">
+                    <span className="option-label grow">{o.label}</span>
+                    {marked && (
+                      <span className="t-label recommend" title="Recommended">
+                        <span aria-hidden="true">★ </span>
+                        {plain ? `Safe pick${plain.safe.label !== o.label ? `: ${plain.safe.label}` : ""}` : "Recommended"}
+                        <span className="sr-only">, recommended</span>
+                      </span>
+                    )}
+                  </span>
+                  <span className="option-consequence">{o.consequence}</span>
+                </button>
+              );
+            })}
+            {card.options.length > shown.length && (
+              <button type="button" className="btn btn-quiet" onClick={() => setMore(true)}>
+                {card.options.length - shown.length} more
+              </button>
+            )}
+          </div>
+          ) : !info && (
           <div className="options" role="radiogroup" aria-label="Options">
             {shown.map((o) => (
               <button
@@ -140,7 +202,7 @@ export function DecisionCardView({
               <Markdown text={card.body} compact className="t-small" />
             </details>
           )}
-          {noting && (
+          {noting && !soon && (
             <textarea className="field" rows={2} placeholder="Add a note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
           )}
           <div className="spread">
@@ -148,7 +210,7 @@ export function DecisionCardView({
               {card.links.filter((url) => !shownLinks.has(url)).map((url) => (
                 <ExtLink key={url} url={url} className="btn btn-quiet" />
               ))}
-              {!noting && (
+              {!noting && !soon && (
                 <button type="button" className="btn btn-quiet" onClick={() => setNoting(true)}>
                   Add note
                 </button>
@@ -163,6 +225,7 @@ export function DecisionCardView({
                 </button>
               )}
             </div>
+            {!oneTap && (
             <button
               type="button"
               className="btn btn-answer"
@@ -171,6 +234,7 @@ export function DecisionCardView({
             >
               {busy ? "Sending…" : info ? "Seen" : "Answer"}
             </button>
+            )}
           </div>
           {error && (
             <p className="t-small" role="alert">
@@ -190,6 +254,53 @@ export function DecisionCardView({
   );
 }
 
+
+/**
+ * The answer between the tap and the send: what was chosen and what it does,
+ * Undo, and a bar that runs out. Undo takes focus, so a keyboard or screen
+ * reader is one key from taking it back.
+ */
+function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<typeof usePendingAnswer>>; cardId: string }) {
+  const undo = useRef<HTMLButtonElement>(null);
+  const waiting = state.kind === "waiting";
+  useEffect(() => {
+    if (waiting) undo.current?.focus({ preventScroll: true });
+  }, [waiting]);
+  const { pending } = state;
+  const left = Math.max(0, pending.due - Date.now());
+  return (
+    <div className="answer-soon stack" data-state={state.kind}>
+      <div className="row">
+        <StatusGlyph status={state.kind === "failed" ? "failed" : "working"} size="sm" />
+        <p className="grow t-small" role="status">
+          {state.kind === "waiting" ? "Answering" : state.kind === "sending" ? "Sending" : "Couldn't send"} <b className="option-label">“{pending.label}”</b>
+          {state.kind === "failed" ? `: ${state.error.message}` : "."}
+        </p>
+        {state.kind === "waiting" && (
+          <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={`Undo, keep the question open`}>
+            Undo
+          </button>
+        )}
+        {state.kind === "failed" && (
+          <>
+            <button type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-answer" onClick={() => void sendNow(cardId)}>
+              Try again
+            </button>
+          </>
+        )}
+      </div>
+      {state.kind !== "failed" && <p className="t-small option-consequence">{pending.consequence}</p>}
+      {waiting && (
+        <span className="answer-soon-bar" aria-hidden="true">
+          <span key={pending.due} style={{ animationDuration: `${left}ms` }} />
+        </span>
+      )}
+    </div>
+  );
+}
 
 /** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */
 function PlainFacts({ plain }: { plain: PlainAsk }) {

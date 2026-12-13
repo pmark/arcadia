@@ -150,6 +150,8 @@ export interface BoardProject {
   goal: string;
   /** Where it stands, a few plain sentences. */
   stand: string[];
+  /** Set when the project was renamed in Arcadia; a later board import keeps that name. */
+  renamedAt?: string;
 }
 
 export interface BoardFile {
@@ -396,7 +398,13 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     return kept;
   });
   report.removed = [...before.values()].map((step) => step.code);
-  const board: BoardFile = { ...incoming, steps };
+  // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
+  const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));
+  const projects = incoming.projects.map((project) => {
+    const old = renamed.get(project.slug);
+    return old ? { ...project, title: old.title, renamedAt: old.renamedAt } : project;
+  });
+  const board: BoardFile = { ...incoming, projects, steps };
   if (existing?.refreshedAt) board.refreshedAt = existing.refreshedAt;
   if (existing?.refreshError) board.refreshError = existing.refreshError;
   return { board, report };
