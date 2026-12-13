@@ -171,9 +171,14 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   // Ideas an earlier close of this plan saved stay listed, so the headline and the list agree.
   const seenIdeas = new Set<string>();
   const deferred = [...savedBefore, ...reports.flatMap((report) => report?.deferred ?? [])].filter((idea) => !seenIdeas.has(norm(idea)) && Boolean(seenIdeas.add(norm(idea))));
-  // One line per skill: the latest change to it wins, and a skill created then updated still reads as created.
+  // One line per skill, across every finished attempt (a resumed step that kept no skill doesn't erase one),
+  // in the order they finished: the latest change wins, and a skill created then updated still reads as created.
   const skillsByName = new Map<string, SkillChange>();
-  for (const change of reports.flatMap((report) => report?.skills ?? [])) {
+  const finished = tasks
+    .filter((task) => task.status !== "skipped")
+    .flatMap((task) => task.attempts.filter((attempt) => attempt.outcome === "done"))
+    .sort((a, b) => String(a.endedAt ?? "").localeCompare(String(b.endedAt ?? "")));
+  for (const change of finished.flatMap((attempt) => attempt.report?.skills ?? [])) {
     const before = skillsByName.get(change.name);
     skillsByName.set(change.name, before?.action === "created" ? { ...change, action: "created" } : change);
   }

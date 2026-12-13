@@ -91,6 +91,18 @@ describe("project skills", () => {
     expect(closeout.headline).toBe("2 of 2 steps done; no concerns; 1 skill learned.");
   });
 
+  it("keeps a skill from an earlier attempt when a resumed step reports none, latest finish winning", () => {
+    const done = (id: string, endedAt: string, skills?: { name: string; action: "created" | "updated"; summary: string }[]) => ({ id, persona: "ellis", workerId: "w", startedAt: "x", endedAt, outcome: "done", summary: "", links: [], report: skills ? { skills } : {} });
+    const project = {
+      plans: [plan],
+      tasks: [
+        task({ attempts: [done("a1", "2026-12-13T10:00:00Z", [{ name: "deploy", action: "created", summary: "first" }]), done("a3", "2026-12-13T12:00:00Z", [{ name: "deploy", action: "updated", summary: "newest" }])] }),
+        task({ id: "t2", order: 2, attempts: [done("a2", "2026-12-13T11:00:00Z", [{ name: "deploy", action: "updated", summary: "middle" }]), done("a4", "2026-12-13T13:00:00Z")] })
+      ]
+    } as unknown as LoopProject;
+    expect(buildCloseout(project, plan, new Date("2026-12-13T14:00:00Z")).skills).toEqual([{ name: "deploy", action: "created", summary: "newest" }]);
+  });
+
   it("marks a reported skill whose file is not in the Project's checkout yet", () => {
     const repoPath = repoWithSkills({ "deploy-workers": "---\nname: deploy-workers\ndescription: Deploy.\n---\n" });
     const report = { skills: [{ name: "deploy-workers", action: "created" as const, summary: "real" }, { name: "never-written", action: "created" as const, summary: "claimed" }] };

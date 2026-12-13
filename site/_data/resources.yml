@@ -21,3 +21,15 @@
   url: https://github.blog/ai-and-ml/github-copilot/build-once-run-on-any-agent-a-practical-guide-to-agent-skills/
   relevance: The Field Note compares GitHub’s examples with Arcadia’s shared skills and independent review, and proposes a three-client workflow test.
   posts: [one-skill-three-coding-agents]
+
+- title: "PAUL: Plan-Apply-Unify Loop"
+  publisher: Christopher Kahler
+  url: https://github.com/ChristopherKahler/paul
+  relevance: Arcadia took PAUL’s plan close-out (planned against actual) and its finer task endings, so a finished plan says how it went and a failed step can name its cause.
+  posts: [borrowed-from-paul-and-hermes]
+
+- title: Hermes Agent
+  publisher: Nous Research
+  url: https://github.com/NousResearch/hermes-agent
+  relevance: Arcadia took Hermes’ self-written skills and its chat-app front door, so workers keep project skills in reviewed pull requests and the operator can reach Rowan from a private Telegram bot (off by default; voice memos need a transcription command on the host).
+  posts: [borrowed-from-paul-and-hermes]

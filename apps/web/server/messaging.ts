@@ -149,7 +149,7 @@ export function commandTranscriber(command: string, runImpl: typeof run = run): 
     try {
       const input = join(dir, `memo.${ext.replace(/[^a-z0-9]/g, "") || "ogg"}`);
       writeFileSync(input, audio, { mode: 0o600 });
-      const wav = join(dir, "memo.wav");
+      const wav = join(dir, "converted.wav"); // never the input's own name, even when the memo is a WAV
       if (argv.some((arg) => arg.includes("{wav}"))) await runImpl("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", input, "-ar", "16000", "-ac", "1", wav], { timeout: 60_000 });
       const args = argv.slice(1).map((arg) => arg.replaceAll("{wav}", wav).replaceAll("{audio}", input));
       const { stdout } = await runImpl(argv[0], args, { timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
@@ -239,7 +239,12 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     renameSync(`${opts.file}.tmp`, opts.file);
   };
   // The adapter retries each piece of a reply; what still fails is logged.
-  const say = (text: string) => opts.adapter.send(opts.chatId, text).catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
+  /** Sends, and says whether all of it arrived; a failure is logged, never thrown. */
+  const say = (text: string): Promise<boolean> =>
+    opts.adapter.send(opts.chatId, text).then(
+      () => true,
+      (error: unknown) => (log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`), false)
+    );
 
   const current = async (state: DoorState): Promise<{ slug: string; title: string } | null> => {
     const projects = await opts.host.projects();
@@ -278,9 +283,12 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       const here = await current(state);
       if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
       // Never acted on as heard: a mishearing ("start" for "don't start") must be caught first.
-      state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug };
-      write(state);
-      return void (await say(`Heard: “${heard}”\nSay or type yes to send it to Rowan on ${here.title}, or send it again.`));
+      // Confirmable only once the operator has seen all of what was heard.
+      if (await say(`Heard: “${heard}”\nSay or type yes to send it to Rowan on ${here.title}, or send it again.`)) {
+        state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug };
+        write(state);
+      }
+      return;
     }
     if (!text) return;
     const command = /^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/.exec(text);
@@ -332,7 +340,11 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
   // Rowan's turns run one at a time, in order, off the poll loop, so /projects, /use and /where answer at once during a long turn.
   let turns: Promise<void> = Promise.resolve();
   const turn = (slug: string, text: string) => {
-    writeInflight([...readInflight(), text]);
+    try {
+      writeInflight([...readInflight(), text]);
+    } catch (error) {
+      log(`${opts.adapter.name}: couldn't record a message for Rowan: ${error instanceof Error ? error.message : String(error)}`);
+    }
     turns = turns.then(async () => {
       try {
         const answer = await opts.host.ask(slug, text);
@@ -343,10 +355,15 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         log(`${opts.adapter.name}: a turn failed: ${error instanceof Error ? error.message : String(error)}`);
         await say("Something went wrong on the Arcadia host with that message. It's in the host's log.");
       } finally {
-        const left = readInflight();
-        const at = left.indexOf(text);
-        if (at >= 0) left.splice(at, 1);
-        writeInflight(left);
+        // A failed cleanup is logged, never thrown: a rejected queue would swallow every later turn.
+        try {
+          const left = readInflight();
+          const at = left.indexOf(text);
+          if (at >= 0) left.splice(at, 1);
+          writeInflight(left);
+        } catch (error) {
+          log(`${opts.adapter.name}: couldn't update the unanswered-messages record: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     });
   };

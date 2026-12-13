@@ -7,7 +7,7 @@
 - Cadence window: [2026-12-07T08:00:00Z, 2026-12-14T08:00:00Z); timezone: America/Los_Angeles (week in progress)
 - Evidence collection: [2026-12-13T21:00:00Z, 2026-12-13T22:00:00Z): the work in thread "Absorb the best of PAUL into Arcadia"
 - Previous verified publication/cutoff: newest dated article is 2026-11-18 (essay); no ship note in this window
-- Eligibility: merged work (#3521). Ship notes normally cover merged work only; the open PR (#3522) is included, labelled Checked with "built and tested, not merged", under the operator's 2026-12-13 request for a piece about both enhancements
+- Eligibility: merged work (#3521). Ship notes normally cover merged work only; the open PR (#3522) is included, labelled Checked with "built and tested with fakes"; the article publishes only when #3522 merges, under the operator's 2026-12-13 request for a piece about both enhancements
 - Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
 - Requested by the operator on 2026-12-13: a Field Notes piece by Clara showing appreciation for the two pieces of prior art and explaining how their scenarios and user types differ from Arcadia's.
 
@@ -42,6 +42,7 @@
 - Round 3: a third independent read-only reviewer session, article at bf0667e, PAUL f8552c7 and Hermes 16f2d5e1 re-cloned. Reviewer's verdict PASS, editorial APPROVE, no blocking findings. Advisories: thin word-count margin; missing Drafts link in the README (not added: that README is a pinned source reference); receipt pin older than the article head (noted above); ❓ items have no owner (left honest).
 
 - After round 3 (not re-run): "not merged" became "built and tested with fakes", and the ❓ line dropped "#3522 is not merged", because the article would publish only when #3522 merges (code review note at bf0667e). Both edits remove a claim; none adds one.
+- Delta check: a fourth independent read-only reviewer session checked the article's changes since bf0667e (status, "built and tested with fakes", the shortened ❓ line) and the two new `site/_data/resources.yml` entries against the code and this receipt. No blocking findings; its advisories (resources wording firmer than the article, a stale Eligibility label) were applied. Verdict: PASS.
 - Verdict: PASS
 
 ## Editorial review

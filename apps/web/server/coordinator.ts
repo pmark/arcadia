@@ -181,7 +181,7 @@ const replyText = (message: unknown): string =>
  * the text, then one line per learning the turn saved, proposed or changed, and
  * a note when it raised a card. Undo stays in the Operator app's Learned view.
  */
-export const chatReplyText = (message: unknown): string => {
+export const chatReplyText = (message: unknown, raisedCards = 0): string => {
   const parts = (message as ConversationMessage | undefined)?.parts ?? [];
   const lines = [replyText(message)];
   const said: Record<string, string> = { noted: "Saved", proposed: "Proposed", changed: "Changed", forgotten: "Forgot" };
@@ -189,7 +189,8 @@ export const chatReplyText = (message: unknown): string => {
     if (part.kind !== "learned") continue;
     for (const mark of part.marks) if (said[mark.change]) lines.push(`✦ ${said[mark.change]}: ${mark.text} (undo in the app's Learned view)`);
   }
-  const cards = parts.filter((part) => part.kind === "card").length;
+  // raise_card writes its card in a message of its own, so the caller counts the cards the turn raised.
+  const cards = Math.max(raisedCards, parts.filter((part) => part.kind === "card").length);
   if (cards > 0) lines.push(`${cards === 1 ? "A card is" : `${cards} cards are`} waiting for you in the Operator app.`);
   return lines.filter(Boolean).join("\n").trim();
 };
@@ -456,6 +457,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     async ask(slug, text) {
       if (busy.has(slug)) return { busy: true };
       const sink = new EventSink();
+      const openCards = async () => new Set((await opts.source.cards({ project: slug, open: true }).catch(() => [])).map((card) => card.id));
+      const cardsBefore = await openCards();
       // A turn from a chat app has no browser to close it, so a hung turn is closed after askTimeoutMs.
       let timedOut = false;
       const timer = setTimeout(() => ((timedOut = true), sink.close()), opts.askTimeoutMs ?? 600_000);
@@ -468,9 +471,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         clearTimeout(timer);
       }
       if (timedOut) return { failed: "the turn ran too long and was stopped. Try again, or ask in the Operator app." };
+      const raised = [...(await openCards())].filter((id) => !cardsBefore.has(id)).length;
       const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
-      if (last?.kind === "reply") return { reply: chatReplyText(last.data.message) || "(Rowan sent an empty reply.)" };
-      return { failed: typeof last?.data.message === "string" ? last.data.message : "no reply" };
+      if (last?.kind === "reply") return { reply: chatReplyText(last.data.message, raised) || "(Rowan sent an empty reply.)" };
+      // A failed turn may still have saved a learning or raised a card: say so after the reason.
+      const reason = typeof last?.data.message === "string" ? last.data.message : "no reply";
+      const kept = last?.data.reply ? chatReplyText({ parts: ((last.data.reply as ConversationMessage).parts ?? []).filter((part) => part.kind !== "text") }, raised) : raised ? chatReplyText({ parts: [] }, raised) : "";
+      return { failed: kept ? `${reason}\n${kept}` : reason };
     },
 
     async report(slug, report) {

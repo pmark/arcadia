@@ -134,6 +134,22 @@ describe("messaging front door", () => {
     expect(asked).toEqual([["ppn", "Something else"]]);
   });
 
+  it("never lets a yes send a memo whose read-back didn't arrive", async () => {
+    const { adapter, sent } = fakeAdapter([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "yes")]);
+    const asked: string[] = [];
+    const d = createFrontDoor({
+      adapter: { ...adapter, send: async (chat, text) => (text.startsWith("Heard:") ? Promise.reject(new Error("network")) : adapter.send(chat, text)) },
+      chatId: CHAT,
+      file: join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json"),
+      transcribe: async () => "Start the billing plan",
+      host: { projects: async () => [{ slug: "ppn", title: "Private Practice Now" }], ask: async (_s, text) => (asked.push(text), { reply: "ok" }) }
+    });
+    await d.once(never);
+    await d.settled();
+    expect(asked).toEqual(["yes"]);
+    expect(sent).not.toContain("Rowan on ppn: Start the billing plan");
+  });
+
   it("doesn't turn a stray spoken yes into a memo", async () => {
     const { run, sent, asked } = door([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } })], {}, async () => "Yes.");
     await run();
@@ -227,7 +243,7 @@ describe("transcription", () => {
     expect(await transcribe(Buffer.from("x"), "ogg")).toBe("Start the billing plan.");
     expect(ran[0][0]).toBe("ffmpeg");
     expect(ran[1][0]).toBe("whisper-cli");
-    expect(ran[1][1].at(-1)).toMatch(/memo\.wav$/);
+    expect(ran[1][1].at(-1)).toMatch(/converted\.wav$/);
     expect(() => commandTranscriber("whisper-cli -m model.bin")).toThrow(/\{wav\} or \{audio\}/);
     expect(cleanTranscript("hello\n\n  world ")).toBe("hello world");
     expect(splitCommand(`whisper-cli -m "/Users/me/My Models/base.bin" -f {wav}`)).toEqual(["whisper-cli", "-m", "/Users/me/My Models/base.bin", "-f", "{wav}"]);

@@ -105,12 +105,16 @@ describe("reporting finished work", () => {
     Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T18:30:00Z" } });
     await reporter.check();
     expect(reports).toHaveLength(2);
+    // The same close-out is tried again once Rowan is free, then not again.
     answer = "reported";
+    await reporter.check();
+    expect(reports).toHaveLength(3);
+    await reporter.check();
+    expect(reports).toHaveLength(3);
+    // A later close is news of its own.
     Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
     await reporter.check();
-    expect(reports).toHaveLength(3);
-    await reporter.check();
-    expect(reports).toHaveLength(3);
+    expect(reports).toHaveLength(4);
   });
 
   it("treats plans closed before an older ledger knew close-outs as old news", async () => {
