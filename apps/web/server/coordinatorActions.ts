@@ -321,7 +321,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
           const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
           if (who && !TASK_WORKERS.includes(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
-          const criteria = acceptance.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+          const criteria = acceptance.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
           // The worker gets the operator's whole message as the ask, not only the quoted words.
           const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
           const name = personaName(task.persona);
@@ -408,7 +408,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             if (typeof options !== "string") throw new Error("options is required: two to four lines of \"Label: what happens\".");
             const parsed = options
               .split(/\n/)
-              .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+              .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
               .filter(Boolean)
               .map((line) => {
                 const at = line.indexOf(":");
@@ -460,17 +460,20 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
             if (typeof outcome !== "string" || !outcome.trim()) throw new Error("outcome is required: one sentence on why the plan exists.");
             const lines = (text: unknown) =>
-              typeof text === "string" ? text.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean) : [];
+              typeof text === "string" ? text.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean) : [];
             const checks = lines(done_when);
             if (checks.length === 0) throw new Error("done_when is required: one observable check per line.");
             const parsed = lines(steps).map((line, i) => {
-              // Criteria may hold a "|" of their own: everything after the second one is criteria.
-              const [who, stepTitle, ...rest] = line.split("|").map((part) => part.trim());
-              const criteria = rest.join(" | ");
-              const persona = (who ?? "").toLowerCase() as PersonaId;
+              // Criteria may hold a "|" of their own: everything after the second one is criteria, kept as written.
+              const first = line.indexOf("|");
+              const second = first < 0 ? -1 : line.indexOf("|", first + 1);
+              const who = (first < 0 ? line : line.slice(0, first)).trim();
+              const stepTitle = first < 0 ? "" : (second < 0 ? line.slice(first + 1) : line.slice(first + 1, second)).trim();
+              const criteria = second < 0 ? "" : line.slice(second + 1);
+              const persona = who.toLowerCase() as PersonaId;
               if (!TASK_WORKERS.includes(persona)) throw new Error(`Step ${i + 1}: "${who}" isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
               if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "persona | step title | criterion; criterion".`);
-              const acceptance = (criteria ?? "").split(";").map((c) => c.trim()).filter(Boolean);
+              const acceptance = criteria.split(";").map((c) => c.trim()).filter(Boolean);
               if (acceptance.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") needs at least one criterion after the second "|".`);
               return { title: stepTitle, acceptance, persona };
             });
@@ -641,7 +644,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
 export function parseInstructionLines(text: string): { text: string; command?: string; link?: string }[] {
   return text
     .split(/\n/)
-    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
     .filter(Boolean)
     .map((line) => {
       const [head, ...rest] = line.split(/\s+\|\s+/);

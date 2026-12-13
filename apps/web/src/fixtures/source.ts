@@ -6,6 +6,7 @@
 import { nextStep, planCounts, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
+  PLAN_DRAFT_LIMITS,
   artifactFiles,
   artifactPath,
   isOpenCard,
@@ -358,28 +359,46 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     draftPlan: (slug, draft) => {
       const p = get(slug);
-      // Like the loop (src/loop/model.ts draftPlan): steps and checks, at most 12 steps, no twin titles.
-      if (draft.steps.length === 0 || draft.acceptance.length === 0) throw new OperatorError("invalid", "A plan needs steps and a \"Done when\".");
-      if (draft.steps.length > 12) throw new OperatorError("invalid", "A plan holds at most 12 steps; split it into two plans.");
-      const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === draft.title.trim().toLowerCase());
-      if (twin) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
+      // Like the loop (src/loop/model.ts draftPlan): the same caps, trimmed lines, no blank criteria,
+      // no twin titles, and a promoted idea's empty draft is filled in rather than twinned.
+      const L = PLAN_DRAFT_LIMITS;
+      const bad = (m: string) => new OperatorError("invalid", m);
+      const title = draft.title.trim();
+      const acceptance = draft.acceptance.map((x) => x.trim()).filter(Boolean);
+      if (!title) throw bad("Plan title is required.");
+      if (title.length > L.title || draft.outcome.trim().length > L.outcome) throw bad("The title or outcome is too long; say it shorter.");
+      if (acceptance.length === 0) throw bad('A plan needs at least one "Done when" check.');
+      if (acceptance.length > L.checks || acceptance.some((x) => x.length > L.line)) throw bad(`A plan holds at most ${L.checks} "Done when" checks of ${L.line} characters.`);
+      if (draft.steps.length === 0) throw bad("A plan needs at least one step.");
+      if (draft.steps.length > L.steps) throw bad(`A plan holds at most ${L.steps} steps; split it into two plans.`);
+      const steps = draft.steps.map((step, i) => {
+        const criteria = step.acceptance.map((x) => x.trim()).filter(Boolean);
+        if (!step.title.trim()) throw bad(`Step ${i + 1} title is required.`);
+        if (criteria.length === 0) throw bad(`Step ${i + 1} ("${step.title.trim()}") needs at least one acceptance criterion.`);
+        if (criteria.length > L.criteria) throw bad(`Step ${i + 1} has more than ${L.criteria} criteria; split it.`);
+        return { ...step, title: step.title.trim(), acceptance: criteria };
+      });
+      const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === title.toLowerCase());
+      const empty = twin && twin.status === "draft" && !p.tasks.some((t) => t.planId === twin.id) ? twin : null;
+      if (twin && !empty) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
       let n = p.plans.length + 1;
       while (p.plans.some((x) => x.id === `plan-${n}`)) n += 1;
-      const plan: LoopPlan = {
+      const plan: LoopPlan = empty ?? {
         id: `plan-${n}`,
         moduleId: null,
-        title: draft.title,
+        title,
         outcome: draft.outcome,
-        acceptance: draft.acceptance,
+        acceptance,
         status: "draft",
         proposalId: null,
         priority: p.plans.length + 1,
         approvedAt: null,
         source: { kind: "coordinator" }
       };
-      p.plans.push(plan);
+      plan.acceptance = acceptance;
+      if (!empty) p.plans.push(plan);
       let previous: string | null = null;
-      draft.steps.forEach((step, i) => {
+      steps.forEach((step, i) => {
         const id = `${plan.id}-t${i + 1}`;
         p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
         previous = id;

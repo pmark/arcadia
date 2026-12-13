@@ -3,7 +3,7 @@
  * `ROUTES[name].call`, and the browser client builds requests with `ROUTES[name]`
  * metadata, so the two can't drift.
  */
-import { OperatorError, TASK_WORKERS, type OperatorSource, type PersonaId } from "./operator.ts";
+import { OperatorError, PLAN_DRAFT_LIMITS, TASK_WORKERS, type OperatorSource, type PersonaId } from "./operator.ts";
 
 type Params = Record<string, string>;
 
@@ -90,20 +90,22 @@ export const ROUTES = {
     call: (s, pr, _q, b) => {
       if (!s.draftPlan) throw new OperatorError("unavailable", "This host can't draft plans yet.");
       const body = (b ?? {}) as Record<string, unknown>;
+      const L = PLAN_DRAFT_LIMITS;
       const lines = (v: unknown, what: string, max: number): string[] => {
-        if (!Array.isArray(v) || v.length === 0 || v.length > max || !v.every((x) => typeof x === "string" && x.length <= 300)) throw new OperatorError("invalid", `${what} must be 1 to ${max} lines of 300 characters or fewer`);
+        const ok = (x: unknown) => typeof x === "string" && x.trim() !== "" && x.length <= L.line;
+        if (!Array.isArray(v) || v.length === 0 || v.length > max || !v.every(ok)) throw new OperatorError("invalid", `${what} must be 1 to ${max} lines, none blank, of ${L.line} characters or fewer`);
         return v as string[];
       };
       const steps = body.steps;
-      if (!Array.isArray(steps) || steps.length === 0 || steps.length > 12) throw new OperatorError("invalid", "steps must be 1 to 12 { title, acceptance, persona? }");
+      if (!Array.isArray(steps) || steps.length === 0 || steps.length > L.steps) throw new OperatorError("invalid", `steps must be 1 to ${L.steps} { title, acceptance, persona? }`);
       const parsed = steps.map((raw: unknown) => {
         const step = (raw ?? {}) as Record<string, unknown>;
         const persona = step.persona;
         if (persona != null && (typeof persona !== "string" || !(TASK_WORKERS as readonly string[]).includes(persona))) throw new OperatorError("invalid", "persona must be a worker");
-        return { title: str(step, "title", 200), acceptance: lines(step.acceptance, "acceptance", 8), persona: (persona as PersonaId | undefined) ?? null };
+        return { title: str(step, "title", L.title), acceptance: lines(step.acceptance, "acceptance", L.criteria), persona: (persona as PersonaId | undefined) ?? null };
       });
       if (body.inOrder != null && typeof body.inOrder !== "boolean") throw new OperatorError("invalid", "inOrder must be true or false");
-      return s.draftPlan(p(pr, "slug"), { title: str(b, "title", 200), outcome: str(b, "outcome", 500), acceptance: lines(body.acceptance, "acceptance", 6), steps: parsed, inOrder: body.inOrder as boolean | undefined });
+      return s.draftPlan(p(pr, "slug"), { title: str(b, "title", L.title), outcome: str(b, "outcome", L.outcome), acceptance: lines(body.acceptance, "acceptance", L.checks), steps: parsed, inOrder: body.inOrder as boolean | undefined });
     }
   },
   designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },

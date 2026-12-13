@@ -73,6 +73,9 @@ export interface LoopPlan {
   updatedAt?: string;
 }
 
+/** The loop's caps on a draft plan (src/loop/model.ts PLAN_LIMITS, MAX_PLAN_STEPS); a test keeps the two equal. */
+export const PLAN_DRAFT_LIMITS = { title: 200, outcome: 500, line: 300, checks: 6, criteria: 8, steps: 12 } as const;
+
 /** A whole draft plan, as the coordinator writes it (LoopApi.draftPlan). */
 export interface PlanDraft {
   title: string;

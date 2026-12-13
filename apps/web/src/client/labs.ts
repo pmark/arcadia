@@ -94,3 +94,6 @@ export const ZEN: boolean = typeof window !== "undefined" && zenOn();
 
 /** Read once per page load: the scope doesn't change while the app runs. Zen implies beta scope, so ?full=1 waits while Zen is on. */
 export const FULL_SCOPE: boolean = typeof window !== "undefined" && !ZEN && fullScopeOn();
+
+/** Ideas (proposals) show everywhere but in Zen Mode, which keeps to the work at hand. Read once per page load. */
+export const IDEAS: boolean = !ZEN;

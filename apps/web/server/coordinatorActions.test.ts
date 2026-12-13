@@ -467,5 +467,10 @@ describe("the coordinator's draft plans", () => {
     expect(await draft.run({ ...base, steps: "ellis | Fix it | a | b; c" })).toMatch(/with 1 step\./);
     const plan = (await s.source.project("ppn")).plans.find((p) => p.title === "X")!;
     expect((await s.source.project("ppn")).tasks.find((t) => t.planId === plan.id)?.acceptance).toEqual(["a | b", "c"]);
+    // Kept exactly: an unspaced "a|b" and a leading "-1" are the operator's words, not markup.
+    expect(await draft.run({ ...base, title: "W", done_when: "-1 errors in the log", steps: "ellis | Fix matching | Match the regex a|b" })).toMatch(/with 1 step\./);
+    const w = (await s.source.project("ppn")).plans.find((p) => p.title === "W")!;
+    expect(w.acceptance).toEqual(["-1 errors in the log"]);
+    expect((await s.source.project("ppn")).tasks.find((t) => t.planId === w.id)?.acceptance).toEqual(["Match the regex a|b"]);
   });
 });

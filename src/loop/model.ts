@@ -131,6 +131,12 @@ export const PLAN_LIMITS = { title: 200, outcome: 500, line: 300, checks: 6, cri
  * It is a draft: nothing starts until the operator presses Start.
  */
 export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date = new Date()): LoopPlan {
+  // Callers outside TypeScript (routes, tools) may send any shape: refuse it in words, not with a TypeError.
+  const isLines = (v: unknown) => Array.isArray(v) && v.every((line) => typeof line === "string");
+  if (typeof input.title !== "string" || typeof input.outcome !== "string") throw new Error("A plan needs a title and an outcome, as text.");
+  if (!isLines(input.acceptance)) throw new Error("\"Done when\" must be a list of lines.");
+  if (!Array.isArray(input.steps) || !input.steps.every((step) => step && typeof step.title === "string" && isLines(step.acceptance)))
+    throw new Error("Each step needs a title and a list of criteria.");
   const title = requireText(input.title, "Plan title");
   const acceptance = input.acceptance.map((line) => line.trim()).filter(Boolean);
   const long = (text: string, max: number, what: string) => {
@@ -153,10 +159,16 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
     criteria.forEach((line) => long(line, PLAN_LIMITS.line, `A criterion of step ${i + 1}`));
   });
   const open = project.plans.find((plan) => plan.status !== "done" && plan.title.trim().toLowerCase() === title.toLowerCase());
-  if (open) throw new Error(`A plan called "${open.title}" is already here (${open.status}); change that one instead of making a second.`);
-  const plan = addPlan(project, { title, outcome: input.outcome, module: input.module ?? null }, now);
+  // A draft with no steps yet (an idea just promoted) is filled in, not twinned: that is how a promoted plan gets its steps.
+  const empty = open && open.status === "draft" && !project.tasks.some((task) => task.planId === open.id) ? open : null;
+  if (open && !empty) throw new Error(`A plan called "${open.title}" is already here (${open.status}); change that one instead of making a second.`);
+  const plan = empty ?? addPlan(project, { title, outcome: input.outcome, module: input.module ?? null }, now);
+  if (empty) {
+    if (!empty.outcome.trim()) empty.outcome = input.outcome;
+    empty.updatedAt = now.toISOString();
+  }
   plan.acceptance = acceptance;
-  plan.source = { kind: "coordinator" };
+  plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {
     const task: LoopTask = addTask(project, { planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? undefined, dependsOn: input.inOrder === false || !previous ? [] : [previous.id] }, now);

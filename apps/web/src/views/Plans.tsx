@@ -2,10 +2,12 @@ import { useState, type ReactNode } from "react";
 import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
+import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
 import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
+import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { Route } from "../components/Route.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import type { FullProject } from "./Project.tsx";
@@ -54,9 +56,10 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   // Designs with choices waiting stand with the plans that need the operator; the rest sit with the ideas.
   const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
   const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
-  const ideas = project.proposals.filter((p) => p.status === "exploring");
-  // Only "empty" once designs have been read: no flash of the empty line while they load or after a failed read.
-  const empty = designs.state === "ready" && PLAN_GROUPS.every((g) => groups[g].length === 0) && designs.data.length === 0 && ideas.length === 0;
+  const ideas = IDEAS ? project.proposals.filter((p) => p.status === "exploring") : [];
+  // "Empty" once designs are known to be none, or couldn't be read (the failure says so beside the hint); never while they load.
+  const noDesigns = designs.state !== "reading" && (designs.data ?? []).length === 0;
+  const empty = noDesigns && PLAN_GROUPS.every((g) => groups[g].length === 0) && ideas.length === 0;
   // Projects with areas (modules) can still see plans nested by area, the old map.
   const areas = project.modules.length > 0 && (
     <button type="button" className="btn btn-quiet btn-sm plans-areas" aria-pressed={byArea} onClick={() => setByArea(!byArea)}>
@@ -74,6 +77,10 @@ export function PlansList({ project, people, current }: { project: FullProject; 
     <div className="stack-group plans">
       {areas}
       {empty && <p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
+      {/* Designs are their own read: say when they are loading, failed, or only last read. Plans and ideas stay visible. */}
+      {designs.state === "reading" && designs.data === undefined && <Reading what="designs" />}
+      {designs.state === "error" && designs.data === undefined && <Failed error={designs.error} />}
+      <Stale read={designs} />
       {PLAN_GROUPS.filter((g) => g !== "done" && groups[g].length + (g === "needs-you" ? choosing.length : 0) > 0).map((g) => (
         <section key={g} className="stack plans-group" aria-label={`${GROUP_WORD[g]}, ${groups[g].length + (g === "needs-you" ? choosing.length : 0)}`}>
           <h3 className="t-label plans-group-head" aria-hidden="true">

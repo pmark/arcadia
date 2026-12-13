@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Status } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
+import { IDEAS } from "../client/labs.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
 import { planStatus, taskStatus } from "../design/status.ts";
 import { normalize } from "../voice/grammar.ts";
@@ -109,15 +110,18 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
       for (const task of p.tasks) {
         out.push({ id: `task-${task.id}`, label: task.title, where: `${p.title} · task`, status: taskStatus(task.status), place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "task", id: task.id } } });
       }
-      for (const pr of p.proposals) {
-        out.push({ id: `prop-${pr.id}`, label: pr.title, where: `${p.title} · proposal`, status: null, place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "proposal", id: pr.id } } });
-      }
     }
     for (const d of docs.data?.entries ?? []) {
       if (!slug) break;
       out.push({ id: `doc-${d.path}`, label: d.title, where: `${project.data?.title ?? slug} · doc`, status: null, place: { name: "project", slug, tab: "docs", sheet: { kind: "doc", id: d.path } } });
     }
     out.push({ id: "remote", label: "Remote", where: "Use this device as the remote for a big screen", status: null, place: { name: "remote" } });
+    // Ideas last: many matching ideas must never push a place (Remote, a doc) past the 40 shown.
+    if (p && IDEAS) {
+      for (const pr of p.proposals) {
+        out.push({ id: `prop-${pr.id}`, label: pr.title, where: `${p.title} · idea`, status: null, place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "proposal", id: pr.id } } });
+      }
+    }
     return out;
   }, [portfolio.data, cards.data, project.data, docs.data, slug]);
 

@@ -66,8 +66,9 @@ export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState
   if (plan.status === "done") return "done";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
   if (mine.some((t) => t.status === "failed")) return "stuck";
-  // Every step finished: done, even if the plan was paused on the way.
-  if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
+  // Every step finished and merged: done, even if the plan was paused on the way.
+  // A step whose PRs still wait to merge isn't settled yet (src/loop/model.ts).
+  if (mine.length > 0 && mine.every((t) => (t.status === "done" && (t.pendingMerges ?? []).length === 0) || t.status === "skipped")) return "done";
   // Otherwise a paused plan says so, even while a step runs: the loop starts no next step until Resume.
   if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "running")) return "running";
@@ -101,6 +102,20 @@ export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopT
   if (!mine.some(live)) return false;
   // Approving needs criteria on every step (src/loop/model.ts setPlanStatus); an approved plan isn't approved again.
   return plan.status === "approved" || mine.every((t) => t.acceptance.length > 0);
+}
+
+/**
+ * Why a plan that could otherwise start shows no Start, in plain words; null
+ * when Start shows or the state explains itself (done, running, hand-launched).
+ */
+export function startBlock(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): string | null {
+  if (canStart(plan, state, tasks)) return null;
+  if (state === "done" || isHandLaunched(plan) || !(plan.status === "paused" || state === "draft" || state === "up-next")) return null;
+  const mine = tasks.filter((t) => t.planId === plan.id && live(t)).sort((a, b) => a.order - b.order);
+  if (mine.length === 0) return "No steps yet. Ask Rowan to add steps to this plan.";
+  const bare = mine.findIndex((t) => t.acceptance.length === 0);
+  if (bare >= 0) return `Step ${bare + 1} has no "done when" yet. Ask Rowan to add one, then Start.`;
+  return null;
 }
 
 export function startWord(plan: Pick<LoopPlan, "status">): string {
@@ -159,5 +174,6 @@ export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonl
   const toStart = groups["needs-you"]
     .filter(({ plan, state }) => state === "draft" && canStart(plan, state, project.tasks))
     .map(({ plan }) => ({ id: plan.id, title: plan.title }));
-  return { toStart, running: groups.running.length };
+  // Hand-launched work (board, conversation, PR flow) isn't a plan the operator made: not counted as one.
+  return { toStart, running: groups.running.filter(({ plan }) => !isHandLaunched(plan)).length };
 }

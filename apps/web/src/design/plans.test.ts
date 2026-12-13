@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoopPlan, LoopTask, TaskStatus } from "../contract/operator.ts";
-import { canStart, groupPlans, nextStep, planCounts, planLine, planState, startRefusal } from "./plans.ts";
+import { canStart, groupPlans, nextStep, planCounts, planLine, planState, startBlock, startRefusal } from "./plans.ts";
 
 const plan = (id: string, over: Partial<LoopPlan> = {}): LoopPlan => ({
   id,
@@ -106,5 +106,25 @@ describe("Focus's plan lines", () => {
     const plans = [plan("d", { status: "draft" }), plan("empty", { status: "draft" }), plan("r")];
     const tasks = [task("d", 1, "ready"), task("r", 1, "running")];
     expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1 });
+  });
+
+  it("doesn't count hand-launched work as a running plan", () => {
+    const plans = [plan("talk", { source: { kind: "conversation" } })];
+    expect(planCounts({ plans, tasks: [task("talk", 1, "running")] }).running).toBe(0);
+  });
+});
+
+describe("finishing and starting", () => {
+  it("is done only once every step's PRs have merged", () => {
+    const paused = plan("p", { status: "paused" });
+    expect(planState(paused, [task("p", 1, "done", { pendingMerges: ["pr-1"] })])).toBe("paused");
+    expect(planState(paused, [task("p", 1, "done")])).toBe("done");
+  });
+
+  it("says why Start isn't offered", () => {
+    const draft = plan("d", { status: "draft" });
+    expect(startBlock(draft, "draft", [])).toMatch(/No steps yet/);
+    expect(startBlock(draft, "draft", [task("d", 1, "ready"), task("d", 2, "ready", { acceptance: [] })])).toMatch(/Step 2 has no "done when"/);
+    expect(startBlock(draft, "draft", [task("d", 1, "ready")])).toBeNull();
   });
 });

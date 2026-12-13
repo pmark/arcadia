@@ -107,4 +107,24 @@ describe("a drafted plan", () => {
     expect(() => api.draftPlan("arc", { title: "Other", outcome: "x".repeat(501), acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/longer than 500/);
     expect(() => api.draftPlan("arc", { title: "Other", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: Array.from({ length: 9 }, () => "w") }] })).toThrow(/more than 8/);
   });
+
+  it("fills in a promoted idea's empty draft instead of refusing it as a twin", () => {
+    const { api } = setup();
+    const idea = api.addProposal("arc", { title: "Dark mode" });
+    const promoted = api.promoteProposal("arc", idea.id);
+    const filled = api.draftPlan("arc", { title: "Dark mode", outcome: "Night use.", acceptance: ["Dark theme ships"], steps: [{ title: "Add tokens", acceptance: ["Contrast passes"] }] });
+    expect(filled.id).toBe(promoted.id);
+    expect(filled.acceptance).toEqual(["Dark theme ships"]);
+    expect(api.getProject("arc").tasks.filter((t) => t.planId === promoted.id)).toHaveLength(1);
+    // Once it has steps, a second draft of the same title is a twin again.
+    expect(() => api.draftPlan("arc", { title: "Dark mode", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] })).toThrow(/already here/);
+  });
+
+  it("refuses a malformed draft in words, not with a TypeError", () => {
+    const { api } = setup();
+    const bad = (input: unknown) => () => api.draftPlan("arc", input as Parameters<typeof api.draftPlan>[1]);
+    expect(bad({ title: "T", outcome: "o", acceptance: "y", steps: [] })).toThrow(/list of lines/);
+    expect(bad({ title: "T", outcome: "o", acceptance: ["y"], steps: [{ title: "z" }] })).toThrow(/title and a list of criteria/);
+    expect(bad({ title: 3, outcome: "o", acceptance: ["y"], steps: [] })).toThrow(/as text/);
+  });
 });

@@ -14,7 +14,7 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
-import { canStart, planState, STATE_WORD } from "../design/plans.ts";
+import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts";
 import { STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 
 
@@ -236,7 +236,13 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           {!note && <span className="t-small muted">{startConsequence(project, plan)}</span>}
         </div>
       )}
-      {note && (
+      {startBlock(plan, state, project.tasks) && (
+        <p className="t-small muted" style={{ margin: 0 }}>
+          {startBlock(plan, state, project.tasks)}
+        </p>
+      )}
+      {/* A Start note is about the moment after Start: once the plan is done, stuck or needs you, its own state says more. */}
+      {note && state !== "done" && state !== "stuck" && state !== "needs-you" && (
         <p className="t-small" role="status" style={{ margin: 0 }}>
           {note}
         </p>
