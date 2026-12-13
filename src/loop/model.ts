@@ -385,12 +385,31 @@ export function pausePlan(project: LoopProject, planId: string, now: Date = new 
 }
 
 /**
+ * Another plan whose running step works the same part of the project, or null.
+ * Two plans can run side by side only when each names a different module; a
+ * plan with no module may touch anything, so it waits for every other plan
+ * and every other plan waits for it. Steps within one plan, and work launched
+ * by hand (board, PR flow, conversation), are never held back by this.
+ * Without it, pressing Start on every plan sets several workers editing the
+ * same files at once, and their pull requests collide.
+ */
+export function planInTheWay(project: LoopProject, plan: LoopPlan): LoopPlan | null {
+  if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) return null;
+  for (const other of project.plans) {
+    if (other.id === plan.id || ONE_STEP_SOURCES.has(other.source?.kind ?? "")) continue;
+    if (plan.moduleId !== null && other.moduleId !== null && plan.moduleId !== other.moduleId) continue;
+    if (project.tasks.some((task) => task.planId === other.id && task.status === "running")) return other;
+  }
+  return null;
+}
+
+/**
  * The next task the loop may start for this project: in an approved plan, in
  * plan priority then task order, status ready, all dependencies done.
  */
 export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: LoopTask } | null {
   const plans = project.plans
-    .filter((plan) => plan.status === "approved")
+    .filter((plan) => plan.status === "approved" && !planInTheWay(project, plan))
     .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
   for (const plan of plans) {
     const task = nextReadyTaskIn(project, plan.id);
