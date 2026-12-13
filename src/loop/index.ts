@@ -7,6 +7,7 @@ export { PERSONAS, buildPersonaBrief, type Persona } from "./personas.js";
 export { LOOP_FLAG_ENV, loopGate, type GateState } from "./rails.js";
 export { launchTask, pollWorkers, resumeBrief, resumeRefusal, resumeTask, runTick, type LaunchResult, type TickDeps, type TickReport } from "./tick.js";
 export { CliWorkerLauncher, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_DENY, defaultWorkerCommand, parseWorkerOutcome } from "./workers.js";
+export { HARNESSES, harnessById, harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV, type HarnessAdapter, type HarnessCapabilities } from "./harness/index.js";
 export * from "./board.js";
 export { dryRunLoop, type DryRunOptions, type DryRunReport, type SimulatedOutcome } from "./dryRun.js";
 export { githubMergeCheck } from "./github.js";

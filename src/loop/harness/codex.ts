@@ -1,0 +1,333 @@
+/**
+ * Codex, the second harness adapter. Codex runs headless with `codex exec`;
+ * Arcadia's worker policy reaches it as a PreToolUse hook
+ * (scripts/loop-guard-hook.mjs) because Codex has no allow/deny/ask rule
+ * flags of Claude Code's kind. The hooks are passed as session config
+ * (`-c hooks.<Event>=...`), so nothing is written to the operator's ~/.codex.
+ * The notes hook is the one Claude Code workers use: Codex's PostToolUse and
+ * Stop hooks take the same output.
+ *
+ * Checked against openai/codex main on 2026-12-12 (codex-rs/hooks,
+ * codex-rs/exec). See docs/design/harness-adapters.md.
+ */
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
+import { artifactsEnabled } from "../artifacts.js";
+import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
+import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
+import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
+
+/** ARCADIA_CODEX_SANDBOX=off runs Codex without its own sandbox (the guard hook still holds). Default: workspace-write. */
+export const CODEX_SANDBOX_ENV = "ARCADIA_CODEX_SANDBOX";
+/** The flag a Codex needs for session-config hooks to run headless; older builds lack it and are refused. */
+export const CODEX_HOOK_TRUST_FLAG = "--dangerously-bypass-hook-trust";
+export const CODEX_LAST_MESSAGE = "last-message.txt";
+/** The first Codex whose hooks take onFailure "block" (rust-v0.173.0): older ones let a call through when the guard fails. */
+export const CODEX_MIN_VERSION = [0, 173, 0] as const;
+/** Written by the guard hook on every call it sees (loop-guard-hook.mjs). */
+export const GUARD_SEEN = "guard-seen";
+
+/** True when `codex --version` output (e.g. "codex-cli 0.173.0") is at least min. */
+export function codexVersionAtLeast(output: string, min: readonly number[]): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+  if (!match) return false;
+  const have = match.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== min[i]) return have[i] > min[i];
+  }
+  return true;
+}
+
+/** The guard hook script, from the source tree (tsx) or the built dist/ tree; null when neither is there. */
+export function guardHookPath(): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [path.join(here, "..", "..", "..", "scripts", "loop-guard-hook.mjs"), path.join(here, "..", "..", "scripts", "loop-guard-hook.mjs")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** A value as inline TOML, for `-c key=value`. JSON string escapes are valid TOML basic-string escapes. */
+export function inlineToml(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.map(inlineToml).join(", ")}]`;
+  if (value && typeof value === "object") {
+    return `{ ${Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)} = ${inlineToml(item)}`).join(", ")} }`;
+  }
+  throw new Error(`Can't write ${String(value)} as TOML.`);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The repository's shared Git folder: a worktree commits into it, so the sandbox must let the worker write there. */
+function gitCommonDir(cwd: string): string | null {
+  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
+  const dir = result.status === 0 ? result.stdout.trim() : "";
+  return dir ? dir : null;
+}
+
+const preflightCache = new Map<string, null>();
+
+/** The requirements file that sets allow_managed_hooks_only = true, or null. Checked on every launch: it can change. */
+export function managedHooksOnly(env: NodeJS.ProcessEnv, readManaged: (key: string) => string | null = macManagedPreference): string | null {
+  for (const file of ["/etc/codex/requirements.toml", path.join(codexHome(env), "requirements.toml")]) {
+    const text = readHead(file, 256 * 1024);
+    if (text && requiresManagedHooks(text)) return file;
+  }
+  // macOS MDM delivers requirements as base64 TOML under com.openai.codex (codex-rs/config/src/loader/macos.rs).
+  const encoded = readManaged(MANAGED_REQUIREMENTS_KEY);
+  if (encoded) {
+    const text = Buffer.from(encoded.trim(), "base64").toString("utf8");
+    // A forced policy Arcadia can't parse might exclude the guard: refuse rather than guess.
+    if (requiresManagedHooks(text, true)) return `managed preferences com.openai.codex ${MANAGED_REQUIREMENTS_KEY}`;
+  }
+  return null;
+}
+
+const MANAGED_PREFERENCES_DOMAIN = "com.openai.codex";
+const MANAGED_REQUIREMENTS_KEY = "requirements_toml_base64";
+
+/** A forced (MDM) value from the com.openai.codex managed-preferences plists, or null off macOS or when none is set. */
+function macManagedPreference(key: string): string | null {
+  if (process.platform !== "darwin") return null;
+  const user = process.env.USER ?? "";
+  const plists = [path.join("/Library/Managed Preferences", user, `${MANAGED_PREFERENCES_DOMAIN}.plist`), `/Library/Managed Preferences/${MANAGED_PREFERENCES_DOMAIN}.plist`];
+  for (const plist of plists) {
+    if (!existsSync(plist)) continue;
+    const result = spawnSync("plutil", ["-extract", key, "raw", "-o", "-", plist], { encoding: "utf8" });
+    if (result.status === 0 && result.stdout.trim()) return result.stdout.trim();
+  }
+  return null;
+}
+
+/**
+ * True when the TOML sets allow_managed_hooks_only = true under any spelling (quoted, dotted, in a table).
+ * TOML that won't parse counts when the key appears at all, or always when `strictOnError` (a forced MDM value).
+ */
+function requiresManagedHooks(text: string, strictOnError = false): boolean {
+  let parsed: unknown;
+  try {
+    parsed = parseToml(text);
+  } catch {
+    return strictOnError || /allow_managed_hooks_only/.test(text);
+  }
+  const seen = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+      if (key === "allow_managed_hooks_only" && inner === true) return true;
+      if (seen(inner)) return true;
+    }
+    return false;
+  };
+  return seen(parsed);
+}
+
+/** Codex's thread ids are UUIDs; anything else is ignored. */
+const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** At most the first `limit` bytes of a file, read as text; empty when it isn't there. */
+function readHead(file: string, limit: number): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(Math.min(limit, fstatSync(fd).size));
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, read).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/** The agent's messages from `codex exec --json` output, oldest first. */
+export function codexAgentMessages(jsonl: string): string[] {
+  const texts: string[] = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.includes("agent_message")) continue;
+    try {
+      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: unknown } };
+      if (event.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string") texts.push(event.item.text);
+    } catch {
+      // Not an event line.
+    }
+  }
+  return texts;
+}
+
+function codexHome(env: NodeJS.ProcessEnv): string {
+  return env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+}
+
+function sortedDirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().reverse();
+  } catch {
+    return [];
+  }
+}
+
+export const codexHarness: HarnessAdapter = {
+  id: "codex",
+  label: "Codex",
+  spendProvider: "codex",
+  identityAgent: "codex",
+  capabilities: { guard: true, asks: true, notes: true, resume: true, transcript: true },
+  pinsSessionId: false,
+
+  preflight(env: NodeJS.ProcessEnv): string | null {
+    // A managed policy that runs only managed hooks would drop Arcadia's guard: refuse before anything runs.
+    const managed = managedHooksOnly(env);
+    if (managed) return `Codex on this host runs only managed hooks (${managed}), which leaves out Arcadia's worker guard, so Codex workers can't run here.`;
+    const key = env.PATH ?? "";
+    if (preflightCache.has(key)) return null;
+    const help = spawnSync("codex", ["exec", "--help"], { encoding: "utf8", env, timeout: 15_000 });
+    let refusal: string | null = null;
+    if (help.error && (help.error as NodeJS.ErrnoException).code === "ENOENT") refusal = "Codex isn't installed on this host (no codex on PATH).";
+    else if (help.status !== 0) refusal = `Codex didn't answer \`codex exec --help\` (${(help.stderr || help.stdout || String(help.error ?? "")).trim().slice(0, 200)}).`;
+    else if (!`${help.stdout}${help.stderr}`.includes(CODEX_HOOK_TRUST_FLAG)) refusal = "This Codex is too old to run Arcadia's worker guard (no session hooks). Update Codex, then try again.";
+    else {
+      // Session hooks came earlier than the failure policy: a guard that crashes must block, which needs 0.173.0.
+      const version = spawnSync("codex", ["--version"], { encoding: "utf8", env, timeout: 15_000 });
+      if (!codexVersionAtLeast(`${version.stdout}`, CODEX_MIN_VERSION)) refusal = `This Codex (${(version.stdout || "version unknown").trim().slice(0, 60)}) is too old to run Arcadia's worker guard: it needs ${CODEX_MIN_VERSION.join(".")} or later, where a failed hook blocks the call. Update Codex, then try again.`;
+    }
+    // Only a pass is remembered: once Codex is installed or updated, the next launch sees it.
+    if (refusal === null) preflightCache.set(key, null);
+    return refusal;
+  },
+
+  launch(context: HarnessLaunchContext): HarnessLaunch {
+    const node = shellQuote(context.nodePath);
+    const guardScript = guardHookPath();
+    let guard = false;
+    let asks = false;
+    const hooks: Record<string, unknown[]> = {};
+    if (guardScript) {
+      asks = workerAsksEnabled(context.env);
+      const asksDir = asks ? asksDirOf(context.runDir) : null;
+      if (asksDir) mkdirSync(asksDir, { recursive: true });
+      const wait = Number.parseInt(context.env[PERMIT_WAIT_ENV] ?? "", 10);
+      const waitMinutes = wait > 0 && wait < 10_000 ? wait : DEFAULT_PERMIT_WAIT_MINUTES;
+      const policy = {
+        allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
+        deny: [...DEFAULT_WORKER_DENY],
+        ask: [...DEFAULT_WORKER_ASK],
+        asksDir,
+        seenFile: path.join(context.runDir, GUARD_SEEN),
+        alwaysFile: path.join(context.runDir, "guard-always.json"),
+        waitMinutes,
+        deadline: context.deadline.toISOString()
+      };
+      const policyFile = path.join(context.runDir, "guard.json");
+      writeFileSync(policyFile, `${JSON.stringify(policy, null, 2)}\n`, "utf8");
+      // The hook may wait on the operator; it answers by the run's deadline, so give it until then and a little.
+      const timeout = Math.max(60, Math.ceil((context.deadline.getTime() - Date.now()) / 1000) + 120);
+      // onFailure "block": a hook that crashes or times out refuses the call instead of letting it through.
+      hooks.PreToolUse = [{ matcher: "*", hooks: [{ type: "command", command: [node, shellQuote(guardScript), shellQuote(policyFile)].join(" "), timeout, onFailure: "block" }] }];
+      guard = true;
+    }
+    const notesScript = notesHookPath();
+    const notes = notesScript !== null && workerNotesEnabled(context.env);
+    if (notesScript !== null) {
+      // The same hook as Claude Code workers: every step goes to the run's tool log, and notes reach the worker when on.
+      const dir = notes ? notesDirOf(context.runDir) : "-";
+      if (notes) mkdirSync(dir, { recursive: true });
+      const command = [node, shellQuote(notesScript), shellQuote(dir), shellQuote(toolLogOf(context.runDir))].join(" ");
+      hooks.PostToolUse = [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }];
+      if (notes) hooks.Stop = [{ hooks: [{ type: "command", command, timeout: 10 }] }];
+    }
+
+    const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
+    const commonDir = sandboxOff ? null : gitCommonDir(context.cwd);
+    const argv = [
+      "codex",
+      "exec",
+      "--json",
+      "--output-last-message",
+      path.join(context.runDir, CODEX_LAST_MESSAGE),
+      ...(sandboxOff
+        ? ["--dangerously-bypass-approvals-and-sandbox"]
+        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
+      // Hooks on, whatever the operator's config says: the guard is one of them.
+      "-c",
+      "features.hooks=true",
+      ...Object.entries(hooks).flatMap(([event, groups]) => ["-c", `hooks.${event}=${inlineToml(groups)}`]),
+      CODEX_HOOK_TRUST_FLAG,
+      ...(context.session?.resume ? ["resume", context.session.id] : []),
+      "-"
+    ];
+    return { argv, guard, asks: guard && asks, notes };
+  },
+
+  guardFailure(runDir: string): string | null {
+    // The guard marks every call it sees. A tool call in the event log with no mark means Codex isn't running the guard
+    // (hooks turned off by a managed policy, say), so the worker must stop.
+    // Read the log before looking for the mark, so a call that completed has had its mark written by then.
+    const log = readHead(path.join(runDir, "out.log"), 4 * 1024 * 1024);
+    if (existsSync(path.join(runDir, GUARD_SEEN))) return null;
+    for (const line of log.split("\n")) {
+      if (!line.includes("item.")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; item?: { type?: string } };
+        // Only completed items: PreToolUse runs (and writes the mark) before the call does, but item.started can be printed first.
+        if (event.type === "item.completed" && ["command_execution", "file_change", "mcp_tool_call"].includes(event.item?.type ?? "")) {
+          return "Codex ran a tool call without Arcadia's worker guard (its hooks may be turned off on this host), so the worker was stopped.";
+        }
+      } catch {
+        // Not an event line.
+      }
+    }
+    return null;
+  },
+
+  sessionIdOf(runDir: string): string | null {
+    // thread.started is the first event `codex exec --json` prints.
+    for (const line of readHead(path.join(runDir, "out.log"), 256 * 1024).split("\n")) {
+      if (!line.includes("thread.started")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; thread_id?: unknown };
+        if (event.type === "thread.started" && typeof event.thread_id === "string" && THREAD_ID.test(event.thread_id)) return event.thread_id;
+      } catch {
+        // Not an event line.
+      }
+    }
+    return null;
+  },
+
+  outcomeText(runDir: string): string {
+    // The last message file is the agent's final answer; the event log's messages are the fallback when it's missing.
+    const last = readHead(path.join(runDir, CODEX_LAST_MESSAGE), 1024 * 1024);
+    if (last.trim()) return last;
+    return codexAgentMessages(readHead(path.join(runDir, "out.log"), 64 * 1024 * 1024)).join("\n");
+  },
+
+  transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
+    if (!THREAD_ID.test(sessionId)) return null;
+    // $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl; newest days first, the last 60 at most.
+    const root = path.join(codexHome(env), "sessions");
+    let days = 0;
+    for (const year of sortedDirs(root)) {
+      for (const month of sortedDirs(path.join(root, year))) {
+        for (const day of sortedDirs(path.join(root, year, month))) {
+          if ((days += 1) > 60) return null;
+          const dir = path.join(root, year, month, day);
+          try {
+            const file = readdirSync(dir).find((name) => name.endsWith(`-${sessionId}.jsonl`));
+            if (file) return path.join(dir, file);
+          } catch {
+            // Gone meanwhile.
+          }
+        }
+      }
+    }
+    return null;
+  }
+};

@@ -113,6 +113,14 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
         attempt = { ...attempt, workerId: found.id, sessionId: found.sessionId ?? attempt.sessionId };
       }
     }
+    if (attempt && attempt.workerId !== null && !attempt.sessionId && deps.launcher.sessionOf) {
+      // A harness that names its own session (Codex) reports it once it has started: save it so the session can be resumed.
+      const sessionId = deps.launcher.sessionOf({ id: attempt.workerId });
+      if (sessionId) {
+        recordHandle(deps.store, slug, task.id, attempt.id, { id: attempt.workerId, sessionId }, now());
+        attempt = { ...attempt, sessionId };
+      }
+    }
     if (!attempt || attempt.workerId === null) {
       outcome = { kind: "failed", summary: "The running task had no worker handle.", retryable: true };
     } else {

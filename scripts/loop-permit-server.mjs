@@ -103,36 +103,41 @@ function writeOnce(file, value) {
 /** Questions in flight, by JSON-RPC request id, so a cancelled call stops waiting and stops looking busy. */
 const inFlight = new Map();
 
-async function ask(args, requestId) {
-  const tool = String(args?.tool_name ?? "");
-  const input = args && typeof args.input === "object" && args.input !== null ? args.input : {};
-  if (!dir) return decision("deny", input, "Arcadia couldn't ask the operator (no asks folder). Finish without this, or end with a needs-you outcome that explains what you need.");
+/**
+ * Puts one question in the asks folder and waits for the operator's answer.
+ * Shared with the guard hook (loop-guard-hook.mjs), which asks for harnesses
+ * that have no permission-prompt tool. Returns { behavior: "allow" } or
+ * { behavior: "deny", message }. alwaysScopes is the run's "Allow always"
+ * list: read before asking, and an "always" answer's scope is added to it.
+ */
+export async function askOperator({ asksDir, tool, input, waitMinutes: wait = waitMinutes, deadline: until = runDeadline, pollMs: poll = pollMs, alwaysScopes = always, onQuestion } = {}) {
+  if (!asksDir) return { behavior: "deny", message: "Arcadia couldn't ask the operator (no asks folder). Finish without this, or end with a needs-you outcome that explains what you need." };
   const scope = scopeOf(tool, input);
-  if (scope && always.includes(scope)) return decision("allow", input);
-  mkdirSync(dir, { recursive: true });
+  if (scope && alwaysScopes.includes(scope)) return { behavior: "allow" };
+  mkdirSync(asksDir, { recursive: true });
   const id = `ask_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
-  const questionFile = path.join(dir, `${id}.json`);
-  const answerFile = path.join(dir, `${id}.answer.json`);
+  const questionFile = path.join(asksDir, `${id}.json`);
+  const answerFile = path.join(asksDir, `${id}.answer.json`);
   writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
-  if (requestId !== undefined) inFlight.set(String(requestId), answerFile);
+  onQuestion?.(answerFile);
   const asked = Date.now();
-  const deadline = Math.min(Date.now() + waitMinutes * 60_000, Number.isNaN(runDeadline) ? Infinity : runDeadline);
+  const deadline = Math.min(Date.now() + wait * 60_000, Number.isNaN(until) ? Infinity : until);
   let touched = Date.now();
   for (;;) {
     const answer = readAnswer(answerFile);
     if (answer) {
       if (answer.behavior === "allow") {
-        if (answer.always === true && scope && !always.includes(scope)) always.push(scope);
-        return decision("allow", input);
+        if (answer.always === true && scope && !alwaysScopes.includes(scope)) alwaysScopes.push(scope);
+        return { behavior: "allow", ...(answer.always === true && scope ? { always: scope } : {}) };
       }
-      return decision("deny", input, answer.message || "The operator said no. Don't try this again; finish without it, or end with a needs-you outcome if the task can't be done without it.");
+      return { behavior: "deny", message: answer.message || "The operator said no. Don't try this again; finish without it, or end with a needs-you outcome if the task can't be done without it." };
     }
     if (Date.now() > deadline) {
       writeOnce(answerFile, { behavior: "deny", by: "timeout", message: "No answer in time." });
       // The operator may have answered in the same moment: the first answer on disk is the one that counts.
       const final = readAnswer(answerFile);
       if (final && final.by !== "timeout") continue;
-      return decision("deny", input, `The operator didn't answer within ${Math.max(1, Math.round((Date.now() - asked) / 60_000))} minutes. Finish without this, or end with a needs-you outcome that explains what you need.`);
+      return { behavior: "deny", message: `The operator didn't answer within ${Math.max(1, Math.round((Date.now() - asked) / 60_000))} minutes. Finish without this, or end with a needs-you outcome that explains what you need.` };
     }
     // Waiting on the operator isn't going quiet: keep the question file fresh for the loop's stall check.
     if (Date.now() - touched > 60_000) {
@@ -144,8 +149,22 @@ async function ask(args, requestId) {
       }
       touched = Date.now();
     }
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await new Promise((resolve) => setTimeout(resolve, poll));
   }
+}
+
+async function ask(args, requestId) {
+  const tool = String(args?.tool_name ?? "");
+  const input = args && typeof args.input === "object" && args.input !== null ? args.input : {};
+  const result = await askOperator({
+    asksDir: dir,
+    tool,
+    input,
+    onQuestion: (answerFile) => {
+      if (requestId !== undefined) inFlight.set(String(requestId), answerFile);
+    }
+  });
+  return result.behavior === "allow" ? decision("allow", input) : decision("deny", input, result.message);
 }
 
 async function handle(message) {

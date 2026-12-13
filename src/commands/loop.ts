@@ -18,6 +18,7 @@ import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick } from "../loop/timer.js";
 import type { TickDeps } from "../loop/tick.js";
+import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
@@ -127,9 +128,26 @@ function workspaceAssetsDir(): string | undefined {
   }
 }
 
-function workerLauncher(loopApi: LoopApi, worker?: string): CliWorkerLauncher {
-  return new CliWorkerLauncher({ runsDir: path.join(loopApi.store.stateDir, "runs"), command: worker ? ["sh", "-c", worker] : undefined });
+/**
+ * The worker launcher for a command: the harness asked for (--harness, then
+ * ARCADIA_WORKER_HARNESS, else Claude Code), or a custom --worker shell
+ * command, which has none of Arcadia's worker guard and so runs only with
+ * ARCADIA_ALLOW_UNGUARDED_WORKER=1.
+ */
+function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: string } = {}): CliWorkerLauncher {
+  const runsDir = path.join(loopApi.store.stateDir, "runs");
+  if (options.worker) {
+    if (process.env[UNGUARDED_WORKER_ENV] !== "1") {
+      throw new Error(`--worker runs a custom command without Arcadia's worker guard (deploys and publishes always ask, no merges or force pushes). Use --harness ${harnessIds().join(" or ")} instead, or set ${UNGUARDED_WORKER_ENV}=1 to run it unguarded.`);
+    }
+    return new CliWorkerLauncher({ runsDir, command: ["sh", "-c", options.worker] });
+  }
+  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness) });
 }
+
+const HARNESS_HELP = `Coding-agent harness the workers run on: ${harnessIds().join(" or ")} (default: $${WORKER_HARNESS_ENV}, else claude)`;
+const PROVIDER_HELP = "Provider the spend guard checks (default: the harness's own)";
+const WORKER_HELP = `Custom worker shell command, run without Arcadia's worker guard (needs ${UNGUARDED_WORKER_ENV}=1); the brief arrives on stdin`;
 
 export function resolveLoopStateDir(explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   if (explicit) return path.resolve(explicit);
@@ -323,9 +341,10 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("tick").description("Run one pass: record finished workers, start the next ready tasks, batch cards")
-    .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against, checked by the spend guard", "claude")
-    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p with the worker allow list)"))
-    .action((options: Opts & { provider: string; worker?: string }) => run(async () => {
+    .option("--harness <id>", HARNESS_HELP)
+    .option("--provider <provider>", PROVIDER_HELP)
+    .option("--worker <shell>", WORKER_HELP))
+    .action((options: Opts & WorkerOpts) => run(async () => {
       const loopApi = api(options);
       const report = await loopApi.tick(tickDeps(loopApi, options));
       print(options, report, () => [
@@ -367,11 +386,13 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("launch <code>").description("Launch one Focus Board agent step now (no loop flag needed; the OFF switch, caps and spend guard still hold)")
-    .option("--provider <provider>", "Provider the worker command spends against, for the spend guard", "claude")
-    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p with the worker allow list)"))
-    .action((code: string, options: Opts & { provider: string; worker?: string }) => run(async () => {
+    .option("--harness <id>", HARNESS_HELP)
+    .option("--provider <provider>", PROVIDER_HELP)
+    .option("--worker <shell>", WORKER_HELP))
+    .action((code: string, options: Opts & WorkerOpts) => run(async () => {
       const loopApi = api(options);
-      const result = await loopApi.launchBoardStep(code, { launcher: workerLauncher(loopApi, options.worker), provider: options.provider });
+      const launcher = workerLauncher(loopApi, options);
+      const result = await loopApi.launchBoardStep(code, { launcher, provider: options.provider ?? launcher.spendProvider });
       print(options, result, () => [
         `Launched ${result.step.code} as ${result.launch.persona} (task ${result.launch.taskId}).`,
         "Its result is recorded by the next `arcadia loop tick` or by the operator app while it runs with ARCADIA_BOARD_LAUNCH=1."
@@ -380,9 +401,10 @@ export function registerLoopCommands(program: Command): void {
 
   common(loop.command("run").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
     .option("--every <minutes>", "Minutes between ticks", "10")
-    .option("--provider <provider>", "claude, codex or opencode: the provider the worker command spends against", "claude")
-    .option("--worker <shell>", "Worker shell command; the brief arrives on stdin (default: claude -p)"))
-    .action((options: Opts & { every: string; provider: string; worker?: string }) => run(async () => {
+    .option("--harness <id>", HARNESS_HELP)
+    .option("--provider <provider>", PROVIDER_HELP)
+    .option("--worker <shell>", WORKER_HELP))
+    .action((options: Opts & WorkerOpts & { every: string }) => run(async () => {
       const every = Number(options.every);
       if (!Number.isFinite(every) || every < 1 || every > 1440) throw new Error("--every must be a number of minutes from 1 to 1440.");
       const loopApi = api(options);
@@ -510,6 +532,8 @@ export function registerLoopCommands(program: Command): void {
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const launching = process.env[BOARD_LAUNCH_ENV] === "1";
+      // The app's workers run on ARCADIA_WORKER_HARNESS (default Claude Code); an unknown harness refuses to serve.
+      const appLauncher = launching ? workerLauncher(loopApi) : null;
       const refreshing = process.env[BOARD_REFRESH_ENV] === "1";
       const served = await web.serveOperatorApp({
         api: loopApi,
@@ -518,7 +542,7 @@ export function registerLoopCommands(program: Command): void {
         allowedHosts: options.allowHost,
         assetsDir: workspaceAssetsDir(),
         launch: launching
-          ? { launcher: workerLauncher(loopApi), provider: "claude", mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
+          ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
@@ -557,9 +581,11 @@ export function registerLoopCommands(program: Command): void {
 }
 
 /** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */
-function tickDeps(loopApi: LoopApi, options: { provider: string; worker?: string }): Omit<TickDeps, "store" | "env" | "now"> {
-  const launcher = workerLauncher(loopApi, options.worker);
-  return { launcher, provider: options.provider, mergeCheck: githubMergeCheck, notify: digestNotifier(loopApi) };
+type WorkerOpts = { harness?: string; provider?: string; worker?: string };
+
+function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store" | "env" | "now"> {
+  const launcher = workerLauncher(loopApi, options);
+  return { launcher, provider: options.provider ?? launcher.spendProvider, mergeCheck: githubMergeCheck, notify: digestNotifier(loopApi) };
 }
 
 /**

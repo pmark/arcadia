@@ -1,0 +1,106 @@
+/**
+ * The worker policy every harness enforces: what a worker may do on its own,
+ * what it may never do, and what always comes to the operator first. Written
+ * once, in Claude Code's rule syntax (`Tool` or `Bash(pattern)`); each
+ * harness adapter turns it into its own mechanism (src/loop/harness/).
+ */
+
+/**
+ * What a default worker may do without asking. Anything else becomes a
+ * question on a needs-you card (permit.ts), or, with ARCADIA_WORKER_ASKS=0, is
+ * refused. It covers the job the
+ * brief gives: edit files in its own worktree, run the project's checks,
+ * commit, push its branch and open one pull request.
+ */
+export const DEFAULT_WORKER_ALLOW = [
+  "Read",
+  "Edit",
+  "Write",
+  "Glob",
+  "Grep",
+  "Bash(git:*)",
+  "Bash(gh pr create:*)",
+  "Bash(gh pr view:*)",
+  "Bash(gh pr list:*)",
+  "Bash(gh pr checks:*)",
+  "Bash(pnpm:*)",
+  "Bash(npm:*)",
+  "Bash(npx:*)",
+  "Bash(node:*)",
+  "Bash(ls:*)",
+  "Bash(cat:*)",
+  "Bash(head:*)",
+  "Bash(tail:*)",
+  "Bash(wc:*)",
+  "Bash(rg:*)",
+  "Bash(find:*)",
+  "Bash(mkdir:*)"
+];
+
+/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
+export const DEFAULT_WORKER_DENY = [
+  "Bash(gh pr merge:*)",
+  "Bash(git push --force:*)",
+  "Bash(git push -f:*)",
+  "Bash(git push --force-with-lease:*)",
+  // The same flags later in the command (Claude Code versions with mid-pattern wildcards), and +refspec force pushes.
+  "Bash(git push * --force*)",
+  "Bash(git push * -f*)",
+  "Bash(git push * +*)",
+  // -f run together with -u, the usual pairing (a wider "-*f*" would also catch ordinary branch names).
+  "Bash(git push -uf*)",
+  "Bash(git push -fu*)",
+  "Bash(git push * -uf*)",
+  "Bash(git push * -fu*)",
+  "Bash(git config:*)",
+  "Bash(git reset --hard:*)"
+];
+
+/**
+ * Always asked, whatever the allow list says (a task's own allowTools too):
+ * commands that ship to production or publish, which can't be undone by a
+ * revert. Claude Code checks ask rules before allow rules, so each one comes
+ * to the operator as a card (permit.ts) and runs only on their Allow; with
+ * nobody to ask it is refused. A guard rail on the usual spellings, not a
+ * sandbox: `sh -c` or an absolute path to the program isn't matched.
+ */
+export const DEFAULT_WORKER_ASK = [
+  "Bash(*wrangler deploy*)",
+  "Bash(*wrangler@* deploy*)",
+  "Bash(*wrangler pages publish*)",
+  "Bash(*wrangler versions deploy*)",
+  "Bash(*wrangler publish*)",
+  "Bash(*wrangler rollback*)",
+  "Bash(*wrangler secret put*)",
+  "Bash(*wrangler pages deploy*)",
+  "Bash(*vercel deploy*)",
+  "Bash(*vercel --prod*)",
+  "Bash(*netlify deploy*)",
+  "Bash(*firebase deploy*)",
+  "Bash(*fly deploy*)",
+  "Bash(*npm * publish*)",
+  "Bash(*npm publish*)",
+  "Bash(*yarn * publish*)",
+  "Bash(*yarn publish*)",
+  "Bash(*cargo publish*)",
+  "Bash(*bun publish*)",
+  "Bash(*twine upload*)",
+  "Bash(*docker push*)",
+  "Bash(* run deploy*)",
+  "Bash(*pnpm deploy*)",
+  "Bash(*yarn deploy*)",
+  "Bash(*eas submit*)",
+  // Broad on purpose: lane names are the project's own, so any fastlane run may upload or submit.
+  "Bash(*fastlane *)",
+  "Bash(*xcrun altool*)",
+  "Bash(*gh release create*)",
+  "Bash(*gh release upload*)",
+  "Bash(*git push*--tags*)",
+  "Bash(*git push*--follow-tags*)"
+];
+
+/** A task's extra permissions, refusing anything that isn't a plain tool rule. */
+export function cleanAllowTools(rules: readonly string[] | undefined): string[] {
+  return (rules ?? []).map((rule) => rule.trim()).filter((rule) => /^[A-Za-z]+(\([^(),]{1,200}\))?$/.test(rule));
+}
+
