@@ -4,7 +4,9 @@
  * the screen reader's summary are the same words. Lead with what needs the
  * operator, then what is moving, then the rest. Never describe pixels.
  */
-import type { DecisionCard, LoopPlan, LoopProject, LoopTask, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
+import type { ConversationMessage, DecisionCard, LoopPlan, LoopProject, LoopTask, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
+import { plainText } from "../components/Markdown.tsx";
+import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { planState, STATE_WORD } from "../design/plans.ts";
 
@@ -131,6 +133,39 @@ export function projectSentence(project: LoopProject, openCards: number): string
   if (drafts > 0) parts.push(`${cap(plural(drafts, "draft plan"))} ${drafts === 1 ? "waits" : "wait"} for approval.`);
   if (live.length === 0 && drafts === 0) parts.push("No plans yet.");
   return parts.join(" ");
+}
+
+/* ---------- Threads, by voice: the same order the thread view draws ---------- */
+
+/** "Ellis: the build is green." Who said it, then the words. */
+export function lineSentence(m: ConversationMessage, nameOf: (id: string) => string = PERSONA_NAME): string {
+  const who = m.from.kind === "operator" ? "You" : m.from.kind === "system" ? "Arcadia" : nameOf(m.from.persona);
+  const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ")).trim();
+  const said = words.length > 400 ? `${words.slice(0, 400).replace(/\s\S*$/, "")}. The rest is on screen` : words || "a card or a link, on screen";
+  return `${who}: ${said.replace(/[.!?]+$/, "")}.`;
+}
+
+/**
+ * A thread read aloud: its title, the first message, how many are folded,
+ * then the newest five. `before` is where "earlier" picks up (0: nothing is
+ * left to hear).
+ */
+export function threadSentence(title: string, messages: ConversationMessage[], nameOf?: (id: string) => string): { text: string; before: number } {
+  if (messages.length === 0) return { text: `${title}. Nothing has been said in it yet.`, before: 0 };
+  const fold = threadFold(messages, false);
+  const parts = [`${title}. ${cap(plural(messages.length, "message"))}.`, lineSentence(fold.first!, nameOf)];
+  if (fold.folded > 0) parts.push(`${cap(plural(fold.folded, "earlier message"))}; say earlier to hear them.`);
+  parts.push(...fold.rest.map((m) => lineSentence(m, nameOf)));
+  return { text: parts.join(" "), before: fold.folded > 0 ? 1 + fold.folded : 0 };
+}
+
+/** Up to five of the messages folded before `before`, newest of them last, and where "earlier" picks up next. */
+export function earlierSentence(messages: ConversationMessage[], before: number, nameOf?: (id: string) => string): { text: string; before: number } {
+  const from = Math.max(1, before - THREAD_NEWEST);
+  if (before <= 1) return { text: "That's the start of the thread.", before: 0 };
+  const lines = messages.slice(from, before).map((m) => lineSentence(m, nameOf));
+  const left = from - 1;
+  return { text: [...lines, left > 0 ? `${cap(plural(left, "more earlier message"))}; say earlier again.` : "That's everything in the thread."].join(" "), before: left > 0 ? from : 0 };
 }
 
 /** Status of a plan as a word, for captions next to its glyph. */

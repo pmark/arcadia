@@ -4363,3 +4363,201 @@ span.learned-mark {
   z-index: 1;
   padding: var(--space-gap-tight) 0;
 }
+
+/* ---------- A thread (views/ThreadView.tsx): the whole phone, or a pane at a desk's right edge ---------- */
+/* At a desk: the sheet's right-edge pane, closed by ✕, with no title bar. */
+.thread-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  overflow: hidden;
+  padding: var(--space-inset-control) var(--space-inset-card);
+}
+/* The summary line: glyph, title, who it is with, age, then ⌄ (phone) or ✕ (desk). */
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+}
+.thread-head-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--type-heading-family);
+  font-size: var(--type-heading-size);
+  font-weight: var(--type-heading-weight);
+}
+.thread-down {
+  display: none;
+}
+.thread-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.thread-earlier {
+  gap: var(--space-gap-tight);
+  font-variant-numeric: tabular-nums;
+}
+.tmsg-fold {
+  display: flex;
+  justify-content: center;
+}
+.thread-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-gap-related);
+}
+.thread-composer > .insignia-plate {
+  margin-bottom: var(--space-gap-related);
+}
+/* Phone: the full sheet, edge to edge, top to bottom; ⌄ folds it back into the room. */
+@media (max-width: 700px) {
+  .thread-sheet {
+    top: 0;
+    border-radius: 0;
+    padding: max(var(--space-inset-control), env(safe-area-inset-top)) var(--space-inset-control) max(var(--space-inset-control), env(safe-area-inset-bottom));
+  }
+  .thread-down {
+    display: inline-flex;
+  }
+  .thread-close {
+    display: none;
+  }
+}
+/* Speakers: the operator a solid bubble; the coordinator its plate, no name line; workers dashed under their name; Arcadia a pill. */
+.tmsgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+}
+.tmsg {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+}
+.tmsg-bubble {
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-panel);
+  color: var(--color-ink-primary);
+}
+.tmsg-bubble p {
+  margin: 0;
+  white-space: pre-line;
+}
+.tmsg[data-speaker="operator"] {
+  grid-template-columns: minmax(0, 1fr);
+  align-self: flex-end;
+}
+.tmsg[data-speaker="operator"] .tmsg-bubble {
+  background: var(--color-line-focus);
+  border-color: var(--color-line-focus);
+  color: var(--color-ink-inverse);
+  border-bottom-right-radius: var(--radius-bubble-tail);
+}
+.tmsg[data-speaker="operator"] .tmsg-time {
+  align-self: flex-end;
+}
+.tmsg[data-speaker="coordinator"] .tmsg-bubble {
+  border-top-left-radius: var(--radius-bubble-tail);
+}
+.tmsg[data-speaker="worker"] .tmsg-bubble {
+  border: 1px dashed var(--color-line-strong);
+  background: none;
+}
+.tmsg-name {
+  color: var(--color-ink-secondary);
+}
+.tmsg-time {
+  color: var(--color-ink-muted);
+}
+.tmsg[data-speaker="arcadia"] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-self: center;
+}
+.tmsg-pill {
+  margin: 0;
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-round);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+}
+
+/* ---------- The thread mark (components/ThreadMark.tsx): History and the room, never inside a thread ---------- */
+/* The name in 13-unit ink.secondary; a 1.5-unit arc of radius 13.5 meets the bubble 16 in and ends 3 above it. */
+.thread-mark {
+  position: relative;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  /* The stack's gap less 3: the arc ends 3 units above the bubble. */
+  margin-bottom: calc(3px - var(--space-gap-related));
+  font-family: var(--font-text);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-ink-secondary);
+  text-decoration: none;
+}
+/* The hit area: at least 44 by 44, centred on the mark, without moving the bubble. */
+.thread-mark::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  min-width: var(--size-target-min);
+  height: var(--size-target-min);
+  transform: translateY(-50%);
+}
+.thread-mark:hover .thread-mark-name {
+  text-decoration: underline;
+}
+.thread-mark:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+.thread-mark-arc {
+  flex: none;
+  width: 32px;
+  height: 16px;
+}
+/* The name's middle sits where the arc ends. */
+.thread-mark-name,
+.thread-mark-ask {
+  margin-top: -4px;
+}
+.thread-mark-name {
+  max-width: calc(var(--space-measure) * 0.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-mark-ask {
+  color: var(--color-status-attention);
+}
+/* On the sky: ink.inverse by day, ink.secondary at night. */
+.thread-mark[data-sky] {
+  color: var(--color-ink-inverse);
+}
+:root[data-scheme="dark"] .thread-mark[data-sky] {
+  color: var(--color-ink-secondary);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .thread-mark[data-sky] {
+    color: var(--color-ink-secondary);
+  }
+}

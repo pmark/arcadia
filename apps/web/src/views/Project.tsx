@@ -4,7 +4,7 @@ import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { DocGlyph } from "./Conversation.tsx";
-import { go, href, type Sheet, type Tab } from "../client/router.ts";
+import { go, href, isThreadSheet, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -103,7 +103,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
       {pauseError && <Failed error={pauseError} />}
 
       <section aria-label="Room" className="pane-talk">
-        <Room key={p.slug} project={p} people={crew} />
+        <Room key={p.slug} project={p} people={crew} sheet={isThreadSheet(sheet) ? sheet : null} />
       </section>
 
       {pane === "map" && (
@@ -133,7 +133,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
         </aside>
       )}
 
-      {sheet && <RecordSheet project={p} people={crew} sheet={sheet} />}
+      {sheet && !isThreadSheet(sheet) && <RecordSheet project={p} people={crew} sheet={sheet} />}
     </div>
   );
 }

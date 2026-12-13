@@ -12,7 +12,10 @@
  *   a caption, never unprompted speech (§3.7).
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { DecisionCard } from "../contract/operator.ts";
+import type { About, DecisionCard } from "../contract/operator.ts";
+import { parseThreadKey, type ThreadSummary } from "../contract/threads.ts";
+import { readThreads } from "../client/threads.ts";
+import { EARLIER_EVENT, matchThread, threadOfCard } from "../design/thread.ts";
 import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
@@ -20,7 +23,7 @@ import { openCompanion } from "../client/talk.tsx";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
 import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
-import { cardSentence, confirmSentence, portfolioSummary, projectSentence } from "./sentences.ts";
+import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
 
@@ -33,7 +36,9 @@ export interface Caption {
 export type Pending =
   | { kind: "answer"; card: DecisionCard; optionIndex: number }
   | { kind: "add-task"; slug: string; title: string; text: string }
-  | { kind: "tell"; slug: string; title: string; text: string };
+  | { kind: "tell"; slug: string; title: string; text: string }
+  /** Words for the open thread: sent about its subject, so they land in it. */
+  | { kind: "reply"; slug: string; title: string; about: About; text: string };
 
 export interface VoiceCtx {
   canListen: boolean;
@@ -172,17 +177,33 @@ function Voice({ children }: { children: ReactNode }) {
     say(of + cardSentence(card, titleOf(card.project)));
   };
 
-  const sendToCoordinator = async (slug: string, text: string) => {
+  /** The thread open on screen (its own address, or a card's), with its summary. */
+  const openThread = async (): Promise<{ slug: string; thread: ThreadSummary | null; key: string } | null> => {
+    const p = placeRef.current;
+    if (p.name !== "project" || (p.sheet?.kind !== "thread" && p.sheet?.kind !== "card")) return null;
+    const threads = await threadsOf(p.slug);
+    const key = p.sheet.kind === "thread" ? p.sheet.id : threadOfCard(p.sheet.id, threads, (await source.cards({ project: p.slug })).find((c) => c.id === p.sheet!.id)?.taskId);
+    return { slug: p.slug, key, thread: threads.find((t) => t.key === key) ?? null };
+  };
+  const threadsOf = async (slug: string) => readThreads(source, slug, await source.project(slug));
+  const nameOf = async () => {
+    const people = await source.personas();
+    return (id: string) => people.find((x) => x.id === id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+  };
+  /** Where "earlier" picks up in the thread last read aloud. */
+  const heard = useRef<{ key: string; before: number } | null>(null);
+
+  const sendToCoordinator = async (slug: string, text: string, about?: About) => {
     const live = overHttp ? (await coordinatorStatus()).live : false;
     if (!live) {
-      await source.say(slug, text);
+      await source.say(slug, about ? `${text}\n\n(${about.kind === "step" ? `About ${about.code}` : `About ${about.kind} ${about.id}`})` : text);
       refresh();
       say(`Sent to ${titleOf(slug)}. The coordinator isn't live on this host, so the message waits in the conversation.`, "done");
       return;
     }
     say("Sent. Waiting for the coordinator.", "heard");
     let reply = "";
-    for await (const ev of streamTurn(slug, { text })) {
+    for await (const ev of streamTurn(slug, { text, ...(about ? { about } : {}) })) {
       if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
       if (ev.kind === "error") throw new Error(ev.message);
     }
@@ -280,6 +301,7 @@ function Voice({ children }: { children: ReactNode }) {
           refresh();
           return say(`Added to ${p.title}: ${p.text}.`, "done");
         }
+        if (p.kind === "reply") return sendToCoordinator(p.slug, p.text, p.about);
         return sendToCoordinator(p.slug, p.text);
       }
       case "pause":
@@ -341,6 +363,51 @@ function Voice({ children }: { children: ReactNode }) {
         const handled = !window.dispatchEvent(new CustomEvent("arcadia:ask", { cancelable: true }));
         if (!handled) openCompanion({ open: true });
         return say(handled ? "Ask about this step. Type your question, or paste a screenshot." : "Messages open. Type your question.");
+      }
+      case "open-thread": {
+        const slug = currentSlug();
+        if (!slug) return say("Open a project first, then say open thread and its name.", "refused");
+        const threads = await threadsOf(slug);
+        const key = matchThread(cmd.name, threads);
+        const t = key ? threads.find((x) => x.key === key) : undefined;
+        if (!t) return say(`I couldn't tell which thread you mean by ${cmd.name}. Say open thread, then more of its name.`, "refused");
+        heard.current = null;
+        go({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: t.key } });
+        const asks = t.openCardId ? " A question waits in it." : "";
+        return say(`${t.title}. ${t.messages === 1 ? "One message" : `${t.messages} messages`}.${asks} Say read thread to hear it, or reply.`);
+      }
+      case "read-thread":
+      case "earlier": {
+        const open = await openThread();
+        if (!open) return say(`Open a thread first: say open thread, then its name.`, "refused");
+        const messages = await source.conversation(open.slug, { about: open.key });
+        const names = await nameOf();
+        if (cmd.kind === "read-thread" || heard.current?.key !== open.key) {
+          const read = threadSentence(open.thread?.title ?? "This thread", messages, names);
+          heard.current = { key: open.key, before: read.before };
+          return say(read.text);
+        }
+        const more = earlierSentence(messages, heard.current.before, names);
+        heard.current = { key: open.key, before: more.before };
+        // Unfold the screen too, so what is heard is in view.
+        window.dispatchEvent(new CustomEvent(EARLIER_EVENT));
+        return say(more.text);
+      }
+      case "reply": {
+        const open = await openThread();
+        const about = open ? parseThreadKey(open.key) : null;
+        if (!open || !about) return say("Open a thread first, then say reply and your words. To write to the room, say tell Rowan.", "refused");
+        const title = open.thread?.title ?? "this thread";
+        setPending({ kind: "reply", slug: open.slug, title, about, text: cmd.text });
+        return say(`Reply in ${title}: ${cmd.text}. Say yes to send, or cancel.`);
+      }
+      case "back-to-room": {
+        const p = placeRef.current;
+        if (p.name !== "project") return say("Open a project first.", "refused");
+        heard.current = null;
+        go({ name: "project", slug: p.slug, tab: "map", sheet: null });
+        window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
+        return say("Room.");
       }
       case "companion":
         openCompanion({ open: cmd.open });
