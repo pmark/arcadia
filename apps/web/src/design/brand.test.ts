@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { TINT_ALPHA_MAX, contrast, deriveBrand, fromOklch, hexToRgb, statusHueClash, toOklch } from "./brand.ts";
 
 const PANEL_LIGHT = hexToRgb("#fbf9f6");
-const PANEL_DARK = hexToRgb("#0c0b0f");
+const PANEL_DARK = hexToRgb("#282731");
 
 describe("brand derivation (DESIGN.md §4)", () => {
-  const accents = ["#2f8f8a", "#c43f16", "#8a4fbf", "#b8860b", "#ffe14d", "#0a0a40", "#2f6f8f", "#ff00aa"];
+  const accents = ["#2f8f8a", "#c43f16", "#8a4fbf", "#b8860b", "#ffe14d", "#0a0a40", "#2f6f8f", "#ff00aa", "#b64859"];
 
   it.each(accents)("%s: accent-text passes 4.5:1 and accent-ink passes on the fill, both schemes", (accent) => {
     const { light, dark } = deriveBrand({ accent });

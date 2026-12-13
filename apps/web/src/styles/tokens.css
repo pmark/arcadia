@@ -111,13 +111,13 @@
   color-scheme: light;
 }
 :root[data-scheme="dark"] {
-  --color-surface-canvas: #0c0f1d;
-  --color-surface-panel: rgb(12 11 15 / 0.82);
-  --color-surface-raised: rgb(16 15 19 / 0.92);
+  --color-surface-canvas: #171b2e;
+  --color-surface-panel: rgb(31 30 39 / 0.86);
+  --color-surface-raised: rgb(40 39 49 / 0.92);
   --color-surface-sunken: rgb(0 0 0 / 0.25);
   --color-surface-scrim: rgb(0 0 0 / 0.55);
   --color-surface-bubble: rgb(124 192 255 / 0.09);
-  --color-surface-featured: rgb(26 24 56 / 0.92);
+  --color-surface-featured: rgb(43 40 86 / 0.92);
   --color-ink-primary: #f4efe9;
   --color-ink-secondary: #c9c0b7;
   --color-ink-muted: #b0a79d;
@@ -145,13 +145,13 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-scheme="light"]) {
-    --color-surface-canvas: #0c0f1d;
-    --color-surface-panel: rgb(12 11 15 / 0.82);
-    --color-surface-raised: rgb(16 15 19 / 0.92);
+    --color-surface-canvas: #171b2e;
+    --color-surface-panel: rgb(31 30 39 / 0.86);
+    --color-surface-raised: rgb(40 39 49 / 0.92);
     --color-surface-sunken: rgb(0 0 0 / 0.25);
     --color-surface-scrim: rgb(0 0 0 / 0.55);
     --color-surface-bubble: rgb(124 192 255 / 0.09);
-    --color-surface-featured: rgb(26 24 56 / 0.92);
+    --color-surface-featured: rgb(43 40 86 / 0.92);
     --color-ink-primary: #f4efe9;
     --color-ink-secondary: #c9c0b7;
     --color-ink-muted: #b0a79d;
