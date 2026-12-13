@@ -42,6 +42,7 @@ Colours are sRGB with their hex, matching the site. Light is the base file; dark
 | `intent` | `primary`, `danger`, `neutral` | What an action will do |
 | `preview` | `light`, `light-ink`, `dark`, `dark-ink` | Stand-ins for where an artifact really lives (a light and a dark browser or home screen), so a picture on a Card is judged in context. The same in both schemes, and used only behind artifacts |
 | `brand` | `accent`, `accent-ink`, `accent-text`, `tint` | Where you are. Rust in the base theme. `accent-ink` is text on an accent fill; `accent-text` is accent-coloured text on a panel. The only themeable group, with the brand mark and name |
+| `mark` | `dot`, `ring` | Arcadia's own logo: the home mark when no portfolio brand is set, the app icon and the network ping. Never themed and never status |
 
 Only these pairings are allowed, and the token build checks each one in light and dark against WCAG 2.2 AA (4.5:1 for text, 3:1 for glyphs and edges), failing on any miss:
 
@@ -110,6 +111,7 @@ Each step pairs a z-index with, above the View, a shadow and a scrim. View panel
 | `motion.duration.instant` | 80 ms | Press feedback |
 | `motion.duration.quick` | 160 ms | Small state changes |
 | `motion.duration.settle` | 320 ms | Objects moving between places |
+| `motion.duration.ping` | 1.2 s | One network ping from the Arcadia mark while the app talks to the host; one still arc under reduced motion |
 | `motion.duration.arrival` | about 5 s | A change landing vividly, then fading (weather rhythm) |
 | `motion.duration.ambient` | long, looping | Breath of a settled state |
 

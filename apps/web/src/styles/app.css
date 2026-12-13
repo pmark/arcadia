@@ -426,6 +426,65 @@ a {
   line-height: 1;
 }
 
+/* Arcadia's own mark (the logo) and its network ping. The ping only animates transform and opacity. */
+.mark-arcadia {
+  background: none;
+}
+.arcadia-mark {
+  display: block;
+  overflow: visible;
+}
+.arcadia-mark-ring {
+  fill: none;
+  stroke: var(--color-mark-ring);
+  stroke-linecap: round;
+}
+.arcadia-mark-dot {
+  fill: var(--color-mark-dot);
+}
+.arcadia-mark-ping path {
+  fill: none;
+  stroke: var(--color-mark-dot);
+  stroke-linecap: round;
+  opacity: 0.6;
+  transform-box: view-box;
+  transform-origin: 256px 152px;
+}
+.arcadia-mark-ping path + path {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .arcadia-mark-ping path {
+    animation: arcadia-ping var(--motion-duration-ping) var(--motion-ease-exit) infinite;
+  }
+  .arcadia-mark-ping path + path {
+    display: inline;
+    animation-delay: calc(var(--motion-duration-ping) / 2);
+  }
+}
+@keyframes arcadia-ping {
+  from {
+    transform: scale(0.7);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+/* With a portfolio brand on the home mark, the ping rides at its corner. */
+.place-home {
+  position: relative;
+}
+.net-ping {
+  position: absolute;
+  inset-block-start: -0.2rem;
+  inset-inline-start: calc(var(--size-glyph-mark) - 0.35rem);
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  pointer-events: none;
+}
+
 /* ---------- Route (progress as stops) ---------- */
 .route {
   display: flex;
