@@ -119,6 +119,10 @@
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []
     },
+    "src/commands/local.ts": {
+      "reason": "CLI wrapper over Arcadia Local (the local LiteLLM proxy): config edits, keychain and launchd calls run in src/loop/local.ts, which is classified production_policy; it grants no authority.",
+      "gateScanPatterns": []
+    },
     "src/commands/log.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []

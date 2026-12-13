@@ -255,6 +255,16 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
     `Pass --dry-run to search and preview here, or ${FROM_LIVE_TERMINAL.charAt(0).toLowerCase()}${FROM_LIVE_TERMINAL.slice(1)}`,
     ({ options }) => options.dryRun === true
   ),
+  "local status": ALLOWED,
+  ...Object.fromEntries(
+    ["local budget", "local start", "local stop", "local restart", "local key set"].map((verb) => [
+      verb,
+      guarded(
+        "Changes the host's one local LiteLLM proxy (its config, launchd job or keychain item), which every workspace shares.",
+        `${FROM_LIVE_TERMINAL} In an experiment, exercise ArcadiaLocal in a test with a temporary config and fake programs.`
+      )
+    ])
+  ),
   "schedule github link": guarded(
     "Creates or edits a GitHub Project board and its fields.",
     `${FROM_LIVE_TERMINAL} Experiment fixture repositories have no remote to project to.`

@@ -3,6 +3,7 @@ import { runSpendCheckCommand } from "./commands/spend.js";
 import { registerLoopCommands } from "./commands/loop.js";
 import { registerAssetCommands } from "./commands/asset.js";
 import { registerBugCommand } from "./commands/bug.js";
+import { registerLocalCommands } from "./commands/local.js";
 import { spendExitCode } from "./spend/spendCheck.js";
 import { runProviderUsageCommand } from "./commands/providerUsage.js";
 import { runRunConsumeCommand } from "./commands/runConsume.js";
@@ -761,6 +762,7 @@ export function buildProgram(): Command {
   registerLoopCommands(program);
   registerAssetCommands(program);
   registerBugCommand(program);
+  registerLocalCommands(program);
 
 
   program
