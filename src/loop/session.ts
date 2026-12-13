@@ -274,9 +274,11 @@ function itemState(value: unknown): ChecklistItem["state"] | "deleted" | null {
  * kept no list. Pure.
  */
 export function parseChecklist(jsonl: string): ChecklistItem[] | null {
-  let list: { id: string | null; item: ChecklistItem }[] | null = null;
+  // Each item keeps its plain subject and, while it is the one in progress, its -ing words ("Running the tests").
+  type Entry = { id: string | null; subject: string; active: string | null; state: ChecklistItem["state"] };
+  let list: Entry[] | null = null;
   // TaskCreate calls waiting for their result, which names the new item's number.
-  const creating = new Map<string, { id: string | null; item: ChecklistItem }>();
+  const creating = new Map<string, Entry>();
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
     let entry: { type?: string; isSidechain?: boolean; message?: { content?: unknown } };
@@ -297,22 +299,26 @@ export function parseChecklist(jsonl: string): ChecklistItem[] | null {
             if (!todo || typeof todo !== "object") continue;
             const t = todo as Record<string, unknown>;
             const state = itemState(t.status);
-            const doing = state === "doing" ? itemText(t.activeForm) : null;
-            const text = doing ?? itemText(t.content);
-            if (text && state && state !== "deleted") list.push({ id: null, item: { text, state } });
+            const subject = itemText(t.content);
+            if (subject && state && state !== "deleted") list.push({ id: null, subject, active: itemText(t.activeForm), state });
           }
         } else if (p.name === "TaskCreate" && typeof p.id === "string") {
-          const text = itemText(input.subject);
-          if (text) creating.set(p.id, { id: null, item: { text, state: "todo" } });
+          const subject = itemText(input.subject);
+          if (subject) creating.set(p.id, { id: null, subject, active: itemText(input.activeForm), state: "todo" });
         } else if (p.name === "TaskUpdate" && list) {
           const id = typeof input.taskId === "string" || typeof input.taskId === "number" ? String(input.taskId) : null;
           const found = id === null ? undefined : list.find((x) => x.id === id);
           if (!found) continue;
           const state = itemState(input.status);
-          if (state === "deleted") list = list.filter((x) => x !== found);
-          else if (state) found.item.state = state;
-          const text = state === "doing" ? (itemText(input.activeForm) ?? itemText(input.subject)) : itemText(input.subject);
-          if (text) found.item.text = text;
+          if (state === "deleted") {
+            list = list.filter((x) => x !== found);
+            continue;
+          }
+          if (state) found.state = state;
+          const subject = itemText(input.subject);
+          if (subject) found.subject = subject;
+          const active = itemText(input.activeForm);
+          if (active) found.active = active;
         }
       } else if (entry.type === "user" && p.type === "tool_result" && typeof p.tool_use_id === "string") {
         const made = creating.get(p.tool_use_id);
@@ -322,13 +328,14 @@ export function parseChecklist(jsonl: string): ChecklistItem[] | null {
         const said = resultText(p.content) ?? "";
         const number = /#(\d+)/.exec(said)?.[1];
         list ??= [];
-        made.id = number ?? String(list.length + 1);
+        // Without a number in the result, the next one after the highest seen, so it never takes a real item's.
+        made.id = number ?? String(Math.max(0, ...list.map((x) => Number(x.id) || 0)) + 1);
         list.push(made);
       }
     }
   }
   if (!list || list.length === 0) return null;
-  return list.slice(0, CHECKLIST_LIMIT).map((x) => x.item);
+  return list.slice(0, CHECKLIST_LIMIT).map((x) => ({ text: x.state === "doing" ? (x.active ?? x.subject) : x.subject, state: x.state }));
 }
 
 /** Counts a checklist for a task row. */

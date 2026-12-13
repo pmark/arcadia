@@ -189,6 +189,33 @@ describe("the worker's own checklist", () => {
     ]);
   });
 
+  it("says an item's subject again once it is done, and numbers an unnumbered create past the highest seen", () => {
+    const list = parseChecklist([
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "c1", name: "TaskCreate", input: { subject: "One" } },
+        { type: "tool_use", id: "c2", name: "TaskCreate", input: { subject: "Two" } }
+      ] } }),
+      line({ type: "user", message: { content: [
+        { type: "tool_result", tool_use_id: "c1", content: "Task #1 created" },
+        { type: "tool_result", tool_use_id: "c2", content: "Task #2 created" }
+      ] } }),
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "u1", name: "TaskUpdate", input: { taskId: "1", status: "deleted" } },
+        { type: "tool_use", id: "c3", name: "TaskCreate", input: { subject: "Three" } }
+      ] } }),
+      line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c3", content: "created" }] } }),
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "u2", name: "TaskUpdate", input: { taskId: "2", status: "in_progress", activeForm: "Doing two" } },
+        { type: "tool_use", id: "u3", name: "TaskUpdate", input: { taskId: "2", status: "completed" } },
+        { type: "tool_use", id: "u4", name: "TaskUpdate", input: { taskId: "3", status: "in_progress" } }
+      ] } })
+    ].join("\n"));
+    expect(list).toEqual([
+      { text: "Two", state: "done" },
+      { text: "Three", state: "doing" }
+    ]);
+  });
+
   it("is null without a list, skips a failed create, and masks key shapes in item text", () => {
     expect(parseChecklist(TRANSCRIPT)).toBeNull();
     const list = parseChecklist([
