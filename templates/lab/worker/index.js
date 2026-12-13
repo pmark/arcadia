@@ -1,0 +1,72 @@
+/*
+ * The Lab's one Worker: every experiment's files come from static assets
+ * (experiments/), and /_lab/kv/<experiment>/<key> is that experiment's store,
+ * one Durable Object per experiment. Same API as the Arcadia Operator app's
+ * local store (apps/web/server/lab.ts in Arcadia).
+ */
+import { DurableObject } from "cloudflare:workers";
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const KEY = /^[A-Za-z0-9._:-]{1,200}$/;
+const MAX_VALUE = 64 * 1024;
+const MAX_KEYS = 1000;
+
+const json = (status, value) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" }
+  });
+
+export class LabStore extends DurableObject {
+  async fetch(request) {
+    const key = new URL(request.url).searchParams.get("key") ?? "";
+    const storage = this.ctx.storage;
+    if (!key) {
+      const keys = [...(await storage.list({ limit: MAX_KEYS })).keys()];
+      return json(200, { keys });
+    }
+    if (request.method === "GET") {
+      // A missing key reads as null, as on the Operator app.
+      const value = await storage.get(key);
+      return json(200, { value: value === undefined ? null : value });
+    }
+    const text = await request.text();
+    if (text.length > MAX_VALUE + 64) return json(413, { message: "Values are up to 64 KB" });
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return json(400, { message: "Send { value } or { remove: true } as JSON" });
+    }
+    if (body && body.remove === true) {
+      await storage.delete(key);
+      return json(200, { ok: true });
+    }
+    if (!body || !("value" in body)) return json(400, { message: "Send { value } or { remove: true } as JSON" });
+    if (JSON.stringify(body.value).length > MAX_VALUE) return json(413, { message: "Values are up to 64 KB" });
+    if ((await storage.get(key)) === undefined && (await storage.list({ limit: MAX_KEYS })).size >= MAX_KEYS) {
+      return json(413, { message: "An experiment keeps up to 1,000 keys" });
+    }
+    await storage.put(key, body.value);
+    return json(200, { ok: true });
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const match = /^\/_lab\/kv\/([^/]+)\/([^/]*)$/.exec(url.pathname);
+    if (!match) return env.ASSETS.fetch(request);
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" } });
+    }
+    const name = decodeURIComponent(match[1]);
+    const key = decodeURIComponent(match[2]);
+    // Only an experiment that is really here gets a store, so a stranger can't make stores at will.
+    if (!NAME.test(name) || !(await env.ASSETS.fetch(new URL(`/${name}/experiment.json`, url))).ok) return json(404, { message: "No such experiment" });
+    if (key && !KEY.test(key)) return json(400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
+    if (request.method !== "GET" && !(request.method === "POST" && key)) return json(405, { message: "GET a key or the list; POST a key" });
+    const stub = env.STORE.get(env.STORE.idFromName(name));
+    return stub.fetch(`https://store/?key=${encodeURIComponent(key)}`, { method: request.method, body: request.method === "POST" ? request.body : undefined });
+  }
+};

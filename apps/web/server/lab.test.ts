@@ -1,0 +1,214 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, request, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
+import { checkGraduate, checkNewExperiment, checkSetUp, experimentName } from "../src/contract/lab.ts";
+import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
+import { operatorAppHandler } from "./host.ts";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
+
+/** A host: a projects root, a fake gh that "makes" repositories as local bare ones, and a small loop. */
+function host(opts: { startTask?: OperatorSource["startTask"] } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lab-root-")));
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), "lab-gh-")));
+  const stateDir = mkdtempSync(join(tmpdir(), "lab-state-"));
+  const projects = new Map<string, { title: string; repoPath: string }>();
+  const made: NewProjectRequest[] = [];
+  const tasks: Parameters<OperatorSource["startTask"]>[1][] = [];
+  const ghCalls: string[][] = [];
+  const run: Run = async (cmd, args, cwd) => {
+    if (cmd === "gh") {
+      ghCalls.push(args);
+      if (args[0] === "api") return { ok: true, out: "octo", err: "" };
+      // gh repo create <repo> --private --source <folder> --remote origin --push
+      const repo = args[2];
+      const folder = args[args.indexOf("--source") + 1];
+      git(bare, "init", "-q", "--bare", "-b", "main", `${repo}.git`);
+      git(folder, "remote", "add", "origin", `https://github.com/${repo}.git`);
+      git(folder, "config", `url.${bare}/.insteadOf`, "https://github.com/");
+      git(folder, "push", "-q", "-u", "origin", "main");
+      return { ok: true, out: "", err: "" };
+    }
+    return runCommand(cmd, args, cwd);
+  };
+  const source = {
+    async portfolio() {
+      return { id: "p", title: "P", brand: null, projects: [...projects].map(([slug, p]) => ({ slug, title: p.title })) };
+    },
+    async project(slug: string) {
+      const p = projects.get(slug);
+      if (!p) throw new OperatorError("not_found", slug);
+      return p;
+    },
+    async createProject(req: NewProjectRequest) {
+      made.push(req);
+      projects.set(req.slug, { title: req.title, repoPath: req.path });
+      mkdirSync(join(req.path, "docs", "design"), { recursive: true });
+      writeFileSync(join(req.path, "docs", "INDEX.md"), "# Index\n");
+      writeFileSync(join(req.path, "docs", "design", "theme.json"), "{}\n");
+      return { slug: req.slug, title: req.title, path: req.path, did: [`Registered ${req.title} with Arcadia.`] };
+    },
+    startTask:
+      opts.startTask ??
+      (async (_slug: string, input: Parameters<OperatorSource["startTask"]>[1]) => {
+        tasks.push(input);
+        return { id: "T1" };
+      })
+  } as unknown as OperatorSource;
+  const env = { ARCADIA_PROJECTS_ROOT: root };
+  const lab = createLab({ source, stateDir, env, run });
+  return { root, bare, stateDir, projects, made, tasks, ghCalls, lab, source };
+}
+
+async function serve(h: ReturnType<typeof host>): Promise<{ url: string; close: () => void; server: Server }> {
+  const server = createServer(operatorAppHandler({ source: h.source, lab: h.lab, distDir: mkdtempSync(join(tmpdir(), "lab-dist-")) }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close(), server };
+}
+
+describe("the Lab's requests", () => {
+  it("checks what the app sends", () => {
+    expect(checkSetUp({ name: "lab", github: "octo/lab" })).toEqual({ folder: null, name: "lab", github: "octo/lab" });
+    expect(checkSetUp({ name: "lab", github: "not a repo" })).toMatch(/owner\/name/);
+    expect(checkSetUp({ name: "../x" })).toMatch(/folder name/);
+    expect(checkNewExperiment({ title: "Tide Clock!", idea: "When the tide turns." })).toEqual({ name: "tide-clock", title: "Tide Clock!", idea: "When the tide turns." });
+    expect(checkNewExperiment({ title: "x", name: "_lab" })).toMatch(/short name/);
+    expect(checkGraduate({ name: "hello", folder: "hello-app", github: null })).toEqual({ name: "hello", folder: "hello-app", github: null });
+    expect(checkGraduate({ name: "../x", folder: "y" })).toMatch(/experiment/);
+    expect(experimentName("Été à la plage")).toBe("ete-a-la-plage");
+  });
+
+  it("escapes the operator's words in a starter page", () => {
+    expect(starterPage("<b>", "a & b")).toContain("<title>&lt;b&gt;</title>");
+    expect(starterPage("x", "a & b")).toContain("a &amp; b");
+  });
+});
+
+describe("setting up the Lab", () => {
+  it("makes the folder from the template, commits it, makes the repository and registers the Project", async () => {
+    const h = host();
+    expect((await h.lab.view()).lab).toBeNull();
+    const report = await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    // The template's renamed files are real ones; nothing under its stand-in names.
+    for (const f of [".gitignore", ".github/workflows/deploy.yml", "AGENTS.md", "CLAUDE.md", "lab.json", "wrangler.jsonc", "worker/index.js", "experiments/_lab/lab.js", "experiments/hello/index.html"]) expect(existsSync(join(folder, f)), f).toBe(true);
+    for (const f of ["_gitignore", "_github", "AGENTS.md.tmpl"]) expect(existsSync(join(folder, f)), f).toBe(false);
+    expect(h.made[0]).toMatchObject({ path: folder, title: "Lab", slug: "lab", mark: "🧪", startGit: false });
+    expect(h.ghCalls.some((a) => a[0] === "repo" && a[2] === "octo/lab" && a.includes("--private"))).toBe(true);
+    // Everything, theme and memory index included, is committed and pushed.
+    expect(git(folder, "status", "--porcelain")).toBe("");
+    expect(git(folder, "log", "--format=%s")).toBe("Lab: theme and memory index\nStart the Lab from Arcadia's template");
+    expect(git(join(h.bare, "octo/lab.git"), "rev-parse", "main")).toBe(git(folder, "rev-parse", "HEAD"));
+    expect(report.did.join(" ")).toMatch(/github\.com\/octo\/lab/);
+
+    const view = await h.lab.view();
+    expect(view.lab).toMatchObject({ slug: "lab", github: "octo/lab", url: null });
+    expect(view.experiments).toEqual([{ name: "hello", title: "Hello, Lab", about: expect.any(String), href: "/lab/hello/", share: null, graduated: null }]);
+    await expect(h.lab.setUp({ folder: null, name: "lab2", github: null })).rejects.toThrow(/already set up/);
+  });
+
+  it("refuses someone else's folder and keeps a Lab on this computer when no repository is named", async () => {
+    const h = host();
+    mkdirSync(join(h.root, "taken"));
+    await expect(h.lab.setUp({ folder: null, name: "taken", github: null })).rejects.toThrow(/already exists/);
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    expect(h.ghCalls.filter((a) => a[0] === "repo")).toEqual([]);
+    expect((await h.lab.view()).lab?.github).toBeNull();
+  });
+});
+
+describe("experiments", () => {
+  it("starts one with a starter page, commits and pushes it, and asks the crew to build the idea", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    const report = await h.lab.newExperiment({ name: "tide-clock", title: "Tide clock", idea: "When the tide turns. Nearest beach." });
+    expect(report.href).toBe("/lab/tide-clock/");
+    expect(JSON.parse(readFileSync(join(folder, "experiments/tide-clock/experiment.json"), "utf8"))).toEqual({ title: "Tide clock", about: "When the tide turns." });
+    expect(git(folder, "log", "-1", "--format=%s")).toBe("Start the Tide clock experiment");
+    expect(git(join(h.bare, "octo/lab.git"), "rev-parse", "main")).toBe(git(folder, "rev-parse", "HEAD"));
+    expect(h.tasks[0]).toMatchObject({ title: "Build the Tide clock experiment", persona: null });
+    expect(h.tasks[0].ask).toMatch(/^When the tide turns\. Nearest beach\.\n\nBuild it as the Lab experiment experiments\/tide-clock\//);
+    await expect(h.lab.newExperiment({ name: "tide-clock", title: "Again", idea: "" })).rejects.toThrow(/already an experiment/);
+  });
+
+  it("still makes the page when launching is off, and says how to build it", async () => {
+    const h = host({
+      startTask: async () => {
+        throw new OperatorError("unavailable", "Launching is off on this host.");
+      }
+    });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const report = await h.lab.newExperiment({ name: "x", title: "X", idea: "Something." });
+    expect(report.did.at(-1)).toMatch(/didn't start: Launching is off/);
+    expect(existsSync(join(h.root, "lab/experiments/x/index.html"))).toBe(true);
+  });
+
+  it("graduates one into its own repository and Project, with its history", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    writeFileSync(join(folder, "experiments/tide/app.js"), "// more\n");
+    git(folder, "add", ".");
+    git(folder, "commit", "-q", "-m", "Tide: more");
+    const report = await h.lab.graduate({ name: "tide", folder: "tide-app", github: "octo/tide-app" });
+    const next = join(h.root, "tide-app");
+    expect(report.href).toBe("#/p/tide-app");
+    expect(existsSync(join(next, "index.html")) && existsSync(join(next, "app.js"))).toBe(true);
+    expect(git(next, "log", "--format=%s")).toBe("Tide: more\nStart the Tide experiment");
+    expect(h.made.at(-1)).toMatchObject({ path: next, title: "Tide", slug: "tide-app" });
+    // No branch is left behind in the Lab.
+    expect(git(folder, "branch", "--list", "arcadia-graduate-*")).toBe("");
+    const view = await h.lab.view();
+    expect(view.experiments.find((e) => e.name === "tide")?.graduated).toEqual({ slug: "tide-app", title: "Tide" });
+    await expect(h.lab.graduate({ name: "tide", folder: "again", github: null })).rejects.toThrow(/already a project/);
+  });
+});
+
+describe("Lab pages and the store", () => {
+  it("serves an experiment in a sandbox, keeps its data, and nothing outside its folder", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const folder = join(h.root, "lab");
+    writeFileSync(join(h.root, "secret.txt"), "no");
+    symlinkSync(join(h.root, "secret.txt"), join(folder, "experiments/hello/leak.txt"));
+    const s = await serve(h);
+    try {
+      const page = await fetch(`${s.url}/lab/hello/`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get("content-security-policy")).toBe(LAB_PAGE_CSP);
+      expect(await page.text()).toContain("Hello, Lab");
+      expect((await fetch(`${s.url}/lab/_lab/lab.js`)).status).toBe(200);
+      expect((await fetch(`${s.url}/lab/hello`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/");
+      expect((await fetch(`${s.url}/lab/hello/leak.txt`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
+      // A page asked for under a name that isn't this server's (DNS rebinding) is never a Lab page.
+      const foreign = await new Promise<number>((resolve) => request(`${s.url}/lab/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
+      expect(foreign).toBe(0);
+
+      const kv = `${s.url}/lab/_lab/kv/hello/`;
+      expect(await (await fetch(`${kv}count`)).json()).toEqual({ value: null });
+      // A sandboxed page writes with a plain-text POST from the opaque origin "null".
+      const put = await fetch(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });
+      expect(put.status).toBe(200);
+      expect(put.headers.get("access-control-allow-origin")).toBe("*");
+      expect(await (await fetch(`${kv}count`)).json()).toEqual({ value: 3 });
+      expect(await (await fetch(kv)).json()).toEqual({ keys: ["count"] });
+      await fetch(`${kv}count`, { method: "POST", body: JSON.stringify({ remove: true }) });
+      expect(await (await fetch(kv)).json()).toEqual({ keys: [] });
+      expect((await fetch(`${kv}big`, { method: "POST", body: JSON.stringify({ value: "x".repeat(70_000) }) })).status).toBe(413);
+      expect((await fetch(`${s.url}/lab/_lab/kv/nobody/k`)).status).toBe(404);
+      expect((await fetch(`${kv}bad%20key`)).status).toBe(400);
+      // The operator API still refuses the page's opaque origin.
+      expect((await fetch(`${s.url}/api/v1/lab`, { headers: { origin: "null" } })).status).toBe(403);
+    } finally {
+      s.close();
+    }
+  });
+});

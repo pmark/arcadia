@@ -1,0 +1,152 @@
+/**
+ * The Lab (server/lab.ts): one repository of quick experiments, each a page in
+ * experiments/<name>/ that opens at once from the Operator app at /lab/<name>/.
+ * Arcadia makes the repository from templates/lab/, starts experiments, and
+ * graduates one into a Project of its own.
+ */
+
+/** Under the operator API prefix. */
+export const LAB_PATH = "/lab";
+export const LAB_SET_UP_PATH = "/lab/set-up";
+export const LAB_EXPERIMENTS_PATH = "/lab/experiments";
+export const LAB_GRADUATE_PATH = "/lab/graduate";
+/** Where the host serves experiments, outside the API: /lab/<name>/. */
+export const LAB_PAGES_PREFIX = "/lab/";
+
+/** An experiment's folder name, and the store's name for it. */
+export const EXPERIMENT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const REPO = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
+const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
+
+export interface LabExperiment {
+  name: string;
+  title: string;
+  /** One line on what it is for, or "". */
+  about: string;
+  /** On this host: /lab/<name>/. */
+  href: string;
+  /** Once the Lab is deployed: its public address, else null. */
+  share: string | null;
+  /** The Project it became, when graduated. */
+  graduated: { slug: string; title: string } | null;
+}
+
+export interface LabView {
+  /** The Lab Project, or null before it is set up. */
+  lab: {
+    slug: string;
+    title: string;
+    /** The folder with the home folder written as ~. */
+    shown: string;
+    /** owner/name on GitHub, or null while it lives only on this host. */
+    github: string | null;
+    /** Where it is deployed (lab.json "url"), or null. */
+    url: string | null;
+  } | null;
+  experiments: LabExperiment[];
+  /** Where a new Lab goes by default, shown with ~. */
+  suggestedFolder: string;
+  /** The signed-in GitHub account on the host, for the repository's owner; null when gh isn't signed in. */
+  githubLogin: string | null;
+}
+
+export interface LabSetUpRequest {
+  /** The folder to make the Lab in; empty for the projects root. */
+  folder?: string | null;
+  /** The new folder's name (also the repository's name). */
+  name: string;
+  /** owner/name for a new private GitHub repository, or null to keep it on this host only. */
+  github: string | null;
+}
+
+export interface NewExperimentRequest {
+  name: string;
+  title: string;
+  /** The operator's idea, in their words. Empty makes only the starter page. */
+  idea: string;
+}
+
+export interface GraduateRequest {
+  name: string;
+  /** owner/name for the new private repository, or null to keep it on this host only. */
+  github: string | null;
+  /** The new folder's name, beside the Lab's. */
+  folder: string;
+}
+
+export interface LabReport {
+  /** What was done, one plain sentence each, in order. */
+  did: string[];
+  /** Where to go next: the experiment's page, or the new Project. */
+  href: string | null;
+}
+
+/** "Mood Rings!" → "mood-rings". */
+export function experimentName(title: string): string {
+  return (
+    title
+      .normalize("NFKD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 63)
+      .replace(/-+$/g, "") || "experiment"
+  );
+}
+
+type Body = Record<string, unknown>;
+
+function text(body: Body, key: string, max: number, required: boolean): string {
+  const value = body[key];
+  if (value === undefined || value === null || value === "") {
+    if (required) throw new Error(`${key} is required`);
+    return "";
+  }
+  if (typeof value !== "string" || value.length > max) throw new Error(`${key} is invalid`);
+  return value.trim();
+}
+
+function github(body: Body): string | null {
+  const value = text(body, "github", 200, false);
+  if (!value) return null;
+  if (!REPO.test(value)) throw new Error("A GitHub repository reads owner/name, like octocat/lab.");
+  return value;
+}
+
+/** The set-up request from a JSON body, or why not. */
+export function checkSetUp(input: unknown): LabSetUpRequest | string {
+  try {
+    const body = (input ?? {}) as Body;
+    const name = text(body, "name", 100, true);
+    if (!REPO_NAME.test(name)) return "The folder name can use letters, numbers, dots, dashes and underscores.";
+    return { folder: text(body, "folder", 1000, false) || null, name, github: github(body) };
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+export function checkNewExperiment(input: unknown): NewExperimentRequest | string {
+  try {
+    const body = (input ?? {}) as Body;
+    const title = text(body, "title", 80, true);
+    const name = text(body, "name", 63, false) || experimentName(title);
+    if (!EXPERIMENT_NAME.test(name) || name === "_lab") return "A short name is small letters, numbers and dashes.";
+    return { name, title, idea: text(body, "idea", 4000, false) };
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+export function checkGraduate(input: unknown): GraduateRequest | string {
+  try {
+    const body = (input ?? {}) as Body;
+    const name = text(body, "name", 63, true);
+    if (!EXPERIMENT_NAME.test(name)) return "That isn't an experiment's name.";
+    const folder = text(body, "folder", 100, true);
+    if (!REPO_NAME.test(folder)) return "The folder name can use letters, numbers, dots, dashes and underscores.";
+    return { name, github: github(body), folder };
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
