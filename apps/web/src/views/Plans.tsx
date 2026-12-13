@@ -4,7 +4,7 @@ import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
-import { canStart, GROUP_WORD, groupPlans, nextStep, PLAN_GROUPS, planLine, planQueue, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
+import { canStart, GROUP_WORD, groupPlans, isHandLaunched, nextStep, PLAN_GROUPS, planLine, planQueue, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
@@ -109,7 +109,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
                   state={state}
                   current={current?.kind === "plan" && current.id === plan.id}
                   onNote={noteFor(plan.id)}
-                  reorder={reorder && g === "up-next" ? groups[g].map(({ plan: p }) => p.id) : null}
+                  reorder={reorder && g === "up-next" ? queued(groups[g]) : null}
                 />
               ),
               state
@@ -262,6 +262,11 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
       )}
     </a>
   );
+}
+
+/** The ids Reorder moves among: the shown rows the loop's queue holds (never hand-launched work). */
+function queued(rows: readonly { plan: LoopPlan }[]): string[] {
+  return rows.filter(({ plan }) => !isHandLaunched(plan)).map(({ plan }) => plan.id);
 }
 
 /**

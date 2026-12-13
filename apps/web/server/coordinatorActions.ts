@@ -126,12 +126,12 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
 const PROBLEM_TURNS = 12;
 
 /**
- * A list line without its bullet or number: "- x", "* x", "1. x" and "2) x" lose the marker, and so do
- * "-x" and "•x" (a dash or dot glued to a word). "*" and numbers count only before a space, so
- * "*bold* text", "2.js files", "-1 errors" and "1.5x faster" keep theirs.
+ * A list line without its bullet or number: "- x", "* x", "1. x" and "2) x" lose the marker, and so
+ * does "•x" (a bullet glued to a word). Every other marker counts only before a space, so
+ * "-ve balances", "*bold* text", "2.js files", "-1 errors" and "1.5x faster" keep theirs.
  */
 export function unbullet(line: string): string {
-  return line.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+|[-•](?=\p{L}))/u, "").trim();
+  return line.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+|•)/u, "").trim();
 }
 
 /** One message as a line of a logged problem: who, then its words and the records it points to. */

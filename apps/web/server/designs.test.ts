@@ -32,6 +32,9 @@ describe("designs from docs/design", () => {
     // Generic "choose" words describe the design, not an ask: the build still counts.
     expect(designState("Built. Lets users choose themes; choices persist.")).toBe("built");
     expect(designState("Two layouts; choose between them.")).toBe("choosing");
+    // A settled outcome beats an earlier ask that the text still mentions.
+    expect(designState("Approved after the operator's review; was up for review on 12-10.")).toBe("chosen");
+    expect(designState("Merged in #3470; it had been sent for your review.")).toBe("built");
     // The real project-coordinator status: waiting on the operator, never "built".
     expect(designState("design for the operator's review, 2026-12-11. Nothing is built from it until the operator approves. It grants no authority.")).toBe("choosing");
     // Synthetic: chosen, with a negated "built" that must not count.

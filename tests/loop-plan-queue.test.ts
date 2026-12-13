@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { nextReadyTask } from "../src/loop/model.js";
+import { nextReadyTask, setPlanStatus } from "../src/loop/model.js";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -59,6 +59,10 @@ describe("the plan queue", () => {
     expect(() => api.pausePlan("arc", a.id)).toThrow(/only a started plan/);
     // A paused plan keeps its place in the queue.
     expect(titles(api.planQueue("arc"))).toEqual(["A", "B", "C"]);
+    // Resuming keeps the first approval time, so the plan keeps its tie-break among equal priorities.
+    const first = api.getProject("arc").plans.find((p) => p.id === a.id)!.approvedAt;
+    expect(first).toBeTruthy();
+    expect(setPlanStatus(api.getProject("arc"), a.id, "approved", new Date("2026-12-14T00:00:00Z")).approvedAt).toBe(first);
   });
 
   it("leaves done and hand-launched plans out", () => {

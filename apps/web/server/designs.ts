@@ -13,7 +13,10 @@ import { safePath } from "./safePath.ts";
 const DOC_NAMES = ["design.md", "README.md", "brief.md"];
 const SAFE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
-// An explicit ask for the operator's choice speaks first, even beside "built" ("built a prototype; for your review").
+// A settled outcome (merged, shipped, approved) speaks first; then an explicit ask for the operator's
+// choice, even beside "built" ("built a prototype; for your review").
+const SETTLED_BUILT = /\b(shipped|merged|live)\b/;
+const SETTLED_CHOSEN = /\b(approved|accepted|decided)\b/;
 const ASKS = /\b(for (?:the operator's |your )?review|waiting (?:on|for) (?:the operator|you)|choose between|choose (?:one|which)|your (?:choice|pick)|choices for (?:you|the operator)|to decide|decision (?:needed|pending|wanted)|needs? (?:a |your )?decision)\b/;
 const BUILT = /\b(built|shipped|merged|live|done)\b/;
 const CHOSEN = /\b(chosen|chose|approved|decided|accepted|building)\b/;
@@ -24,6 +27,8 @@ const NEGATED =
 
 function stateOf(text: string): DesignState | null {
   const said = text.replace(NEGATED, " ");
+  if (SETTLED_BUILT.test(said)) return "built";
+  if (SETTLED_CHOSEN.test(said)) return "chosen";
   if (ASKS.test(said)) return "choosing";
   if (BUILT.test(said)) return "built";
   if (CHOSEN.test(said)) return "chosen";

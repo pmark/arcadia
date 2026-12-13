@@ -202,7 +202,8 @@ export function setPlanStatus(project: LoopProject, planId: string, status: Loop
     if (tasks.length === 0) throw new Error(`Plan ${plan.id} has no tasks; add at least one before approving.`);
     const bare = tasks.find((task) => task.acceptance.length === 0);
     if (bare) throw new Error(`Task "${bare.title}" has no acceptance criteria; every task needs at least one before approval.`);
-    plan.approvedAt = now.toISOString();
+    // Resuming a paused plan keeps its first approval, so it keeps its place among equal priorities.
+    plan.approvedAt = plan.status === "paused" && plan.approvedAt ? plan.approvedAt : now.toISOString();
   }
   plan.status = status;
   plan.updatedAt = now.toISOString();
