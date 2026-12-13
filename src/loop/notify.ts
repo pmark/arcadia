@@ -131,7 +131,14 @@ export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOpti
   if (!backends.length) return undefined;
   return async (batch, cards) => {
     const ping = digestPing(batch, cards, config.appUrl);
-    const sent = await sendToAll(backends, ping);
-    options.log?.(`Digest ${batch.id} (${batch.cardIds.length} card${batch.cardIds.length === 1 ? "" : "s"}): "${ping.message}" sent through ${sent.join(", ") || "nothing"}`);
+    const what = `Digest ${batch.id} (${batch.cardIds.length} card${batch.cardIds.length === 1 ? "" : "s"}): "${ping.message}"`;
+    try {
+      const sent = await sendToAll(backends, ping);
+      options.log?.(`${what} sent through ${sent.join(", ") || "nothing"}`);
+    } catch (error) {
+      // A partly sent digest is still logged, naming what went and what didn't.
+      options.log?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
   };
 }
