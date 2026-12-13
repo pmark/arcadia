@@ -10,10 +10,19 @@
  */
 (function () {
   "use strict";
-  var here = new URL(".", window.location.href);
-  var parts = here.pathname.split("/").filter(Boolean);
-  var name = parts[parts.length - 1] || "";
-  var base = new URL("../_lab/kv/" + encodeURIComponent(name) + "/", here);
+  // The Lab's root is the folder above _lab/ (where this script lives); the experiment is the page's first folder below it.
+  var script = document.currentScript;
+  var root = new URL("../", script && script.src ? script.src : new URL("../_lab/lab.js", window.location.href));
+  var name = window.location.pathname.slice(root.pathname.length).split("/")[0] || "";
+  var base = new URL("_lab/kv/" + encodeURIComponent(name) + "/", root);
+  // On the Arcadia Operator app each page carries its store's token; the deployed Lab needs none.
+  var meta = document.querySelector('meta[name="arcadia-lab-token"]');
+  var token = meta ? meta.getAttribute("content") : "";
+  var at = function (key) {
+    var url = new URL(key, base);
+    if (token) url.searchParams.set("t", token);
+    return url;
+  };
   var KEY = /^[A-Za-z0-9._:-]{1,200}$/;
 
   function check(key) {
@@ -30,14 +39,14 @@
 
   async function write(key, body) {
     check(key);
-    return reply(await fetch(new URL(key, base), { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) }));
+    return reply(await fetch(at(key), { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) }));
   }
 
   window.lab = {
     name: name,
     get: async function (key) {
       check(key);
-      var value = (await reply(await fetch(new URL(key, base)))).value;
+      var value = (await reply(await fetch(at(key)))).value;
       return value === undefined ? null : value;
     },
     set: function (key, value) {
@@ -47,7 +56,7 @@
       return write(key, { remove: true }).then(function () {});
     },
     keys: async function () {
-      return (await reply(await fetch(base))).keys;
+      return (await reply(await fetch(at("")))).keys;
     }
   };
 })();

@@ -17,6 +17,7 @@
  * ARCADIA_LAB=0 turns all of it off.
  */
 import { execFile } from "node:child_process";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
@@ -169,6 +170,19 @@ export function createLab(opts: LabOptions): Lab {
   const run = opts.run ?? runCommand;
   const templateDir = opts.templateDir ?? fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
   const kvDir = join(opts.stateDir, "lab-kv");
+  /**
+   * Each experiment page this server sends carries a token for its own store
+   * (a meta tag lab.js reads). A foreign page can frame or link to a Lab page
+   * but can't read it, so it never has the token and can't use the store.
+   */
+  const secret = randomBytes(32);
+  const tokenFor = (name: string) => createHmac("sha256", secret).update(name).digest("base64url");
+  const tokenOk = (name: string, given: string | null) => {
+    if (!given) return false;
+    const want = Buffer.from(tokenFor(name));
+    const got = Buffer.from(given);
+    return want.length === got.length && timingSafeEqual(want, got);
+  };
   const stateFile = join(opts.stateDir, "lab-state.json");
   // One change at a time: two presses can't both make the Lab or the same experiment.
   let chain: Promise<unknown> = Promise.resolve();
@@ -185,7 +199,9 @@ export function createLab(opts: LabOptions): Lab {
     if (found && Date.now() - found.at < FIND_TTL_MS) return found.lab;
     const lab = look();
     found = { at: Date.now(), lab };
-    lab.catch(() => (found = null));
+    lab.catch(() => {
+      if (found?.lab === lab) found = null;
+    });
     return lab;
   }
   const forget = () => {
@@ -222,10 +238,11 @@ export function createLab(opts: LabOptions): Lab {
   async function commit(folder: string, message: string, paths: string[]): Promise<{ ok: boolean; err: string }> {
     const add = await run("git", ["-C", folder, "add", "--", ...paths], folder);
     if (!add.ok) return add;
-    const staged = await run("git", ["-C", folder, "diff", "--cached", "--quiet"], folder);
+    const staged = await run("git", ["-C", folder, "diff", "--cached", "--quiet", "--", ...paths], folder);
     if (staged.ok) return { ok: true, err: "" }; // nothing to commit
-    const who = await run("git", ["-C", folder, "config", "user.email"], folder);
-    const identity = who.ok && who.out ? [] : ["-c", "user.name=Arcadia", "-c", "user.email=arcadia@localhost"];
+    const email = await run("git", ["-C", folder, "config", "user.email"], folder);
+    const name = await run("git", ["-C", folder, "config", "user.name"], folder);
+    const identity = [...(name.ok && name.out ? [] : ["-c", "user.name=Arcadia"]), ...(email.ok && email.out ? [] : ["-c", "user.email=arcadia@localhost"])];
     return run("git", ["-C", folder, ...identity, "commit", "-q", "-m", message, "--", ...paths], folder);
   }
 
@@ -259,10 +276,13 @@ export function createLab(opts: LabOptions): Lab {
   let synced = 0;
   async function sync(folder: string): Promise<string | null> {
     if (!(await origin(folder))) return null;
+    synced = Date.now();
+    // Only main follows GitHub: a folder someone switched to another branch is left as it is.
+    const branch = await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder);
+    if (!branch.ok || branch.out !== "main") return `The Lab's folder is on ${branch.out || "no branch"}, not main, so it didn't take GitHub's latest.`;
     const fetched = await run("git", ["-C", folder, "fetch", "-q", "origin", "main"], folder);
     if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
     const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
-    synced = Date.now();
     return merged.ok ? null : `The Lab's folder couldn't take GitHub's latest by fast-forward: ${merged.err}`;
   }
 
@@ -342,7 +362,7 @@ export function createLab(opts: LabOptions): Lab {
     }
     if (!EXPERIMENT_NAME.test(name) || !existsSync(join(lab.path, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
     if (key && !KEY.test(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
-    if (req.method === "GET") {
+    if (req.method === "GET" || req.method === "HEAD") {
       const data = readStore(name);
       if (!key) return sendJson(res, 200, { keys: [...data.keys()].slice(0, MAX_KEYS) });
       // A missing key reads as null (not a 404 a page's console would show as an error).
@@ -409,9 +429,13 @@ export function createLab(opts: LabOptions): Lab {
       res.setHeader("content-type", type);
       res.setHeader("content-security-policy", LAB_PAGE_CSP);
       res.setHeader("x-content-type-options", "nosniff");
+      res.setHeader("cache-control", "no-store");
+      if (type.startsWith("text/html")) {
+        // A page is never readable across origins (it carries its store's token); only navigation shows it.
+        return void res.end(withToken(readFileSync(real, "utf8"), tokenFor(name)));
+      }
       // The page is an opaque origin: its modules and fetches of its own files are cross-origin (origin "null").
       res.setHeader("access-control-allow-origin", "null");
-      res.setHeader("cache-control", "no-cache");
       res.end(readFileSync(real));
     } catch {
       notFound();
@@ -422,7 +446,7 @@ export function createLab(opts: LabOptions): Lab {
     async view() {
       const lab = await find();
       // The crew's merged work shows up here: the Lab follows GitHub's main at most once a minute.
-      if (lab && Date.now() - synced > 60_000) await sync(lab.path);
+      if (lab && Date.now() - synced > 60_000) await serial(() => sync(lab.path));
       const root = projectsRoot(env);
       return {
         lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github: await origin(lab.path), url: lab.url } : null,
@@ -562,8 +586,8 @@ export function createLab(opts: LabOptions): Lab {
             if (!saved.ok) throw new OperatorError("unavailable", `git couldn't commit it: ${saved.err}`);
             did.push(`Made ${shownPath(folder)} from the experiment (its history couldn't come along: ${split.err || "git subtree isn't available"}).`);
           } else did.push(`Made ${shownPath(folder)} from the experiment, with its history.`);
-          if (req.github) await publish(folder, req.github, did);
           if (!opts.source.createProject) throw new OperatorError("unavailable", "Making projects is off on this host.");
+          // Registered first, so a failure here leaves nothing on GitHub to clean up.
           const report = await opts.source.createProject({
             path: folder,
             makeFolder: null,
@@ -577,6 +601,7 @@ export function createLab(opts: LabOptions): Lab {
           });
           registered = true;
           did.push(...report.did);
+          if (req.github) await publish(folder, req.github, did);
           did.push("It still loads the Lab's store (../_lab/lab.js); give it its own when it needs one.");
           const state = readJson<{ graduated?: Record<string, string> }>(stateFile) ?? {};
           mkdirSync(opts.stateDir, { recursive: true });
@@ -595,8 +620,8 @@ export function createLab(opts: LabOptions): Lab {
       if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST" && req.method !== "OPTIONS") return false;
       const parts = pathname.split("/").slice(2); // after "", "lab"
       if (parts.length === 0 || !parts[0]) return false; // /lab and /lab/ are the app's own page
-      // A request a foreign page makes carries its Origin: only the Lab's own sandboxed pages ("null") may ask.
-      // (A foreign sandboxed frame is also "null"; Lab data is public by design, and the README says so.)
+      // A request a foreign page makes carries its Origin: only sandboxed pages ("null") may ask. A foreign page's
+      // sandboxed frame is "null" too, so the store also needs the page's token (above), which only a Lab page has.
       const from = req.headers.origin;
       if (from && from !== "null") {
         res.statusCode = 403;
@@ -618,6 +643,13 @@ export function createLab(opts: LabOptions): Lab {
         decoded = [];
       }
       if (decoded[0] === "_lab" && decoded[1] === "kv" && decoded.length === 4) {
+        if (req.method !== "OPTIONS" && !tokenOk(decoded[2], new URL(req.url ?? "/", "http://l").searchParams.get("t"))) {
+          res.statusCode = 403;
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.setHeader("access-control-allow-origin", "null");
+          res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
+          return true;
+        }
         await store(req, res, lab, decoded[2], decoded[3]);
         return true;
       }
@@ -639,6 +671,13 @@ export function createLab(opts: LabOptions): Lab {
       return true;
     }
   };
+}
+
+/** The page with its store's token as the first thing in its head (lab.js reads it). */
+export function withToken(html: string, token: string): string {
+  const tag = `<meta name="arcadia-lab-token" content="${token}">`;
+  const head = /<head[^>]*>/i.exec(html);
+  return head ? html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length) : tag + html;
 }
 
 function resolveFolderOr(input: string | null, root: string): string {

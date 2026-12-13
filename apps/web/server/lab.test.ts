@@ -223,32 +223,44 @@ describe("Lab pages and the store", () => {
       mkdirSync(join(folder, "experiments/hello/more"));
       writeFileSync(join(folder, "experiments/hello/more/index.html"), "more");
       expect((await fetch(`${s.url}/lab/hello/more`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/more/");
-      expect(await (await fetch(`${s.url}/lab/hello/more/`)).text()).toBe("more");
+      expect(await (await fetch(`${s.url}/lab/hello/more/`)).text()).toMatch(/^<meta name="arcadia-lab-token" content="[^"]+">more$/);
       expect((await fetch(`${s.url}/lab/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
       // A page asked for under a name that isn't this server's (DNS rebinding) is never a Lab page.
       const foreign = await new Promise<number>((resolve) => request(`${s.url}/lab/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
       expect(foreign).toBe(0);
 
       const kv = `${s.url}/lab/_lab/kv/hello/`;
-      expect(await (await fetch(`${kv}count`)).json()).toEqual({ value: null });
+      // Each page this server sends carries its store's token; a store call without it is refused.
+      const html = await (await globalThis.fetch(`${s.url}/lab/hello/`)).text();
+      const token = /<meta name="arcadia-lab-token" content="([^"]+)">/.exec(html)?.[1] ?? "";
+      expect(token).not.toBe("");
+      const own = (url: string, init: RequestInit = {}) => globalThis.fetch(`${url}?t=${token}`, init);
+      expect((await globalThis.fetch(`${kv}count`)).status).toBe(403);
+      expect((await globalThis.fetch(`${kv}count?t=${token}x`)).status).toBe(403);
+      // A foreign page's sandboxed frame is "null" too: it can't read a page (so never has the token).
+      expect((await globalThis.fetch(`${kv}count`, { method: "POST", headers: { origin: "null" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
+      expect((await globalThis.fetch(`${s.url}/lab/hello/index.html`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
+      expect((await globalThis.fetch(`${s.url}/lab/_lab/lab.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
+      expect(await (await own(`${kv}count`)).json()).toEqual({ value: null });
       // A sandboxed page writes with a plain-text POST from the opaque origin "null".
-      const put = await fetch(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });
+      const put = await own(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });
       expect(put.status).toBe(200);
       expect(put.headers.get("access-control-allow-origin")).toBe("null");
       // Any other page's request is refused, store and files alike.
-      expect((await fetch(`${kv}count`, { method: "POST", headers: { origin: "https://evil.example" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
-      expect((await fetch(`${s.url}/lab/hello/`, { headers: { origin: "https://evil.example" } })).status).toBe(403);
+      expect((await own(`${kv}count`, { method: "POST", headers: { origin: "https://evil.example" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
+      expect((await own(`${s.url}/lab/hello/`, { headers: { origin: "https://evil.example" } })).status).toBe(403);
       // Every key is a plain key, even one an object would take as its prototype.
-      await fetch(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ value: { a: 1 } }) });
-      expect(await (await fetch(`${kv}__proto__`)).json()).toEqual({ value: { a: 1 } });
-      await fetch(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ remove: true }) });
-      expect(await (await fetch(`${kv}count`)).json()).toEqual({ value: 3 });
-      expect(await (await fetch(kv)).json()).toEqual({ keys: ["count"] });
-      await fetch(`${kv}count`, { method: "POST", body: JSON.stringify({ remove: true }) });
-      expect(await (await fetch(kv)).json()).toEqual({ keys: [] });
-      expect((await fetch(`${kv}big`, { method: "POST", body: JSON.stringify({ value: "x".repeat(70_000) }) })).status).toBe(413);
-      expect((await fetch(`${s.url}/lab/_lab/kv/nobody/k`)).status).toBe(404);
-      expect((await fetch(`${kv}bad%20key`)).status).toBe(400);
+      await own(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ value: { a: 1 } }) });
+      expect(await (await own(`${kv}__proto__`)).json()).toEqual({ value: { a: 1 } });
+      await own(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ remove: true }) });
+      expect(await (await own(`${kv}count`)).json()).toEqual({ value: 3 });
+      expect(await (await own(kv)).json()).toEqual({ keys: ["count"] });
+      await own(`${kv}count`, { method: "POST", body: JSON.stringify({ remove: true }) });
+      expect(await (await own(kv)).json()).toEqual({ keys: [] });
+      expect((await own(`${kv}big`, { method: "POST", body: JSON.stringify({ value: "x".repeat(70_000) }) })).status).toBe(413);
+      // One experiment's token opens only its own store.
+      expect((await own(`${s.url}/lab/_lab/kv/nobody/k`)).status).toBe(403);
+      expect((await own(`${kv}bad%20key`)).status).toBe(400);
       // The operator API still refuses the page's opaque origin.
       expect((await fetch(`${s.url}/api/v1/lab`, { headers: { origin: "null" } })).status).toBe(403);
     } finally {
