@@ -439,6 +439,58 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         }
       },
       {
+        name: "draft_plan",
+        description:
+          "Write a plan for bigger work (more than one task, or work the operator wants to see before it starts): an outcome, \"Done when\" checks for the whole plan, and its steps, each with observable criteria and the persona who does it. It lands as a draft card in the room's Plans view and on Focus; nothing starts until the operator presses Start there. Use when the operator asks for a plan, or when their ask is too big for one start_task. Never draft a second plan with the same title; tell them it exists. Needs no quote.",
+        params: {
+          title: { type: "string", description: "What will be true when the plan is done, in a few plain words, e.g. \"Triage the open Issues\"." },
+          outcome: { type: "string", description: "One sentence: why the plan exists and what changes for the operator." },
+          done_when: { type: "string", description: "One to six observable checks for the whole plan, one per line." },
+          steps: {
+            type: "string",
+            description:
+              "One to twelve steps in order, one per line, as \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). Each step waits for the one before it."
+          }
+        },
+        run: async (args) => {
+          const { title, outcome, done_when, steps } = args;
+          const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0 } };
+          try {
+            if (!opts.source.draftPlan) throw new Error("This host can't draft plans yet.");
+            if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
+            if (typeof outcome !== "string" || !outcome.trim()) throw new Error("outcome is required: one sentence on why the plan exists.");
+            const lines = (text: unknown) =>
+              typeof text === "string" ? text.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean) : [];
+            const checks = lines(done_when);
+            if (checks.length === 0) throw new Error("done_when is required: one observable check per line.");
+            const parsed = lines(steps).map((line, i) => {
+              // Criteria may hold a "|" of their own: everything after the second one is criteria.
+              const [who, stepTitle, ...rest] = line.split("|").map((part) => part.trim());
+              const criteria = rest.join(" | ");
+              const persona = (who ?? "").toLowerCase() as PersonaId;
+              if (!TASK_WORKERS.includes(persona)) throw new Error(`Step ${i + 1}: "${who}" isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
+              if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "persona | step title | criterion; criterion".`);
+              const acceptance = (criteria ?? "").split(";").map((c) => c.trim()).filter(Boolean);
+              if (acceptance.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") needs at least one criterion after the second "|".`);
+              return { title: stepTitle, acceptance, persona };
+            });
+            record({ ...attempt, outcome: "attempt" });
+            const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed });
+            safeRecord({ ...attempt, outcome: "done", planId: plan.id });
+            try {
+              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you press Start.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }]);
+            } catch {
+              return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
+            }
+            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; nothing starts until the operator presses Start. Say so in one sentence.`;
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            safeRecord({ ...attempt, outcome: "failed", reason });
+            return notDone("draft_plan", reason);
+          }
+        }
+      },
+      {
         name: "log_arcadia_problem",
         description:
           "Log a problem with Arcadia itself (not with this Project's code) so Arcadia can improve: something it couldn't do, a refusal that shouldn't have happened, a confusing screen, a step the operator had to do by hand. Use when the operator's latest message asks to log or report it, or agrees when you offer. It becomes a task in the Arcadia Project, waiting there (nothing starts), with a note in that Project's conversation. Stays on this machine; nothing is posted to GitHub. Leave out passwords, keys and tokens.",

@@ -66,10 +66,11 @@ export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState
   if (plan.status === "done") return "done";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
   if (mine.some((t) => t.status === "failed")) return "stuck";
+  // Every step finished: done, even if the plan was paused on the way.
+  if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
   // Otherwise a paused plan says so, even while a step runs: the loop starts no next step until Resume.
   if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "running")) return "running";
-  if (mine.length > 0 && mine.every((t) => t.status === "done" || t.status === "skipped")) return "done";
   if (isHandLaunched(plan)) return "up-next";
   if (plan.status === "draft") return "draft";
   if (plan.status === "paused") return "paused";
@@ -95,8 +96,11 @@ export function planGroup(state: PlanState): PlanGroup {
 export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): boolean {
   // A paused plan always offers Resume, even when a step needs the operator.
   const paused = plan.status === "paused";
-  if (isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
-  return tasks.some((t) => t.planId === plan.id && live(t));
+  if (state === "done" || isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
+  const mine = tasks.filter((t) => t.planId === plan.id);
+  if (!mine.some(live)) return false;
+  // Approving needs criteria on every step (src/loop/model.ts setPlanStatus); an approved plan isn't approved again.
+  return plan.status === "approved" || mine.every((t) => t.acceptance.length > 0);
 }
 
 export function startWord(plan: Pick<LoopPlan, "status">): string {
@@ -147,4 +151,13 @@ export function groupPlans(plans: readonly LoopPlan[], tasks: readonly LoopTask[
     out[planGroup(state)].push({ plan, state });
   }
   return out;
+}
+
+/** Focus's plan lines for one project: drafts waiting for the operator's Start, and how many run now. */
+export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonly LoopTask[] }): { toStart: { id: string; title: string }[]; running: number } {
+  const groups = groupPlans(project.plans, project.tasks);
+  const toStart = groups["needs-you"]
+    .filter(({ plan, state }) => state === "draft" && canStart(plan, state, project.tasks))
+    .map(({ plan }) => ({ id: plan.id, title: plan.title }));
+  return { toStart, running: groups.running.length };
 }

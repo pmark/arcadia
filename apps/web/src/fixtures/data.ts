@@ -7,6 +7,7 @@ import type {
   Brand,
   ConversationMessage,
   DecisionCard,
+  DesignEntry,
   DocBody,
   DocEntry,
   LoopProject,
@@ -116,7 +117,7 @@ function ppn(): LoopProject {
       { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
       { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
       { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
-      { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", status: "draft", proposalId: null, priority: 4, approvedAt: null }
+      { id: "notes-export", moduleId: "notes", title: "Export notes as PDF", outcome: "A practitioner can hand a client their notes as a PDF.", acceptance: ["A practitioner exports any note as a PDF from their phone", "The PDF carries the practice's name, never ours"], status: "draft", proposalId: null, priority: 4, approvedAt: null }
     ],
     tasks
   };
@@ -472,7 +473,21 @@ export function fixtureDocs(slug: string): DocEntry[] {
   return base;
 }
 
+/** Designs in docs/design/ (server/designs.ts reads the real ones). Pictures are left out: fixtures have no asset store. */
+export function fixtureDesigns(slug: string): DesignEntry[] {
+  if (slug === "arcadia")
+    return [
+      { slug: "zen-mode", path: "docs/design/zen-mode/design.md", title: "Zen Mode", state: "choosing", summary: "A calm layer of the app that even a nontechnical operator can use: plain words, a safe pick on every ask.", image: null, planId: null, updatedAt: t(2) },
+      { slug: "learning", path: "docs/design/learning/design.md", title: "How Arcadia learns", state: "built", summary: "One store for what Arcadia learns, per project and portfolio, with marks you can undo.", image: null, planId: null, updatedAt: t(30) }
+    ];
+  if (slug === "ppn")
+    return [{ slug: "booking-page", path: "docs/design/booking-page/README.md", title: "New booking page", state: "exploring", summary: "Clients pick a time in two taps, on the practice's own page.", image: null, planId: null, updatedAt: t(5) }];
+  return [];
+}
+
 export function fixtureDoc(slug: string, path: string): DocBody | null {
+  const design = fixtureDesigns(slug).find((d) => d.path === path);
+  if (design) return { path, title: design.title, markdown: `# ${design.title}\n\n${design.summary}\n\nThis is fixture text. The host serves the real design from the project's repository.\n` };
   const entry = fixtureDocs(slug).find((d) => d.path === path);
   if (!entry) return null;
   return {

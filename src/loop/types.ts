@@ -46,13 +46,15 @@ export interface LoopPlan {
   title: string;
   /** What "done" means for the whole plan. */
   outcome: string;
+  /** The plan's own "Done when" checks, beside its tasks' criteria; absent on older plans. */
+  acceptance?: string[];
   status: PlanStatus;
   /** The proposal this plan was promoted from, if any. */
   proposalId: string | null;
   /** Lower runs first among approved plans. */
   priority: number;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
-  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;

@@ -7,9 +7,9 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import {
   OperatorError,
   artifactPath,
@@ -26,6 +26,7 @@ import {
   type NewProjectRequest,
   type DocEntry,
   type LoopPlan,
+  type PlanDraft,
   type LoopProject,
   type LoopProposal,
   type LoopSettings,
@@ -46,9 +47,13 @@ import {
   type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
-import { startRefusal } from "../src/design/plans.ts";
+import { planCounts, startRefusal } from "../src/design/plans.ts";
+import { listDesigns } from "./designs.ts";
+import { safePath } from "./safePath.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
+
+export { safePath };
 
 export { withCards };
 
@@ -70,6 +75,8 @@ export interface LoopApiLike {
   addProposal(slug: string, input: { title: string; body?: string; module?: string | null }): LoopProposal;
   promoteProposal(slug: string, proposalId: string): LoopPlan;
   setPlanStatus(slug: string, planId: string, status: "approved"): LoopPlan;
+  /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
@@ -262,7 +269,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             openCards: s.openCards,
             counts: s.counts,
             paused: p.settings.paused,
-            lastActivityAt: times.at(-1) ?? null
+            lastActivityAt: times.at(-1) ?? null,
+            plans: planCounts(p)
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -338,16 +346,30 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     approvePlan: (slug, id) => Promise.resolve().then(() => guard(() => api.setPlanStatus(slug, id, "approved"))),
 
+    draftPlan: (slug, draft) =>
+      Promise.resolve().then(() => {
+        if (!api.draftPlan) throw new OperatorError("unavailable", "This loop can't draft plans yet; update the Arcadia checkout.");
+        project(slug);
+        // Drafting refuses only bad input, except a twin of an open plan, which is a conflict.
+        // Plain guard() would read words such as "only" in a step title as a conflict.
+        try {
+          return api.draftPlan(slug, draft);
+        } catch (error) {
+          if (error instanceof OperatorError) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (/is already here/.test(message)) throw new OperatorError("conflict", message);
+          throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
+        }
+      }),
+
     startPlan: async (slug, id) => {
       const p = project(slug);
       const target = p.plans.find((pl) => pl.id === id);
       if (!target) throw new OperatorError("not_found", `No plan ${id}`);
       if (!opts.startPlan) {
-        // An older loop: approve only, and only what the loop's own Start would accept.
+        // An older loop can't approve and launch under one lock; refuse rather than approve as a side effect.
         const refused = startRefusal(target);
-        if (refused) throw new OperatorError("conflict", refused);
-        const plan = guard(() => api.setPlanStatus(slug, id, "approved"));
-        return { plan, taskId: null, note: "Approved. This loop can't start a plan's first step by hand yet; update the Arcadia checkout." };
+        throw new OperatorError(refused ? "conflict" : "unavailable", refused ?? "This loop can't start a plan yet; update the Arcadia checkout.");
       }
       try {
         const started = await opts.startPlan(slug, id);
@@ -552,6 +574,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
       }),
 
+    designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath, slug)),
+
     doc: (slug, path) =>
       Promise.resolve().then(() => {
         const p = project(slug);
@@ -689,26 +713,6 @@ function normalizeRel(p: string): string {
   return out.join("/");
 }
 
-/** Resolves a repo-relative Markdown path, refusing anything outside the repo. */
-export function safePath(repoPath: string, rel: string): string | null {
-  if (!rel || isAbsolute(rel) || extname(rel).toLowerCase() !== ".md") return null;
-  const root = resolve(repoPath);
-  const full = resolve(root, rel);
-  const inside = (r: string, f: string) => {
-    const d = relative(r, f);
-    return d !== "" && !d.startsWith("..") && !isAbsolute(d);
-  };
-  if (!inside(root, full)) return null;
-  if (existsSync(full)) {
-    // Follow links, then check again, so a symlink can't lead out of the repo.
-    try {
-      if (!inside(realpathSync(root), realpathSync(full))) return null;
-    } catch {
-      return null;
-    }
-  }
-  return full;
-}
 
 /** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
 export function readTheme(repoPath: string): Brand | null {

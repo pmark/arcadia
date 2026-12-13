@@ -61,14 +61,44 @@ export interface LoopPlan {
   moduleId: string | null;
   title: string;
   outcome: string;
+  /** The plan's own "Done when" checks (src/loop/types.ts); absent on older plans. */
+  acceptance?: string[];
   status: PlanStatus;
   proposalId: string | null;
   priority: number;
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
-  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | null;
+  source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+/** A whole draft plan, as the coordinator writes it (LoopApi.draftPlan). */
+export interface PlanDraft {
+  title: string;
+  outcome: string;
+  acceptance: string[];
+  steps: { title: string; acceptance: string[]; persona?: PersonaId | null }[];
+  inOrder?: boolean;
+}
+
+/** Where a design stands: Iris exploring, choices waiting for the operator, chosen, built. */
+export type DesignState = "exploring" | "choosing" | "chosen" | "built";
+
+/** One design: a folder under the Project's docs/design/ (server/designs.ts). */
+export interface DesignEntry {
+  slug: string;
+  /** Repo-relative path of its doc, opened as a doc sheet. */
+  path: string;
+  title: string;
+  state: DesignState;
+  /** One line of what it is. */
+  summary: string;
+  /** Its first picture, in the workspace asset store; null when it has none. */
+  image: { project: string; key: string } | null;
+  /** The plan built from it, when its front matter names one. */
+  planId: string | null;
+  updatedAt: string | null;
 }
 
 /** What the plan card's Start did. */
@@ -468,6 +498,8 @@ export interface ProjectSummary {
   counts: Record<TaskStatus, number>;
   paused: boolean;
   lastActivityAt: string | null;
+  /** Plans waiting for the operator's Start, and how many are running (Focus's plan lines). Absent from older hosts. */
+  plans?: { toStart: { id: string; title: string }[]; running: number };
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
@@ -658,6 +690,8 @@ export interface OperatorSource {
    * host without launching keeps the step from starting; the note says why.
    */
   startPlan(slug: string, planId: string): Promise<PlanStart>;
+  /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */
+  draftPlan?(slug: string, draft: PlanDraft): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
   /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
@@ -668,6 +702,8 @@ export interface OperatorSource {
   setLoop(on: boolean): Promise<LoopSwitch>;
 
   docs(slug: string): Promise<DocsIndex>;
+  /** The Project's designs (docs/design/<slug>/), newest first. */
+  designs(slug: string): Promise<DesignEntry[]>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */

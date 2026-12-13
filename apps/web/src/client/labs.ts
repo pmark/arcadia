@@ -54,8 +54,9 @@ export const PHONE_QUERY = "(max-width: 700px)";
 /**
  * Beta 1's scope (decided 2026-12-12): pilot testers see the Focus Board, a
  * room per project with its coordinator, tasks to merged PRs, pings and New
- * project. Proposals and promoting one to a plan are left out. `?full=1`
- * brings them back for this browser and remembers it; `?full=0` hides them again.
+ * project. Proposals were left out then; since 2026-12-12 (pmark chose Iris's
+ * plans-and-designs design) ideas are back in every room's Plans view, so
+ * nothing reads FULL_SCOPE now. `?full=1` is kept for the next lab switch.
  */
 const FULL_KEY = "arcadia.full";
 

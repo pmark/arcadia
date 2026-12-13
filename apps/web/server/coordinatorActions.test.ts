@@ -430,3 +430,42 @@ describe("the Agent SDK adapter with verbs", () => {
     expect(options[1].mcpServers).toEqual({});
   });
 });
+
+describe("the coordinator's draft plans", () => {
+  it("drafts a plan with ordered steps and a note, and starts nothing", async () => {
+    const s = setup("");
+    const draft = s.verb("draft_plan");
+    const out = await draft.run({
+      title: "Triage the open Issues",
+      outcome: "Know which Issues still matter.",
+      done_when: "- Every Issue is in one bucket\n- Nothing closed without the operator's OK",
+      steps: "1. mira | Sort the Issues into buckets | Every Issue has a bucket; A 20-item spot check\n2. ellis | Do the first 3 do-now Issues | 3 PRs merged"
+    });
+    expect(out).toMatch(/^Drafted “Triage the open Issues” \(plan .+\) with 2 steps/);
+    const project = await s.source.project("ppn");
+    const plan = project.plans.find((p) => p.title === "Triage the open Issues")!;
+    expect(plan).toMatchObject({ status: "draft", acceptance: ["Every Issue is in one bucket", "Nothing closed without the operator's OK"], source: { kind: "coordinator" } });
+    const steps = project.tasks.filter((t) => t.planId === plan.id);
+    expect(steps.map((t) => [t.persona, t.status, t.acceptance.length])).toEqual([
+      ["mira", "ready", 2],
+      ["ellis", "ready", 1]
+    ]);
+    expect(steps[1].dependsOn).toEqual([steps[0].id]);
+    expect(s.notes.at(-1)?.parts).toContainEqual({ kind: "ref", ref: { kind: "plan", id: plan.id } });
+    expect(s.log().filter((l) => l.verb === "draft_plan").map((l) => l.outcome)).toEqual(["attempt", "done"]);
+  });
+
+  it("refuses a step without a worker or criteria, in plain words", async () => {
+    const s = setup("");
+    const draft = s.verb("draft_plan");
+    const base = { title: "X", outcome: "Y", done_when: "Z" };
+    expect(await draft.run({ ...base, steps: "hal | Open the pod bay doors | doors open" })).toMatch(/^Not done\./);
+    expect(await draft.run({ ...base, steps: "ellis | Fix it" })).toMatch(/^Not done\./);
+    expect(await draft.run({ ...base, done_when: "", steps: "ellis | Fix it | fixed" })).toMatch(/^Not done\./);
+    expect((await s.source.project("ppn")).plans.some((p) => p.title === "X")).toBe(false);
+    // A "|" inside the criteria is kept; one step reads as one step.
+    expect(await draft.run({ ...base, steps: "ellis | Fix it | a | b; c" })).toMatch(/with 1 step\./);
+    const plan = (await s.source.project("ppn")).plans.find((p) => p.title === "X")!;
+    expect((await s.source.project("ppn")).tasks.find((t) => t.planId === plan.id)?.acceptance).toEqual(["a | b", "c"]);
+  });
+});

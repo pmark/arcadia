@@ -14,7 +14,6 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { aboutLabel } from "../client/ask.ts";
-import { FULL_SCOPE } from "../client/labs.ts";
 import { canStart, planState, STATE_WORD } from "../design/plans.ts";
 import { STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 
@@ -53,7 +52,7 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
         {sheet.kind === "task" && sheet.session && <SessionSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "task" && !sheet.session && <TaskSheet project={project} people={people} id={sheet.id} />}
         {sheet.kind === "plan" && <PlanSheet key={sheet.id} project={project} people={people} id={sheet.id} />}
-        {sheet.kind === "proposal" && (FULL_SCOPE ? <ProposalSheet project={project} id={sheet.id} /> : <p className="t-small">Proposals aren&apos;t part of this version of Arcadia.</p>)}
+        {sheet.kind === "proposal" && <ProposalSheet project={project} id={sheet.id} />}
         {sheet.kind === "doc" && <DocSheet slug={project.slug} path={sheet.id} />}
       </div>
     </>
@@ -197,6 +196,24 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
       {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
       {from && <span className="t-small muted">{from}</span>}
+      {plan.acceptance && plan.acceptance.length > 0 && (
+        <section className="stack" aria-label="Done when">
+          <h3 className="t-label" style={{ margin: 0 }}>
+            Done when
+          </h3>
+          {/* Plain bullets: nothing checks these yet, so nothing is drawn as met. */}
+          <ul className="plan-checks">
+            {plan.acceptance.map((check, i) => (
+              <li key={i}>{check}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {tasks.length > 0 && (
+        <h3 className="t-label" style={{ margin: 0 }}>
+          Steps
+        </h3>
+      )}
       <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
       <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
         {tasks.map((t) => (
@@ -224,7 +241,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           {note}
         </p>
       )}
-      {FULL_SCOPE && proposal && (
+      {proposal && (
         <a className="node" data-kind="proposal" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "proposal", id: proposal.id } })}>
           <span className="t-label">From idea</span>
           <span>{proposal.title}</span>
@@ -251,7 +268,7 @@ function ProposalSheet({ project, id }: { project: FullProject; id: string }) {
         </div>
       </div>
       <Markdown text={proposal.body} compact />
-      {FULL_SCOPE && proposal.status === "exploring" && (
+      {proposal.status === "exploring" && (
         <div className="row">
           <button
             type="button"

@@ -15,7 +15,6 @@ import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow, WorkList } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { FULL_SCOPE } from "../client/labs.ts";
 import { JumpToEnd } from "../components/JumpToEnd.tsx";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { sameItem } from "../client/ask.ts";
@@ -102,7 +101,7 @@ export function Conversation({ project, people }: { project: FullProject; people
       )}
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
         {messages.data
-          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId && !onlyHidden(m))
+          .filter((m) => m.id !== pending?.said?.id && m.id !== replyId)
           .map((m, i, all) => (
             <Fragment key={m.id}>
               {dayOf(m.at) !== (i > 0 ? dayOf(all[i - 1].at) : null) && (
@@ -148,9 +147,6 @@ function BackGlyph() {
     </svg>
   );
 }
-
-/** Beta 1 leaves proposals out: a message that only pointed at one has nothing left to show. */
-const onlyHidden = (m: ConversationMessage) => !FULL_SCOPE && m.parts.length > 0 && m.parts.every((p) => p.kind === "ref" && p.ref.kind === "proposal");
 
 /** A speech bubble with a tail: the way into the companion's composer. */
 export function ReplyGlyph() {
@@ -282,8 +278,6 @@ function Part({ part, project, cards, pinnedId, people }: { part: MessagePart; p
       );
     }
     case "ref":
-      // Beta 1 leaves proposals out (labs.ts FULL_SCOPE): a reference to one is not drawn.
-      if (part.ref.kind === "proposal" && !FULL_SCOPE) return null;
       return <RefChip refTo={part.ref} project={project} />;
     case "link":
       return (

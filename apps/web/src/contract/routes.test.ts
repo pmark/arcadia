@@ -85,3 +85,19 @@ describe("HTTP round trip", () => {
     });
   });
 });
+
+describe("draftPlan route", () => {
+  const call = (body: unknown) => Promise.resolve().then(() => ROUTES.draftPlan.call(createFixtureSource(), { slug: "ppn" }, new URLSearchParams(), body));
+  const step = { title: "Build it", acceptance: ["It works"] };
+  const ok = { title: "New plan", outcome: "Why.", acceptance: ["Done"], steps: [step] };
+  it("drafts a plan from a valid body", async () => {
+    await expect(call(ok)).resolves.toMatchObject({ title: "New plan", status: "draft" });
+  });
+  it("refuses bad bodies", async () => {
+    await expect(call({ ...ok, steps: Array.from({ length: 13 }, () => step) })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call({ ...ok, steps: [{ ...step, persona: "hal" }] })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call({ ...ok, inOrder: "yes" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call({ ...ok, acceptance: [] })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call({ ...ok, title: "Export notes as PDF" })).rejects.toMatchObject({ code: "conflict" });
+  });
+});

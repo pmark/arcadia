@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { nextStep, startRefusal } from "../design/plans.ts";
+import { nextStep, planCounts, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   artifactFiles,
@@ -15,6 +15,7 @@ import {
   type DecisionCard,
   type Brand,
   type ConversationMessage,
+  type LoopPlan,
   type LoopProject,
   type LoopSwitch,
   type OperatorSource,
@@ -34,6 +35,7 @@ import {
   PORTFOLIO_BRAND,
   fixtureCards,
   fixtureConversation,
+  fixtureDesigns,
   fixtureDoc,
   fixtureDocs,
   fixtureProjects
@@ -207,7 +209,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       openCards: open.length,
       counts,
       paused: p.settings.paused,
-      lastActivityAt: times.sort().at(-1) ?? null
+      lastActivityAt: times.sort().at(-1) ?? null,
+      plans: planCounts(p)
     };
   }
 
@@ -353,6 +356,36 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       plan.approvedAt = now();
       return wait(plan);
     },
+    draftPlan: (slug, draft) => {
+      const p = get(slug);
+      // Like the loop (src/loop/model.ts draftPlan): steps and checks, at most 12 steps, no twin titles.
+      if (draft.steps.length === 0 || draft.acceptance.length === 0) throw new OperatorError("invalid", "A plan needs steps and a \"Done when\".");
+      if (draft.steps.length > 12) throw new OperatorError("invalid", "A plan holds at most 12 steps; split it into two plans.");
+      const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === draft.title.trim().toLowerCase());
+      if (twin) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
+      let n = p.plans.length + 1;
+      while (p.plans.some((x) => x.id === `plan-${n}`)) n += 1;
+      const plan: LoopPlan = {
+        id: `plan-${n}`,
+        moduleId: null,
+        title: draft.title,
+        outcome: draft.outcome,
+        acceptance: draft.acceptance,
+        status: "draft",
+        proposalId: null,
+        priority: p.plans.length + 1,
+        approvedAt: null,
+        source: { kind: "coordinator" }
+      };
+      p.plans.push(plan);
+      let previous: string | null = null;
+      draft.steps.forEach((step, i) => {
+        const id = `${plan.id}-t${i + 1}`;
+        p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
+        previous = id;
+      });
+      return wait(plan);
+    },
     startPlan: (slug, planId) => {
       const p = get(slug);
       const plan = p.plans.find((x) => x.id === planId);
@@ -360,6 +393,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const refused = startRefusal(plan);
       if (refused) throw new OperatorError("conflict", refused);
       if (!p.tasks.some((t) => t.planId === planId)) throw new OperatorError("conflict", `Plan ${planId} has no tasks; add at least one before approving.`);
+      // The loop's approval check: every step needs criteria (src/loop/model.ts setPlanStatus).
+      const bare = p.tasks.find((t) => t.planId === planId && t.acceptance.length === 0);
+      if (bare && plan.status !== "approved") throw new OperatorError("conflict", `Task "${bare.title}" has no acceptance criteria; every task needs at least one before approval.`);
       if (plan.status !== "approved") {
         plan.status = "approved";
         plan.approvedAt = now();
@@ -400,6 +436,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     docs: (slug) => {
       const p = get(slug);
       return wait({ project: slug, indexPath: p.memoryIndex, entries: fixtureDocs(slug) });
+    },
+    designs: (slug) => {
+      get(slug);
+      return wait(fixtureDesigns(slug));
     },
     doc: (slug, path) => {
       get(slug);
