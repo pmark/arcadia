@@ -69,6 +69,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   const now = opts.now ?? (() => new Date().toISOString());
   let seq = 0;
   const id = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq += 1)}`;
+  /** A task id shaped like the loop's (task_<10 hex>), so what the app does with real ids is tried here too. */
+  const taskId = () => `task_${(Date.now().toString(16) + (seq += 1).toString(16).padStart(4, "0")).slice(-10)}`;
 
   // The fixtures' loop is off, with no ticking host: the honest default.
   const loop = { enabled: false, killed: false, flag: false };
@@ -630,7 +632,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       if (!task) {
         task = {
-          id: id("board-t"),
+          id: taskId(),
           planId: "board",
           title: `${step.code}: ${step.title}`,
           acceptance: step.acceptance ?? [step.detail],
@@ -663,7 +665,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       const persona = input.persona ?? "ellis";
       const task: LoopTask = {
-        id: id("talk-t"),
+        id: taskId(),
         planId: plan.id,
         title,
         acceptance,

@@ -22,6 +22,7 @@ import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { GENERAL_TOPIC, ownAbout, taskOfPr } from "../src/contract/threads.ts";
+import { nameIds, readNames } from "../src/contract/names.ts";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
 import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
@@ -49,6 +50,8 @@ export interface ActionTurn {
   onLearned?: (mark: LearnedMark) => void;
   /** The thread this turn is in; a verb's note joins it unless the verb names its own item. */
   about?: About;
+  /** Told of each task a verb starts this turn (start_task, launch_step), so the turn moves into the first one's thread. */
+  onStarted?: (taskId: string) => void;
 }
 
 /** A pull request, as the merge verb needs it. */
@@ -175,7 +178,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       project: slug,
       at: now().toISOString(),
       from: { kind: "system" },
-      parts: [{ kind: "text", text }, ...extra]
+      // A note never shows a raw id: a known one becomes its thread's name as a link.
+      parts: [{ kind: "text", text: nameIds(text, await readNames(opts.source, slug)) }, ...extra]
     };
     message.about = about ?? ownAbout(message) ?? { kind: "topic", id: GENERAL_TOPIC };
     await opts.log.append(message);
@@ -333,7 +337,10 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("launch_step", async ({ code }) => {
           if (typeof code !== "string" || !code.trim()) throw new Error("code is required.");
           const step = await opts.source.launchStep(code.trim());
-          return { done: `Launched ${step.code}: ${step.title}.`, noteText: `Launched ${step.code}, “${step.title}”`, about: { kind: "step", code: step.code } };
+          // The launched task's thread takes over from here; a step with no task yet keeps the step's.
+          const taskId = step.task?.id ?? step.taskId ?? null;
+          if (taskId) turn.onStarted?.(taskId);
+          return { done: `Launched ${step.code}: ${step.title}.`, noteText: `Launched ${step.code}, “${step.title}”`, about: taskId ? { kind: "task", id: taskId } : { kind: "step", code: step.code } };
         })
       },
       {
@@ -355,6 +362,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           // The worker gets the operator's whole message as the ask, not only the quoted words.
           const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
           const name = personaName(task.persona);
+          // The turn moves into the new task's thread, started or waiting on its card.
+          turn.onStarted?.(task.id);
           if (task.status === "needs-you") {
             // The worker didn't start; the task waits on its failed card rather than vanishing.
             return {

@@ -3,7 +3,9 @@ import { isOpenCard, type ConversationMessage, type DecisionCard, type Persona, 
 import { threadKey, type ThreadSummary } from "../contract/threads.ts";
 import { readThreads, threadsKey } from "../client/threads.ts";
 import { go, href, type ThreadSheet } from "../client/router.ts";
-import { threadOfCard } from "../design/thread.ts";
+import { threadGlyph, threadOfCard } from "../design/thread.ts";
+import { STATUS_WORD } from "../design/status.ts";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { ThreadView } from "./ThreadView.tsx";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
@@ -399,6 +401,8 @@ export function ThreadRow({
   const name = people.find((p) => p.id === who)?.name ?? who[0].toUpperCase() + who.slice(1);
   const age = ageWords(t.lastAt, now);
   const state = asks(t) ? "Needs you" : t.unseen > 0 ? `${t.unseen} unseen` : t.done ? "done" : "";
+  // A task's thread shows its work live (working, waiting, done); the question glyph is the dot's.
+  const live = t.about.kind === "task" && !asks(t) ? threadGlyph(t) : null;
   return (
     <div className="thread-row" data-unseen={t.unseen > 0 ? "" : undefined} data-asks={asks(t) ? "" : undefined} data-open={open ? "" : undefined}>
       <button
@@ -406,10 +410,11 @@ export function ThreadRow({
         className="thread-open"
         aria-expanded={open}
         onClick={onToggle}
-        aria-label={`${kindWord(t.about)}: ${t.title}, ${name}${age ? `, ${age} ago` : ""}${state ? `, ${state}` : ""}`}
+        aria-label={`${kindWord(t.about)}: ${t.title}, ${name}${live && live !== "done" ? `, ${STATUS_WORD[live]}` : ""}${age ? `, ${age} ago` : ""}${state ? `, ${state}` : ""}`}
       >
         <Insignia persona={who} size="xs" plate people={people} />
         <span className="thread-title">{t.title}</span>
+        {live && <StatusGlyph status={live} size="xs" />}
         {age && <span className="thread-age t-small">{age}</span>}
         <span className="thread-dot" data-on={t.needsYou ? "" : undefined} aria-hidden="true" />
       </button>

@@ -278,7 +278,7 @@ describe("revise_step", () => {
     ]);
     expect(step.checked).toEqual([]);
     expect(step.revisions?.[0]).toMatchObject({ why: expect.stringContaining("Workers Logs"), instructions: expect.arrayContaining([expect.objectContaining({ text: "Go to Workers, then the outbox worker, then Logs." })]) });
-    expect(notes.at(-1)?.parts[0]).toMatchObject({ kind: "text", text: expect.stringContaining("rewrote PPN-2") });
+    expect(notes.at(-1)?.parts[0]).toMatchObject({ kind: "text", text: expect.stringContaining("rewrote [PPN-2](#/p/ppn/thread/step%3APPN-2)") });
     expect(readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).outcome)).toEqual(["attempt", "done"]);
   });
 

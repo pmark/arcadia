@@ -23,7 +23,8 @@ import type { TurnInput } from "../src/contract/ask.ts";
 import { pictureRef } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
-import { GENERAL_TOPIC } from "../src/contract/threads.ts";
+import { GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
+import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -196,6 +197,33 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
   };
 
+  /**
+   * Moves a turn into the thread of the task it started. The operator's words
+   * go with it (appended again under the same id; the newest copy counts). A
+   * turn that began in a thread of its own (a card, a step) leaves a line each
+   * way: the new thread opens with a link back, the old one gets a link forward.
+   */
+  const moveInto = async (slug: string, said: ConversationMessage, from: About, taskId: string): Promise<About> => {
+    const to: About = { kind: "task", id: taskId };
+    if (threadKey(from) === threadKey(to)) return to;
+    try {
+      // The old thread's name, read before the words leave it.
+      const fromTitle = (await opts.source.conversation(slug).catch(() => [])).find((m) => m.id === said.id)?.thread?.title ?? "the earlier thread";
+      await opts.log.append({ ...said, about: to });
+      if (threadKey(from) === threadKey({ kind: "topic", id: GENERAL_TOPIC })) return to;
+      const names = await readNames(opts.source, slug);
+      const toTitle = names.tasks.find((t) => t.id === taskId)?.title ?? "the new task";
+      // Just before the operator's words, so it is the new thread's first line.
+      const before = new Date(Date.parse(said.at) - 1).toISOString();
+      await opts.log.append({ id: id(), project: slug, at: before, from: { kind: "system" }, parts: [{ kind: "text", text: `Started from ${mdLink(fromTitle, threadHref(slug, from))}` }], about: to });
+      await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: `Carried on in ${mdLink(toTitle, threadHref(slug, to))}` }], about: from });
+    } catch (error) {
+      // The work started either way; a line that couldn't be written only leaves the words where they were.
+      console.warn(`[arcadia] ${slug}: moving the turn into its task's thread failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return to;
+  };
+
   return {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
 
@@ -242,6 +270,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (about) parts.push({ kind: "about", about });
         // Every message of the turn knows its thread: what the operator asked about, or General.
         const turnThread: About = about ?? { kind: "topic", id: GENERAL_TOPIC };
+        /** The first task a verb started this turn: its thread takes the turn over. */
+        const began: { task: string | null } = { task: null };
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread };
         await opts.log.append(said);
@@ -261,7 +291,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           context,
           resume,
           signal: abort.signal,
-          actions: skin ? undefined : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark) }),
+          actions: skin
+            ? undefined
+            : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.task ??= taskId) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
@@ -272,16 +304,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
+        // Work started this turn takes it over: the words, the reply and the verb's note all live in the new task's thread.
+        const turnAbout = began.task ? await moveInto(slug, said, turnThread, began.task) : turnThread;
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])], about: turnThread });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])], about: turnAbout });
           return;
         }
 
         // A failed turn is a system note, even if some text streamed before the failure.
         const answered = !failed && !!final.trim();
         const replyId = id();
-        const said_ = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        const cited = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        // Rowan names work, never ids: a known one becomes its thread's name as a link.
+        const said_ = answered ? { ...cited, text: nameIds(cited.text, await readNames(opts.source, slug)) } : cited;
         const allMarks = [...marks, ...said_.marks];
         const reply: ConversationMessage = {
           id: replyId,
@@ -289,7 +325,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
           parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : [])],
-          about: turnThread
+          about: turnAbout
         };
         await opts.log.append(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
@@ -328,7 +364,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: said.text }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])],
+          parts: [{ kind: "text", text: nameIds(said.text, await readNames(opts.source, slug)) }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])],
           about: report.about ?? { kind: "topic", id: GENERAL_TOPIC }
         });
         // It has seen everything up to the report; its own reply is in its session.
