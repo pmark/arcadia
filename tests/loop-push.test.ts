@@ -164,7 +164,7 @@ describe("backends", () => {
     const config = { ...api.store.readConfig(), appUrl: "http://mac:3031", push: { ntfy: { enabled: true, server: "https://ntfy.sh", topic: "t1", token: null }, pushover: { enabled: false, user: null, token: null } } };
     expect(digestBackends(config, { stateDir: api.store.stateDir, workspace: null, fetchImpl: impl }).map((b) => b.name)).toEqual(["ntfy"]);
     await loopDigestNotifier(config, { stateDir: api.store.stateDir, workspace: null, fetchImpl: impl })!(batch, [card({})]);
-    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ message: "Arcadia: 1 needs you in ios-app.", click: "http://mac:3031/#/p/ios-app/task/task_1" });
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ message: "Arcadia needs you in ios-app: Pick one", click: "http://mac:3031/#/p/ios-app/task/task_1" });
   });
 });
 
