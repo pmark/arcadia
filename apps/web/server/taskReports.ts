@@ -54,7 +54,8 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       // A ledger from before `since` existed: from now on is new; what ended before stays unreported.
       const since = typeof parsed.since === "string" ? parsed.since : now().toISOString();
       const strings = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
-      return { reported: strings(parsed.reported), closed: strings(parsed.closed), since };
+      // A ledger from before close-outs were reported has no `closed`: plans closed until now are old news (seeded in once()).
+      return { reported: strings(parsed.reported), ...(Array.isArray(parsed.closed) ? { closed: strings(parsed.closed) } : {}), since };
     } catch {
       return { reported: [], closed: [], since: now().toISOString() };
     }
@@ -76,6 +77,7 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)), closed: projects.flatMap(closedPlanKeys) });
       return;
     }
+    if (!ledger.closed) ledger.closed = projects.flatMap(closedPlanKeys);
     write(ledger);
     const done = new Set(ledger.reported);
     const people = await opts.source.personas().catch(() => [] as Persona[]);

@@ -86,7 +86,8 @@ describe("reporting finished work", () => {
     p.plans.push({ id: "drafted", title: "Fix the emails", status: "approved", source: { kind: "coordinator" } } as LoopProject["plans"][number]);
     const reports: CoordinatorReport[] = [];
     const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
-    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T17:15:00Z") });
+    let answer: "reported" | "busy" = "reported";
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), answer) }, file, now: () => new Date("2026-12-11T17:15:00Z") });
     await reporter.check();
     // The PR merges later and the plan closes.
     const closeout = { closedAt: "2026-12-11T18:00:00Z", headline: "1 of 1 step done; 1 concern.", checks: [], steps: [], concerns: ["Fix the email: slow"], decisions: [], deferred: ["Add a footer"], proposalIds: ["prop_1"] };
@@ -99,10 +100,29 @@ describe("reporting finished work", () => {
     expect(reports[0].text).toContain("Saved as proposals for later: Add a footer");
     expect(reports[0].parts).toEqual([{ kind: "ref", ref: { kind: "plan", id: "drafted" } }]);
     expect(reports[0].verbs).toEqual([]);
-    // Closing again (a step resumed) is news again.
-    Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
+    // Closing again (a step resumed) is news again, but not while Rowan is busy.
+    answer = "busy";
+    Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T18:30:00Z" } });
     await reporter.check();
     expect(reports).toHaveLength(2);
+    answer = "reported";
+    Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
+    await reporter.check();
+    expect(reports).toHaveLength(3);
+    await reporter.check();
+    expect(reports).toHaveLength(3);
+  });
+
+  it("treats plans closed before an older ledger knew close-outs as old news", async () => {
+    const p = project([]);
+    p.plans.push({ id: "old", title: "Old", status: "done", source: { kind: "coordinator" }, closeout: { closedAt: "2026-12-11T18:00:00Z", headline: "1 of 1 step done; no concerns.", checks: [], steps: [], concerns: [], decisions: [], deferred: [], proposalIds: [] } } as unknown as LoopProject["plans"][number]);
+    const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
+    writeFileSync(file, JSON.stringify({ since: "2026-12-11T17:00:00Z", reported: [] }));
+    const reports: CoordinatorReport[] = [];
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T19:00:00Z") });
+    await reporter.check();
+    expect(reports).toHaveLength(0);
+    expect(JSON.parse(readFileSync(file, "utf8")).closed).toEqual(["old@2026-12-11T18:00:00Z"]);
   });
 
   it("reports Focus Board launches too, but never what ended before reporting began", async () => {

@@ -147,7 +147,13 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
       title: task.title,
       status: task.status === "skipped" ? "skipped" : "done",
       checks: checksFor(task.acceptance, reported),
-      concerns: report?.concerns ?? [],
+      // A check the worker reworded matches no criterion; if it wasn't fully met it is still a concern, as on the done card.
+      concerns: [
+        ...(report?.concerns ?? []),
+        ...reported
+          .filter((check) => check.met !== "yes" && !task.acceptance.some((criterion) => norm(criterion) === norm(check.criterion)))
+          .map((check) => `"${check.criterion}" ${check.met === "no" ? "not met" : "partly met"}`)
+      ],
       deviations: report?.deviations ?? [],
       links
     };
@@ -160,7 +166,8 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   ]));
   const decisions = unique(reports.flatMap((report) => report?.decisions ?? []));
   // Ideas an earlier close of this plan saved stay listed, so the headline and the list agree.
-  const deferred = unique([...savedBefore, ...reports.flatMap((report) => report?.deferred ?? [])]);
+  const seenIdeas = new Set<string>();
+  const deferred = [...savedBefore, ...reports.flatMap((report) => report?.deferred ?? [])].filter((idea) => !seenIdeas.has(norm(idea)) && Boolean(seenIdeas.add(norm(idea))));
   // One line per skill: the latest change to it wins, and a skill created then updated still reads as created.
   const skillsByName = new Map<string, SkillChange>();
   for (const change of reports.flatMap((report) => report?.skills ?? [])) {
@@ -198,9 +205,11 @@ export function closePlan(project: LoopProject, plan: LoopPlan, at: Date): PlanC
   const built = buildCloseout(project, plan, at, earlier?.deferred ?? []);
   const stamp = at.toISOString();
   const proposalIds = [...(earlier?.proposalIds ?? [])];
-  const known = new Set(earlier?.deferred ?? []);
+  // Matched loosely (case, spacing, end punctuation), so a retried step's reworded idea isn't saved twice.
+  const known = new Set((earlier?.deferred ?? []).map(norm));
   for (const idea of built.deferred) {
-    if (known.has(idea)) continue;
+    if (known.has(norm(idea))) continue;
+    known.add(norm(idea));
     const id = `prop_${randomBytes(5).toString("hex")}`; // model.ts newId; not imported, as model.ts imports this file
     project.proposals.push({
       id,
