@@ -808,12 +808,18 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   return reports;
 }
 
-/** Batches pending cards into a digest, at most one per the config's window. Call under the tick lock. */
+/**
+ * Batches pending cards into a digest, at most one per the config's window.
+ * A new question for the operator (an unanswered needs-you card) doesn't wait
+ * for the window: decisions ping on the next tick or watch, and done/failed
+ * news rides along. Call under the tick lock.
+ */
 function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
   return deps.store.updateCards((file) => {
     const last = file.batches.at(-1);
-    if (last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
+    const asks = file.cards.some((card) => card.batchId === null && card.kind === "needs-you" && card.answer === null);
+    if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
     return batchPending(file, now());
   });
 }

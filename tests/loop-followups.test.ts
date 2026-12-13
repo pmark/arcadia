@@ -140,6 +140,21 @@ describe("digest", () => {
     advance(55);
     expect((await tick()).batch?.headline).toBe("Arcadia: 1 failed, 1 done");
   });
+
+  it("sends a new question at once, without waiting for the window", async () => {
+    const { api, tick, advance } = setup();
+    api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 60 });
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    api.addTask("ppn", { planId: plan.id, title: "One", acceptance: ["x"] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    api.raiseCoordinatorCard("ppn", { question: "First?", body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] });
+    expect((await tick()).batch?.headline).toBe("Arcadia: 1 needs you");
+    advance(5);
+    api.raiseCoordinatorCard("ppn", { question: "Second?", body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] });
+    expect((await tick()).batch?.headline).toBe("Arcadia: 1 needs you");
+    advance(5);
+    expect((await tick()).batch).toBeNull();
+  });
 });
 
 describe("daily cap in the operator's time zone", () => {
