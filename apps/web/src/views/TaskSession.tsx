@@ -144,30 +144,42 @@ function useArrivals(list: React.RefObject<HTMLOListElement | null>, end: React.
     const el = end.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     // A little slack: a line or two above the very end still counts as following along.
-    const io = new IntersectionObserver(([entry]) => (atEnd.current = entry.isIntersecting), { rootMargin: "0% 0% 25% 0%" });
+    const io = new IntersectionObserver(([entry]) => {
+      atEnd.current = entry.isIntersecting;
+    }, { rootMargin: "0% 0% 25% 0%" });
     io.observe(el);
     return () => io.disconnect();
-  });
+  }, [end]);
   useLayoutEffect(() => {
     const ol = list.current;
     if (!ol) return;
     const first = seen.current === null;
     const known = (seen.current ??= new WeakSet());
-    let arrived = false;
-    for (const li of Array.from(ol.children)) {
-      if (known.has(li)) continue;
-      known.add(li);
-      if (first) continue;
-      arrived = true;
-      li.classList.add("msg-enter");
-      li.addEventListener("animationend", () => li.classList.remove("msg-enter"), { once: true });
+    const children = Array.from(ol.children);
+    // Lines that appear above every known line were unfolded ("Show the whole session"), not sent.
+    const firstKnown = children.findIndex((li) => known.has(li));
+    const fresh = children.filter((li, i) => !known.has(li) && !first && (firstKnown < 0 || i > firstKnown));
+    for (const li of children) known.add(li);
+    if (!fresh.length) return;
+    const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // A handful of lines spring in; a whole batch at once (a reload, a long gap) just appears.
+    if (!still && fresh.length <= ARRIVAL_BATCH) {
+      for (const li of fresh) {
+        li.classList.add("msg-enter");
+        const done = (e: Event) => {
+          if (e.target !== li) return;
+          li.classList.remove("msg-enter");
+          li.removeEventListener("animationend", done);
+        };
+        li.addEventListener("animationend", done);
+      }
     }
-    if (arrived && atEnd.current) {
-      const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      end.current?.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
-    }
+    if (atEnd.current) end.current?.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
   });
 }
+
+/** More new lines than this at once is a load, not an arrival: they appear without the spring. */
+const ARRIVAL_BATCH = 3;
 
 /** How many of the latest entries the session shows before "Show the whole session". */
 const RECENT = 6;
