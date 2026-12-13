@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findTranscript, HIDDEN_ENV_OUTPUT, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseTranscript, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { findTranscript, HIDDEN_ENV_OUTPUT, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -139,6 +139,106 @@ describe("session transcript", () => {
     expect(findTranscript(SESSION, config)).toContain(`${SESSION}.jsonl`);
     expect(findTranscript("../../etc/passwd", config)).toBeNull();
     expect(findTranscript("0f9e6c1a-3b2d-4c5e-8f70-000000000000", config)).toBeNull();
+  });
+});
+
+describe("the worker's own checklist", () => {
+  const todo = (todos: unknown[]) => line({ type: "assistant", message: { content: [{ type: "tool_use", id: `t${Math.random()}`, name: "TodoWrite", input: { todos } }] } });
+
+  it("reads TodoWrite's latest list, saying the item in progress in its own -ing words", () => {
+    const list = parseChecklist([
+      line({ type: "user", message: { content: "brief" } }),
+      todo([{ content: "Find it", status: "pending", activeForm: "Finding it" }]),
+      todo([
+        { content: "Find it", status: "completed", activeForm: "Finding it" },
+        { content: "Run the tests", status: "in_progress", activeForm: "Running the tests" },
+        { content: "Open the PR", status: "pending", activeForm: "Opening the PR" }
+      ]),
+      line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", name: "TodoWrite", input: { todos: [{ content: "subagent", status: "pending" }] } }] } })
+    ].join("\n"));
+    expect(list).toEqual([
+      { text: "Find it", state: "done" },
+      { text: "Running the tests", state: "doing" },
+      { text: "Open the PR", state: "todo" }
+    ]);
+    expect(progressOf(list!)).toEqual({ done: 1, total: 3, now: "Running the tests" });
+  });
+
+  it("follows TaskCreate and TaskUpdate by the number each create's result names, and drops deleted ones", () => {
+    const list = parseChecklist([
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "c1", name: "TaskCreate", input: { subject: "Read the code", description: "x" } },
+        { type: "tool_use", id: "c2", name: "TaskCreate", input: { subject: "Fix the email", description: "x" } },
+        { type: "tool_use", id: "c3", name: "TaskCreate", input: { subject: "Spare", description: "x" } }
+      ] } }),
+      line({ type: "user", message: { content: [
+        { type: "tool_result", tool_use_id: "c1", content: "Task #1 created successfully: Read the code" },
+        { type: "tool_result", tool_use_id: "c2", content: [{ type: "text", text: "Task #2 created successfully: Fix the email" }] },
+        { type: "tool_result", tool_use_id: "c3", content: "Task #3 created successfully: Spare" }
+      ] } }),
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "u1", name: "TaskUpdate", input: { taskId: "1", status: "completed" } },
+        { type: "tool_use", id: "u2", name: "TaskUpdate", input: { taskId: "2", status: "in_progress", activeForm: "Fixing the email" } },
+        { type: "tool_use", id: "u3", name: "TaskUpdate", input: { taskId: "3", status: "deleted" } },
+        { type: "tool_use", id: "u4", name: "TaskUpdate", input: { taskId: "9", status: "completed" } }
+      ] } })
+    ].join("\n"));
+    expect(list).toEqual([
+      { text: "Read the code", state: "done" },
+      { text: "Fixing the email", state: "doing" }
+    ]);
+  });
+
+  it("says an item's subject again once it is done, and numbers an unnumbered create past the highest seen", () => {
+    const list = parseChecklist([
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "c1", name: "TaskCreate", input: { subject: "One" } },
+        { type: "tool_use", id: "c2", name: "TaskCreate", input: { subject: "Two" } }
+      ] } }),
+      line({ type: "user", message: { content: [
+        { type: "tool_result", tool_use_id: "c1", content: "Task #1 created" },
+        { type: "tool_result", tool_use_id: "c2", content: "Task #2 created" }
+      ] } }),
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "u1", name: "TaskUpdate", input: { taskId: "1", status: "deleted" } },
+        { type: "tool_use", id: "c3", name: "TaskCreate", input: { subject: "Three" } }
+      ] } }),
+      line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c3", content: "created" }] } }),
+      line({ type: "assistant", message: { content: [
+        { type: "tool_use", id: "u2", name: "TaskUpdate", input: { taskId: "2", status: "in_progress", activeForm: "Doing two" } },
+        { type: "tool_use", id: "u3", name: "TaskUpdate", input: { taskId: "2", status: "completed" } },
+        { type: "tool_use", id: "u4", name: "TaskUpdate", input: { taskId: "3", status: "in_progress" } }
+      ] } })
+    ].join("\n"));
+    expect(list).toEqual([
+      { text: "Two", state: "done" },
+      { text: "Three", state: "doing" }
+    ]);
+  });
+
+  it("is null without a list, skips a failed create, and masks key shapes in item text", () => {
+    expect(parseChecklist(TRANSCRIPT)).toBeNull();
+    const list = parseChecklist([
+      line({ type: "assistant", message: { content: [{ type: "tool_use", id: "c1", name: "TaskCreate", input: { subject: "Nope" } }] } }),
+      line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c1", is_error: true, content: "error" }] } }),
+      todo([{ content: "Use ghp_abcdefghijklmnopqrstuvwxyz0123 to push", status: "pending" }])
+    ].join("\n"));
+    expect(list).toHaveLength(1);
+    expect(list![0].text).not.toContain("ghp_");
+  });
+
+  it("counts a running task's progress from its transcript, and nothing once it ended", async () => {
+    const { api, deps, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    const config = tempDir();
+    mkdirSync(path.join(config, "projects", "x"), { recursive: true });
+    const file = path.join(config, "projects", "x", `${SESSION}.jsonl`);
+    writeFileSync(file, [TRANSCRIPT, todo([{ content: "A", status: "completed" }, { content: "B", status: "in_progress", activeForm: "Doing B" }])].join("\n"));
+    const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    expect(api.taskProgress(task, { configDir: config })).toEqual({ done: 1, total: 2, now: "Doing B" });
+    expect(api.taskSession("ppn", taskId, { configDir: config }).checklist).toHaveLength(2);
+    expect(api.taskProgress({ ...task, status: "done" }, { configDir: config })).toBeNull();
+    expect(api.taskProgress(task, { configDir: tempDir() })).toBeNull();
   });
 });
 

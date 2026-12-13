@@ -6,7 +6,7 @@
  * as it goes, headless runs included. Nothing here writes, and nothing here
  * calls a model: it is a deterministic read of a local file.
  */
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { LoopTask, PersonaId, WorkerOutcome } from "./types.js";
@@ -89,6 +89,22 @@ export interface TaskSession {
   entries: SessionEntry[];
   /** True when the file was too big and only its tail was read. */
   truncated: boolean;
+  /** The worker's own to-do list, as it last stood (see parseChecklist); absent when it kept none. */
+  checklist?: ChecklistItem[];
+}
+
+/** One line of a worker's own to-do list: done, the one it is on, or not started. */
+export interface ChecklistItem {
+  text: string;
+  state: "done" | "doing" | "todo";
+}
+
+/** How far a running worker is through its own to-do list, for a one-line task row. */
+export interface TaskProgress {
+  done: number;
+  total: number;
+  /** The item it is on now, in its own words ("Running the tests"), or null. */
+  now: string | null;
 }
 
 /** Claude Code's session ids are UUIDs; anything else is refused before touching the disk. */
@@ -232,6 +248,148 @@ export function parseTranscript(jsonl: string): SessionEntry[] {
   return entries;
 }
 
+const CHECKLIST_LIMIT = 30;
+const ITEM_LIMIT = 160;
+
+function itemText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const line = redactSecrets(value.replace(/\s+/g, " ").trim());
+  if (!line) return null;
+  return line.length > ITEM_LIMIT ? `${line.slice(0, ITEM_LIMIT - 1)}…` : line;
+}
+
+function itemState(value: unknown): ChecklistItem["state"] | "deleted" | null {
+  if (value === "completed") return "done";
+  if (value === "in_progress") return "doing";
+  if (value === "pending") return "todo";
+  if (value === "deleted") return "deleted";
+  return null;
+}
+
+/**
+ * The worker's own to-do list, as it last stood, from the transcript: Claude
+ * Code's TodoWrite (each call replaces the whole list) or its TaskCreate /
+ * TaskUpdate pair (one item at a time, numbered by TaskCreate's result).
+ * Sub-agents' lists (sidechains) are not the worker's. Null when the worker
+ * kept no list. Pure.
+ */
+export function parseChecklist(jsonl: string): ChecklistItem[] | null {
+  // Each item keeps its plain subject and, while it is the one in progress, its -ing words ("Running the tests").
+  type Entry = { id: string | null; subject: string; active: string | null; state: ChecklistItem["state"] };
+  let list: Entry[] | null = null;
+  // TaskCreate calls waiting for their result, which names the new item's number.
+  const creating = new Map<string, Entry>();
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: { type?: string; isSidechain?: boolean; message?: { content?: unknown } };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.isSidechain || !Array.isArray(entry.message?.content)) continue;
+    for (const part of entry.message.content as unknown[]) {
+      if (!part || typeof part !== "object") continue;
+      const p = part as { type?: unknown; name?: unknown; input?: unknown; id?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+      if (entry.type === "assistant" && p.type === "tool_use" && p.input && typeof p.input === "object") {
+        const input = p.input as Record<string, unknown>;
+        if (p.name === "TodoWrite" && Array.isArray(input.todos)) {
+          list = [];
+          for (const todo of input.todos as unknown[]) {
+            if (!todo || typeof todo !== "object") continue;
+            const t = todo as Record<string, unknown>;
+            const state = itemState(t.status);
+            const subject = itemText(t.content);
+            if (subject && state && state !== "deleted") list.push({ id: null, subject, active: itemText(t.activeForm), state });
+          }
+        } else if (p.name === "TaskCreate" && typeof p.id === "string") {
+          const subject = itemText(input.subject);
+          if (subject) creating.set(p.id, { id: null, subject, active: itemText(input.activeForm), state: "todo" });
+        } else if (p.name === "TaskUpdate" && list) {
+          const id = typeof input.taskId === "string" || typeof input.taskId === "number" ? String(input.taskId) : null;
+          const found = id === null ? undefined : list.find((x) => x.id === id);
+          if (!found) continue;
+          const state = itemState(input.status);
+          if (state === "deleted") {
+            list = list.filter((x) => x !== found);
+            continue;
+          }
+          if (state) found.state = state;
+          const subject = itemText(input.subject);
+          if (subject) found.subject = subject;
+          const active = itemText(input.activeForm);
+          if (active) found.active = active;
+        }
+      } else if (entry.type === "user" && p.type === "tool_result" && typeof p.tool_use_id === "string") {
+        const made = creating.get(p.tool_use_id);
+        if (!made) continue;
+        creating.delete(p.tool_use_id);
+        if (p.is_error === true) continue;
+        const said = resultText(p.content) ?? "";
+        const number = /^\s*Task #(\d+)\b/.exec(said)?.[1];
+        list ??= [];
+        // Without a number in the result, the next one after the highest seen, so it never takes a real item's.
+        made.id = number ?? String(Math.max(0, ...list.map((x) => Number(x.id) || 0)) + 1);
+        list.push(made);
+      }
+    }
+  }
+  if (!list || list.length === 0) return null;
+  return list.slice(0, CHECKLIST_LIMIT).map((x) => ({ text: x.state === "doing" ? (x.active ?? x.subject) : x.subject, state: x.state }));
+}
+
+/** Counts a checklist for a task row. */
+export function progressOf(items: ChecklistItem[]): TaskProgress {
+  return {
+    done: items.filter((i) => i.state === "done").length,
+    total: items.length,
+    now: items.find((i) => i.state === "doing")?.text ?? null
+  };
+}
+
+const transcriptPaths = new Map<string, string>();
+
+/** findTranscript, remembered per session while the file stays where it was found (rows read on every poll). */
+function cachedTranscript(sessionId: string, configDir: string): string | null {
+  const key = `${configDir}\0${sessionId}`;
+  const known = transcriptPaths.get(key);
+  if (known && existsSync(known)) return known;
+  const found = findTranscript(sessionId, configDir);
+  if (found) {
+    if (transcriptPaths.size > 200) transcriptPaths.clear();
+    transcriptPaths.set(key, found);
+  } else transcriptPaths.delete(key);
+  return found;
+}
+
+const progressCache = new Map<string, { size: number; mtimeMs: number; progress: TaskProgress | null }>();
+
+/**
+ * A running task's progress through its worker's own to-do list, for rows
+ * drawn on every poll: read only when the transcript changed since last time.
+ * Null when the task isn't running, has no session yet, or the worker keeps no list.
+ */
+export function taskProgress(task: LoopTask, opts: { configDir?: string } = {}): TaskProgress | null {
+  if (task.status !== "running") return null;
+  const attempt = task.attempts.at(-1);
+  if (!attempt?.sessionId || attempt.endedAt !== null) return null;
+  const file = cachedTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
+  if (!file) return null;
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    return null;
+  }
+  const cached = progressCache.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.progress;
+  const items = parseChecklist(readTail(file, TRANSCRIPT_READ_LIMIT).text);
+  const progress = items ? progressOf(items) : null;
+  if (progressCache.size > 200) progressCache.clear();
+  progressCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, progress });
+  return progress;
+}
+
 /** The latest attempt of a task that carries a session (or the named one). */
 export function sessionAttempt(task: LoopTask, attemptId?: string): LoopTask["attempts"][number] | null {
   if (attemptId) return task.attempts.find((attempt) => attempt.id === attemptId && attempt.sessionId) ?? null;
@@ -249,10 +407,12 @@ export function readTaskSession(project: string, task: LoopTask, opts: { attempt
   const file = findTranscript(sessionId, opts.configDir ?? claudeConfigDir());
   let entries: SessionEntry[] = [];
   let truncated = false;
+  let checklist: ChecklistItem[] | null = null;
   if (file) {
     const tail = readTail(file, TRANSCRIPT_READ_LIMIT);
     truncated = tail.truncated;
     entries = parseTranscript(tail.text);
+    checklist = parseChecklist(tail.text);
     if (entries.length > SESSION_ENTRY_LIMIT) {
       entries = entries.slice(-SESSION_ENTRY_LIMIT);
       truncated = true;
@@ -267,6 +427,7 @@ export function readTaskSession(project: string, task: LoopTask, opts: { attempt
     running: task.status === "running" && latest.endedAt === null && task.attempts.at(-1)?.id === latest.id,
     found: file !== null,
     entries,
-    truncated
+    truncated,
+    ...(checklist ? { checklist } : {})
   };
 }

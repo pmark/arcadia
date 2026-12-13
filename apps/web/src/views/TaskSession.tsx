@@ -8,6 +8,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { inline, Markdown } from "../components/Markdown.tsx";
+import { ChecklistList } from "../components/Checklist.tsx";
 
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
@@ -81,18 +82,21 @@ export function SessionNow({ slug, task, people }: { slug: string; task: LoopTas
   const started = task.attempts.find((a) => a.id === session.attemptId)?.startedAt;
   const minutes = started ? minutesSince(started) : null;
   return (
-    <section className="panel-sunken row" aria-label="Now">
-      <Insignia persona={session.persona} size="lg" plate people={people} />
-      <div className="grow stack" style={{ gap: 0 }}>
-        <span className="row-tight">
-          <StatusGlyph status="working" size="md" />
-          <span>{nowLine(who, session)}</span>
-        </span>
-        {minutes !== null && <span className="t-small">Working for {duration(minutes)}.</span>}
+    <section className="panel-sunken stack" aria-label="Now">
+      <div className="row">
+        <Insignia persona={session.persona} size="lg" plate people={people} />
+        <div className="grow stack" style={{ gap: 0 }}>
+          <span className="row-tight">
+            <StatusGlyph status="working" size="md" />
+            <span>{nowLine(who, session)}</span>
+          </span>
+          {minutes !== null && <span className="t-small">Working for {duration(minutes)}.</span>}
+        </div>
+        <a className="btn btn-primary" href={to}>
+          Open session
+        </a>
       </div>
-      <a className="btn btn-primary" href={to}>
-        Open session
-      </a>
+      {session.checklist && <ChecklistList items={session.checklist} who={who} />}
     </section>
   );
 }
@@ -124,7 +128,11 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
       {!read.data ? (
         read.state === "error" ? <Failed error={read.error} /> : <Reading what="the session" />
       ) : (
-        <SessionBody session={read.data} who={who} people={people} slug={slug} task={task} />
+        <>
+          {/* Steps describe work under way; a finished session's last list would read as still going. */}
+          {read.data.running && read.data.checklist && <ChecklistList items={read.data.checklist} who={who} />}
+          <SessionBody session={read.data} who={who} people={people} slug={slug} task={task} />
+        </>
       )}
       <Stale read={read} />
     </>

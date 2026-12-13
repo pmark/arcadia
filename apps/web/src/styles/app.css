@@ -4032,6 +4032,47 @@ span.learned-mark {
 .plan-queue > .row-tight {
   flex-wrap: wrap;
 }
+/* A running worker's own steps (components/Checklist.tsx): ✓ done, ✱ on it, ○ not started. */
+.checklist-bar {
+  width: 100%;
+  max-width: 12rem;
+  height: 4px;
+}
+.checklist-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.checklist-item {
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: baseline;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+}
+.checklist-mark {
+  width: 1.25em;
+  flex: none;
+  text-align: center;
+  font-family: var(--type-label-family, inherit);
+}
+.checklist-item[data-state="done"] {
+  color: var(--color-ink-secondary);
+}
+.checklist-item[data-state="done"] .checklist-mark {
+  color: var(--color-status-done);
+}
+.checklist-item[data-state="doing"] {
+  font-weight: var(--type-heading-weight);
+}
+.checklist-item[data-state="doing"] .checklist-mark {
+  color: var(--color-status-working);
+}
+.checklist-item[data-state="todo"] .checklist-mark {
+  color: var(--color-ink-secondary);
+}
 
 /* ---------- Session: new lines spring in, the list glides up to keep them in view ---------- */
 @media (prefers-reduced-motion: no-preference) {

@@ -19,6 +19,15 @@ describe("task rows in words", () => {
     expect(taskSentence(task({ attempts: [attempt({ outcome: "failed", endedAt: "x" })] }), people)).toBe("Ready to start again");
   });
 
+  it("says how far along a running worker is from its own list, when it keeps one", () => {
+    const running = task({ status: "running", attempts: [attempt()], progress: { done: 2, total: 4, now: "Running the tests" } });
+    expect(taskSentence(running, people, NOW)).toBe("Ellis is working: 2 of 4 done, running the tests");
+    expect(taskStatusWords({ ...running, progress: { done: 1, total: 3, now: "PR 12 review" } }, NOW)).toBe("working: 1 of 3 done, PR 12 review");
+    expect(taskStatusWords({ ...running, progress: { done: 3, total: 3, now: null } }, NOW)).toBe("working: 3 of 3 done");
+    // An empty list says nothing more than the time.
+    expect(taskStatusWords({ ...running, progress: { done: 0, total: 0, now: null } }, NOW)).toBe("working, 24 min");
+  });
+
   it("tells a failure from a pull request waiting on the operator", () => {
     const pr = "https://github.com/acme/ppn/pull/12";
     expect(taskSentence(task({ status: "needs-you", attempts: [attempt({ outcome: "needs-you", links: [pr] })] }), people)).toMatch(/^Ellis finished; .*12.* is yours to decide$/);

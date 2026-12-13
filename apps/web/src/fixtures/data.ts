@@ -81,7 +81,8 @@ function ppn(): LoopProject {
     task("board", "PPN-3: Finish the favicons PR", "sage", "needs-you", ["The PR is review-clean and ready to merge"], { id: "board-ppn-3", openCardId: "card-ppn-icons" }),
     task("talk", "Use the practice's name in the confirmation email", "ellis", "running", ["The email shows the practice's own name, not ours", "A test sends one and checks the name"], {
       id: "talk-email",
-      ask: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?"
+      ask: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?",
+      progress: { done: 2, total: 4, now: "Running the tests" }
     })
   ];
   Object.assign(tasks[tasks.length - 1].attempts[0], { startedAt: t(0.4), links: [] });
@@ -503,3 +504,11 @@ export function fixtureDoc(slug: string, path: string): DocBody | null {
     markdown: `# ${entry.title}\n\n${entry.description}\n\nThis is fixture text. The host will serve the real file from the project's repository.\n`
   };
 }
+
+/** Ellis's own to-do list on the running confirmation-email task (matches its `progress`). */
+export const FIXTURE_CHECKLIST: { text: string; state: "done" | "doing" | "todo" }[] = [
+  { text: "Find where the confirmation email gets its sender name", state: "done" },
+  { text: "Use the practice's name, falling back to ours", state: "done" },
+  { text: "Running the tests", state: "doing" },
+  { text: "Open the pull request", state: "todo" }
+];

@@ -179,6 +179,22 @@ export interface TaskSession {
   resumeRefusal: string | null;
   /** Notes the operator sent while the worker ran. Absent on a host that can't list them. */
   notes?: TaskNote[];
+  /** The worker's own to-do list as it last stood (src/loop/session.ts); absent when it kept none. */
+  checklist?: ChecklistItem[];
+}
+
+/** One line of a worker's own to-do list (copies src/loop/session.ts). */
+export interface ChecklistItem {
+  text: string;
+  state: "done" | "doing" | "todo";
+}
+
+/** How far a running worker is through its own to-do list (copies src/loop/session.ts). */
+export interface TaskProgress {
+  done: number;
+  total: number;
+  /** The item it is on now, in its own words, or null. */
+  now: string | null;
 }
 
 export interface LoopTask {
@@ -198,6 +214,8 @@ export interface LoopTask {
   withdrawn?: boolean;
   /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
   pendingMerges?: string[];
+  /** A running worker's progress through its own to-do list; added by the host on read, absent when it keeps none. */
+  progress?: TaskProgress;
   createdAt?: string;
   updatedAt?: string;
 }
