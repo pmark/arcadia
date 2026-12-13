@@ -16,7 +16,7 @@ export const TINT_ALPHA_MAX = 0.08;
 
 // Panel colours composited over canvas, from the base tokens (light, dark).
 const PANEL_LIGHT: RGB = hexToRgb("#fbf9f6");
-const PANEL_DARK: RGB = hexToRgb("#0c0b0f");
+const PANEL_DARK: RGB = hexToRgb("#282731"); // the raised surface, the lighter of panel and raised
 const INK_DARK: RGB = hexToRgb("#1a0a04");
 const WHITE: RGB = [1, 1, 1];
 
