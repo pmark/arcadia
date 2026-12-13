@@ -49,13 +49,25 @@ export function listProjectSkills(repoPath: string): ProjectSkill[] {
   return skills;
 }
 
-/** The `description:` line of a SKILL.md's front matter, one line, clipped; "" when it has none. */
+/**
+ * The `description:` of a SKILL.md's front matter as one line, clipped; ""
+ * when it has none. Folds a wrapped value or a YAML block (`>-`, `|`) into
+ * one line.
+ */
 export function frontmatterDescription(text: string): string {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   if (!match) return "";
-  const line = match[1].split(/\r?\n/).find((item) => /^description:\s*/.test(item));
-  if (!line) return "";
-  const value = line.replace(/^description:\s*/, "").trim().replace(/^["']|["']$/g, "");
+  const lines = match[1].split(/\r?\n/);
+  const at = lines.findIndex((item) => /^description:/.test(item));
+  if (at < 0) return "";
+  const first = lines[at].replace(/^description:\s*/, "").trim();
+  const more: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!/^\s+\S/.test(line)) break;
+    more.push(line.trim());
+  }
+  const parts = /^[>|][+-]?$/.test(first) ? more : [first, ...more];
+  const value = parts.join(" ").trim().replace(/^["']|["']$/g, "");
   return value.length > MAX_DESCRIPTION ? `${value.slice(0, MAX_DESCRIPTION - 1)}…` : value;
 }
 

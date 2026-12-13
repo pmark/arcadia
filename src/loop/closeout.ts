@@ -27,8 +27,8 @@ import {
 const MAX_ITEMS = 12;
 const MAX_TEXT = 400;
 const MET = ["yes", "partly", "no"] as const;
-/** A skill folder name: lowercase words joined by hyphens. */
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** A skill folder name, as listProjectSkills would list it: one path part, no dots in front. */
+const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const clip = (text: string, max = MAX_TEXT) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 

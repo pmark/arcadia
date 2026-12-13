@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, createEchoRuntime } from "./coordinator.ts";
-import { chunks, cleanTranscript, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
+import { chunks, cleanTranscript, isYes, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
 
 const CHAT = "4242";
 const never = new AbortController().signal;
@@ -21,7 +21,7 @@ function fakeAdapter(inbox: Inbound[]) {
   return { adapter, sent };
 }
 
-const message = (updateId: number, text: string | null, over: Partial<Inbound> = {}): Inbound => ({ updateId, chatId: CHAT, text, audio: null, ...over });
+const message = (updateId: number, text: string | null, over: Partial<Inbound> = {}): Inbound => ({ updateId, chatId: CHAT, private: true, text, audio: null, ...over });
 
 function door(inbox: Inbound[], host: Partial<FrontDoorHost> = {}, transcribe?: (audio: Buffer) => Promise<string>) {
   const { adapter, sent } = fakeAdapter(inbox);
@@ -66,17 +66,40 @@ describe("messaging front door", () => {
     expect(logged[0]).toMatch(/ignored a message from chat 999/);
   });
 
-  it("says back what it heard from a voice memo before Rowan acts on it", async () => {
+  it("says back what it heard from a voice memo, and sends it to Rowan only on a yes", async () => {
     const heard: string[] = [];
+    const words = ["Start the billing plan", "Yes.", "Don't start the billing plan"];
     const { d, sent, asked } = door(
-      [message(1, "/use arcadia"), message(2, null, { audio: { fileId: "f1", ext: "ogg" } })],
+      [
+        message(1, "/use arcadia"),
+        message(2, null, { audio: { fileId: "f1", ext: "ogg" } }),
+        message(3, null, { audio: { fileId: "f2", ext: "ogg" } }),
+        message(4, null, { audio: { fileId: "f3", ext: "ogg" } }),
+        message(5, "/where")
+      ],
       {},
-      async (audio) => (heard.push(audio.toString()), "Start the billing plan")
+      async (audio) => (heard.push(audio.toString()), words.shift()!)
     );
     await d.once(never);
-    expect(heard).toEqual(["audio:f1"]);
-    expect(sent.slice(1)).toEqual(["Heard: “Start the billing plan”", "Rowan on arcadia: ok"]);
+    expect(heard).toEqual(["audio:f1", "audio:f2", "audio:f3"]);
+    expect(sent[1]).toBe("Heard: “Start the billing plan”\nSay or type yes to send it to Rowan on Arcadia, or send it again.");
+    expect(sent[2]).toBe("Rowan on arcadia: ok");
     expect(asked).toEqual([["arcadia", "Start the billing plan"]]);
+    // A third memo waits again; a different message drops it.
+    expect(sent[3]).toMatch(/^Heard: “Don't start the billing plan”/);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("never answers a group chat, even with the allowed id", async () => {
+    const { d, sent, logged } = door([message(1, "/use ppn", { private: false })]);
+    await d.once(never);
+    expect(sent).toEqual([]);
+    expect(logged[0]).toMatch(/ignored a message from group chat/);
+  });
+
+  it("knows a yes", () => {
+    for (const yes of ["yes", "Yes.", "yep, send it", "OK", "go ahead"]) expect(isYes(yes)).toBe(true);
+    for (const no of ["no", "yes but change the title", "start it"]) expect(isYes(no)).toBe(false);
   });
 
   it("explains a memo it can't take, and a busy Rowan", async () => {
@@ -95,8 +118,8 @@ describe("telegram adapter", () => {
       calls.push({ url, body });
       if (url.endsWith("/getUpdates")) {
         return Response.json({ ok: true, result: [
-          { update_id: 7, message: { chat: { id: 4242 }, text: "hi" } },
-          { update_id: 8, message: { chat: { id: 4242 }, voice: { file_id: "v1" } } }
+          { update_id: 7, message: { chat: { id: 4242, type: "private" }, text: "hi" } },
+          { update_id: 8, message: { chat: { id: -100, type: "group" }, voice: { file_id: "v1" } } }
         ] });
       }
       if (url.endsWith("/getFile")) return Response.json({ ok: true, result: { file_path: "voice/1.oga", file_size: 10 } });
@@ -105,8 +128,8 @@ describe("telegram adapter", () => {
     }) as typeof fetch;
     const tg = telegramAdapter("T0KEN", fakeFetch, 1);
     expect(await tg.poll(7, never)).toEqual([
-      { updateId: 7, chatId: "4242", text: "hi", audio: null },
-      { updateId: 8, chatId: "4242", text: null, audio: { fileId: "v1", ext: "ogg" } }
+      { updateId: 7, chatId: "4242", private: true, text: "hi", audio: null },
+      { updateId: 8, chatId: "-100", private: false, text: null, audio: { fileId: "v1", ext: "ogg" } }
     ]);
     expect(calls[0].body).toMatchObject({ offset: 7, timeout: 1 });
     expect((await tg.download("v1")).toString()).toBe("OGG");
@@ -136,6 +159,7 @@ describe("transcription", () => {
     expect(() => commandTranscriber("whisper-cli -m model.bin")).toThrow(/\{wav\} or \{audio\}/);
     expect(cleanTranscript("hello\n\n  world ")).toBe("hello world");
     expect(chunks("abc", 10)).toEqual(["abc"]);
+    expect(chunks(`abc${"😀"}`, 4)).toEqual(["abc", "😀"]);
   });
 });
 

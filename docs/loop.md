@@ -87,9 +87,9 @@ The operator writes, or sends a voice memo, to a private Telegram bot, and the c
 Set up on the Arcadia host:
 
 1. In Telegram, talk to @BotFather, send `/newbot`, and copy the token. Put it in `~/.config/arcadia/secrets.env` (owner-only) as `ARCADIA_TELEGRAM_TOKEN=...`, never in Arcadia's JSON or on a command line.
-2. Start the app with `ARCADIA_TELEGRAM=1` and Rowan's live conversation on (`ARCADIA_COORDINATOR_CHAT`). Send the bot any message: the app's log names your chat id. Set `ARCADIA_TELEGRAM_CHAT=<that id>` and restart. Only that chat is ever answered; any other is dropped and only logged.
+2. Start the app with `ARCADIA_TELEGRAM=1` and Rowan's live conversation on (`ARCADIA_COORDINATOR_CHAT`). Send the bot any message: the app's log names your chat id. Set `ARCADIA_TELEGRAM_CHAT=<that id>` and restart. Only that private chat is ever answered; any other chat, and every group chat (where anyone could speak as you), is dropped and only logged.
 3. Optional: `ARCADIA_TELEGRAM_PROJECT=<slug>` picks the Project a fresh chat starts on.
-4. Voice memos: set `ARCADIA_TRANSCRIBE_CMD`, run without a shell. `{wav}` becomes a 16 kHz mono WAV made with `ffmpeg`; `{audio}` is the file as sent. With whisper.cpp (`brew install whisper-cpp ffmpeg`, then download a model): `ARCADIA_TRANSCRIBE_CMD="whisper-cli -m /path/to/ggml-base.en.bin -nt -np -f {wav}"`. Audio stays on the Mac. The bot says back what it heard before Rowan acts on it.
+4. Voice memos: set `ARCADIA_TRANSCRIBE_CMD`, run without a shell. `{wav}` becomes a 16 kHz mono WAV made with `ffmpeg`; `{audio}` is the file as sent. With whisper.cpp (`brew install whisper-cpp ffmpeg`, then download a model): `ARCADIA_TRANSCRIBE_CMD="whisper-cli -m /path/to/ggml-base.en.bin -nt -np -f {wav}"`. Audio stays on the Mac. The bot says back what it heard and waits: say or type yes to send it to Rowan; anything else drops it. A mishearing ("start" for "don't start") is never acted on unseen.
 
 In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/use <slug>` switches, `/where` names the current one. A second message while Rowan is still answering on that Project is refused with a note, not queued.
 

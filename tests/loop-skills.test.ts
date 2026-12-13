@@ -41,6 +41,8 @@ describe("project skills", () => {
     ]);
     expect(listProjectSkills(path.join(repo, "missing"))).toEqual([]);
     expect(frontmatterDescription("---\ndescription: x\n---")).toBe("x");
+    expect(frontmatterDescription("---\nname: a\ndescription: >-\n  How to deploy\n  the workers\nlicense: MIT\n---")).toBe("How to deploy the workers");
+    expect(frontmatterDescription("---\ndescription: Starts here\n  and wraps\n---")).toBe("Starts here and wraps");
   });
 
   it("tells a worker that may change the repo when and how to keep a skill, and a read-only one only what exists", () => {
@@ -57,13 +59,17 @@ describe("project skills", () => {
     const project = { slug: "ppn", title: "PPN", repoPath: "/nowhere", memoryIndex: "docs/INDEX.md", modules: [], proposals: [], plans: [plan], tasks: [] } as unknown as LoopProject;
     const brief = buildPersonaBrief({ project, plan, task: task(), attemptId: "a1", memoryIndex: null, skills });
     expect(brief).toContain("## Project skills");
-    expect(brief).toContain('skills: each project skill you created or updated');
+    expect(brief).toContain("In report, skills: each project skill you created or updated");
+    const reviewer = buildPersonaBrief({ project, plan, task: task({ persona: "sage" }), attemptId: "a1", memoryIndex: null, skills });
+    expect(reviewer).not.toContain("In report, skills");
+    expect(reviewer).not.toContain('"skills":[]');
   });
 
   it("reads skill changes from a report, keeping only well-formed ones", () => {
     const report = parseWorkReport({ skills: [
       { name: "deploy-workers", action: "updated", summary: "Use wrangler 4" },
       { name: "Bad Name", action: "created" },
+      { name: "../escape", action: "created" },
       { name: "x", action: "deleted" }
     ] });
     expect(report?.skills).toEqual([{ name: "deploy-workers", action: "updated", summary: "Use wrangler 4" }]);

@@ -11,7 +11,8 @@
  * other chat are dropped and only logged on the host, with the chat id, so the
  * operator can find their own. Long polling: the host opens no port.
  *
- * Voice memos are transcribed on the host by the command in
+ * Voice memos are said back and wait for the operator's yes before Rowan
+ * sees them. They are transcribed on the host by the command in
  * ARCADIA_TRANSCRIBE_CMD (for example whisper.cpp's whisper-cli), so audio
  * never leaves the Mac. "{wav}" in the command is a 16 kHz mono WAV made with
  * ffmpeg; "{audio}" is the file as it arrived.
@@ -35,6 +36,8 @@ export interface Inbound {
   /** The app's update id: processed in order, each once. */
   updateId: number;
   chatId: string;
+  /** A one-to-one chat with the bot. Group chats are never answered: anyone in them could speak as the operator. */
+  private: boolean;
   text: string | null;
   /** A voice memo or audio file to transcribe, by the app's file id. */
   audio: { fileId: string; ext: string } | null;
@@ -85,7 +88,7 @@ export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSec
 interface TelegramUpdate {
   update_id: number;
   message?: {
-    chat?: { id?: number };
+    chat?: { id?: number; type?: string };
     text?: string;
     caption?: string;
     voice?: { file_id: string };
@@ -96,7 +99,7 @@ interface TelegramUpdate {
 function fromTelegram(update: TelegramUpdate): Inbound {
   const message = update.message;
   const audio = message?.voice ? { fileId: message.voice.file_id, ext: "ogg" } : message?.audio ? { fileId: message.audio.file_id, ext: extFor(message.audio.mime_type) } : null;
-  return { updateId: update.update_id, chatId: String(message?.chat?.id ?? ""), text: message?.text ?? message?.caption ?? null, audio };
+  return { updateId: update.update_id, chatId: String(message?.chat?.id ?? ""), private: message?.chat?.type === "private", text: message?.text ?? message?.caption ?? null, audio };
 }
 
 const extFor = (mime: string | undefined) => (mime?.includes("mpeg") ? "mp3" : mime?.includes("mp4") || mime?.includes("m4a") ? "m4a" : mime?.includes("wav") ? "wav" : "ogg");
@@ -107,7 +110,10 @@ export function chunks(text: string, max: number): string[] {
   let rest = text;
   while (rest.length > max) {
     const cut = rest.lastIndexOf("\n", max);
-    const at = cut > max / 2 ? cut : max;
+    let at = cut > max / 2 ? cut : max;
+    // Never split an emoji's surrogate pair across two messages.
+    const code = rest.charCodeAt(at - 1);
+    if (at === max && code >= 0xd800 && code <= 0xdbff) at -= 1;
     out.push(rest.slice(0, at));
     rest = rest.slice(at).replace(/^\n/, "");
   }
@@ -176,7 +182,12 @@ export interface FrontDoorOptions {
 interface DoorState {
   offset: number;
   project: string | null;
+  /** A transcribed memo waiting for the operator's yes, with the Project it was heard for. */
+  pending?: { text: string; project: string } | null;
 }
+
+/** A short yes, typed or said ("Yes.", "yep, send it"). */
+export const isYes = (text: string): boolean => /^(yes|yeah|yep|y|ok|okay|send|send it|go|go ahead)\b[\s,.!]*((send|go)( it)?)?[\s.!]*$/i.test(text.trim());
 
 export interface FrontDoor {
   /** One poll and everything it brought, in order. */
@@ -191,7 +202,8 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     if (!existsSync(opts.file)) return { offset: 0, project: opts.defaultProject ?? null };
     try {
       const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<DoorState>;
-      return { offset: typeof parsed.offset === "number" ? parsed.offset : 0, project: typeof parsed.project === "string" ? parsed.project : (opts.defaultProject ?? null) };
+      const pending = parsed.pending && typeof parsed.pending.text === "string" && typeof parsed.pending.project === "string" ? parsed.pending : null;
+      return { offset: typeof parsed.offset === "number" ? parsed.offset : 0, project: typeof parsed.project === "string" ? parsed.project : (opts.defaultProject ?? null), pending };
     } catch {
       return { offset: 0, project: opts.defaultProject ?? null };
     }
@@ -209,24 +221,40 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
   };
 
   const handle = async (message: Inbound, state: DoorState) => {
-    if (message.chatId !== opts.chatId) {
+    if (message.chatId !== opts.chatId || !message.private) {
       // Never answered: a stranger learns nothing, not even that the bot is Arcadia.
-      log(`${opts.adapter.name}: ignored a message from chat ${message.chatId}; only ${opts.chatId || "(none set)"} is allowed (ARCADIA_TELEGRAM_CHAT).`);
+      log(`${opts.adapter.name}: ignored a message from ${message.private ? "chat" : "group chat"} ${message.chatId}; only the private chat ${opts.chatId || "(none set)"} is allowed (ARCADIA_TELEGRAM_CHAT).`);
       return;
     }
-    let text = message.text?.trim() ?? "";
+    const text = message.text?.trim() ?? "";
+    let heard: string | null = null;
     if (message.audio) {
       if (!opts.transcribe) return void (await say("Voice memos need ARCADIA_TRANSCRIBE_CMD set on the Arcadia host. Type it for now."));
       try {
-        const heard = await opts.transcribe(await opts.adapter.download(message.audio.fileId), message.audio.ext);
-        if (!heard) return void (await say("I couldn't make out any words in that memo."));
-        // Said back first, so a mishearing is caught before Rowan acts on it.
-        await say(`Heard: “${heard}”`);
-        text = [text, heard].filter(Boolean).join("\n");
+        heard = await opts.transcribe(await opts.adapter.download(message.audio.fileId), message.audio.ext);
       } catch (error) {
         log(`${opts.adapter.name}: transcribing failed: ${error instanceof Error ? error.message : String(error)}`);
         return void (await say("I couldn't transcribe that memo. Try again, or type it."));
       }
+      if (!heard) return void (await say("I couldn't make out any words in that memo."));
+    }
+    // A memo waiting for its yes: a yes (typed or said) sends it; anything else drops it and is read on its own.
+    const pending = state.pending;
+    if (pending) {
+      state.pending = null;
+      write(state);
+      if (!message.audio || heard) {
+        const answer = (heard ?? text).trim();
+        if (isYes(answer) && !(text && heard)) return void (await turn(pending.project, pending.text));
+      }
+    }
+    if (heard) {
+      const here = await current(state);
+      if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
+      // Never acted on as heard: a mishearing ("start" for "don't start") must be caught first.
+      state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug };
+      write(state);
+      return void (await say(`Heard: “${heard}”\nSay or type yes to send it to Rowan on ${here.title}, or send it again.`));
     }
     if (!text) return;
     const command = /^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/.exec(text);
@@ -256,7 +284,11 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     }
     const here = await current(state);
     if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
-    const answer = await opts.host.ask(here.slug, text);
+    await turn(here.slug, text);
+  };
+
+  const turn = async (slug: string, text: string) => {
+    const answer = await opts.host.ask(slug, text);
     if ("reply" in answer) await say(answer.reply);
     else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
     else await say(`Rowan couldn't answer: ${answer.failed}`);
@@ -323,7 +355,8 @@ export function frontDoorFromEnv(input: {
   }
   if (!token) return { off: "no ARCADIA_TELEGRAM_TOKEN in the environment or the secrets file" };
   const chatId = (env.ARCADIA_TELEGRAM_CHAT ?? "").trim();
-  if (!/^-?\d+$/.test(chatId)) input.log("Telegram: ARCADIA_TELEGRAM_CHAT is not set, so every message is ignored. Send the bot a message and read your chat id in this log.");
+  // A private chat's id is the person's own user id, a positive number; a group's is negative and is refused.
+  if (!/^\d+$/.test(chatId)) input.log("Telegram: ARCADIA_TELEGRAM_CHAT is not set, so every message is ignored. Send the bot a message and read your chat id in this log.");
   let transcribe: Transcriber | null = null;
   if (env.ARCADIA_TRANSCRIBE_CMD?.trim()) {
     try {
