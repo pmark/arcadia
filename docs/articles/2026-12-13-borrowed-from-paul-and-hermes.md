@@ -17,19 +17,19 @@ tags: [agent-workflows, automation]
 
 # Borrowed with thanks: what Arcadia took from PAUL and Hermes Agent
 
-🔎 **Checked.** This week Arcadia built five ideas from two open-source projects: three are merged, two are in an open pull request. Thank you to Christopher Kahler for [PAUL](https://github.com/ChristopherKahler/paul) and to Nous Research for [Hermes Agent](https://github.com/NousResearch/hermes-agent). We read their source code before building, not only their READMEs.
+🔎 **Checked.** This week Arcadia built five ideas from two open-source projects; three are merged. Thank you to Christopher Kahler for [PAUL](https://github.com/ChristopherKahler/paul) and to Nous Research for [Hermes Agent](https://github.com/NousResearch/hermes-agent). We read their source code before building.
 
 | | PAUL | Hermes Agent | Arcadia |
 | --- | --- | --- | --- |
-| Who uses it | A builder working in Claude Code, on software or other work such as campaigns and automations | One person, with an agent that runs on any model | A solo operator with a portfolio of projects |
-| Typical scenario | Plan, apply and close one piece of work at a time | A personal agent on a laptop or server that you talk to from a terminal or chat apps; it runs scheduled jobs and writes its own skills from experience | Many workers build and maintain many projects in parallel, with the operator deciding (the design; not yet proven at scale) |
+| Who uses it | A builder in Claude Code, shipping software, campaigns or automations | One person, with an agent that runs on any model | A solo operator with a portfolio of projects |
+| Typical scenario | Plan, apply and close one piece of work at a time | A personal agent on a laptop or server, reached by terminal or chat apps, that runs scheduled jobs and writes its own skills | Workers build and maintain many projects in parallel; the operator decides (the design, not proven at scale) |
 
-✅ **Done, from PAUL** ([#3521](https://github.com/pmark/arcadia/pull/3521)): each plan now closes with a planned-against-actual record, workers can finish "done, with concerns", and a worker that fails can say whether the cause is code, spec, intent or blocked, so only code failures retry quietly. Tested with a fake worker, not yet in real use.
+✅ **Done, from PAUL** ([#3521](https://github.com/pmark/arcadia/pull/3521)): each plan now closes with a planned-against-actual record, workers can finish "done, with concerns", and a failing worker can name the cause (code, spec, intent or blocked), so only code failures retry quietly. Tested with a fake worker only.
 
-📐 **Proposed, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested, not merged): workers keep project skills, inside reviewed pull requests, and a private Telegram bot carries typed messages and voice memos to Rowan, Arcadia's coordinator.
+📐 **Proposed, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested, not merged): workers keep project skills in reviewed pull requests, and a private Telegram bot carries typed and voice messages to Rowan, Arcadia's coordinator.
 
 ## What is not done
 
-- ❓ #3522 is not merged. The Telegram bot is off by default (ARCADIA_TELEGRAM=1 turns it on) and has not run against Telegram itself; voice memos also need a transcription command on the host. No owner assigned to the first live test.
-- ❓ No worker has written a report or a skill in real use yet. No owner assigned.
+- ❓ #3522 is not merged. The Telegram bot is off by default and has not run against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
+- ❓ No worker has written a report or skill in real use. No owner assigned.
 
