@@ -21,6 +21,7 @@ import { Portfolio } from "./views/Portfolio.tsx";
 import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
 import { NewProject } from "./views/NewProject.tsx";
+import { Lab } from "./views/Lab.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -85,6 +86,8 @@ function Shell({ labs }: { labs: boolean }) {
               <Remote />
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
+            ) : place.name === "lab" ? (
+              <Lab />
             ) : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
             )}
@@ -203,6 +206,11 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
+      {!phone && (
+        <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
+          <span aria-hidden="true">🧪</span>
+        </a>
+      )}
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}
@@ -305,6 +313,12 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
           <a className="btn btn-quiet menu-item" href={href({ name: "learned" })} onClick={() => close(false)}>
             <SparkGlyph size="md" />
             <span className="grow">Learned</span>
+          </a>
+          <a className="btn btn-quiet menu-item" href={href({ name: "lab" })} onClick={() => close(false)}>
+            <span className="glyph sz-md" aria-hidden="true">
+              🧪
+            </span>
+            <span className="grow">Lab</span>
           </a>
           {labs && <ReadAloudButton withLabel />}
           <SchemeChoice />
@@ -425,6 +439,7 @@ function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "new") return "a new project";
   if (place.name === "remote") return "the remote";
   if (place.name === "learned") return "what Arcadia has learned";
+  if (place.name === "lab") return "the Lab";
   if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;

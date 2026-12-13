@@ -1,0 +1,316 @@
+/**
+ * The Lab: quick experiments, each a page that opens at once (server/lab.ts).
+ * Before the Lab exists, one press sets it up from Arcadia's template; then
+ * the operator says what to try, opens each experiment, shares it once the
+ * Lab is deployed, and makes one a project of its own when it earns it.
+ */
+import { useState, type FormEvent } from "react";
+import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabReport, type LabView } from "../contract/lab.ts";
+import { useLab, type LabClient } from "../client/lab.ts";
+import { href } from "../client/router.ts";
+import { Reading } from "../components/Reading.tsx";
+
+export function Lab() {
+  const { view, state, client, reload } = useLab();
+  // The set-up report outlives the set-up form, which goes once the Lab exists.
+  const [setUpReport, setSetUpReport] = useState<LabReport | null>(null);
+  if (state === "off" || (state === "error" && !view))
+    return (
+      <div className="lab-page stack">
+        <Head view={null} />
+        <p className="panel lab-note" role={state === "error" ? "alert" : undefined}>
+          {state === "off" ? "The Lab is off on this host." : "Couldn't read the Lab. Try again in a moment."}
+        </p>
+      </div>
+    );
+  if (!view) return <Reading what="the Lab" />;
+  return (
+    <div className="lab-page stack">
+      <Head view={view} />
+      {state === "error" && (
+        <p className="panel row lab-note" role="alert">
+          <span className="grow">Couldn't read the Lab again; this may be out of date.</span>
+          <button type="button" className="btn" onClick={reload}>
+            Try again
+          </button>
+        </p>
+      )}
+      {view.notice && (
+        <p className="panel lab-note t-small" role="status">
+          {view.notice}
+        </p>
+      )}
+      {setUpReport && view.lab && (
+        <div className="panel">
+          <Report report={setUpReport} error={null} />
+        </div>
+      )}
+      {view.lab && !view.lab.github && <PutOnGithub client={client} owner={view.githubLogin} onDone={reload} />}
+      {view.lab ? (
+        <>
+          <NewExperiment client={client} names={view.experiments.map((e) => e.name)} onDone={reload} />
+          <Experiments view={view} client={client} onDone={reload} />
+        </>
+      ) : (
+        <SetUp view={view} client={client} onDone={reload} onReport={setSetUpReport} />
+      )}
+    </div>
+  );
+}
+
+function Head({ view }: { view: LabView | null }) {
+  const lab = view?.lab;
+  return (
+    <header className="panel stack lab-head">
+      <div className="row">
+        <h1 className="t-title grow">
+          <span aria-hidden="true">🧪 </span>Lab
+        </h1>
+        {lab && (
+          <a className="btn btn-quiet" href={href({ name: "project", slug: lab.slug, tab: "map", sheet: null })}>
+            Room
+          </a>
+        )}
+      </div>
+      <p className="t-small lab-note">
+        {lab ? (
+          <>
+            {lab.shown}
+            {lab.github ? ` · github.com/${lab.github}` : " · on this computer only"}
+            {lab.url ? ` · shared at ${lab.url}` : " · not deployed yet (README.md says how)"}
+          </>
+        ) : (
+          "Quick experiments: each one a page you can try right away, on your phone too."
+        )}
+      </p>
+    </header>
+  );
+}
+
+function Report({ report, error }: { report: LabReport | null; error: string | null }) {
+  if (error)
+    return (
+      <p className="t-small lab-error" role="alert">
+        {error}
+      </p>
+    );
+  if (!report) return null;
+  return (
+    <ul className="t-small lab-did" role="status">
+      {report.did.map((line, i) => (
+        <li key={i}>{line}</li>
+      ))}
+    </ul>
+  );
+}
+
+function useAction(run: () => Promise<LabReport>, onDone: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<LabReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setReport(await run());
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, report, error, go };
+}
+
+function SetUp({ view, client, onDone, onReport }: { view: LabView; client: LabClient; onDone: () => void; onReport: (report: LabReport) => void }) {
+  const [folder, setFolder] = useState(view.suggestedFolder);
+  const [name, setName] = useState("lab");
+  const [onGithub, setOnGithub] = useState(!!view.githubLogin);
+  const [repo, setRepo] = useState(view.githubLogin ? `${view.githubLogin}/lab` : "");
+  const action = useAction(async () => {
+    const report = await client.setUp({ folder, name: name.trim(), github: onGithub && repo.trim() ? repo.trim() : null });
+    onReport(report);
+    return report;
+  }, onDone);
+  return (
+    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="lab-setup-head">
+      <h2 className="t-heading" id="lab-setup-head">
+        Set up the Lab
+      </h2>
+      <p className="t-small lab-note">
+        Arcadia makes one folder from its Lab template, with a first experiment in it, and adds it to your projects. Every experiment you start later goes in it.
+      </p>
+      <label className="stack">
+        <span className="t-label">In the folder</span>
+        <input className="field" value={folder} onChange={(e) => setFolder(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>
+      <label className="stack">
+        <span className="t-label">Name</span>
+        <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>
+      <label className="row lab-check">
+        <input type="checkbox" checked={onGithub} onChange={(e) => setOnGithub(e.target.checked)} />
+        <span className="grow">Make it a private GitHub repository</span>
+      </label>
+      {onGithub && (
+        <label className="stack">
+          <span className="t-label">Repository (owner/name)</span>
+          <input className="field" value={repo} onChange={(e) => setRepo(e.target.value)} autoComplete="off" spellCheck={false} placeholder="you/lab" />
+        </label>
+      )}
+      <div className="row">
+        <button type="submit" className="btn btn-primary btn-large" disabled={action.busy || !name.trim() || (onGithub && !repo.includes("/"))}>
+          {action.busy ? "Setting it up…" : "Set up the Lab"}
+        </button>
+      </div>
+      <Report report={action.report} error={action.error} />
+    </form>
+  );
+}
+
+/** A Lab kept on this computer (or whose GitHub step failed) goes on GitHub with one press. */
+function PutOnGithub({ client, owner, onDone }: { client: LabClient; owner: string | null; onDone: () => void }) {
+  const [repo, setRepo] = useState(owner ? `${owner}/lab` : "");
+  const action = useAction(() => client.setUp({ folder: null, name: "lab", github: repo.trim() }), onDone);
+  return (
+    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-label="Put the Lab on GitHub">
+      <label className="stack">
+        <span className="t-label">Put it on GitHub as a private repository (owner/name)</span>
+        <input className="field" value={repo} onChange={(e) => setRepo(e.target.value)} autoComplete="off" spellCheck={false} placeholder="you/lab" />
+      </label>
+      <div className="row">
+        <button type="submit" className="btn" disabled={action.busy || !repo.includes("/")}>
+          {action.busy ? "Putting it on GitHub…" : "Put it on GitHub"}
+        </button>
+      </div>
+      <Report report={action.report} error={action.error} />
+    </form>
+  );
+}
+
+function NewExperiment({ client, names, onDone }: { client: LabClient; names: string[]; onDone: () => void }) {
+  const [idea, setIdea] = useState("");
+  const [title, setTitle] = useState("");
+  const name = experimentName(title);
+  const taken = !!title.trim() && names.includes(name);
+  const action = useAction(async () => {
+    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim() });
+    setIdea("");
+    setTitle("");
+    return report;
+  }, onDone);
+  return (
+    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="lab-new-head">
+      <h2 className="t-heading" id="lab-new-head">
+        Try something new
+      </h2>
+      <label className="stack">
+        <span className="t-label">What do you want to try?</span>
+        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="A page that…" readOnly={action.busy} />
+      </label>
+      <label className="stack">
+        <span className="t-label">Call it</span>
+        <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder="Tide clock" maxLength={80} readOnly={action.busy} />
+      </label>
+      {title.trim() && (
+        <p className="t-small lab-note" role={taken ? "alert" : undefined}>
+          {taken ? `There's already an experiment called ${name}.` : `It goes in experiments/${name}/. ${idea.trim() ? "Rowan's crew builds it from your words; a starter page opens at once." : "With no idea yet, it starts as a blank page."}`}
+        </p>
+      )}
+      <div className="row">
+        <button type="submit" className="btn btn-primary" disabled={action.busy || !title.trim() || taken || !EXPERIMENT_NAME.test(name)}>
+          {action.busy ? "Starting…" : "Start it"}
+        </button>
+        {action.report?.href && (
+          <a className="btn" href={action.report.href} target="_blank" rel="noopener">
+            Open it
+          </a>
+        )}
+      </div>
+      <Report report={action.report} error={action.error} />
+    </form>
+  );
+}
+
+function Experiments({ view, client, onDone }: { view: LabView; client: LabClient; onDone: () => void }) {
+  if (view.experiments.length === 0) return <p className="panel lab-note">No experiments yet.</p>;
+  return (
+    <section className="panel stack lab-list" aria-labelledby="lab-list-head">
+      <h2 className="t-heading" id="lab-list-head">
+        Experiments
+      </h2>
+      <ul className="stack lab-rows">
+        {view.experiments.map((x) => (
+          <ExperimentRow key={x.name} experiment={x} owner={view.lab?.github?.split("/")[0] ?? null} client={client} onDone={onDone} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [folder, setFolder] = useState(x.name);
+  const [onGithub, setOnGithub] = useState(!!owner);
+  const [repo, setRepo] = useState(owner ? `${owner}/${x.name}` : "");
+  const action = useAction(() => client.graduate({ name: x.name, folder: folder.trim(), github: onGithub && repo.trim() ? repo.trim() : null }), onDone);
+  return (
+    <li className="panel-sunken stack lab-row">
+      <div className="row">
+        <a className="grow lab-title" href={x.href} target="_blank" rel="noopener">
+          {x.title}
+        </a>
+        {x.share && (
+          <a className="btn btn-quiet" href={x.share} target="_blank" rel="noopener" aria-label={`Share link for ${x.title}`}>
+            Share link
+          </a>
+        )}
+      </div>
+      {x.about && <p className="t-small lab-note">{x.about}</p>}
+      {x.graduated ? (
+        <>
+          <p className="t-small lab-note">
+            Now a project: <a href={href({ name: "project", slug: x.graduated.slug, tab: "map", sheet: null })}>{x.graduated.title}</a>
+          </p>
+          <Report report={action.report} error={null} />
+        </>
+      ) : !open ? (
+        <div className="row">
+          <button type="button" className="btn btn-quiet" aria-expanded={false} onClick={() => setOpen(true)}>
+            Make it a project…
+          </button>
+        </div>
+      ) : (
+        <form className="stack" onSubmit={(e) => void action.go(e)} aria-label={`Make ${x.title} a project`}>
+          <p className="t-small lab-note">Its folder, with its history, becomes a new project beside the Lab. The experiment stays in the Lab as it is.</p>
+          <label className="stack">
+            <span className="t-label">New folder's name</span>
+            <input className="field" value={folder} onChange={(e) => setFolder(e.target.value)} autoComplete="off" spellCheck={false} />
+          </label>
+          <label className="row lab-check">
+            <input type="checkbox" checked={onGithub} onChange={(e) => setOnGithub(e.target.checked)} />
+            <span className="grow">Make it a private GitHub repository</span>
+          </label>
+          {onGithub && (
+            <label className="stack">
+              <span className="t-label">Repository (owner/name)</span>
+              <input className="field" value={repo} onChange={(e) => setRepo(e.target.value)} autoComplete="off" spellCheck={false} />
+            </label>
+          )}
+          <div className="row">
+            <button type="submit" className="btn btn-primary" disabled={action.busy || !folder.trim() || (onGithub && !repo.includes("/"))}>
+              {action.busy ? "Making it…" : "Make it a project"}
+            </button>
+            <button type="button" className="btn btn-quiet" onClick={() => setOpen(false)} disabled={action.busy}>
+              Not now
+            </button>
+          </div>
+          <Report report={action.report} error={action.error} />
+        </form>
+      )}
+    </li>
+  );
+}

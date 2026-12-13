@@ -10,6 +10,7 @@
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation)
  *   #/learned                  what Arcadia has learned, across the portfolio
+ *   #/lab                      the Lab: quick experiments, each a page to try at once
  *   #/p/:slug/task/:id         task sheet over the Project
  *   #/p/:slug/task/:id/session the task's worker session, the sheet's second face
  *   #/p/:slug/plan/:id         plan sheet
@@ -28,7 +29,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "lab" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -39,6 +40,7 @@ export function parse(hash: string): Place {
   }
   if (parts[0] === "remote" && parts.length === 1) return { name: "remote" };
   if (parts[0] === "learned" && parts.length === 1) return { name: "learned" };
+  if (parts[0] === "lab" && parts.length === 1) return { name: "lab" };
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
@@ -68,6 +70,7 @@ export function href(place: Place): string {
   if (place.name === "new") return "#/new";
   if (place.name === "remote") return "#/remote";
   if (place.name === "learned") return "#/learned";
+  if (place.name === "lab") return "#/lab";
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;

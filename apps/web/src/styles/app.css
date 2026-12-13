@@ -4817,3 +4817,51 @@ button.crew-persona {
   padding-inline: var(--space-gap-tight) var(--space-inset-control);
   gap: var(--space-gap-tight);
 }
+
+/* The Lab (views/Lab.tsx): quick experiments, each a page that opens at once. */
+.lab-page {
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  padding: var(--space-gap-related);
+  gap: var(--space-gap-related);
+}
+.lab-page > .panel,
+.lab-row {
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+}
+.lab-head h1,
+.lab-form h2,
+.lab-list h2 {
+  margin: 0;
+}
+.lab-note {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.lab-error {
+  margin: 0;
+  color: var(--color-status-failed);
+}
+.lab-did {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--color-ink-secondary);
+}
+.lab-check {
+  gap: var(--space-gap-related);
+  align-items: center;
+  min-height: var(--size-target-min);
+}
+.lab-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight);
+}
+.lab-title {
+  font-weight: 600;
+  min-height: var(--size-target-min);
+  display: inline-flex;
+  align-items: center;
+}

@@ -20,7 +20,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OperatorSource } from "../src/contract/operator.ts";
-import { createOperatorHandler, type OperatorHandlerOptions } from "./handler.ts";
+import { createOperatorHandler, hostAllowed, type OperatorHandlerOptions } from "./handler.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
 export { sessionFromEnv } from "./session.ts";
@@ -55,7 +55,26 @@ export function operatorAppHandler(opts: { source: OperatorSource; distDir?: str
   const api = createOperatorHandler(opts.source, opts);
   return (req: IncomingMessage, res: ServerResponse): void => {
     void api(req, res, () => {
-      serveStatic(dist, req, res).catch(() => {
+      void (async () => {
+        // The Lab's experiment pages and their store (lab.ts), only for this server's own names.
+        let pathname = "/";
+        try {
+          pathname = new URL(req.url ?? "/", "http://l").pathname;
+        } catch {
+          /* the app's page */
+        }
+        if (opts.lab && (pathname.startsWith("/lab/") || pathname === "/lab")) {
+          if (!hostAllowed(req, opts.allowedHosts)) {
+            // A Lab page under a name that isn't this server's (DNS rebinding) is refused, never the app's page.
+            if (pathname.length > "/lab/".length) {
+              res.statusCode = 403;
+              res.setHeader("content-type", "text/plain; charset=utf-8");
+              return void res.end("This host doesn't answer to that name.");
+            }
+          } else if (await opts.lab.serve(req, res, pathname)) return;
+        }
+        await serveStatic(dist, req, res);
+      })().catch(() => {
         if (!res.headersSent) res.statusCode = 500;
         res.end();
       });

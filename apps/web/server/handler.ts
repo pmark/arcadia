@@ -21,6 +21,8 @@ import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
 import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type LearnedView } from "../src/contract/learned.ts";
 import type { LearnedStore } from "./learned.ts";
+import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_SET_UP_PATH, checkGraduate, checkNewExperiment, checkSetUp } from "../src/contract/lab.ts";
+import type { Lab } from "./lab.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -49,6 +51,8 @@ export interface OperatorHandlerOptions {
   askRouter?: AskRouter;
   /** What Arcadia has learned (learned.ts). Absent, GET /learned answers that it is off. */
   learned?: LearnedStore;
+  /** The Lab of quick experiments (lab.ts). Absent, GET /lab answers that it is off. */
+  lab?: Lab;
   /** The Project that is Arcadia itself (its Learned view also shows Arcadia's problems). */
   selfSlug?: string;
 }
@@ -167,6 +171,19 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       }
+      if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH) {
+        if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
+        if (req.method === "GET" && path === LAB_PATH) return send(res, 200, await opts.lab.view());
+        if (req.method !== "POST" || path === LAB_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        const body = await readJson(req);
+        const check = <T,>(input: T | string): T => {
+          if (typeof input === "string") throw new OperatorError("invalid", input);
+          return input;
+        };
+        if (path === LAB_SET_UP_PATH) return send(res, 200, await opts.lab.setUp(check(checkSetUp(body))));
+        if (path === LAB_EXPERIMENTS_PATH) return send(res, 200, await opts.lab.newExperiment(check(checkNewExperiment(body))));
+        return send(res, 200, await opts.lab.graduate(check(checkGraduate(body))));
+      }
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
       const picture = req.method === "GET" ? ARTIFACT_PATH.exec(path) : null;
@@ -186,6 +203,12 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       send(res, 500, { error: "internal", message: error instanceof Error ? error.message : String(error) });
     }
   }
+}
+
+/** The Host header names this server (loopback or an allowed name): the DNS-rebinding half of the guard. */
+export function hostAllowed(req: IncomingMessage, allowedHosts: string[] = []): boolean {
+  const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+  return LOOPBACK.has(host) || allowedHosts.some((h) => h.toLowerCase() === host);
 }
 
 /**

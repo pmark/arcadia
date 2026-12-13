@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello, Lab</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; text-align: center; }
+      button { font: inherit; font-size: 1.25rem; padding: 0.75rem 1.5rem; border-radius: 999px; border: 1px solid currentColor; background: none; color: inherit; min-height: 44px; }
+      output { display: block; font-size: 4rem; font-variant-numeric: tabular-nums; margin: 1rem 0; }
+      p { opacity: 0.7; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Hello, Lab</h1>
+      <output id="count" aria-live="polite">…</output>
+      <button id="more" type="button">Count one more</button>
+      <p id="note">Presses are kept in the Lab's store, so they stay after a reload.</p>
+    </main>
+    <script src="../_lab/lab.js"></script>
+    <script>
+      const out = document.getElementById("count");
+      const note = document.getElementById("note");
+      async function show() {
+        out.textContent = String((await lab.get("count")) ?? 0);
+      }
+      const more = document.getElementById("more");
+      more.addEventListener("click", async () => {
+        // One press at a time, so two quick presses both count.
+        more.disabled = true;
+        try {
+          await lab.set("count", ((await lab.get("count")) ?? 0) + 1);
+          await show();
+        } catch (error) {
+          note.textContent = `The store didn't answer: ${error.message}`;
+        } finally {
+          more.disabled = false;
+        }
+      });
+      show().catch((error) => {
+        out.textContent = "0";
+        note.textContent = `The store didn't answer: ${error.message}`;
+      });
+    </script>
+  </body>
+</html>

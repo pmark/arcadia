@@ -1,0 +1,885 @@
+/**
+ * The Lab: one repository of quick experiments (contract: src/contract/lab.ts).
+ *
+ * - Set up: copies templates/lab/ into a new folder, commits it, makes a
+ *   private GitHub repository with the host's gh (only when the operator
+ *   names one), and registers it as a Project through the New project flow.
+ * - New experiment: a starter page in experiments/<name>/, committed to the
+ *   Lab's main and pushed, then (where launching is on) a task for Rowan's
+ *   crew to build the operator's idea on it.
+ * - Graduate: the experiment's folder with its history (git subtree split)
+ *   becomes a new repository and Project beside the Lab.
+ * - Pages: GET /lab/<name>/… serves the experiment's files in a sandbox (an
+ *   opaque origin, so a page can't call the operator API), and
+ *   /lab/_lab/kv/<name>/<key> is its key-value store, kept in the host's state
+ *   folder. The deployed Lab answers the same paths from a Cloudflare Worker.
+ *
+ * ARCADIA_LAB=0 turns all of it off.
+ */
+import { execFile } from "node:child_process";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { OperatorError, type OperatorSource } from "../src/contract/operator.ts";
+import { EXPERIMENT_NAME, type GraduateRequest, type LabExperiment, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest } from "../src/contract/lab.ts";
+import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
+
+export const LAB_ENV = "ARCADIA_LAB";
+/** What marks a folder as a Lab: lab.json with this kind. */
+export const LAB_KIND = "arcadia-lab";
+export const LAB_ACCENT = "#7c5cff";
+export const LAB_MARK = "🧪";
+const KEY = /^[A-Za-z0-9._:-]{1,200}$/;
+/** A key is a store key, never a path step: "." and ".." are refused everywhere. */
+const keyOk = (key: string) => KEY.test(key) && !/^\.+$/.test(key);
+export const MAX_VALUE = 64 * 1024;
+export const MAX_KEYS = 1000;
+const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".csv": "text/csv; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".avif": "image/avif",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".webm": "video/webm",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".pdf": "application/pdf",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm"
+};
+
+/**
+ * Every Lab page runs as an opaque origin: its scripts run, but it can't read
+ * the app's storage or call the operator API (which refuses foreign origins).
+ */
+export const LAB_PAGE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock; frame-ancestors 'self'";
+/** Where an experiment is served: /lab/_/<its token>/<name>/, so every relative address on the page carries its token. */
+const KEYED = "_";
+
+export type Run = (cmd: "git" | "gh", args: string[], cwd: string) => Promise<{ ok: boolean; out: string; err: string }>;
+
+/** Settings a folder's own .git/config could use to run a program, turned off (as in src/loop/newProject.ts). */
+const SAFE_GIT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"];
+
+export const runCommand: Run = (cmd, args, cwd) =>
+  new Promise((resolve) => {
+    execFile(cmd, cmd === "git" ? [...SAFE_GIT, ...args] : args, { cwd, encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const said = `${stderr ?? ""}`.trim().split("\n").filter(Boolean).at(-1);
+      resolve({ ok: !error, out: `${stdout ?? ""}`.trim(), err: said || (error ? error.message : "") });
+    });
+  });
+
+export interface LabOptions {
+  source: OperatorSource;
+  /** The host's web state folder: lab-kv/ and lab-state.json live here. */
+  stateDir: string;
+  env?: NodeJS.ProcessEnv;
+  /** Default: templates/lab in this checkout. */
+  templateDir?: string;
+  run?: Run;
+}
+
+export interface Lab {
+  view(): Promise<LabView>;
+  setUp(req: LabSetUpRequest): Promise<LabReport>;
+  newExperiment(req: NewExperimentRequest): Promise<LabReport>;
+  graduate(req: GraduateRequest): Promise<LabReport>;
+  /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
+  serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
+}
+
+export function labOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[LAB_ENV] !== "0";
+}
+
+interface Found {
+  slug: string;
+  title: string;
+  path: string;
+  url: string | null;
+}
+
+function readJson<T>(file: string): T | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** True for a folder whose lab.json says it is a Lab. */
+export function isLabFolder(folder: string): boolean {
+  return readJson<{ kind?: unknown }>(join(folder, "lab.json"))?.kind === LAB_KIND;
+}
+
+/** Copies the template, renaming _gitignore, _github and *.tmpl to their real names. Never overwrites. */
+export function copyTemplate(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const name = entry.name === "_gitignore" ? ".gitignore" : entry.name === "_github" ? ".github" : entry.name.replace(/\.tmpl$/, "");
+    const source = join(from, entry.name);
+    const target = join(to, name);
+    if (entry.isDirectory()) copyTemplate(source, target);
+    else if (entry.isFile() && !existsSync(target)) copyFileSync(source, target);
+  }
+}
+
+/** The starter page a new experiment opens with, until its idea is built. */
+export function starterPage(title: string, idea: string): string {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${esc(title)}</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem; box-sizing: border-box; }
+      main { max-width: 32rem; }
+      p { opacity: 0.75; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>${esc(title)}</h1>
+      <p>${idea.trim() ? esc(idea.trim()) : "A new experiment."}</p>
+      <p>This is the starter page. It changes once the experiment is built.</p>
+    </main>
+    <script src="../_lab/lab.js"></script>
+  </body>
+</html>
+`;
+}
+
+function inside(root: string, full: string): boolean {
+  const rel = relative(root, full);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep));
+}
+
+export function createLab(opts: LabOptions): Lab {
+  const env = opts.env ?? process.env;
+  const run = opts.run ?? runCommand;
+  const templateDir = opts.templateDir ?? fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
+  const kvDir = join(opts.stateDir, "lab-kv");
+  /**
+   * Each experiment is served under its own token: /lab/_/<token>/<name>/. The
+   * page runs in a sandbox (origin "null"), and a foreign site's sandboxed frame
+   * is "null" too, so the token is what tells them apart: every relative address
+   * on the page (its files, modules, fonts, ../_lab/lab.js and its store) carries
+   * it, and nothing under a wrong token answers. /lab/<name>/ only redirects
+   * there, and a redirect is never readable across origins.
+   */
+  const secret = labSecret(opts.stateDir);
+  const tokenFor = (name: string) => createHmac("sha256", secret).update(name).digest("base64url");
+  const tokenOk = (name: string, given: string | null) => {
+    if (!given) return false;
+    const want = Buffer.from(tokenFor(name));
+    const got = Buffer.from(given);
+    return want.length === got.length && timingSafeEqual(want, got);
+  };
+  const stateFile = join(opts.stateDir, "lab-state.json");
+  // One change at a time: two presses can't both make the Lab or the same experiment.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = chain.then(work);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  /** The Lab found by the last look, kept briefly: every page, file and store call asks. */
+  let found: { at: number; lab: Promise<Found | null> } | null = null;
+  const FIND_TTL_MS = 30_000;
+  function find(): Promise<Found | null> {
+    if (found && Date.now() - found.at < FIND_TTL_MS) return found.lab;
+    const lab = look();
+    found = { at: Date.now(), lab };
+    lab.catch(() => {
+      if (found?.lab === lab) found = null;
+    });
+    return lab;
+  }
+  const registeredAt = (folder: string) => registeredAtWith(opts.source, folder);
+  const forget = () => {
+    found = null;
+  };
+
+  async function look(): Promise<Found | null> {
+    const portfolio = await opts.source.portfolio();
+    for (const p of portfolio.projects) {
+      const project = await opts.source.project(p.slug).catch(() => null);
+      if (!project?.repoPath || !isLabFolder(project.repoPath)) continue;
+      const url = readJson<{ url?: unknown }>(join(project.repoPath, "lab.json"))?.url;
+      return { slug: p.slug, title: project.title ?? p.title, path: project.repoPath, url: typeof url === "string" && /^https:\/\/[^\s"<>]+$/.test(url) ? url.replace(/\/?$/, "/") : null };
+    }
+    return null;
+  }
+
+  async function need(): Promise<Found> {
+    const lab = await find();
+    if (!lab) throw new OperatorError("not_found", "There's no Lab yet. Set it up first.");
+    return lab;
+  }
+
+  /** Experiment name → the Project it became; only names saved there (never "constructor" and the like). */
+  const graduations = (): Map<string, string> => {
+    const saved = readJson<{ graduated?: Record<string, unknown> }>(stateFile)?.graduated ?? {};
+    return new Map(Object.entries(saved).filter((e): e is [string, string] => typeof e[1] === "string"));
+  };
+  /** A name started again as a new experiment is no longer the graduated one. */
+  const forgetGraduation = (name: string) => {
+    const state = readJson<{ graduated?: Record<string, unknown> }>(stateFile);
+    if (!state?.graduated || !Object.hasOwn(state.graduated, name)) return;
+    const { [name]: _gone, ...rest } = state.graduated;
+    writeFileSync(stateFile, `${JSON.stringify({ ...state, graduated: rest }, null, 2)}\n`, "utf8");
+  };
+
+  async function origin(folder: string): Promise<string | null> {
+    // As written in the config (get-url would apply url.*.insteadOf rewrites).
+    const got = await run("git", ["-C", folder, "config", "--get", "remote.origin.url"], folder);
+    const m = got.ok ? /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(got.out) : null;
+    return m ? m[1] : null;
+  }
+
+  /** Commits what is staged with the host's git identity, or Arcadia's when it has none. */
+  async function commit(folder: string, message: string, paths: string[]): Promise<{ ok: boolean; err: string }> {
+    const add = await run("git", ["-C", folder, "add", "--", ...paths], folder);
+    if (!add.ok) return add;
+    const staged = await run("git", ["-C", folder, "diff", "--cached", "--quiet", "--", ...paths], folder);
+    if (staged.ok) return { ok: true, err: "" }; // nothing to commit
+    return run("git", ["-C", folder, ...(await identityFor(folder)), "commit", "-q", "-m", message, "--", ...paths], folder);
+  }
+
+  /** The host's own git identity, filled in with Arcadia's only where it has none. */
+  async function identityFor(folder: string): Promise<string[]> {
+    const email = await run("git", ["-C", folder, "config", "user.email"], folder);
+    const name = await run("git", ["-C", folder, "config", "user.name"], folder);
+    return [...(name.ok && name.out ? [] : ["-c", "user.name=Arcadia"]), ...(email.ok && email.out ? [] : ["-c", "user.email=arcadia@localhost"])];
+  }
+
+  /** A private repository from the folder, pushed; or the reason it couldn't be. */
+  async function publish(folder: string, github: string, did: string[]): Promise<boolean> {
+    const have = await origin(folder);
+    if (have) {
+      const push = await run("git", ["-C", folder, "push", "-q", "-u", "origin", "main"], folder);
+      did.push(push.ok ? `Pushed it to github.com/${have}.` : `Couldn't push to github.com/${have}: ${push.err}`);
+      return push.ok;
+    }
+    const made = await run("gh", ["repo", "create", github, "--private", "--source", folder, "--remote", "origin", "--push"], folder);
+    did.push(made.ok ? `Made the private repository github.com/${github} and pushed it.` : `Couldn't make github.com/${github}: ${made.err}. It works on this computer; press again to try GitHub once more.`);
+    return made.ok;
+  }
+
+  /** gh's signed-in account, asked once in a while (it is a network call). */
+  let who: { at: number; keep: number; login: Promise<string | null> } | null = null;
+  function login(): Promise<string | null> {
+    if (who && Date.now() - who.at < who.keep) return who.login;
+    const asked = run("gh", ["api", "user", "--jq", ".login"], opts.stateDir).then((got) => (got.ok && /^[A-Za-z0-9-]{1,39}$/.test(got.out) ? got.out : null));
+    const entry = { at: Date.now(), keep: 10 * 60_000, login: asked };
+    who = entry;
+    // Only an answer is kept: once the operator signs in to gh, the next look finds them.
+    // A failed look is kept only briefly: once the operator signs in to gh, a look soon after finds them.
+    void asked.then((login) => {
+      if (login === null) entry.keep = 30_000;
+    });
+    return asked;
+  }
+
+  /**
+   * Brings the Lab's main level with GitHub's (the crew's merged work) before
+   * anything is committed, split or served from it. Only a fast-forward;
+   * anything else is reported and left alone.
+   */
+  let synced = 0;
+  let syncing = false;
+  let syncProblem: string | null = null;
+  async function sync(folder: string, mend = false): Promise<string | null> {
+    synced = Date.now();
+    if (!(await origin(folder))) return null;
+    syncProblem = null;
+    // Only main follows GitHub: a folder someone switched to another branch is left as it is.
+    const branch = await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder);
+    if (!branch.ok || branch.out !== "main") return `The Lab's folder is on ${branch.out || "no branch"}, not main, so it didn't take GitHub's latest.`;
+    const fetched = await run("git", ["-C", folder, "fetch", "-q", "origin", "main"], folder);
+    // A repository whose first push never landed has no main yet: nothing to take.
+    if (!fetched.ok && /couldn't find remote ref/i.test(fetched.err)) return null;
+    if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
+    const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
+    if (merged.ok) return null;
+    // Only a press mends a folder that has its own commits; just looking at the Lab changes nothing on GitHub.
+    if (!mend) return `The Lab's folder has commits GitHub doesn't, and GitHub has new ones too. Starting an experiment puts them together.`;
+    // Commits made here that never reached GitHub (a push that failed) go on top of GitHub's latest, then up.
+    const rebased = await run("git", ["-C", folder, ...(await identityFor(folder)), "rebase", "-q", "FETCH_HEAD"], folder);
+    if (!rebased.ok) {
+      await run("git", ["-C", folder, "rebase", "--abort"], folder);
+      return `The Lab's folder and GitHub both changed and couldn't be put together: ${rebased.err}`;
+    }
+    const pushed = await run("git", ["-C", folder, "push", "-q", "origin", "main"], folder);
+    return pushed.ok ? null : `The Lab's folder took GitHub's latest, but its own commits couldn't be pushed: ${pushed.err}`;
+  }
+
+  function experimentNames(lab: Found): string[] {
+    try {
+      return readdirSync(join(lab.path, "experiments"), { withFileTypes: true })
+        .filter((d) => d.isDirectory() && EXPERIMENT_NAME.test(d.name))
+        .map((d) => d.name)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
+    const dir = join(lab.path, "experiments");
+    const graduated = graduations();
+    return experimentNames(lab).map((name) => {
+      const meta = readJson<{ title?: unknown; about?: unknown }>(join(dir, name, "experiment.json")) ?? {};
+      const slug = graduated.get(name);
+      return {
+        name,
+        title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name,
+        about: typeof meta.about === "string" ? meta.about.trim().slice(0, 200) : "",
+        href: `/lab/${name}/`,
+        share: lab.url ? `${lab.url}${name}/` : null,
+        graduated: slug ? { slug, title: titles.get(slug) ?? slug } : null
+      };
+    });
+  }
+
+  // ---- the store ----
+
+  function storeFile(name: string): string {
+    return join(kvDir, `${name}.json`);
+  }
+
+  /** A Map, so any key (even __proto__) is a plain key. */
+  /** The experiment's keys; throws when its file exists but can't be read, so a write never wipes the rest. */
+  function readStore(name: string): Map<string, unknown> {
+    if (!existsSync(storeFile(name))) return new Map();
+    const kept = readJson<Record<string, unknown>>(storeFile(name));
+    if (!kept || typeof kept !== "object" || Array.isArray(kept)) throw new OperatorError("unavailable", `The Lab's store for ${name} can't be read (${storeFile(name)}); it was left as it is.`);
+    return new Map(Object.entries(kept));
+  }
+
+  function writeStore(name: string, data: Map<string, unknown>): void {
+    mkdirSync(kvDir, { recursive: true });
+    const tmp = `${storeFile(name)}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(data)), "utf8");
+    renameSync(tmp, storeFile(name));
+  }
+
+  function sendJson(res: ServerResponse, status: number, value: unknown): void {
+    res.statusCode = status;
+    res.setHeader("content-type", "application/json; charset=utf-8");
+    res.setHeader("cache-control", "no-store");
+    // Only the Lab's own sandboxed pages (origin "null") read answers across origins.
+    res.setHeader("access-control-allow-origin", "null");
+    res.end(JSON.stringify(value));
+  }
+
+  /** The request's text, or null when it is too big (read to the end either way, so the 413 still reaches the page). */
+  async function body(req: IncomingMessage): Promise<string | null> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size <= MAX_VALUE + 1024) chunks.push(chunk);
+    }
+    return size > MAX_VALUE + 1024 ? null : Buffer.concat(chunks).toString("utf8");
+  }
+
+  let storeChain: Promise<unknown> = Promise.resolve();
+
+  async function store(req: IncomingMessage, res: ServerResponse, lab: Found, name: string, key: string): Promise<void> {
+    if (req.method === "OPTIONS") {
+      res.statusCode = 204;
+      res.setHeader("access-control-allow-origin", "null");
+      res.setHeader("access-control-allow-methods", "GET, POST");
+      res.setHeader("access-control-allow-headers", "content-type");
+      return void res.end();
+    }
+    if (!EXPERIMENT_NAME.test(name) || !existsSync(join(lab.path, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
+    if (key && !keyOk(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
+    if (req.method === "GET" || req.method === "HEAD") {
+      const data = readStore(name);
+      if (!key) return sendJson(res, 200, { keys: [...data.keys()].slice(0, MAX_KEYS) });
+      // A missing key reads as null (not a 404 a page's console would show as an error).
+      return sendJson(res, 200, { value: data.has(key) ? data.get(key) : null });
+    }
+    if (req.method !== "POST" || !key) return sendJson(res, 405, { message: "GET a key or the list; POST a key" });
+    const text = await body(req);
+    if (text === null) return sendJson(res, 413, { message: "Values are up to 64 KB" });
+    let parsed: { value?: unknown; remove?: unknown };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      return sendJson(res, 400, { message: "Send { value } or { remove: true } as JSON" });
+    }
+    if (!parsed || typeof parsed !== "object" || (parsed.remove !== true && !("value" in parsed))) return sendJson(res, 400, { message: "Send { value } or { remove: true } as JSON" });
+    if (parsed.remove !== true && Buffer.byteLength(JSON.stringify(parsed.value ?? null)) > MAX_VALUE) return sendJson(res, 413, { message: "Values are up to 64 KB" });
+    // Writes to the files one at a time, so two presses never lose each other's keys.
+    const result = storeChain.then(() => {
+      const data = readStore(name);
+      if (parsed.remove === true) data.delete(key);
+      else {
+        if (!data.has(key) && data.size >= MAX_KEYS) return 413;
+        data.set(key, parsed.value ?? null);
+      }
+      writeStore(name, data);
+      return 200;
+    });
+    storeChain = result.catch(() => undefined);
+    let status: number;
+    try {
+      status = await result;
+    } catch (error) {
+      return sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return status === 200 ? sendJson(res, 200, { ok: true }) : sendJson(res, 413, { message: "An experiment keeps up to 1,000 keys" });
+  }
+
+  // ---- pages ----
+
+  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean, query: string, rangeHeader?: string): void {
+    const notFound = () => {
+      res.statusCode = 404;
+      res.setHeader("content-type", "text/plain; charset=utf-8");
+      res.end("There's no such page in the Lab.");
+    };
+    const segments = rest ? rest.split("/") : [];
+    if (segments.at(-1) === "") segments.pop();
+    if (!segments.every((s) => SEGMENT.test(s))) return notFound();
+    const base = join(lab.path, "experiments", name);
+    let file = join(base, ...segments);
+    try {
+      const realBase = realpathSync(base);
+      // The experiment's own folder must itself be inside the Lab's experiments (not a link out of it).
+      if (!inside(realpathSync(join(lab.path, "experiments")), realBase)) return notFound();
+      let real = realpathSync(file);
+      if (statSync(real).isDirectory()) {
+        if (!slashed && segments.length > 0) {
+          // Relative links in a folder's index.html need the trailing slash.
+          res.statusCode = 308;
+          res.setHeader("location", `/lab/${KEYED}/${token}/${name}/${segments.join("/")}/${query}`);
+          res.setHeader("access-control-allow-origin", "null");
+          res.setHeader("referrer-policy", "no-referrer");
+          return void res.end();
+        }
+        file = join(file, "index.html");
+        real = realpathSync(file);
+      }
+      // Nothing outside the experiment's own folder (or the Lab's shared one), through a link or otherwise.
+      if (!inside(realBase, real) || !statSync(real).isFile()) return notFound();
+      const type = TYPES[extname(real).toLowerCase()];
+      if (!type) return notFound();
+      res.statusCode = 200;
+      res.setHeader("content-type", type);
+      res.setHeader("content-security-policy", LAB_PAGE_CSP);
+      res.setHeader("x-content-type-options", "nosniff");
+      res.setHeader("cache-control", "no-store");
+      // The token is in the address: never send it on to another site.
+      res.setHeader("referrer-policy", "no-referrer");
+      // The page is an opaque origin, so its own modules, fonts and fetches are cross-origin (origin "null").
+      // Only an address with the right token gets here, so they may be read.
+      res.setHeader("access-control-allow-origin", "null");
+      res.setHeader("accept-ranges", "bytes");
+      const body = readFileSync(real);
+      // Audio and video (Safari above all) ask for pieces.
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader ?? ""));
+      if (range && (range[1] || range[2])) {
+        const size = body.length;
+        let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+        let end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (!range[1]) end = size - 1;
+        if (start >= size || start > end) {
+          res.statusCode = 416;
+          res.setHeader("content-range", `bytes */${size}`);
+          return void res.end();
+        }
+        start = Math.max(0, start);
+        res.statusCode = 206;
+        res.setHeader("content-range", `bytes ${start}-${end}/${size}`);
+        return void res.end(body.subarray(start, end + 1));
+      }
+      res.end(body);
+    } catch {
+      notFound();
+    }
+  }
+
+  return {
+    async view() {
+      const lab = await find();
+      // The crew's merged work shows up here: the Lab follows GitHub's main at most once a minute.
+      // It runs behind any change under way and never holds this view up; its problem shows on the next look.
+      if (lab && !syncing && Date.now() - synced > 60_000) {
+        syncing = true;
+        void serial(() => sync(lab.path))
+          .then((problem) => (syncProblem = problem), (error: unknown) => (syncProblem = `Couldn't check GitHub for the Lab's latest: ${error instanceof Error ? error.message : String(error)}`))
+          .finally(() => (syncing = false));
+      }
+      const root = projectsRoot(env);
+      return {
+        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github: await origin(lab.path), url: lab.url } : null,
+        experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title]))) : [],
+        suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
+        githubLogin: lab ? null : await login(),
+        notice: lab ? syncProblem : null
+      };
+    },
+
+    setUp(req) {
+      return serial(async () => {
+        const did: string[] = [];
+        const existing = await find();
+        if (existing && req.github && !(await origin(existing.path))) {
+          // A Lab kept on this computer (or whose GitHub step failed) can be put on GitHub later.
+          const behind = await run("git", ["-C", existing.path, "rev-parse", "--abbrev-ref", "HEAD"], existing.path);
+          if (!behind.ok || behind.out !== "main") throw new OperatorError("conflict", "The Lab's folder isn't on main. Switch it back to main first.");
+          await publish(existing.path, req.github, did);
+          return { did, href: "#/lab" };
+        }
+        if (existing) throw new OperatorError("conflict", `The Lab is already set up at ${shownPath(existing.path)}.`);
+        if (!existsSync(join(templateDir, "lab.json"))) throw new OperatorError("unavailable", "This Arcadia checkout has no Lab template (templates/lab). Update it.");
+        const root = projectsRoot(env);
+        const parent = resolveFolderOr(req.folder ?? null, root);
+        const problem = folderNameProblem(req.name);
+        if (problem) throw new OperatorError("invalid", problem);
+        const folder = join(parent, req.name.trim());
+        if (existsSync(folder)) {
+          // Only a Lab an earlier press made part way is picked up again; anything else is someone's folder.
+          if (lstatSync(folder).isSymbolicLink() || !isLabFolder(folder)) throw new OperatorError("conflict", `${shownPath(folder)} already exists. Pick another name.`);
+          did.push(`Picked up the Lab already started at ${shownPath(folder)}.`);
+        } else {
+          copyTemplate(templateDir, folder);
+          did.push(`Made ${shownPath(folder)} from Arcadia's Lab template.`);
+        }
+        if (!existsSync(join(folder, ".git"))) {
+          const init = await run("git", ["init", "-q", "-b", "main", folder], parent);
+          if (!init.ok) throw new OperatorError("unavailable", `git couldn't start a repository there: ${init.err}`);
+          did.push("Started a git repository.");
+        }
+        const first = await commit(folder, "Start the Lab from Arcadia's template", ["."]);
+        if (!first.ok) throw new OperatorError("unavailable", `git couldn't commit the Lab: ${first.err}`);
+        if (req.github) await publish(folder, req.github, did);
+        if (!opts.source.createProject) throw new OperatorError("unavailable", "Making projects is off on this host.");
+        const report = await opts.source.createProject({
+          path: folder,
+          makeFolder: null,
+          title: "Lab",
+          slug: slugFrom(req.name),
+          accent: LAB_ACCENT,
+          mark: LAB_MARK,
+          goal: "Quick experiments: each one a page to try right away.",
+          startGit: false,
+          github: null
+        });
+        did.push(...report.did.filter((line) => !/git repository/.test(line)));
+        // The theme and memory index the New project flow wrote belong in the repository too.
+        const second = await commit(folder, "Lab: theme and memory index", ["docs"]);
+        if (second.ok && (await origin(folder))) {
+          const push = await run("git", ["-C", folder, "push", "-q", "origin", "main"], folder);
+          if (!push.ok) did.push(`Couldn't push the theme and memory index: ${push.err}`);
+        }
+        forget();
+        return { did, href: "#/lab" };
+      });
+    },
+
+    newExperiment(req) {
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        const dir = join(lab.path, "experiments", req.name);
+        const behind = await sync(lab.path, true);
+        if (behind) did.push(behind);
+        if (existsSync(dir)) throw new OperatorError("conflict", `There's already an experiment called ${req.name}.`);
+        const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+        if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+        mkdirSync(dir, { recursive: true });
+        forgetGraduation(req.name);
+        writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
+        writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
+        did.push(`Made experiments/${req.name}/ with a starter page you can open now.`);
+        const saved = await commit(lab.path, `Start the ${req.title} experiment`, [`experiments/${req.name}`]);
+        if (!saved.ok) {
+          // Leave nothing half-made behind, so the same name can be tried again.
+          await run("git", ["-C", lab.path, "reset", "-q", "--", `experiments/${req.name}`], lab.path);
+          rmSync(dir, { recursive: true, force: true });
+          throw new OperatorError("conflict", `Couldn't commit the new experiment, so it was taken back out: ${saved.err}`);
+        }
+        if (await origin(lab.path)) {
+          const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
+          did.push(push.ok ? "Committed and pushed it." : `Committed it, but couldn't push: ${push.err}`);
+        } else did.push("Committed it.");
+        if (req.idea.trim()) {
+          try {
+            const task = await opts.source.startTask(lab.slug, {
+              title: `Build the ${req.title} experiment`,
+              ask: `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/ (its starter page is there), following the Lab's AGENTS.md.`,
+              acceptance: [
+                `experiments/${req.name}/index.html is the working experiment and works on a phone`,
+                `experiments/${req.name}/experiment.json has the title "${req.title}" and a one-line about`,
+                "Anything it keeps uses the Lab's store (../_lab/lab.js), not localStorage",
+                "node scripts/check.mjs passes"
+              ],
+              persona: null
+            });
+            did.push(`Rowan's crew started building it (task ${task.id}).`);
+          } catch (error) {
+            const why = error instanceof Error ? error.message : String(error);
+            did.push(`Building it didn't start: ${why} Ask Rowan in the Lab's room once launching is on.`);
+          }
+        }
+        return { did, href: `/lab/${req.name}/` };
+      });
+    },
+
+    graduate(req) {
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        const from = join(lab.path, "experiments", req.name);
+        const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+        if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+        const behind = await sync(lab.path, true);
+        if (behind) did.push(behind);
+        if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${req.name}.`);
+        if (graduations().has(req.name)) throw new OperatorError("conflict", `${req.name} is already a project.`);
+        const problem = folderNameProblem(req.folder);
+        if (problem) throw new OperatorError("invalid", problem);
+        const folder = join(dirname(lab.path), req.folder);
+        if (existsSync(folder)) throw new OperatorError("conflict", `${shownPath(folder)} already exists. Pick another name.`);
+        const meta = readJson<{ title?: string; about?: string }>(join(from, "experiment.json")) ?? {};
+        const title = (typeof meta.title === "string" && meta.title.trim()) || req.name;
+
+        // Only what is committed graduates: edits still lying in the folder would be left behind.
+        const dirty = await run("git", ["-C", lab.path, "status", "--porcelain", "--", `experiments/${req.name}`], lab.path);
+        if (!dirty.ok) throw new OperatorError("unavailable", `git couldn't check the experiment: ${dirty.err}`);
+        if (dirty.out) throw new OperatorError("conflict", `experiments/${req.name} has changes that aren't committed yet. Commit them (or let the crew finish) and graduate it again.`);
+        // Its history: the experiment's folder as its own line of commits, through a short-lived branch.
+        const split = await run("git", ["-C", lab.path, "subtree", "split", "-q", `--prefix=experiments/${req.name}`, "HEAD"], lab.path);
+        const init = await run("git", ["init", "-q", "-b", "main", folder], dirname(lab.path));
+        if (!init.ok) throw new OperatorError("unavailable", `git couldn't start a repository there: ${init.err}`);
+        let registered = false;
+        try {
+          let kept = false;
+          if (split.ok && /^[0-9a-f]{40,64}$/.test(split.out)) {
+            const temp = `arcadia-graduate-${req.name}`;
+            await run("git", ["-C", lab.path, "branch", "-f", temp, split.out], lab.path);
+            const pulled = await run("git", ["-C", folder, "pull", "-q", lab.path, temp], folder);
+            await run("git", ["-C", lab.path, "branch", "-D", temp], lab.path);
+            kept = pulled.ok;
+          }
+          if (!kept) {
+            copyTree(from, folder);
+            const saved = await commit(folder, `${title}, graduated from the Lab`, ["."]);
+            if (!saved.ok) throw new OperatorError("unavailable", `git couldn't commit it: ${saved.err}`);
+            did.push(`Made ${shownPath(folder)} from the experiment (its history couldn't come along: ${split.err || "git subtree isn't available"}).`);
+          } else did.push(`Made ${shownPath(folder)} from the experiment, with its history.`);
+          if (!opts.source.createProject) throw new OperatorError("unavailable", "Making projects is off on this host.");
+          // Registered first, so a failure here leaves nothing on GitHub to clean up.
+          const report = await opts.source.createProject({
+            path: folder,
+            makeFolder: null,
+            title,
+            slug: slugFrom(req.folder),
+            accent: LAB_ACCENT,
+            mark: "",
+            goal: typeof meta.about === "string" ? meta.about.slice(0, 500) : "",
+            startGit: false,
+            github: null
+          });
+          registered = true;
+          did.push(...report.did);
+          if (req.github) await publish(folder, req.github, did);
+          did.push("It still loads the Lab's store (../_lab/lab.js); give it its own when it needs one.");
+          try {
+            const state = readJson<{ graduated?: Record<string, string> }>(stateFile) ?? {};
+            mkdirSync(opts.stateDir, { recursive: true });
+            writeFileSync(stateFile, `${JSON.stringify({ ...state, graduated: { ...(state.graduated ?? {}), [req.name]: report.slug } }, null, 2)}\n`, "utf8");
+          } catch (error) {
+            // The project is made and registered; only the Lab's note of it is missing.
+            did.push(`The Lab couldn't note that it graduated (${error instanceof Error ? error.message : String(error)}), so it may still show as an experiment.`);
+          }
+          return { did, href: `#/p/${encodeURIComponent(report.slug)}` };
+        } catch (error) {
+          // This press made the folder; until it is a Project, take it away again so the next press can use the name.
+          // A Project registered before a later step failed (or one we can't tell about) keeps its folder.
+          if (!registered && (await registeredAt(folder)) === false) rmSync(folder, { recursive: true, force: true });
+          throw error;
+        }
+      });
+    },
+
+    async serve(req, res, pathname) {
+      if (!pathname.startsWith("/lab/") && pathname !== "/lab") return false;
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST" && req.method !== "OPTIONS") return false;
+      const parts = pathname.split("/").slice(2); // after "", "lab"
+      if (parts.length === 0 || !parts[0]) return false; // /lab and /lab/ are the app's own page
+      // A request a foreign page makes carries its Origin: only sandboxed pages ("null") may ask. A foreign page's
+      // sandboxed frame is "null" too, so the store also needs the page's token (above), which only a Lab page has.
+      const from = req.headers.origin;
+      if (from && from !== "null") {
+        res.statusCode = 403;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.end("Lab pages answer only their own pages.");
+        return true;
+      }
+      const lab = await find().catch(() => null);
+      if (!lab) {
+        res.statusCode = 404;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.end("There's no Lab on this host yet.");
+        return true;
+      }
+      let decoded: string[];
+      try {
+        decoded = parts.map((p) => decodeURIComponent(p));
+      } catch {
+        decoded = [];
+      }
+      const notHere = () => {
+        res.statusCode = 404;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.setHeader("referrer-policy", "no-referrer");
+        res.end("There's no such page in the Lab.");
+        return true;
+      };
+      if (decoded[0] === KEYED) {
+        const token = decoded[1] ?? "";
+        const rest = decoded.slice(2);
+        if (rest[0] === "_lab" && rest[1] === "kv" && rest.length === 4) {
+          if (!tokenOk(rest[2], token)) {
+            res.statusCode = 403;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.setHeader("access-control-allow-origin", "null");
+            res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
+            return true;
+          }
+          await store(req, res, lab, rest[2], rest[3]);
+          return true;
+        }
+        if (req.method !== "GET" && req.method !== "HEAD") return false;
+        // The Lab's shared folder, for any experiment's page; an experiment's own folder, for its page only.
+        const owner = rest[0] === "_lab" ? experimentNames(lab).find((n) => tokenOk(n, token)) : rest[0];
+        if (!owner || !EXPERIMENT_NAME.test(owner) || !tokenOk(owner, token)) return notHere();
+        if (rest.length === 1) {
+          // Relative links need the trailing slash.
+          res.statusCode = 308;
+          res.setHeader("location", `/lab/${KEYED}/${token}/${rest[0]}/${queryOf(req.url)}`);
+          res.setHeader("access-control-allow-origin", "null");
+          res.setHeader("referrer-policy", "no-referrer");
+          res.end();
+          return true;
+        }
+        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url), req.headers.range);
+        return true;
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") return false;
+      const name = decoded[0] ?? "";
+      if (!EXPERIMENT_NAME.test(name)) return notHere();
+      // The address to open or share on this host: it sends the page to its keyed address. Only for opening
+      // a page in a tab: a foreign page's <script>, <link> or <img> (or a frame) must never be led to it.
+      const mode = req.headers["sec-fetch-mode"];
+      const dest = req.headers["sec-fetch-dest"];
+      if ((mode !== undefined && mode !== "navigate") || (dest !== undefined && dest !== "document")) return notHere();
+      res.statusCode = 303;
+      const query = queryOf(req.url);
+      res.setHeader("location", `/lab/${KEYED}/${tokenFor(name)}/${parts.slice(1).join("/") ? `${name}/${parts.slice(1).join("/")}` : `${name}/`}${query}`);
+      res.setHeader("referrer-policy", "no-referrer");
+      res.end();
+      return true;
+    }
+  };
+}
+
+/** The key behind every page's token, kept with the host's state so open and bookmarked Lab pages outlive a restart. */
+function labSecret(stateDir: string): Buffer {
+  const file = join(stateDir, "lab-secret");
+  try {
+    const kept = Buffer.from(readFileSync(file, "utf8").trim(), "base64url");
+    if (kept.length >= 32) return kept;
+  } catch {
+    // none yet
+  }
+  const made = randomBytes(32);
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(file, `${made.toString("base64url")}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch {
+    // Kept for this run only: pages opened now will need reopening after a restart.
+  }
+  return made;
+}
+
+function queryOf(url: string | undefined): string {
+  const at = (url ?? "").indexOf("?");
+  return at < 0 ? "" : (url ?? "").slice(at);
+}
+
+function sameFolder(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/** True when a Project is registered at the folder, false when none is, null when the loop can't say. */
+async function registeredAtWith(source: OperatorSource, folder: string): Promise<boolean | null> {
+  try {
+    for (const p of (await source.portfolio()).projects) {
+      const project = await source.project(p.slug);
+      if (project.repoPath === folder || sameFolder(project.repoPath, folder)) return true;
+    }
+    return false;
+  } catch {
+    return null;
+  }
+}
+
+function resolveFolderOr(input: string | null, root: string): string {
+  try {
+    return resolveFolder(input, root);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw new OperatorError(code === "not_found" ? "not_found" : "invalid", error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Copies an experiment's files (no links) when its history can't come along. */
+function copyTree(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name);
+    if (entry.isDirectory()) copyTree(source, join(to, entry.name));
+    else if (entry.isFile()) copyFileSync(source, join(to, basename(entry.name)));
+  }
+}

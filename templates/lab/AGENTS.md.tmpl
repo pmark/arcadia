@@ -1,0 +1,28 @@
+# Working in this Lab
+
+This repository is an Arcadia Lab: a place for quick experiments. Read
+README.md once; these are the rules.
+
+- One experiment is one folder, `experiments/<name>/`, with `index.html` and
+  `experiment.json` (`{ "title": "...", "about": "one line" }`). The name is
+  small letters, numbers and dashes. Never touch another experiment's folder,
+  and never change `experiments/_lab/`, `worker/` or `wrangler.jsonc` unless the
+  task is about the Lab itself.
+- Make it work right away: a page that opens from its folder as static files,
+  on a phone first. No build step unless the task asks for one. Plain HTML,
+  CSS and JavaScript are the default; a library from a CDN is fine.
+- Keep data with the Lab's store, never localStorage (the page runs in a
+  sandbox where localStorage may be missing):
+  `<script src="../_lab/lab.js"></script>`, then `await lab.get(key)`,
+  `await lab.set(key, value)`, `await lab.remove(key)`, `await lab.keys()`.
+  Values are JSON, up to 64 KB each. The store is public to anyone with the
+  link, so keep nothing private in it.
+- Every experiment in a deployed Lab shares one address, so one experiment
+  could read another's store. The Lab is for your own experiments; graduate
+  one before it holds anything another shouldn't touch.
+- Links inside an experiment are relative (`./style.css`, never `/style.css`):
+  the same folder is served at `/lab/<name>/` on the Operator app and at
+  `/<name>/` once deployed.
+- Keep it small and finish it. The point is something the operator can try
+  today, not a product. Say what you left out in the pull request.
+- Check it before you finish: `node scripts/check.mjs` must pass.

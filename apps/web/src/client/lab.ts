@@ -1,0 +1,83 @@
+/** Browser side of the Lab (src/contract/lab.ts, server/lab.ts). */
+import { useCallback, useEffect, useState } from "react";
+import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
+import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_SET_UP_PATH, type GraduateRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest } from "../contract/lab.ts";
+import { useOverHttp } from "./data.tsx";
+
+export interface LabClient {
+  /** null when the host has no Lab (off, or an older host). */
+  view(): Promise<LabView | null>;
+  setUp(input: LabSetUpRequest): Promise<LabReport>;
+  newExperiment(input: NewExperimentRequest): Promise<LabReport>;
+  graduate(input: GraduateRequest): Promise<LabReport>;
+}
+
+export function httpLab(base = ""): LabClient {
+  const post = async (path: string, input: unknown): Promise<LabReport> => {
+    const res = await fetch(`${base}${OPERATOR_API_PREFIX}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    const json = (await res.json().catch(() => ({}))) as Partial<LabReport> & { message?: string };
+    if (!res.ok || !Array.isArray(json.did)) throw new Error(json.message ?? res.statusText);
+    return json as LabReport;
+  };
+  return {
+    async view() {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${LAB_PATH}`);
+      if (res.status === 404 || res.status === 503) return null;
+      if (!res.ok) throw new Error(res.statusText);
+      return (await res.json()) as LabView;
+    },
+    setUp: (input) => post(LAB_SET_UP_PATH, input),
+    newExperiment: (input) => post(LAB_EXPERIMENTS_PATH, input),
+    graduate: (input) => post(LAB_GRADUATE_PATH, input)
+  };
+}
+
+/** A Lab with two experiments, for the app on fixtures (no host). Changes stay in the page. */
+export function fixtureLab(): LabClient {
+  let view: LabView = {
+    lab: { slug: "lab", title: "Lab", shown: "~/Dev/lab", github: "octocat/lab", url: "https://lab.example.workers.dev/" },
+    experiments: [
+      { name: "hello", title: "Hello, Lab", about: "A counter that remembers, to show the Lab's store works.", href: "/lab/hello/", share: "https://lab.example.workers.dev/hello/", graduated: null },
+      { name: "tide-clock", title: "Tide clock", about: "When the tide turns at the nearest beach.", href: "/lab/tide-clock/", share: "https://lab.example.workers.dev/tide-clock/", graduated: { slug: "tide-clock", title: "Tide Clock" } }
+    ],
+    suggestedFolder: "~/Dev",
+    githubLogin: "octocat",
+    notice: null
+  };
+  return {
+    view: async () => view,
+    setUp: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null }),
+    async newExperiment(input) {
+      view = { ...view, experiments: [...view.experiments, { name: input.name, title: input.title, about: input.idea, href: `/lab/${input.name}/`, share: null, graduated: null }] };
+      return { did: [`Made experiments/${input.name}/ (on fixtures, only in this page).`], href: null };
+    },
+    graduate: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null })
+  };
+}
+
+let fixture: LabClient | null = null;
+
+/** The Lab's view and its three presses; every press reads the view again. */
+export function useLab(): { view: LabView | null; state: "reading" | "ready" | "off" | "error"; client: LabClient; reload: () => void } {
+  const overHttp = useOverHttp();
+  const [client] = useState<LabClient>(() => (overHttp ? httpLab() : (fixture ??= fixtureLab())));
+  const [view, setView] = useState<LabView | null>(null);
+  const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((n) => n + 1), []);
+  useEffect(() => {
+    let live = true;
+    client.view().then(
+      (v) => {
+        if (!live) return;
+        setView(v);
+        setState(v ? "ready" : "off");
+      },
+      () => live && setState("error")
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, tick]);
+  return { view, state, client, reload };
+}
