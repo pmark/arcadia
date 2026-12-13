@@ -4,7 +4,7 @@ import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { DocGlyph } from "./Conversation.tsx";
-import { go, href, type Sheet, type Tab } from "../client/router.ts";
+import { go, href, isThreadSheet, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -24,6 +24,12 @@ export type FullProject = LoopProject & { brand: Brand | null };
 /** Views that a route opens straight into the views pane (Plans opens only when chosen). */
 const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "history";
 
+/** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
+export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
+
+/** A thread renders in the room, so where the room hides behind a view (a phone) an open thread shows the room. */
+export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narrow && isThreadSheet(sheet);
+
 /**
  * A Project is a room (views/Room.tsx): its head, a condensed list of the
  * threads that need the operator, and the composer. The plans, docs, crew,
@@ -40,6 +46,12 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     if (inPane(tab)) setPane("map");
   }, [tab]);
+  // A thread opened from a view (History's thread mark, or by voice) must not open behind it on a phone.
+  const threadOpen = isThreadSheet(sheet);
+  useEffect(() => {
+    const narrow = typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches;
+    if (threadShowsRoom(sheet, narrow)) setPane("talk");
+  }, [threadOpen, sheet?.id, tab]);
   // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
   // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
   // One pending focus move at a time, dropped if another choice or a navigation comes first.
@@ -103,7 +115,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
       {pauseError && <Failed error={pauseError} />}
 
       <section aria-label="Room" className="pane-talk">
-        <Room key={p.slug} project={p} people={crew} />
+        <Room key={p.slug} project={p} people={crew} sheet={isThreadSheet(sheet) ? sheet : null} />
       </section>
 
       {pane === "map" && (
@@ -133,7 +145,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
         </aside>
       )}
 
-      {sheet && <RecordSheet project={p} people={crew} sheet={sheet} />}
+      {sheet && !isThreadSheet(sheet) && <RecordSheet project={p} people={crew} sheet={sheet} />}
     </div>
   );
 }

@@ -15,12 +15,17 @@
  *   #/p/:slug/plan/:id         plan sheet
  *   #/p/:slug/proposal/:id     proposal sheet
  *   #/p/:slug/doc/:path        doc sheet (path URI-encoded)
+ *   #/p/:slug/thread/:key      a thread opened over the room (key URI-encoded: task%3Aid)
+ *   #/p/:slug/card/:id         a card's sheet: the thread it was asked in, the card open at its head
  *   #/remote                   the phone's remote for the big screen (voice preview)
  */
 import { useEffect, useState } from "react";
 
 export type Tab = "map" | "docs" | "crew" | "learned" | "history";
-export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | null;
+export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
+/** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
+export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
+export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
 export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
@@ -37,6 +42,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
+    if ((a === "thread" || a === "card") && b) return { name: "project", slug, tab: "map", sheet: { kind: a, id: b } };
     if ((a === "task" || a === "plan" || a === "proposal" || a === "doc") && b) {
       const session = a === "task" && parts[4] === "session";
       return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConversationMessage, DecisionCard, OperatorSource, Persona, PersonaId } from "../contract/operator.ts";
-import { listThreads, noMarks, threadKey, type ThreadSummary } from "../contract/threads.ts";
+import { isOpenCard, type ConversationMessage, type DecisionCard, type Persona, type PersonaId } from "../contract/operator.ts";
+import { threadKey, type ThreadSummary } from "../contract/threads.ts";
+import { readThreads, threadsKey } from "../client/threads.ts";
+import { go, href, type ThreadSheet } from "../client/router.ts";
+import { threadOfCard } from "../design/thread.ts";
+import { ThreadView } from "./ThreadView.tsx";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -13,7 +17,7 @@ import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
 import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
-import { Message, Streaming } from "./Conversation.tsx";
+import { markOf, Message, Streaming, type MarkOf } from "./Conversation.tsx";
 import type { FullProject } from "./Project.tsx";
 
 /**
@@ -28,13 +32,26 @@ import type { FullProject } from "./Project.tsx";
  * interface ("Threads", "Needs you", "All threads") are accessible names
  * only: what shows is the work itself.
  */
-export function Room({ project, people }: { project: FullProject; people: Persona[] }) {
+export function Room({ project, people, sheet = null }: { project: FullProject; people: Persona[]; sheet?: ThreadSheet | null }) {
   const slug = project.slug;
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
-  const threads = useRead(`threads:${slug}`, (s) => readThreads(s, slug, project));
+  const threads = useRead(threadsKey(slug), (s) => readThreads(s, slug, project));
   if (!threads.data) return threads.state === "error" ? <Failed error={threads.error} /> : <Reading what="the room" />;
-  return <RoomView project={project} people={people} threads={threads.data} messages={messages.data} cards={cards.data ?? []} />;
+  const all = cards.data ?? [];
+  // The address says which thread is open: #/p/:slug/thread/:key, or a card's sheet, #/p/:slug/card/:id.
+  const openKey = !sheet ? null : sheet.kind === "thread" ? sheet.id : threadOfCard(sheet.id, threads.data, all.find((c) => c.id === sheet.id)?.taskId);
+  return (
+    <RoomView
+      project={project}
+      people={people}
+      threads={threads.data}
+      messages={messages.data}
+      cards={all}
+      openKey={openKey}
+      onOpen={(key) => go({ name: "project", slug, tab: "map", sheet: key ? { kind: "thread", id: key } : null })}
+    />
+  );
 }
 
 /** The room drawn from what was read: every thread of the Project, its messages (once read) and its cards. */
@@ -44,7 +61,9 @@ export function RoomView({
   threads: summaries,
   messages: said,
   cards,
-  before
+  before,
+  openKey,
+  onOpen
 }: {
   project: FullProject;
   people: Persona[];
@@ -53,6 +72,10 @@ export function RoomView({
   cards: DecisionCard[];
   /** Ids already said when the room opened; by default, the first messages read. */
   before?: string[];
+  /** The thread open over the room (from the address); absent, the room keeps it itself. */
+  openKey?: string | null;
+  /** Open a thread, or (null) go back to the room. */
+  onOpen?: (key: string | null) => void;
 }) {
   const slug = project.slug;
   const source = useSource();
@@ -61,9 +84,15 @@ export function RoomView({
   const { error } = useTalk();
   const coordinator = useCoordinatorStatus(useOverHttp());
   const pending = useTurn(slug, said);
-  const [open, setOpen] = useState<string | null>(null);
-  // The row the open thread holds while open (design/room.ts roomThreads).
-  const [openAt, setOpenAt] = useState<number | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
+  const open = openKey !== undefined ? openKey : kept;
+  const setOpen = onOpen ?? setKept;
+  // The row the open thread holds while open (design/room.ts roomThreads). Kept
+  // with its key, so a thread opened or closed by the address (Back, voice)
+  // never inherits another thread's row.
+  const [held, setHeld] = useState<{ key: string; at: number | null } | null>(null);
+  const openAt = open && held?.key === open ? held.at : null;
+  const setOpenAt = (key: string | null, at: number | null) => setHeld(key ? { key, at } : null);
   const [limit, setLimit] = useState(ROOM_FIRST);
   const [all, setAll] = useState(false);
   const [undo, setUndo] = useState<ThreadSummary | null>(null);
@@ -82,8 +111,8 @@ export function RoomView({
     if (!here || landed.current === here) return;
     landed.current = here;
     const key = threadKey(here.about);
+    setOpenAt(key, placeFor(key));
     setOpen(key);
-    setOpenAt(placeFor(key));
   }, [here]);
   // The way back is for this visit: leaving the room drops it (deferred, so a development remount keeps it).
   useEffect(() => {
@@ -96,6 +125,12 @@ export function RoomView({
   }, [slug]);
 
   const byKey = new Map(summaries.map((t) => [t.key, t]));
+  const cardsById = new Map(cards.map((c) => [c.id, c]));
+  // A card's sheet with nothing yet said about it still opens: its thread is the card alone.
+  if (open?.startsWith("card:") && !byKey.has(open)) {
+    const card = cardsById.get(open.slice("card:".length));
+    if (card) byKey.set(open, cardThread(card));
+  }
 
   // Opening marks seen; a finished thread is put away too, and leaves when it closes.
   const seen = useRef<string | null>(null);
@@ -104,20 +139,27 @@ export function RoomView({
     const t = byKey.get(open);
     if (!t) return;
     // Opened before it was listed: hold its row now, before the seen mark moves it.
-    if (openAt === null) setOpenAt(placeFor(open));
+    if (openAt === null) setOpenAt(open, placeFor(open));
     seen.current = open;
     void source.markThreadSeen(slug, open, seenMark(t)).then(bump, () => {});
   });
 
-  const toggle = (t: ThreadSummary) => {
-    const closing = open === t.key;
-    const shut = closing ? t : open ? byKey.get(open) : undefined;
-    // A finished thread leaves the list as it closes: say which, with a way to put it back.
+  // A finished thread leaves the list as it closes (✕, ⌄, Esc, Back or voice): say which, with a way to put it back.
+  const was = useRef(open);
+  useEffect(() => {
+    const prev = was.current;
+    was.current = open;
+    if (!prev || prev === open) return;
+    if (held && held.key !== open) setHeld(null);
+    const shut = byKey.get(prev);
     if (shut?.done && source.unmarkThreadSeen) setUndo(shut);
+  });
+  const show = (key: string | null) => {
     seen.current = null;
-    setOpen(closing ? null : t.key);
-    setOpenAt(closing ? null : placeFor(t.key));
+    setOpenAt(key, key ? placeFor(key) : null);
+    setOpen(key);
   };
+  const toggle = (t: ThreadSummary) => show(open === t.key ? null : t.key);
   const putBack = (t: ThreadSummary) => {
     setUndo(null);
     void source.unmarkThreadSeen?.(slug, t.key).then(bump, () => {});
@@ -135,7 +177,6 @@ export function RoomView({
     return byKey.has(key) ? 0 : null;
   };
 
-  const cardsById = new Map(cards.map((c) => [c.id, c]));
   const rows = roomThreads(summaries, open, openAt);
   const page = roomPage(rows.length, limit);
   // The open thread is always drawn, even when the questions above it fill the rows shown (up to ROOM_MAX).
@@ -173,6 +214,11 @@ export function RoomView({
   const routed = routedPair(said ?? [], known.current, pending?.said ?? null, pending?.reply ?? null);
   const routedKey = routed.said ? (routed.said.thread?.key ?? (routed.said.about ? threadKey(routed.said.about) : null)) : null;
   const routedTitle = routed.said?.thread?.title ?? (routedKey ? byKey.get(routedKey)?.title : undefined) ?? "General";
+  // The pair carries its thread's mark: once for the run, again only where the answer landed in another thread.
+  const routedMark: MarkOf | null = routedKey
+    ? { name: byKey.get(routedKey)?.title ?? routedTitle, to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: routedKey } }), needsYou: !!byKey.get(routedKey) && asks(byKey.get(routedKey)!), sky: true }
+    : null;
+  const replyMark = routed.reply && (routed.reply.thread?.key ?? routedKey) !== routedKey ? markOf(routed.reply, slug, byKey, true) : null;
 
   return (
     <div className="room">
@@ -212,9 +258,6 @@ export function RoomView({
             ) : (
               <li key={t.key} className="thread-item" data-asks={asks(t) ? "" : undefined}>
                 <ThreadRow t={t} people={people} open={open === t.key} onToggle={() => toggle(t)} merge={mergeFor(t)} merging={merging} onMerge={(pr) => void merge(pr)} />
-                {open === t.key && (
-                  <ThreadMessages t={t} messages={(said ?? []).filter((m) => m.thread?.key === t.key)} project={project} people={people} cards={cardsById} />
-                )}
               </li>
             )
           )}
@@ -248,33 +291,31 @@ export function RoomView({
 
       {routed.said && (
         <section className="room-routed stack" aria-label={`Sent to ${routedTitle}`}>
-          <button
-            type="button"
-            className="ref room-routed-to"
-            onClick={() => routedKey && byKey.get(routedKey) && toggle(byKey.get(routedKey)!)}
-            aria-label={`Sent to ${routedTitle}: open it`}
-          >
-            <RouteGlyph />
-            <span>{routedTitle}</span>
-          </button>
           <ol className="msgs" role="list">
-            <Message message={routed.said} project={project} people={people} cards={cardsById} anchor={false} />
-            {routed.reply && <Message message={routed.reply} project={project} people={people} cards={cardsById} anchor={false} />}
+            <Message message={routed.said} project={project} people={people} cards={cardsById} anchor={false} mark={routedMark} />
+            {routed.reply && <Message message={routed.reply} project={project} people={people} cards={cardsById} anchor={false} mark={replyMark} />}
             {pending && !pending.reply && pending.said?.id === routed.said.id && <Streaming pending={pending} persona={coordinatorId} people={people} />}
           </ol>
         </section>
       )}
 
       <div className="room-composer">
-        <AskBox
-          slug={slug}
-          about={openThread?.about ?? null}
-          name={coordinatorName}
-          projectTitle={project.title}
-          label={`Talk to ${coordinatorName}${openThread ? ` about ${openThread.title}` : ""}`}
-        />
+        <AskBox slug={slug} about={null} name={coordinatorName} projectTitle={project.title} label={`Talk to ${coordinatorName}`} />
       </div>
       {error?.slug === slug && <Failed error={error.error} />}
+
+      {openThread && (
+        <ThreadView
+          key={openThread.key}
+          project={project}
+          people={people}
+          thread={openThread}
+          messages={(said ?? []).filter((m) => m.thread?.key === openThread.key)}
+          cards={cardsById}
+          coordinator={coordinatorId}
+          onClose={() => show(null)}
+        />
+      )}
 
       {all && (
         <AllThreads
@@ -283,9 +324,7 @@ export function RoomView({
           onClose={() => setAll(false)}
           onPick={(t) => {
             setAll(false);
-            seen.current = null;
-            setOpen(t.key);
-            setOpenAt(placeFor(t.key));
+            show(t.key);
           }}
         />
       )}
@@ -295,21 +334,25 @@ export function RoomView({
 
 let leaving = 0;
 
-/** Every thread of the Project, cleared ones too; a host without threads gets them worked out here, with no marks. */
-async function readThreads(s: OperatorSource, slug: string, project: FullProject): Promise<ThreadSummary[]> {
-  if (!s.threads) {
-    const [messages, cards] = await Promise.all([s.conversation(slug), s.cards({ project: slug })]);
-    return listThreads({ messages, tasks: project.tasks, cards, marks: noMarks() }, { all: true, limit: 100 }).threads;
-  }
-  const out: ThreadSummary[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 5; page += 1) {
-    const p = await s.threads(slug, { all: true, limit: 100, cursor });
-    out.push(...p.threads);
-    if (!p.next) break;
-    cursor = p.next;
-  }
-  return out;
+/** A card's own thread before anything is said in it: the card, open at its head until answered. */
+function cardThread(card: DecisionCard): ThreadSummary {
+  const open = isOpenCard(card) ? card.id : null;
+  return {
+    key: `card:${card.id}`,
+    about: { kind: "card", id: card.id },
+    title: card.title,
+    needsYou: !!open,
+    openCardId: open,
+    unseen: 0,
+    messages: 0,
+    lastAt: card.createdAt ?? null,
+    lastMessageId: null,
+    preview: "",
+    cleared: false,
+    who: null,
+    done: !!card.answer,
+    waiting: false
+  };
 }
 
 /** The operator's newest message since the room opened (or the one in flight), and the answer in its thread. */
@@ -374,26 +417,6 @@ export function ThreadRow({
         <button type="button" className="btn thread-merge" disabled={merging === merge.url} onClick={() => onMerge(merge)} aria-label={`Merge ${merge.title}`}>
           Merge
         </button>
-      )}
-    </div>
-  );
-}
-
-/** An opened thread's messages, oldest first, right under its row. */
-function ThreadMessages({ t, messages, project, people, cards }: { t: ThreadSummary; messages: ConversationMessage[]; project: FullProject; people: Persona[]; cards: Map<string, DecisionCard> }) {
-  // A question still open in it is drawn once, as its card at the top, not again where it was raised.
-  const open = t.openCardId ? cards.get(t.openCardId) : undefined;
-  const rest = open ? new Map([...cards].filter(([id]) => id !== open.id)) : cards;
-  if (messages.length === 0 && !open) return null;
-  return (
-    <div className="thread-body stack">
-      {open && <ThreadCard card={open} asker={askerOf(t, open, project)} people={people} />}
-      {messages.length > 0 && (
-        <ol className="msgs thread-msgs" role="list">
-          {messages.map((m) => (
-            <Message key={m.id} message={m} project={project} people={people} cards={rest} anchor={false} />
-          ))}
-        </ol>
       )}
     </div>
   );
@@ -483,15 +506,6 @@ function UndoGlyph() {
   return (
     <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M5.5 3 L2.5 6 L5.5 9 M2.5 6 H10 Q13.5 6 13.5 9.5 Q13.5 13 10 13 H6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** → : where the words just sent went. */
-function RouteGlyph() {
-  return (
-    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M2.5 8 H13 M9 4 L13 8 L9 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
