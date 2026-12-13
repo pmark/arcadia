@@ -4072,6 +4072,7 @@ span.learned-mark {
 }
 .checklist-item[data-state="todo"] .checklist-mark {
   color: var(--color-ink-secondary);
+}
 
 /* One-tap answers (client/answerSoon.ts): the chosen answer waits with Undo while a thin bar runs out. */
 .answer-soon {

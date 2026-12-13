@@ -191,7 +191,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
   const withProgress = (task: LoopTask): LoopTask => {
-    if (task.status !== "running" || !api.taskProgress) return task;
+    // Transcripts are read only where task sessions are on (ARCADIA_TASK_SESSIONS=1).
+    if (task.status !== "running" || !opts.sessions || !api.taskProgress) return task;
     try {
       const progress = api.taskProgress(task);
       return progress ? { ...task, progress } : task;

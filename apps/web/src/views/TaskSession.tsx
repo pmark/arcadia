@@ -129,7 +129,8 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
         read.state === "error" ? <Failed error={read.error} /> : <Reading what="the session" />
       ) : (
         <>
-          {read.data.checklist && <ChecklistList items={read.data.checklist} who={who} />}
+          {/* Steps describe work under way; a finished session's last list would read as still going. */}
+          {read.data.running && read.data.checklist && <ChecklistList items={read.data.checklist} who={who} />}
           <SessionBody session={read.data} who={who} people={people} slug={slug} task={task} />
         </>
       )}
