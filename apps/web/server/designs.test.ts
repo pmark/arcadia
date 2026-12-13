@@ -22,6 +22,8 @@ describe("designs from docs/design", () => {
     expect(designState("Chosen by the operator")).toBe("chosen");
     expect(designState("")).toBe("exploring");
     expect(designState("Approved by the operator (Decision 0123).")).toBe("chosen");
+    expect(designState("Decision needed: which layout")).toBe("choosing");
+    expect(designState("Built a prototype; for your review.")).toBe("choosing");
     expect(designState("not accepted")).toBe("exploring");
     expect(designState("Not building yet; waiting for the operator")).toBe("choosing");
     expect(designState("Chosen, to be built next.")).toBe("chosen");

@@ -396,6 +396,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         source: { kind: "coordinator" }
       };
       plan.acceptance = acceptance;
+      if (empty && !empty.outcome.trim()) empty.outcome = draft.outcome;
       if (!empty) p.plans.push(plan);
       let previous: string | null = null;
       steps.forEach((step, i) => {

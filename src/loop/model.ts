@@ -165,6 +165,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   const plan = empty ?? addPlan(project, { title, outcome: input.outcome, module: input.module ?? null }, now);
   if (empty) {
     if (!empty.outcome.trim()) empty.outcome = input.outcome;
+    if (input.module && !empty.moduleId) empty.moduleId = resolveModule(project, input.module, true)?.id ?? null;
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;

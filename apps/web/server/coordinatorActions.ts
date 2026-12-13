@@ -125,6 +125,14 @@ export function checkQuote(quote: unknown, operatorWords: string): string | null
 /** How many earlier messages a logged problem carries. */
 const PROBLEM_TURNS = 12;
 
+/**
+ * A list line without its bullet or number: "- x", "-x", "1. x", "1.x" and "2) x" lose the marker;
+ * "-1 errors" and "1.5x faster" keep theirs (a marker counts only before a space or a letter).
+ */
+export function unbullet(line: string): string {
+  return line.replace(/^\s*(?:[-*•]|\d+[.)])(?=\s|\p{L})\s*/u, "").trim();
+}
+
 /** One message as a line of a logged problem: who, then its words and the records it points to. */
 function excerptLine(m: ConversationMessage): string {
   const who = m.from.kind === "operator" ? "Operator" : m.from.kind === "persona" ? personaName(m.from.persona) : "Arcadia";
@@ -321,7 +329,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
           const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
           if (who && !TASK_WORKERS.includes(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
-          const criteria = acceptance.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+          const criteria = acceptance.split(/\n/).map((line) => unbullet(line)).filter(Boolean);
           // The worker gets the operator's whole message as the ask, not only the quoted words.
           const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
           const name = personaName(task.persona);
@@ -408,7 +416,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             if (typeof options !== "string") throw new Error("options is required: two to four lines of \"Label: what happens\".");
             const parsed = options
               .split(/\n/)
-              .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
+              .map((line) => unbullet(line))
               .filter(Boolean)
               .map((line) => {
                 const at = line.indexOf(":");
@@ -460,7 +468,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
             if (typeof outcome !== "string" || !outcome.trim()) throw new Error("outcome is required: one sentence on why the plan exists.");
             const lines = (text: unknown) =>
-              typeof text === "string" ? text.split(/\n/).map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean) : [];
+              typeof text === "string" ? text.split(/\n/).map((line) => unbullet(line)).filter(Boolean) : [];
             const checks = lines(done_when);
             if (checks.length === 0) throw new Error("done_when is required: one observable check per line.");
             const parsed = lines(steps).map((line, i) => {
@@ -644,7 +652,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
 export function parseInstructionLines(text: string): { text: string; command?: string; link?: string }[] {
   return text
     .split(/\n/)
-    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
+    .map((line) => unbullet(line))
     .filter(Boolean)
     .map((line) => {
       const [head, ...rest] = line.split(/\s+\|\s+/);

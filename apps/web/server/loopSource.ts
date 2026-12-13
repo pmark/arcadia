@@ -365,7 +365,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (/is already here/.test(message)) throw new OperatorError("conflict", message);
           // A store failure (a locked or unwritable file) isn't the draft's fault: say the loop couldn't take it.
           const code = (error as { code?: unknown } | null)?.code;
-          if (typeof code === "string" && /^E[A-Z]+$/.test(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
+          if (typeof code === "string" && STORE_ERRORS.has(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
           throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
         }
       }),
@@ -603,6 +603,9 @@ function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): Lo
   const state = { enabled: s.enabled, killed: s.killed, flag: s.flag };
   return { ...state, on: s.enabled && !s.killed, line: loopSwitchLine(state) };
 }
+
+/** File-system failures a retry can clear: the store was busy, full or not writable for now. */
+const STORE_ERRORS: ReadonlySet<string> = new Set(["EBUSY", "EAGAIN", "EACCES", "EPERM", "ENOSPC", "EROFS", "EMFILE", "ENFILE", "EIO", "EEXIST"]);
 
 function guard<T>(fn: () => T): T {
   try {
