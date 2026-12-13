@@ -2668,8 +2668,8 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `run` | Run a tick every few minutes until stopped (`--every <minutes>`, `--provider`, `--worker`). |
 | `discord <on\|off>` | Send each digest as one short Discord ping with one link (`--channel`, `--app-url`). |
 | `notify [status]` | Show which phone notification backends (ntfy, Pushover) are on; all are off by default. |
-| `notify ntfy <on\|off>` | Send pings to the ntfy app; on picks a private random topic unless you name one (`--topic`, `--new-topic`, `--server`, `--app-url`; a protected topic's token goes in `ARCADIA_NTFY_TOKEN`). |
-| `notify pushover <on\|off>` | Send pings to the Pushover app (`--app-url`); keys `ARCADIA_PUSHOVER_USER` and `ARCADIA_PUSHOVER_TOKEN` come from the environment or `~/.config/arcadia/secrets.env` (chmod 600), never the command line. |
+| `notify ntfy <on\|off>` | Send pings to the ntfy app; on picks a private random topic unless you name one (`--topic`, `--new-topic`, `--server`, `--token`, `--app-url`). |
+| `notify pushover <on\|off>` | Send pings to the Pushover app (`--user`, `--token`, `--app-url`). |
 | `notify test` | Send one test ping through every backend that is on (`--message`). |
 | `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--provider`, `--worker`). |
 | `board [show]` | List the Focus Board's steps and their status. |
