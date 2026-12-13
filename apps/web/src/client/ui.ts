@@ -29,6 +29,7 @@ export function useUi(): Ui {
       subs.add(f);
       return () => subs.delete(f);
     },
+    () => state,
     () => state
   );
 }

@@ -585,6 +585,8 @@ export interface ConversationMessage {
   parts: MessagePart[];
   /** The thread it belongs to (contract/threads.ts threadKey). Older messages have none; their thread is inferred when drawn. */
   about?: About;
+  /** The thread it is drawn in (its key and title), filled by GET conversation for every message, older ones too. */
+  thread?: { key: string; title: string };
 }
 
 export interface Persona {

@@ -6,7 +6,7 @@
  * kept per operator in threads.jsonl, so a seen mark made on the phone is seen
  * on the big screen too.
  */
-import { OperatorError, isOpenCard, type About, type BoardStep, type ConversationMessage, type DecisionCard, type LoopTask } from "./operator.ts";
+import { OperatorError, isOpenCard, type About, type BoardStep, type ConversationMessage, type DecisionCard, type LoopTask, type PersonaId } from "./operator.ts";
 
 /** card:<id>, task:<id>, step:<CODE> or topic:<id>. */
 export type ThreadKey = string;
@@ -165,6 +165,12 @@ export interface ThreadSummary {
   preview: string;
   /** The operator put it away and nothing new has happened since. */
   cleared: boolean;
+  /** Who it is with: the newest crew member who spoke in it, else the task's or step's persona. */
+  who: PersonaId | null;
+  /** Its subject is finished: the task done or set aside, the card answered, the step done. Topics never are. */
+  done: boolean;
+  /** Its task waits to start (ready, not run yet). */
+  waiting: boolean;
 }
 
 export interface ThreadPage {
@@ -222,6 +228,37 @@ function words(m: ConversationMessage, cards: DecisionCard[]): string {
   return clip(text.replace(/\s+/g, " ").trim());
 }
 
+function stepOf(about: About, ctx: Pick<ThreadContext, "steps">): BoardStep | undefined {
+  return about.kind === "step" ? ctx.steps?.find((s) => s.code.toUpperCase() === about.code) : undefined;
+}
+
+function taskOf(about: About, ctx: ThreadContext): LoopTask | undefined {
+  const id = about.kind === "task" ? about.id : about.kind === "card" ? ctx.cards.find((c) => c.id === about.id)?.taskId : stepOf(about, ctx)?.taskId;
+  return id ? ctx.tasks.find((t) => t.id === id) : undefined;
+}
+
+/** The newest crew member who spoke in the thread, else whoever holds its task or step. */
+function whoOf(about: About, list: ConversationMessage[], ctx: ThreadContext): PersonaId | null {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const from = list[i].from;
+    if (from.kind === "persona") return from.persona;
+  }
+  return taskOf(about, ctx)?.persona ?? stepOf(about, ctx)?.persona ?? null;
+}
+
+function doneOf(about: About, openCardId: string | null, ctx: ThreadContext): boolean {
+  if (openCardId) return false;
+  if (about.kind === "card") return !!ctx.cards.find((c) => c.id === about.id)?.answer;
+  if (about.kind === "task") {
+    const t = taskOf(about, ctx);
+    return !!t && (t.withdrawn === true || t.status === "done" || t.status === "skipped");
+  }
+  if (about.kind === "step") return !!stepOf(about, ctx)?.doneAt;
+  return false;
+}
+
+const waitingOf = (about: About, openCardId: string | null, ctx: ThreadContext) => !openCardId && about.kind === "task" && taskOf(about, ctx)?.status === "ready";
+
 /** Every thread of one Project, before ordering and paging. */
 export function summarizeThreads(ctx: ThreadContext): ThreadSummary[] {
   const keys = threadsOf(ctx.messages, { tasks: ctx.tasks, moves: ctx.marks.moves });
@@ -250,7 +287,10 @@ export function summarizeThreads(ctx: ThreadContext): ThreadSummary[] {
       lastAt: last?.at ?? ctx.marks.topics.get(key)?.at ?? null,
       lastMessageId: last?.id ?? null,
       preview: last ? words(last, ctx.cards) : "",
-      cleared: !!clearedUpTo && !openCardId && (!last || last.at <= clearedUpTo)
+      cleared: !!clearedUpTo && !openCardId && (!last || last.at <= clearedUpTo),
+      who: whoOf(about, list, ctx),
+      done: doneOf(about, openCardId, ctx),
+      waiting: waitingOf(about, openCardId, ctx)
     };
   });
 }
@@ -265,6 +305,27 @@ export function listThreads(ctx: ThreadContext, opts: ThreadListOptions = {}): T
     .sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || (b.lastAt ?? "").localeCompare(a.lastAt ?? "") || a.key.localeCompare(b.key));
   const threads = all.slice(start, start + limit);
   return { threads, next: start + limit < all.length ? String(start + limit) : null, total: all.length };
+}
+
+/** Marks with nothing in them, for a host that keeps no ledger. */
+export function noMarks(): ThreadMarks {
+  return { topics: new Map(), seen: new Map(), cleared: new Map(), moves: new Map() };
+}
+
+/**
+ * Every message with its thread's key and title (GET conversation), so no
+ * client works threads out for itself. Placed over the whole conversation,
+ * before about, before or limit narrow it.
+ */
+export function withThreads(messages: ConversationMessage[], ctx: Omit<ThreadContext, "messages">): ConversationMessage[] {
+  const keys = threadsOf(messages, { tasks: ctx.tasks, moves: ctx.marks.moves });
+  const titles = new Map<ThreadKey, string>();
+  return messages.map((m) => {
+    const key = keys.get(m.id) ?? GENERAL_KEY;
+    let title = titles.get(key);
+    if (title === undefined) titles.set(key, (title = titleOf(parseThreadKey(key)!, { ...ctx, messages })));
+    return { ...m, thread: { key, title } };
+  });
 }
 
 /** One thread's messages, oldest first. */
@@ -312,7 +373,23 @@ export function threadVerbs(deps: {
     const found = summarizeThreads(ctx).find((t) => t.key === key);
     if (found) return found;
     const about = parseThreadKey(key)!;
-    return { key, about, title: titleOf(about, ctx), needsYou: !!openCardOf(about, ctx), openCardId: openCardOf(about, ctx), unseen: 0, messages: 0, lastAt: null, lastMessageId: null, preview: "", cleared: false };
+    const openCardId = openCardOf(about, ctx);
+    return {
+      key,
+      about,
+      title: titleOf(about, ctx),
+      needsYou: !!openCardId,
+      openCardId,
+      unseen: 0,
+      messages: 0,
+      lastAt: null,
+      lastMessageId: null,
+      preview: "",
+      cleared: false,
+      who: whoOf(about, [], ctx),
+      done: doneOf(about, openCardId, ctx),
+      waiting: waitingOf(about, openCardId, ctx)
+    };
   };
   return {
     threads: async (slug: string, opts?: ThreadListOptions) => listThreads(await ctxOf(slug), opts),

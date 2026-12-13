@@ -22,7 +22,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 |---|---|
 | Focus (`#/`, the home screen) | The Focus Board: one "Do this next" step in front (a card waiting on you first), then each project's steps in order with their live status and latest news. Agent steps have a Launch button; your own steps open (`#/board/:code`) as numbered instructions with big tick buttons, Copy buttons for anything to paste, links to where to do it, and "Read step N aloud". Ticks are saved, so a step can be finished in pieces |
 | Portfolio (`#/projects`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
-| Project (`#/p/:slug`) | The Project's one conversation with its coordinator (Signal, later Relay), cards inline where raised; beside it the map: module → proposal / plan → task, each plan drawn as a route of stops |
+| Project (`#/p/:slug`) | The room (`views/Room.tsx`): a glyph head, a condensed list of threads that need you or are still going on (52-unit rows; the first question opens in place as its card; `⌄ N` adds 10 up to 25; ≡ opens All threads), then the composer. Only the pair just sent shows; Views › History (`#/p/:slug/history`) holds the whole conversation with Find. Screens: `docs/design/room/screens/` |
 | Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
 | Docs tab | The Project's `docs/` as its index file groups it |
 | Crew tab | Persona insignia and what each one holds now |

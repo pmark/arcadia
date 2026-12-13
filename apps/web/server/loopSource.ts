@@ -53,7 +53,7 @@ import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
 import { withCards } from "../src/contract/conversation.ts";
-import { checkThreadKey, foldMarks, messagesIn, threadVerbs } from "../src/contract/threads.ts";
+import { checkThreadKey, foldMarks, noMarks, threadVerbs, withThreads } from "../src/contract/threads.ts";
 import { ThreadStore } from "./threads.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
@@ -238,6 +238,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     // An older loop's view has no refresh times.
     return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState };
   };
+  /** A Project's board steps, for naming its step threads; none when the board can't be read (a step's thread is then titled by its code). */
+  const projectSteps = (slug: string): BoardStep[] => {
+    try {
+      return readBoard().steps.filter((s) => s.project === slug);
+    } catch {
+      return [];
+    }
+  };
   const stepOf = (code: string): BoardStep => {
     const step = readBoard().steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
@@ -331,13 +339,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         Promise.resolve().then(() => {
           const p = project(slug);
           const cards = api.listCards({ project: slug });
-          let steps: BoardStep[] = [];
-          try {
-            steps = readBoard().steps.filter((s) => s.project === slug);
-          } catch {
-            // Without the board, a step's thread is titled by its code.
-          }
-          return { messages: withCards(conversations.read(slug), cards, slug), tasks: p.tasks, cards, steps };
+          return { messages: withCards(conversations.read(slug), cards, slug), tasks: p.tasks, cards, steps: projectSteps(slug) };
         }),
       events: () => threads.read(),
       append: (event) => threads.append(event),
@@ -347,8 +349,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     conversation: (slug, o) =>
       Promise.resolve().then(() => {
         const p = project(slug);
-        let list = withCards(conversations.read(slug), api.listCards({ project: slug }), slug);
-        if (o?.about) list = messagesIn(checkThreadKey(o.about), list, { tasks: p.tasks, moves: threads ? foldMarks(threads.read(), slug).moves : undefined });
+        const cards = api.listCards({ project: slug });
+        const marks = threads ? foldMarks(threads.read(), slug) : noMarks();
+        // Every message carries its thread, placed over the whole conversation before it is narrowed.
+        let list = withThreads(withCards(conversations.read(slug), cards, slug), { tasks: p.tasks, cards, steps: projectSteps(slug), marks });
+        if (o?.about) {
+          const key = checkThreadKey(o.about);
+          list = list.filter((m) => m.thread?.key === key);
+        }
         if (o?.before) {
           const i = list.findIndex((m) => m.id === o.before);
           if (i >= 0) list = list.slice(0, i);

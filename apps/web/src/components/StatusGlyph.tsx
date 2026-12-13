@@ -1,7 +1,8 @@
 import type { Status } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 
-export type GlyphSize = "sm" | "md" | "lg" | "xl";
+/** xs is the room's 18-unit insignia plate (a thread row's "who"). */
+export type GlyphSize = "xs" | "sm" | "md" | "lg" | "xl";
 
 /**
  * DESIGN.md §3 status vocabulary: one shape + colour role per state, with the

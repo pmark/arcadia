@@ -264,7 +264,7 @@ export function DecisionCardView({
  * Undo, and a bar that runs out. Undo takes focus, so a keyboard or screen
  * reader is one key from taking it back.
  */
-function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<typeof usePendingAnswer>>; cardId: string }) {
+export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<typeof usePendingAnswer>>; cardId: string }) {
   const undo = useRef<HTMLButtonElement>(null);
   const waiting = state.kind === "waiting";
   useEffect(() => {

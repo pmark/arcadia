@@ -8,8 +8,10 @@ import { go, href, type Sheet, type Tab } from "../client/router.ts";
 import { projectHealth } from "../design/status.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
-import { StatusPair } from "../components/StatusGlyph.tsx";
-import { Conversation } from "./Conversation.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { STATUS_WORD } from "../design/status.ts";
+import { History } from "./Conversation.tsx";
+import { Room } from "./Room.tsx";
 import { PlansList } from "./Plans.tsx";
 import { DocsList } from "./Docs.tsx";
 import { Crew } from "./Crew.tsx";
@@ -19,21 +21,24 @@ import { LearnedList, SparkGlyph, useLearnedCount } from "./Learned.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null };
 
+/** Views that a route opens straight into the views pane (Plans opens only when chosen). */
+const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "history";
+
 /**
- * A Project is a room: the one conversation with its coordinator. The map of
- * what's being built, its docs and its crew open from the room's views menu,
- * beside the conversation on a desk and in its place on a phone (beta 1 keeps
- * the room to the conversation by default).
+ * A Project is a room (views/Room.tsx): its head, a condensed list of the
+ * threads that need the operator, and the composer. The plans, docs, crew,
+ * what has been learned and the whole conversation (History) open from the
+ * room's views menu, beside the room on a desk and in its place on a phone.
  */
 export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: Sheet }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   const { run, busy, error: pauseError } = useWrite();
-  // The conversation alone until a view is opened; then a desk shows both and a phone shows the view.
-  const [pane, setPane] = useState<"talk" | "map">(tab === "docs" || tab === "crew" || tab === "learned" ? "map" : "talk");
-  // Docs, Crew and Learned live in the map pane: a route to them shows that pane.
+  // The room alone until a view is opened; then a desk shows both and a phone shows the view.
+  const [pane, setPane] = useState<"talk" | "map">(inPane(tab) ? "map" : "talk");
+  // Docs, Crew, Learned and History live in the views pane: a route to them shows that pane.
   useEffect(() => {
-    if (tab === "docs" || tab === "crew" || tab === "learned") setPane("map");
+    if (inPane(tab)) setPane("map");
   }, [tab]);
   // Opening a view moves focus to its tabs; closing it returns focus to the Views button.
   // Every explicit choice moves focus once it has drawn, whether or not the pane changed.
@@ -55,7 +60,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
   useEffect(() => {
     const on = (e: Event) => {
       const talk = (e as CustomEvent<"talk" | "map">).detail === "talk";
-      if (talk && (tab === "docs" || tab === "crew" || tab === "learned")) go({ name: "project", slug, tab: "map", sheet });
+      if (talk && inPane(tab)) go({ name: "project", slug, tab: "map", sheet });
       setPane(talk ? "talk" : "map");
     };
     window.addEventListener("arcadia:pane", on);
@@ -76,8 +81,11 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
         </span>
         <div className="grow">
           <h1 className="t-title project-title">{p.title}</h1>
-          <StatusPair status={health} size="sm" word={p.settings.paused ? "Paused" : undefined} />
         </div>
+        {/* Health is a glyph; its word is its name. */}
+        <span className="project-health" title={p.settings.paused ? "Paused" : STATUS_WORD[health]}>
+          <StatusGlyph status={health} size="md" label={p.settings.paused ? "Paused" : STATUS_WORD[health]} />
+        </span>
         <MemoryChip slug={slug} people={crew} onOpen={() => setPane("map")} />
         <button
           type="button"
@@ -94,8 +102,8 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
       </header>
       {pauseError && <Failed error={pauseError} />}
 
-      <section aria-label="Conversation" className="pane-talk">
-        <Conversation key={p.slug} project={p} people={crew} />
+      <section aria-label="Room" className="pane-talk">
+        <Room key={p.slug} project={p} people={crew} />
       </section>
 
       {pane === "map" && (
@@ -121,6 +129,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           {tab === "docs" && <DocsList slug={slug} />}
           {tab === "crew" && <Crew project={p} people={crew} />}
           {tab === "learned" && <LearnedList slug={slug} />}
+          {tab === "history" && <History project={p} people={crew} />}
         </aside>
       )}
 
@@ -169,22 +178,21 @@ function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[];
   );
 }
 
-const VIEWS = ["map", "docs", "crew", "learned"] as const;
-const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned" };
+const VIEWS = ["map", "docs", "crew", "learned", "history"] as const;
+const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", history: "History" };
 
-/** The room's other views, one button away: the plans, the docs, the crew, what has been learned. */
-function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
+/** The room's other views, one button away: the plans, the docs, the crew, what has been learned, the whole conversation. */
+export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew and learned" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned and history" title="Views" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
         </svg>
-        <span aria-hidden="true">Views</span>
       </button>
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack views-panel" role="group" aria-label="Views">

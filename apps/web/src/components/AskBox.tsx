@@ -44,14 +44,17 @@ export interface AskBoxProps {
   projectTitle?: string;
   /** A Project's title, to say where a worked-out message went. */
   titleOf?: (slug: string) => string;
-  placeholder: string;
+  /** Words inside the empty field; the room leaves it empty. */
+  placeholder?: string;
+  /** The field's accessible name, when the default ("Message Rowan in …") isn't right. */
+  label?: string;
   field?: RefObject<HTMLTextAreaElement | null>;
   /** The id of the textarea, for an outside label. */
   id?: string;
   rows?: number;
 }
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, projectTitle, titleOf, placeholder, field, id, rows = 2 }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2 }: AskBoxProps) {
   const { send, busy } = useTalk();
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
@@ -259,7 +262,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
         }}
       >
         <label className="sr-only" htmlFor={id ?? `${uid}-say`}>
-          {about && aboutLabel ? `Ask ${name} about ${aboutLabel}` : slug ? `Message ${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `Message ${name}; it works out the Project`}
+          {label ?? (about && aboutLabel ? `Ask ${name} about ${aboutLabel}` : slug ? `Message ${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `Message ${name}; it works out the Project`)}
         </label>
         {canPicture && (
           <>
