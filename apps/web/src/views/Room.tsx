@@ -12,7 +12,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
-import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
+import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
 import { Message, Streaming } from "./Conversation.tsx";
 import type { FullProject } from "./Project.tsx";
 
@@ -62,6 +62,8 @@ export function RoomView({
   const coordinator = useCoordinatorStatus(useOverHttp());
   const pending = useTurn(slug, said);
   const [open, setOpen] = useState<string | null>(null);
+  // The row the open thread holds while open (design/room.ts roomThreads).
+  const [openAt, setOpenAt] = useState<number | null>(null);
   const [limit, setLimit] = useState(ROOM_FIRST);
   const [all, setAll] = useState(false);
   const [undo, setUndo] = useState<ThreadSummary | null>(null);
@@ -79,7 +81,9 @@ export function RoomView({
   useEffect(() => {
     if (!here || landed.current === here) return;
     landed.current = here;
-    setOpen(threadKey(here.about));
+    const key = threadKey(here.about);
+    setOpen(key);
+    setOpenAt(placeFor(key));
   }, [here]);
   // The way back is for this visit: leaving the room drops it (deferred, so a development remount keeps it).
   useEffect(() => {
@@ -99,6 +103,8 @@ export function RoomView({
     if (!open || seen.current === open || !source.markThreadSeen) return;
     const t = byKey.get(open);
     if (!t) return;
+    // Opened before it was listed: hold its row now, before the seen mark moves it.
+    if (openAt === null) setOpenAt(placeFor(open));
     seen.current = open;
     void source.markThreadSeen(slug, open, seenMark(t)).then(bump, () => {});
   });
@@ -110,16 +116,33 @@ export function RoomView({
     if (shut?.done && source.unmarkThreadSeen) setUndo(shut);
     seen.current = null;
     setOpen(closing ? null : t.key);
+    setOpenAt(closing ? null : placeFor(t.key));
   };
   const putBack = (t: ThreadSummary) => {
     setUndo(null);
     void source.unmarkThreadSeen?.(slug, t.key).then(bump, () => {});
   };
 
+  // The row a thread holds while open (design/room.ts roomThreads): the row it
+  // is drawn at, counted without an open thread that leaves as it closes; one
+  // not on screen comes up to the first row its block allows; one not listed
+  // yet is placed once it is (the seen effect above).
+  const placeFor = (key: string): number | null => {
+    const leaving = open && open !== key && !roomThreads(summaries).some((x) => x.key === open) ? open : null;
+    const drawn = rows.filter((x) => x.key !== leaving);
+    const i = drawn.findIndex((x) => x.key === key);
+    if (i >= 0 && i < page.shown) return i;
+    return byKey.has(key) ? 0 : null;
+  };
+
   const cardsById = new Map(cards.map((c) => [c.id, c]));
-  const rows = roomThreads(summaries, open);
-  const { shown, more } = roomPage(rows.length, limit);
-  const firstAsk = rows.find((t) => asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
+  const rows = roomThreads(summaries, open, openAt);
+  const page = roomPage(rows.length, limit);
+  // The open thread is always drawn, even when the questions above it fill the rows shown (up to ROOM_MAX).
+  const shown = Math.min(Math.max(page.shown, open ? rows.findIndex((t) => t.key === open) + 1 : 0), Math.max(page.shown, ROOM_MAX));
+  const more = Math.max(0, Math.min(ROOM_STEP, Math.min(rows.length, ROOM_MAX) - shown));
+  // The first question opens in place as its card; an open thread is drawn as its row and messages instead.
+  const firstAsk = rows.find((t) => t.key !== open && asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
   const calm = !rows.some((t) => t.needsYou);
   const working = [...new Set(project.tasks.filter((t) => t.status === "running").map((t) => t.persona))];
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
@@ -262,6 +285,7 @@ export function RoomView({
             setAll(false);
             seen.current = null;
             setOpen(t.key);
+            setOpenAt(placeFor(t.key));
           }}
         />
       )}
