@@ -121,7 +121,7 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date): O
   const allChecks: CriterionCheck[] = [];
   const steps: CloseoutStep[] = tasks.map((task) => {
     const { report, links } = task.status === "skipped" ? { report: undefined, links: [] } : lastReport(task);
-    const reported = (report?.checks ?? []).map((check) => ({ ...check, criterion: check.criterion.replace(/^\d+[.)]\s*/, "") }));
+    const reported = (report?.checks ?? []).map((check) => ({ ...check, criterion: check.criterion.replace(/^\d+[.)]\s+/, "") }));
     allChecks.push(...reported);
     return {
       taskId: task.id,
@@ -160,15 +160,18 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date): O
 }
 
 /**
- * Writes the plan's close-out once, and opens one exploring proposal per
- * deferred idea in the plan's module. A plan that already has one keeps it.
+ * Writes the plan's close-out, and opens one exploring proposal per deferred
+ * idea in the plan's module. A plan that closes again (a step resumed after
+ * it closed) gets a fresh close-out; ideas it already saved aren't saved twice.
  */
 export function closePlan(project: LoopProject, plan: LoopPlan, at: Date): PlanCloseout {
-  if (plan.closeout) return plan.closeout;
   const built = buildCloseout(project, plan, at);
   const stamp = at.toISOString();
-  const proposalIds: string[] = [];
+  const earlier = plan.closeout;
+  const proposalIds = [...(earlier?.proposalIds ?? [])];
+  const known = new Set(earlier?.deferred ?? []);
   for (const idea of built.deferred) {
+    if (known.has(idea)) continue;
     const id = `prop_${randomBytes(5).toString("hex")}`; // model.ts newId; not imported, as model.ts imports this file
     project.proposals.push({
       id,
@@ -182,6 +185,6 @@ export function closePlan(project: LoopProject, plan: LoopPlan, at: Date): PlanC
     });
     proposalIds.push(id);
   }
-  plan.closeout = { ...built, proposalIds };
+  plan.closeout = { ...built, deferred: [...new Set([...(earlier?.deferred ?? []), ...built.deferred])], proposalIds };
   return plan.closeout;
 }

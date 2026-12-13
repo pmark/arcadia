@@ -61,7 +61,7 @@ describe("reporting finished work", () => {
 
     await reporter.check();
     expect(reports).toHaveLength(0);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ since: "2026-12-11T17:15:00.000Z", reported: ["a0"] });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ since: "2026-12-11T17:15:00.000Z", reported: ["a0"], closed: [] });
 
     // The worker finishes with a pull request.
     Object.assign(live, { status: "done" });
@@ -77,6 +77,29 @@ describe("reporting finished work", () => {
     expect(reports[1].fallback).toBe(`Ellis finished “Fix the email”. ${PR} is yours to decide.`);
     expect(reports[1].verbs).toEqual(["raise_card"]);
     expect(reports[1].parts).toEqual([{ kind: "ref", ref: { kind: "task", id: "t1" } }]);
+  });
+
+  it("reports a plan's close-out once, on its own, when the plan closes after its last ending", async () => {
+    const step = task({ status: "done", pendingMerges: [PR] });
+    const p = project([step]);
+    const reports: CoordinatorReport[] = [];
+    const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
+    const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T17:15:00Z") });
+    await reporter.check();
+    // The PR merges later and the plan closes.
+    const closeout = { closedAt: "2026-12-11T18:00:00Z", headline: "1 of 1 step done; 1 concern.", checks: [], steps: [], concerns: ["Fix the email: slow"], decisions: [], deferred: ["Add a footer"], proposalIds: ["prop_1"] };
+    Object.assign(p.plans[0], { status: "done", closeout });
+    await reporter.check();
+    await reporter.check();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].text).toContain("The plan “From the conversation” is finished: 1 of 1 step done; 1 concern.");
+    expect(reports[0].text).toContain("Saved as proposals for later: Add a footer");
+    expect(reports[0].parts).toEqual([{ kind: "ref", ref: { kind: "plan", id: "talk" } }]);
+    expect(reports[0].verbs).toEqual([]);
+    // Closing again (a step resumed) is news again.
+    Object.assign(p.plans[0], { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
+    await reporter.check();
+    expect(reports).toHaveLength(2);
   });
 
   it("reports Focus Board launches too, but never what ended before reporting began", async () => {

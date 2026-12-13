@@ -479,7 +479,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     });
   };
   const failedWords = causeWords(outcome.kind === "failed" ? outcome.cause : undefined, task.title);
-  const raiseFailed = (summary: string, recommended: "retry" | "skip") => store.updateCards((file) => raiseCard(file, {
+  const raiseFailed = (summary: string, recommended: "retry" | "skip" | null) => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
     title: failedWords.title, body: failedWords.line ? `${failedWords.line}\n${summary}` : summary, links,
     options: [
@@ -490,7 +490,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     ],
     recommended
   }, at)).card.id;
-  const raiseFailedShowing = (summary: string, recommended: "retry" | "skip"): string => {
+  const raiseFailedShowing = (summary: string, recommended: "retry" | "skip" | null): string => {
     const id = raiseFailed(summary, recommended);
     showArtifacts(id);
     return id;
@@ -545,7 +545,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const giveUp = outcome.retryable === false || notCode || byOperator || failedSince >= project.settings.maxAttempts || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      cardId = raiseFailedShowing(outcome.summary, outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry");
+      // A step to revise or an outside block: neither button is the answer by itself, so none is recommended.
+      const pick = outcome.cause === "spec" || outcome.cause === "blocked" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
+      cardId = raiseFailedShowing(outcome.summary, pick);
     } else {
       nextStatus = "ready";
     }

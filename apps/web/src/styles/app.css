@@ -3924,6 +3924,15 @@ span.learned-mark {
   flex: none;
 }
 /* A plan's "Done when": plain bullets (nothing verifies them yet). */
+.plan-checks {
+  margin: 0;
+  padding-left: var(--space-inset-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+
+/* A finished plan's "How it went" (Closeout.tsx): each check with its met glyph. */
 .closeout-checks {
   margin: 0;
   padding: 0;
@@ -3942,13 +3951,6 @@ span.learned-mark {
   align-items: flex-start;
 }
 
-.plan-checks {
-  margin: 0;
-  padding-left: var(--space-inset-card);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-gap-tight);
-}
 /* A design's first picture on its row: a small phone-shaped crop, picture before words. */
 .design-thumb {
   flex: none;

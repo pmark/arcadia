@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { settlePlanIfComplete } from "../src/loop/model.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
 import { parseWorkerOutcome } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -76,6 +77,7 @@ describe("worker reports", () => {
     expect(brief).toContain("The whole plan is done when: Invoices send");
     expect(brief).toMatch(/"report":\{"checks"/);
     expect(brief).toMatch(/cause: code .* spec .* intent .* or blocked/);
+    expect(brief).toContain("check that line too");
   });
 });
 
@@ -120,7 +122,7 @@ describe("failure causes", () => {
     const [card] = other.api.listCards({ open: true });
     expect(card?.title).toBe("Step needs changing: B");
     expect(card?.body).toMatch(/^The worker says this step's "Done when" is wrong/);
-    expect(card?.recommended).toBe("retry");
+    expect(card?.recommended).toBeNull();
   });
 
   it("recommends setting aside a step that asks for the wrong thing", async () => {
@@ -135,6 +137,26 @@ describe("failure causes", () => {
 });
 
 describe("plan close-out", () => {
+  it("rebuilds the close-out when a plan closes again, without saving an idea twice", () => {
+    const { api } = setup();
+    const { plan: made, tasks } = plan(api, ["A"]);
+    const project = api.getProject("ppn");
+    const p = project.plans.find((item) => item.id === made.id)!;
+    const t = project.tasks.find((item) => item.id === tasks[0].id)!;
+    t.status = "done";
+    t.attempts = [{ id: "a1", persona: "ellis", workerId: "w", startedAt: "x", endedAt: "y", outcome: "done", summary: "ok", links: [], report: { deferred: ["Idea one"] } }];
+    expect(settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"))).toBe(true);
+    expect(p.closeout?.headline).toBe("1 of 1 step done; no concerns; 1 idea saved for later.");
+    // Resumed: the plan runs again, and the new attempt has a concern and a second idea.
+    p.status = "approved";
+    t.attempts.push({ id: "a2", persona: "ellis", workerId: "w2", startedAt: "x", endedAt: "z", outcome: "done", summary: "ok", links: [], report: { concerns: ["Slow"], deferred: ["Idea one", "Idea two"] } });
+    expect(settlePlanIfComplete(project, p.id, new Date("2026-12-13T14:00:00Z"))).toBe(true);
+    expect(p.closeout).toMatchObject({ closedAt: "2026-12-13T14:00:00.000Z", concerns: ["A: Slow"], deferred: ["Idea one", "Idea two"] });
+    expect(p.closeout?.proposalIds).toHaveLength(2);
+    expect(project.proposals.filter((item) => item.title.startsWith("Idea"))).toHaveLength(2);
+  });
+
+
   it("writes planned against actual once when the last step settles, and saves deferred ideas as proposals", async () => {
     const { api, launcher, tick } = setup();
     const { plan: made } = plan(api, ["A", "B"]);
@@ -165,10 +187,9 @@ describe("plan close-out", () => {
     const idea = project.proposals.find((item) => item.id === closeout.proposalIds[0]);
     expect(idea).toMatchObject({ title: "Add a currency picker", status: "exploring", moduleId: closed.moduleId });
 
-    // Rowan's report of the last ending carries the close-out.
+    // Rowan's report of the ending names what wasn't met and what it did differently.
     const task = project.tasks[1];
-    const report = endingReport(task, task.attempts.at(-1) as never, [], [], project);
-    expect(report.text).toContain("This closed the plan “Billing v1”: 2 of 2 steps done; 1 concern; 1 idea saved for later.");
+    const report = endingReport(task, task.attempts.at(-1) as never, [], []);
     expect(report.text).toContain("Not fully met: “B works” (no)");
     expect(report.text).toContain("Did differently: Used the test gateway");
     expect(report.fallback).toContain("finished “B”, with concerns");

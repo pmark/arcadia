@@ -33,6 +33,8 @@ export interface TaskReporter {
 
 interface Ledger {
   reported: string[];
+  /** Plan close-outs already reported, as "<planId>@<closedAt>": a plan that closes again is news again. */
+  closed?: string[];
   /** Endings before this time were before reporting began (or before a kind of work joined it), so they are never news. */
   since: string;
 }
@@ -51,15 +53,16 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       const parsed = JSON.parse(readFileSync(opts.file, "utf8")) as Partial<Ledger>;
       // A ledger from before `since` existed: from now on is new; what ended before stays unreported.
       const since = typeof parsed.since === "string" ? parsed.since : now().toISOString();
-      return { reported: Array.isArray(parsed.reported) ? parsed.reported.filter((id): id is string => typeof id === "string") : [], since };
+      const strings = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
+      return { reported: strings(parsed.reported), closed: strings(parsed.closed), since };
     } catch {
-      return { reported: [], since: now().toISOString() };
+      return { reported: [], closed: [], since: now().toISOString() };
     }
   };
   const write = (ledger: Ledger) => {
     mkdirSync(dirname(opts.file), { recursive: true });
     const tmp = `${opts.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ since: ledger.since, reported: ledger.reported.slice(-KEEP) }, null, 2)}\n`, "utf8");
+    writeFileSync(tmp, `${JSON.stringify({ since: ledger.since, reported: ledger.reported.slice(-KEEP), closed: (ledger.closed ?? []).slice(-KEEP) }, null, 2)}\n`, "utf8");
     renameSync(tmp, opts.file);
   };
 
@@ -70,24 +73,34 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
     const ledger = read();
     if (!ledger) {
       // First run: what already ended was before this feature; only later endings are news.
-      write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)) });
+      write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)), closed: projects.flatMap(closedPlanKeys) });
       return;
     }
     write(ledger);
     const done = new Set(ledger.reported);
     const people = await opts.source.personas().catch(() => [] as Persona[]);
-    for (const project of projects) {
+    const closed = new Set(ledger.closed ?? []);
+    projects: for (const project of projects) {
       const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id) && (attempt.endedAt ?? "") >= ledger.since);
-      if (endings.length === 0) continue;
       const cards = await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]);
       for (const { task, attempt } of endings) {
         // A stop the operator pressed needs no report; they know.
         if (attempt.summary !== CANCELLED) {
-          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people, project));
-          if (result === "busy") break; // the operator is talking with Rowan; report after that turn
+          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people));
+          if (result === "busy") continue projects; // the operator is talking with Rowan; report after that turn
         }
         done.add(attempt.id);
         ledger.reported.push(attempt.id);
+        write(ledger);
+      }
+      // A plan closes when its last step settles, often when a PR merges long after the ending: its close-out is reported once, on its own.
+      for (const plan of closedPlans(project)) {
+        const key = closedKey(plan);
+        if (closed.has(key) || (plan.closeout?.closedAt ?? "") < ledger.since) continue;
+        const result = await opts.chat.report(project.slug, closeoutReport(plan));
+        if (result === "busy") continue projects;
+        closed.add(key);
+        ledger.closed = [...(ledger.closed ?? []), key];
         write(ledger);
       }
     }
@@ -120,7 +133,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const pullOf = (links: string[]) => links.filter((l) => /\/pull\/\d+/.test(l)).at(-1);
 
 /** The report turn for one ending: what happened, what to say, and the plain sentence if the coordinator can't. */
-export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[], project?: Pick<LoopProject, "plans">): CoordinatorReport {
+export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[]): CoordinatorReport {
   const who = people.find((p) => p.id === attempt.persona)?.name ?? attempt.persona;
   const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
   const pr = pullOf(attempt.links);
@@ -133,7 +146,6 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
     ...(summary ? [`${who}'s summary: ${summary}`] : []),
     ...(attempt.links.length ? [`Links: ${attempt.links.slice(0, 5).join(" ")}`] : []),
     ...reportFacts(attempt, who),
-    ...closeoutFacts(project, task),
     ...(card ? [`Open card ${card.id} (${card.kind}): “${card.title}”${card.options.length ? `; options: ${card.options.map((o) => o.label).join(", ")}` : ""}`] : []),
     `The task is now ${task.status}.`
   ];
@@ -172,13 +184,31 @@ function reportFacts(attempt: Attempt, who: string): string[] {
   return facts;
 }
 
-/** When this ending closed its plan: the close-out's headline and what it saved for later. */
-function closeoutFacts(project: Pick<LoopProject, "plans"> | undefined, task: LoopTask): string[] {
-  const plan = project?.plans.find((item) => item.id === task.planId);
-  const closeout = plan?.status === "done" ? plan.closeout : undefined;
-  if (!plan || !closeout) return [];
-  return [
-    `This closed the plan “${plan.title}”: ${closeout.headline}`,
+type ClosedPlan = LoopProject["plans"][number] & { closeout: NonNullable<LoopProject["plans"][number]["closeout"]> };
+
+/** Plans of the conversation's work (asked for there, or launched from the Focus Board) that closed with a close-out. */
+function closedPlans(project: Pick<LoopProject, "plans">): ClosedPlan[] {
+  return project.plans.filter((plan): plan is ClosedPlan => plan.status === "done" && plan.closeout !== undefined && (plan.source?.kind === "conversation" || plan.source?.kind === "board"));
+}
+
+const closedKey = (plan: ClosedPlan) => `${plan.id}@${plan.closeout.closedAt}`;
+const closedPlanKeys = (project: Pick<LoopProject, "plans">) => closedPlans(project).map(closedKey);
+
+/** The report turn for a plan that closed: its planned-against-actual headline, and what it saved for later. */
+export function closeoutReport(plan: ClosedPlan): CoordinatorReport {
+  const { closeout } = plan;
+  const facts = [
+    `The plan “${plan.title}” is finished: ${closeout.headline}`,
+    ...(closeout.concerns.length ? [`Concerns: ${closeout.concerns.map((line) => clip(line, 200)).join("; ")}`] : []),
+    ...(closeout.decisions.length ? [`Decisions: ${closeout.decisions.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.deferred.length ? [`Saved as proposals for later: ${closeout.deferred.map((line) => clip(line, 120)).join("; ")}`] : [])
   ];
+  const text = [
+    "The host reports: a plan in this Project's conversation has closed. This turn has no operator message, so don't start, stop, merge or answer anything.",
+    "",
+    ...facts,
+    "",
+    "Tell the operator in one or two sentences that it is finished and how it went, naming the concern that matters most, if any, and that ideas were saved for later, if any. Raise no card."
+  ].join("\n");
+  return { text, fallback: `“${plan.title}” is finished: ${closeout.headline}`, parts: [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], verbs: [] };
 }

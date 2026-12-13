@@ -201,8 +201,9 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
       {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
       {from && <span className="t-small muted">{from}</span>}
-      {plan.closeout && <Closeout slug={project.slug} closeout={plan.closeout} proposals={project.proposals} />}
-      {!plan.closeout && plan.acceptance && plan.acceptance.length > 0 && (
+      {/* A done plan shows how it went; one running again (a step resumed) shows its Done when as before. */}
+      {plan.status === "done" && plan.closeout && <Closeout slug={project.slug} closeout={plan.closeout} proposals={project.proposals} />}
+      {!(plan.status === "done" && plan.closeout) && plan.acceptance && plan.acceptance.length > 0 && (
         <section className="stack" aria-label="Done when">
           <h3 className="t-label" style={{ margin: 0 }}>
             Done when
