@@ -436,17 +436,15 @@ a {
 }
 .arcadia-mark-ring {
   fill: none;
-  stroke: #82b6ff;
-  stroke-width: 40;
+  stroke: var(--color-mark-ring);
   stroke-linecap: round;
 }
 .arcadia-mark-dot {
-  fill: #f07a4a;
+  fill: var(--color-mark-dot);
 }
 .arcadia-mark-ping path {
   fill: none;
-  stroke: #f07a4a;
-  stroke-width: 22;
+  stroke: var(--color-mark-dot);
   stroke-linecap: round;
   opacity: 0.6;
   transform-box: view-box;
@@ -457,11 +455,11 @@ a {
 }
 @media (prefers-reduced-motion: no-preference) {
   .arcadia-mark-ping path {
-    animation: arcadia-ping 1.2s var(--motion-ease-exit) infinite;
+    animation: arcadia-ping var(--motion-duration-ping) var(--motion-ease-exit) infinite;
   }
   .arcadia-mark-ping path + path {
     display: inline;
-    animation-delay: 0.6s;
+    animation-delay: calc(var(--motion-duration-ping) / 2);
   }
 }
 @keyframes arcadia-ping {

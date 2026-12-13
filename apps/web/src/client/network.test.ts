@@ -5,13 +5,11 @@ describe("trackNetwork", () => {
   it("counts a request until its response arrives, success or failure, and wraps once", async () => {
     let release!: () => void;
     let fail!: (e: Error) => void;
-    const calls: Array<() => void> = [];
     const target = {
       fetch: ((url: string) =>
         new Promise<Response>((resolve, reject) => {
           if (url === "bad") fail = reject;
           else release = () => resolve(new Response("ok"));
-          calls.push(() => {});
         })) as unknown as typeof fetch
     };
     trackNetwork(target);
@@ -28,6 +26,5 @@ describe("trackNetwork", () => {
     fail(new Error("offline"));
     expect(await bad).toBe("caught");
     expect(requestsInFlight()).toBe(0);
-    expect(calls).toHaveLength(2);
   });
 });

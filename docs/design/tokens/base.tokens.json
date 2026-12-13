@@ -237,6 +237,23 @@
         }
       }
     },
+    "mark": {
+      "$description": "Arcadia's own logo (dot over an open ring). Never themed and never status: Arcadia's signature where no portfolio brand is set, and the network ping.",
+      "dot": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.9412, 0.4784, 0.2902],
+          "hex": "#f07a4a"
+        }
+      },
+      "ring": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.5098, 0.7137, 1.0],
+          "hex": "#82b6ff"
+        }
+      }
+    },
     "brand": {
       "accent": {
         "$value": {
@@ -613,6 +630,13 @@
   "motion": {
     "duration": {
       "$type": "duration",
+      "ping": {
+        "$value": {
+          "value": 1200,
+          "unit": "ms"
+        },
+        "$description": "One network ping going out from the Arcadia mark's dot."
+      },
       "instant": {
         "$value": {
           "value": 80,

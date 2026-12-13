@@ -39,7 +39,8 @@ const subscribe = (fn: () => void) => {
 
 /**
  * True while requests are in flight, after `showAfterMs` (quick polls never
- * flash) and for at least `holdMs` once shown (one full ping, never a flicker).
+ * flash) and for at least `holdMs` once shown (one full ping, never a flicker;
+ * the default matches `motion.duration.ping`).
  */
 export function useNetworkBusy(showAfterMs = 250, holdMs = 1200): boolean {
   const busy = useSyncExternalStore(subscribe, () => inFlight > 0, () => false);
