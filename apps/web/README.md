@@ -24,6 +24,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 | Portfolio (`#/projects`) | The one card that needs you in front, the rest queued as chips, then every Project as a branded tile: mark, health glyph, a bar of task states, one sentence |
 | Project (`#/p/:slug`) | The room (`views/Room.tsx`): a glyph head, a condensed list of threads that need you or are still going on (52-unit rows; the first question opens in place as its card; `⌄ N` adds 10 up to 25; ≡ opens All threads), then the composer. Only the pair just sent shows; Views › History (`#/p/:slug/history`) holds the whole conversation with Find. Screens: `docs/design/room/screens/` |
 | Sheets | Task (acceptance criteria, persona, attempts, dependencies), plan (route, approve), proposal (promote to plan), doc |
+| Back (every place but the Portfolio) | `‹ Back` first in the header, and at the top-left of a routed sheet (which covers the header on a phone). It returns to the place this tab came from (`src/client/back.ts` keeps the trail; closing a sheet or the browser's back counts as a step back), or to the Portfolio when there is none. Its name says where: "Back to Private Practice Now". Typed text in a field with no draft of its own asks before leaving; mark a field's container `data-keeps-draft` when it keeps its own |
 | Docs tab | The Project's `docs/` as its index file groups it |
 | Crew tab | Persona insignia and what each one holds now |
 

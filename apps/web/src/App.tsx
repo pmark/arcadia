@@ -25,6 +25,7 @@ import { TalkProvider } from "./client/talk.tsx";
 import { ZEN } from "./client/labs.ts";
 import { setZenFull, useZenFull } from "./client/zen.ts";
 import { Zen } from "./views/Zen.tsx";
+import { BackButton } from "./components/BackButton.tsx";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -111,6 +112,8 @@ function Places() {
   const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   return (
     <nav className="places" aria-label="Places">
+      {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
+      <BackButton place={place} portfolio={p ?? null} />
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           <Mark brand={p?.brand ?? null} size="lg" fallback="arcadia" />
