@@ -542,7 +542,7 @@ export function createLab(opts: LabOptions): Lab {
         if (behind) did.push(behind);
         if (existsSync(dir)) throw new OperatorError("conflict", `There's already an experiment called ${req.name}.`);
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
-        if (branch.ok && branch.out !== "main") throw new OperatorError("conflict", `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.`);
+        if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
         writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
@@ -587,7 +587,7 @@ export function createLab(opts: LabOptions): Lab {
         const did: string[] = [];
         const from = join(lab.path, "experiments", req.name);
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
-        if (branch.ok && branch.out !== "main") throw new OperatorError("conflict", `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.`);
+        if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
         const behind = await sync(lab.path);
         if (behind) did.push(behind);
         if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${req.name}.`);

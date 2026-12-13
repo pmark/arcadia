@@ -13,7 +13,7 @@ import { operatorAppHandler } from "./host.ts";
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 /** A host: a projects root, a fake gh that "makes" repositories as local bare ones, and a small loop. */
-function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean } } = {}) {
+function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean }; refuseBranch?: { on: boolean } } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lab-root-")));
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "lab-gh-")));
   const stateDir = mkdtempSync(join(tmpdir(), "lab-state-"));
@@ -22,6 +22,7 @@ function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: {
   const tasks: Parameters<OperatorSource["startTask"]>[1][] = [];
   const ghCalls: string[][] = [];
   const run: Run = async (cmd, args, cwd) => {
+    if (cmd === "git" && opts.refuseBranch?.on && args.includes("--abbrev-ref")) return { ok: false, out: "", err: "no git" };
     if (cmd === "git" && opts.refuseCommits?.on && args.includes("commit")) return { ok: false, out: "", err: "refused" };
     if (cmd === "gh") {
       ghCalls.push(args);
@@ -184,6 +185,18 @@ describe("experiments", () => {
     await h.lab.newExperiment({ name: "kites", title: "Kites", idea: "Fly." });
     expect(git(folder, "log", "-1", "--format=%s")).toBe("Start the Kites experiment");
     expect(h.tasks).toHaveLength(1);
+  });
+
+  it("starts and graduates nothing when it can't tell the Lab's branch", async () => {
+    const refuseBranch = { on: false };
+    const h = host({ refuseBranch });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    refuseBranch.on = true;
+    await expect(h.lab.newExperiment({ name: "kites", title: "Kites", idea: "" })).rejects.toThrow(/Couldn't tell which branch/);
+    await expect(h.lab.graduate({ name: "tide", folder: "tide", github: null })).rejects.toThrow(/Couldn't tell which branch/);
+    expect(existsSync(join(h.root, "lab/experiments/kites"))).toBe(false);
+    expect(existsSync(join(h.root, "tide"))).toBe(false);
   });
 
   it("graduates one into its own repository and Project, with its history", async () => {
