@@ -24,6 +24,7 @@ import type { CoordinatorAction } from "./coordinatorActions.ts";
 import { TLDR_BRIEF } from "./tldr.ts";
 import { tmpdir } from "node:os";
 import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
+import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -311,6 +312,41 @@ export function createAgentSdkClassifier(opts: { model?: string; query?: QueryFn
       clearTimeout(timer);
     }
     return parseGuess(reply);
+  };
+}
+
+/** The room's thread classifier (threadRoute.ts): one no-tools turn on a small model, its JSON answer parsed. Null on any failure. */
+export function createAgentSdkThreadClassifier(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): ThreadClassifier {
+  return async ({ text, candidates, corrections }) => {
+    const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), opts.timeoutMs ?? 20_000);
+    let reply = "";
+    try {
+      for await (const msg of query({
+        prompt: threadClassifierPrompt(text, candidates, corrections),
+        options: {
+          cwd: tmpdir(),
+          abortController,
+          tools: [],
+          disallowedTools: [...READ_ONLY_TOOLS, ...NEVER],
+          canUseTool: async () => ({ behavior: "deny", message: "No tools here." }),
+          settingSources: [],
+          mcpServers: {},
+          strictMcpConfig: true,
+          maxTurns: 1,
+          systemPrompt: "You file an operator's message in the right thread. Reply with one JSON object only.",
+          ...(opts.model ? { model: opts.model } : {})
+        }
+      })) {
+        if (msg.type === "result" && msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
+      }
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+    return parseThreadGuess(reply);
   };
 }
 

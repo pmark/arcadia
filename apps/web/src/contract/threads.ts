@@ -119,6 +119,39 @@ export interface ThreadMarks {
   moves: Map<string, ThreadKey>;
 }
 
+/** One of the operator's moves, as the router reads it: which message went where. */
+export interface ThreadCorrection {
+  at: string;
+  messageId: string;
+  to: ThreadKey;
+}
+
+/**
+ * How the room filed an operator's message sent with no thread named
+ * (server/threadRoute.ts). Sure: filed, shown with its mark. Unsure: filed
+ * where it fits best, with one question (up to ROUTE_CHOICES threads, plus New).
+ */
+export interface MessageRoute {
+  sure: boolean;
+  /** plain: the words named it; reply: it answers the question just asked; follow-up: about work started minutes ago; model: the classifier; new: nothing fitted; none: no way to tell (no classifier). */
+  by: "plain" | "reply" | "follow-up" | "model" | "new" | "none";
+  /** Unsure: the threads to ask between, best first. */
+  choices?: { key: ThreadKey; title: string }[];
+}
+
+export const ROUTE_CHOICES = 3;
+/** A new topic thread's title is this many words or fewer. */
+export const TOPIC_TITLE_WORDS = 5;
+
+/** A short title for a new topic thread: its first words, TOPIC_TITLE_WORDS or fewer, filler left out. */
+export function topicTitle(text: string, max = TOPIC_TITLE_WORDS): string {
+  const FILLER = new Set(["a", "an", "the", "please", "can", "could", "you", "we", "i", "let's", "lets", "so", "and", "um", "uh", "hey", "ok", "okay", "rowan", "new", "thread", "topic", "about", "start", "open", "make", "for", "on", "in", "of", "to"]);
+  const all = text.replace(/https?:\/\/\S+/g, " ").replace(/[^\p{L}\p{N}' -]+/gu, " ").split(/\s+/).filter(Boolean);
+  const kept = all.filter((w) => !FILLER.has(w.toLowerCase())).slice(0, Math.max(1, max));
+  const words = (kept.length ? kept : all.slice(0, max)).join(" ");
+  return words ? words[0].toUpperCase() + words.slice(1) : "New topic";
+}
+
 /** One Project's marks, folded from the ledger in order. */
 export function foldMarks(events: ThreadEvent[], project: string): ThreadMarks {
   const marks: ThreadMarks = { topics: new Map(), seen: new Map(), cleared: new Map(), moves: new Map() };
@@ -401,6 +434,11 @@ export function threadVerbs(deps: {
   };
   return {
     threads: async (slug: string, opts?: ThreadListOptions) => listThreads(await ctxOf(slug), opts),
+    threadCorrections: async (slug: string, limit = 10): Promise<ThreadCorrection[]> =>
+      deps
+        .events()
+        .flatMap((e) => (e.kind === "move" && e.project === slug ? [{ at: e.at, messageId: e.messageId, to: e.to }] : []))
+        .slice(-Math.max(1, limit)),
     markThreadSeen: async (slug: string, rawKey: string, input: { upTo?: string; clear?: boolean } = {}) => {
       const key = checkThreadKey(rawKey);
       const ctx = await ctxOf(slug);

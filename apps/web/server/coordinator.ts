@@ -25,6 +25,7 @@ import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
 import { GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
+import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -95,6 +96,8 @@ export interface CoordinatorChatOptions {
   learned?: LearnedStore;
   /** The Project that is Arcadia itself. */
   selfSlug?: string;
+  /** Files a message sent with no thread named in its thread (threadRoute.ts). Absent: such messages go to General. */
+  router?: ThreadRouter;
 }
 
 export interface CoordinatorReport {
@@ -209,7 +212,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     try {
       // The old thread's name, read before the words leave it.
       const fromTitle = (await opts.source.conversation(slug).catch(() => [])).find((m) => m.id === said.id)?.thread?.title ?? "the earlier thread";
-      await opts.log.append({ ...said, about: to });
+      // Work it started settles where it lives: no routing question stays on it.
+      await opts.log.append({ ...said, about: to, ...(said.route ? { route: { sure: true, by: said.route.by } } : {}) });
       if (threadKey(from) === threadKey({ kind: "topic", id: GENERAL_TOPIC })) return to;
       const names = await readNames(opts.source, slug);
       const toTitle = names.tasks.find((t) => t.id === taskId)?.title ?? "the new task";
@@ -222,6 +226,39 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       console.warn(`[arcadia] ${slug}: moving the turn into its task's thread failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     return to;
+  };
+
+  /**
+   * Where a message sent with no thread named is filed (threadRoute.ts). A new
+   * topic is started first; a router that fails leaves it in General, sure of
+   * nothing, so the turn is never held up.
+   */
+  const routeTurn = async (slug: string, text: string): Promise<RoutedMessage | null> => {
+    if (!opts.router) return null;
+    try {
+      const routed = await opts.router.route(slug, text);
+      if (!routed.newTopic) return routed;
+      if (!opts.source.addThread) return { about: { kind: "topic", id: GENERAL_TOPIC }, route: { ...routed.route, sure: false } };
+      const topic = await opts.source.addThread(slug, { title: routed.newTopic });
+      return { ...routed, about: topic.about };
+    } catch (error) {
+      console.warn(`[arcadia] ${slug}: routing a message failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { about: { kind: "topic", id: GENERAL_TOPIC }, route: { sure: false, by: "none", choices: [] } };
+    }
+  };
+
+  /** The Learned note repeated corrections propose, as a mark on the reply; null when there is none or learning is off. */
+  const proposeRouting = async (slug: string, messageId: string): Promise<LearnedMark | null> => {
+    if (!opts.learned || !opts.router) return null;
+    try {
+      const text = await opts.router.proposal(slug);
+      if (!text) return null;
+      const { learning, outcome } = opts.learned.capture({ text, kind: "preference", scope: `project:${slug}`, by: "rowan", how: "noticed", evidence: ["The operator moved these messages by hand in the room."], ref: { project: slug, messageId } });
+      // Only ever proposed: a preference waits for the operator (learned.ts decide).
+      return outcome === "proposed" && learning.state === "proposed" ? { id: learning.id, change: "proposed", text: learning.text, scope: learning.scope } : null;
+    } catch {
+      return null;
+    }
   };
 
   return {
@@ -268,12 +305,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         });
         const parts: MessagePart[] = [{ kind: "text", text }];
         if (about) parts.push({ kind: "about", about });
-        // Every message of the turn knows its thread: what the operator asked about, or General.
-        const turnThread: About = about ?? { kind: "topic", id: GENERAL_TOPIC };
+        // Every message of the turn knows its thread: what the operator asked about, else where the router files it, else General.
+        const routed = about || skin ? null : await routeTurn(slug, text);
+        const turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         /** The first task a verb started this turn: its thread takes the turn over. */
         const began: { task: string | null } = { task: null };
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
-        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread };
+        const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread, ...(routed ? { route: routed.route } : {}) };
         await opts.log.append(said);
 
         res.statusCode = 200;
@@ -297,7 +335,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: aboutRead?.lines.length ? aboutRead.lines : undefined,
+          about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined
         };
         const { final, failed } = await run(turn, (ev) => {
@@ -316,6 +354,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const answered = !failed && !!final.trim();
         const replyId = id();
         const cited = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        // Moving messages by hand again and again may only propose a Learned note; the operator keeps it or not.
+        if (routed) {
+          const mark = await proposeRouting(slug, said.id);
+          if (mark && !marks.some((m) => m.id === mark.id)) marks.push(mark);
+        }
         // Rowan names work, never ids: a known one becomes its thread's name as a link.
         const said_ = answered ? { ...cited, text: nameIds(cited.text, await readNames(opts.source, slug)) } : cited;
         const allMarks = [...marks, ...said_.marks];
@@ -377,6 +420,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
     }
   };
+}
+
+/** A follow-up about work the room started minutes ago: Rowan passes it on to the worker. */
+export function relayLines(relay: { taskId: string; title: string }): string[] {
+  return [
+    `This message follows up on “${relay.title}” (task ${relay.taskId}), the work you started from the room minutes ago.`,
+    "Pass the operator's words to its worker with tell_worker (a running worker gets them after its next step; a stopped one resumes with them), then say in one line that you did."
+  ];
 }
 
 function emit(res: ServerResponse, ev: CoordinatorEvent): void {

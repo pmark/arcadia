@@ -336,7 +336,7 @@ describe("6. the mark is in History and the room, never in a thread; once per ru
     const threads = (await source.threads!(SLUG, { all: true, limit: 100 })).threads;
     const room = wrap(source, createElement(RoomView, { project: s.project, people: s.people, threads, messages, cards: s.cards, before }));
     expect(room.match(/class="thread-mark"/g)).toHaveLength(1);
-    expect(room).toMatch(/<section class="room-routed stack" aria-label="Sent to General">.*?<a class="thread-mark" href="#\/p\/ppn\/thread\/topic%3Ageneral" data-sky="" aria-label="in thread General">/s);
+    expect(room).toMatch(/<section class="room-routed stack" aria-label="Just said">.*?<a class="thread-mark" href="#\/p\/ppn\/thread\/topic%3Ageneral" data-sky="" aria-label="in thread General">/s);
     const general = messages.filter((m) => m.thread?.key === "topic:general");
     const inside = await view(general, { key: "topic:general", about: { kind: "topic", id: "general" }, title: "General" }, source);
     expect(inside.html).not.toContain("thread-mark");

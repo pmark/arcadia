@@ -19,7 +19,9 @@ import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
 import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
-import { markOf, Message, Streaming, type MarkOf } from "./Conversation.tsx";
+import { markOf, type MarkOf } from "./Conversation.tsx";
+import { RoutedPair } from "./RoutedPair.tsx";
+import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
 
 /**
@@ -100,6 +102,9 @@ export function RoomView({
   const [undo, setUndo] = useState<ThreadSummary | null>(null);
   const [merging, setMerging] = useState<string | null>(null);
   const [mergeError, setMergeError] = useState<string | null>(null);
+  /** The pair just sent, once folded into its row; and whether its question or menu holds it open. */
+  const [folded, setFolded] = useState<string | null>(null);
+  const [holding, setHolding] = useState(false);
 
   // What was already said when the room opened: anything newer from the operator is the pair just routed.
   const known = useRef<Set<string> | null>(before ? new Set(before) : null);
@@ -215,7 +220,28 @@ export function RoomView({
 
   const routed = routedPair(said ?? [], known.current, pending?.said ?? null, pending?.reply ?? null);
   const routedKey = routed.said ? (routed.said.thread?.key ?? (routed.said.about ? threadKey(routed.said.about) : null)) : null;
-  const routedTitle = routed.said?.thread?.title ?? (routedKey ? byKey.get(routedKey)?.title : undefined) ?? "General";
+  const routedTitle = (routedKey ? byKey.get(routedKey)?.title : undefined) ?? routed.said?.thread?.title ?? "General";
+  // The pair folds into its thread's row 30 seconds after the reply lands, or as soon as the operator leaves (the room unmounting starts it over).
+  const routedId = routed.said?.id ?? null;
+  const replied = !!routed.reply && !!said?.some((m) => m.id === routed.reply!.id);
+  useEffect(() => {
+    const after = routedId ? routedFold({ replied, left: false, holding }) : null;
+    if (typeof after !== "number") return;
+    const t = window.setTimeout(() => setFolded(routedId), after);
+    return () => window.clearTimeout(t);
+  }, [routedId, replied, holding]);
+  useEffect(() => {
+    if (!routedId) return;
+    const away = () => {
+      if (routedFold({ replied, left: document.visibilityState === "hidden", holding }) === "now") setFolded(routedId);
+    };
+    document.addEventListener("visibilitychange", away);
+    window.addEventListener("pagehide", away);
+    return () => {
+      document.removeEventListener("visibilitychange", away);
+      window.removeEventListener("pagehide", away);
+    };
+  }, [routedId]);
   // The pair carries its thread's mark: once for the run, again only where the answer landed in another thread.
   const routedMark: MarkOf | null = routedKey
     ? { name: byKey.get(routedKey)?.title ?? routedTitle, to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: routedKey } }), needsYou: !!byKey.get(routedKey) && asks(byKey.get(routedKey)!), sky: true }
@@ -291,15 +317,27 @@ export function RoomView({
         </div>
       </section>
 
-      {routed.said && (
-        <section className="room-routed stack" aria-label={`Sent to ${routedTitle}`}>
-          <ol className="msgs" role="list">
-            <Message message={routed.said} project={project} people={people} cards={cardsById} anchor={false} mark={routedMark} />
-            {routed.reply && <Message message={routed.reply} project={project} people={people} cards={cardsById} anchor={false} mark={replyMark} />}
-            {pending && !pending.reply && pending.said?.id === routed.said.id && <Streaming pending={pending} persona={coordinatorId} people={people} />}
-          </ol>
-        </section>
+      {routed.said && folded !== routed.said.id && (
+        <RoutedPair
+          key={routed.said.id}
+          said={routed.said}
+          reply={routed.reply}
+          pending={pending}
+          messages={said ?? []}
+          threads={summaries}
+          project={project}
+          people={people}
+          cards={cardsById}
+          coordinator={coordinatorId}
+          mark={routedMark}
+          replyMark={replyMark}
+          onBusy={setHolding}
+        />
       )}
+      {/* Polite, and always in the page, so the filing is heard once it lands. */}
+      <p className="sr-only" aria-live="polite">
+        {routed.said ? routedSentence(routedTitle, wordsOf(routed.said)) : ""}
+      </p>
 
       <div className="room-composer">
         <AskBox slug={slug} about={null} name={coordinatorName} projectTitle={project.title} label={`Talk to ${coordinatorName}`} />

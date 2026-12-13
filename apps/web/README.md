@@ -137,6 +137,14 @@ Paste, drop or attach up to four pictures (PNG, JPEG, WebP or GIF, 8 MB each). T
 
 In the companion with no Project page open, "any Project (works it out)" is the default. The host reads the message for a step code (PPN-2) or one Project's name; failing that, a no-tools model turn that sees the pictures (`ARCADIA_ROUTE_MODEL`, default haiku) guesses, and only a guess naming a real Project or step counts. When it can't tell, Rowan asks one short question with up to four choices, and the message waits for your pick.
 
+## Every room message lives in its thread
+
+A message sent from the room without naming a thread is filed by the host (`server/threadRoute.ts`) before Rowan answers, in this order: an explicit about (Ask about this, a thread's own composer) is never touched; then plain reading, no model: "new thread", a Focus Board step code, "PR n", a thread's title in the words, the answer to a question Rowan asked in the last five minutes, or a follow-up ("make it bigger") within ten minutes of work the room started; then a no-tools classifier (`ARCADIA_ROUTE_MODEL`, default haiku) over 12 threads or fewer plus your last 10 moves. Sure: filed. Unsure: filed where it fits best with one question under it, up to three threads plus New. Nothing fits: a new topic thread titled in five words or fewer. Echo mode has no classifier and never holds a message up: it goes to General with the question. Rowan's reply always joins the message's thread; a follow-up about running work comes with a line asking Rowan to pass it on with `tell_worker`.
+
+The pair stays above the composer with its thread mark (tap the name to open the thread) and folds into its row 30 seconds after the reply or when you leave. `···` shows for 8 seconds, and a long-press opens it any time: Move and New, each with an undo. Screen readers hear "You, in thread <name>: … Say move or new to change it." Voice: "where did that go?", "move", "move to <thread>", "new", "undo". Moving messages to one thread three times in your last ten proposes a Learned note; it never takes effect on its own.
+
+`ARCADIA_ROUTE_MODE=auto` lets the classifier file on its own word; the default is ask mode, where a classifier guess always comes with the question, until the replay (`node --import tsx server/routeReplay.ts <loop dir> --model haiku`) scores at least 85% right and under 5% wrong-but-sure. The score is recorded in [docs/design/room-routing.md](../../docs/design/room-routing.md).
+
 With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking about (`revise_step`, that step only): the earlier wording is kept on the step (`revisions`), its ticks clear when the instructions change, and a note says what changed and why. A later `loop board import` of your board file puts your words back and keeps the history.
 
 ## Keep pull requests moving (PR flow, off by default)
