@@ -18,7 +18,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
-import { ageWords, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, threadGroups } from "../design/room.ts";
+import { ageWords, answeredByYou, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, shippedThreads, threadGroups } from "../design/room.ts";
 import { markOf, type MarkOf } from "./Conversation.tsx";
 import { RoutedPair } from "./RoutedPair.tsx";
 import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
@@ -99,7 +99,9 @@ export function RoomView({
   const setOpenAt = (key: string | null, at: number | null) => setHeld(key ? { key, at } : null);
   const [limit, setLimit] = useState(ROOM_FIRST);
   const [all, setAll] = useState(false);
-  const [undo, setUndo] = useState<ThreadSummary | null>(null);
+  /** What was just put away (one thread closing, or the whole ✓ N row), with a way to put it back. */
+  const [undo, setUndo] = useState<{ title: string; threads: ThreadSummary[] } | null>(null);
+  const [shippedOpen, setShippedOpen] = useState(false);
   const [merging, setMerging] = useState<string | null>(null);
   const [mergeError, setMergeError] = useState<string | null>(null);
   /** The pair just sent, once folded into its row; and whether its question or menu holds it open. */
@@ -159,7 +161,7 @@ export function RoomView({
     if (!prev || prev === open) return;
     if (held && held.key !== open) setHeld(null);
     const shut = byKey.get(prev);
-    if (shut?.done && source.unmarkThreadSeen) setUndo(shut);
+    if (shut?.done && source.unmarkThreadSeen) setUndo({ title: shut.title, threads: [shut] });
   });
   const show = (key: string | null) => {
     seen.current = null;
@@ -167,9 +169,20 @@ export function RoomView({
     setOpen(key);
   };
   const toggle = (t: ThreadSummary) => show(open === t.key ? null : t.key);
-  const putBack = (t: ThreadSummary) => {
+  const putBack = (threads: ThreadSummary[]) => {
     setUndo(null);
-    void source.unmarkThreadSeen?.(slug, t.key).then(bump, () => {});
+    if (!source.unmarkThreadSeen) return;
+    // Each one on its own: one failure still refreshes the room for the rest.
+    void Promise.allSettled(threads.map((t) => source.unmarkThreadSeen!(slug, t.key))).then(bump);
+  };
+  // The ✓ N row: finished work in one place, put away with one press (each thread seen and cleared, for every client).
+  const shipped = shippedThreads(summaries, (t) => answeredByYou(t, (id) => cardsById.get(id))).filter((t) => t.key !== open);
+  const clearShipped = () => {
+    if (!source.markThreadSeen) return;
+    const list = shipped;
+    setShippedOpen(false);
+    if (source.unmarkThreadSeen) setUndo({ title: titlesOf(list), threads: list });
+    void Promise.allSettled(list.map((t) => source.markThreadSeen!(slug, t.key, { clear: true }))).then(bump);
   };
 
   // The row a thread holds while open (design/room.ts roomThreads): the row it
@@ -306,7 +319,7 @@ export function RoomView({
           {undo && (
             <span className="row-tight room-undo" role="status">
               <span className="room-undo-title">{undo.title}</span>
-              <button type="button" className="btn btn-quiet" onClick={() => putBack(undo)} aria-label={`Undo: put ${undo.title} back`}>
+              <button type="button" className="btn btn-quiet" onClick={() => putBack(undo.threads)} aria-label={`Undo: put ${undo.title} back`}>
                 <UndoGlyph />
               </button>
             </span>
@@ -315,6 +328,37 @@ export function RoomView({
             <ListGlyph />
           </button>
         </div>
+        {shipped.length > 0 && (
+          <div className="room-shipped">
+            <div className="thread-row room-shipped-row">
+              <button
+                type="button"
+                className="thread-open"
+                aria-expanded={shippedOpen}
+                onClick={() => setShippedOpen((v) => !v)}
+                aria-label={`Finished, ${shipped.length}: ${titlesOf(shipped)}`}
+              >
+                <StatusGlyph status="done" size="xs" />
+                <span className="room-shipped-count">{shipped.length}</span>
+                <span className="thread-title room-shipped-titles">{titlesOf(shipped)}</span>
+              </button>
+              {source.markThreadSeen && (
+                <button type="button" className="btn btn-quiet room-shipped-clear" onClick={clearShipped} aria-label={`Mark all ${shipped.length} seen`} title="Mark all seen">
+                  <CheckGlyph />
+                </button>
+              )}
+            </div>
+            {shippedOpen && (
+              <ol className="thread-list room-shipped-list" role="list">
+                {shipped.map((t) => (
+                  <li key={t.key} className="thread-item">
+                    <ThreadRow t={t} people={people} onToggle={() => show(t.key)} />
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
       </section>
 
       {routed.said && folded !== routed.said.id && (
@@ -541,6 +585,21 @@ function ListGlyph() {
   return (
     <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2.5 4 H13.5 M2.5 8 H13.5 M2.5 12 H13.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** The first few titles, for the ✓ N row and its undo (the count says how many). */
+function titlesOf(list: ThreadSummary[], max = 3): string {
+  const head = list.slice(0, max).map((t) => t.title).join(", ");
+  return list.length > max ? `${head}, …` : head;
+}
+
+/** ✓ : mark all seen. */
+function CheckGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

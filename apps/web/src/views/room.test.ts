@@ -19,7 +19,7 @@ import type { FlowPr } from "../contract/prFlow.ts";
 import { AllThreads, RoomView, ThreadRow, routedPair } from "./Room.tsx";
 import { findMessages } from "./Conversation.tsx";
 import { ViewsMenu, type FullProject } from "./Project.tsx";
-import { ageWords, roomPage, roomThreads, seenMark, threadGroups, ROOM_FIRST } from "../design/room.ts";
+import { ageWords, roomPage, roomThreads, seenMark, threadGroups, ROOM_FIRST, shippedThreads, answeredByYou } from "../design/room.ts";
 
 const SLUG = "ppn";
 
@@ -289,21 +289,40 @@ describe("4. '⌄ N' adds 10 up to 25; ≡ opens All threads", () => {
 });
 
 describe("5. seen, cleared, undone; calm; no Work list", () => {
-  it("opening marks seen; a finished thread leaves once seen and comes back on undo", async () => {
+  it("finished work leaves the rows for one ✓ N row; opening one puts it away, undo brings it back", async () => {
     const source = createFixtureSource();
     const d = await read(source);
-    const done = d.threads.find((t) => t.done && t.unseen > 0)!;
-    expect(roomThreads(d.threads).map((t) => t.key)).toContain(done.key);
+    const done = d.threads.find((t) => t.done && !t.openCardId && !answeredByYou(t, (id) => d.cards.find((c) => c.id === id)))!;
+    expect(roomThreads(d.threads).map((t) => t.key)).not.toContain(done.key);
+    expect(shippedThreads(d.threads).map((t) => t.key)).toContain(done.key);
     // What the room sends when a thread opens.
     expect(seenMark(done)).toEqual({ clear: true });
     expect(seenMark({ ...done, done: false })).toEqual({ clear: false });
     await source.markThreadSeen!(SLUG, done.key, seenMark(done));
     const after = (await read(source)).threads;
-    // Kept while it is open on screen, gone once closed.
+    // Kept while it is open on screen, then out of the ✓ N row too.
     expect(roomThreads(after, done.key).map((t) => t.key)).toContain(done.key);
-    expect(roomThreads(after).map((t) => t.key)).not.toContain(done.key);
+    expect(shippedThreads(after).map((t) => t.key)).not.toContain(done.key);
     await source.unmarkThreadSeen!(SLUG, done.key);
-    expect(roomThreads((await read(source)).threads).map((t) => t.key)).toContain(done.key);
+    expect(shippedThreads((await read(source)).threads).map((t) => t.key)).toContain(done.key);
+  });
+
+  it("leaves out of the ✓ N row what the operator did themselves, and clears the rest with one press", async () => {
+    const source = createFixtureSource();
+    const d = await read(source);
+    const answered = d.threads.find((t) => t.about.kind === "card" && t.done)!;
+    const mine = (t: typeof answered) => answeredByYou(t, (id) => d.cards.find((c) => c.id === id));
+    expect(mine(answered)).toBe(d.cards.find((c) => c.id === (answered.about as { id: string }).id)!.answer!.by === "operator");
+    if (mine(answered)) expect(shippedThreads(d.threads, mine).map((t) => t.key)).not.toContain(answered.key);
+    const { html } = await room({ source });
+    const shipped = shippedThreads(d.threads, mine);
+    expect(shipped.length).toBeGreaterThan(0);
+    expect(html).toContain("room-shipped");
+    expect(html).toContain(`aria-label="Mark all ${shipped.length} seen"`);
+    for (const t of shipped) await source.markThreadSeen!(SLUG, t.key, { clear: true });
+    const after = await read(source);
+    expect(shippedThreads(after.threads, mine)).toHaveLength(0);
+    expect((await room({ source })).html).not.toContain("room-shipped");
   });
 
   it("a seen thread that isn't finished stays, no longer bold", async () => {
@@ -405,7 +424,7 @@ describe("7. no placeholder; glyph head; tokens only; 44 targets; names hold the
     const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
     const room = css.slice(css.indexOf("/* ---------- The room (views/Room.tsx)"));
     expect(room).toMatch(/\.thread-open \{[^}]*min-height: calc\(var\(--size-target-min\) \+ var\(--size-glyph-status\)\)/);
-    expect(room).toMatch(/\.room-all,\s*\.room-more,\s*\.room-undo \.btn \{[^}]*min-width: var\(--size-target-min\)/);
+    expect(room).toMatch(/\.room-all,\s*\.room-more,\s*\.room-undo \.btn,\s*\.room-shipped-clear \{[^}]*min-width: var\(--size-target-min\)/);
     expect(room).toMatch(/\.project-health \{[^}]*min-height: var\(--size-target-min\)/);
     // No raw colours in the room's rules.
     expect(room).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);

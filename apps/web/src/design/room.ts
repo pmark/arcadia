@@ -2,7 +2,11 @@
  * The room's thread list, as plain rules (views/Room.tsx draws them).
  *
  * The room holds what needs the operator and what is still going on: every
- * thread the operator hasn't cleared, less the finished ones already seen.
+ * thread the operator hasn't cleared, less the finished ones. Finished work
+ * gathers in one quiet ✓ N row (shippedThreads) the operator clears with one
+ * press; what they did themselves (a card they answered, a permission they
+ * granted) isn't shown at all. A result card ("Ready to merge", "Done") lives
+ * in its task's thread and is never counted as unread.
  * A thread open on screen stays where it is until it is closed. Five rows
  * show at first; '⌄ N' adds ten at a time, up to 25; the rest live in All
  * threads, grouped by what they want.
@@ -25,7 +29,7 @@ export const ROOM_MAX = 25;
  * row is kept inside the thread's own block (questions, then the rest).
  */
 export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null): ThreadSummary[] {
-  const listed = all.filter((t) => t.key === keep || (!t.cleared && !(t.done && t.unseen === 0 && !t.openCardId)));
+  const listed = all.filter((t) => t.key === keep || (!t.cleared && !finished(t)));
   const rows = [...listed.filter(asks), ...listed.filter((t) => !asks(t))];
   const i = keep === null || at === null ? -1 : rows.findIndex((t) => t.key === keep);
   if (i < 0) return rows;
@@ -36,6 +40,22 @@ export function roomThreads(all: ThreadSummary[], keep: string | null = null, at
   rows.splice(Math.min(Math.max(at!, lo), hi), 0, held);
   return rows;
 }
+
+/** Its subject is finished and nothing waits in it: it leaves the rows for the ✓ N row. */
+const finished = (t: ThreadSummary) => t.done && !t.openCardId;
+
+/**
+ * The ✓ N row: finished threads not put away yet, newest first, less what the
+ * operator did themselves (`byYou`: a card they answered, a permission they
+ * granted). One press clears them all; All threads keeps them under done.
+ */
+export function shippedThreads(all: ThreadSummary[], byYou: (t: ThreadSummary) => boolean = () => false): ThreadSummary[] {
+  return all.filter((t) => finished(t) && !t.cleared && !byYou(t)).sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
+}
+
+/** Answered by the operator: they know, so it never shows as news. */
+export const answeredByYou = (t: ThreadSummary, card: (id: string) => { answer: { by: string } | null } | undefined) =>
+  t.about.kind === "card" && card(t.about.id)?.answer?.by === "operator";
 
 /** How many rows show, and what '⌄ N' would add (0: no button). */
 export function roomPage(count: number, limit: number): { shown: number; more: number } {
