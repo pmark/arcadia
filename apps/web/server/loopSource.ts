@@ -43,6 +43,7 @@ import {
   type RaisedCard,
   type Status,
   type TaskNote,
+  type TaskProgress,
   type TaskSession,
   type TaskStatus,
   type StepRevisionInput
@@ -99,6 +100,8 @@ export interface LoopApiLike {
   createProjectFromFolder?(request: NewProjectRequest): Promise<NewProjectReport>;
   /** A task's worker session (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
+  /** A running task's progress through its worker's own to-do list (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskProgress?(task: LoopTask): TaskProgress | null;
 }
 
 /** Approves a plan and launches its next ready step (LoopApi.startPlan with the host's launcher, or none). */
@@ -185,6 +188,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
+  const withProgress = (task: LoopTask): LoopTask => {
+    if (task.status !== "running" || !api.taskProgress) return task;
+    try {
+      const progress = api.taskProgress(task);
+      return progress ? { ...task, progress } : task;
+    } catch {
+      return task;
+    }
+  };
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
   // Board projects with no coordinator yet are set up on their own when their only checkout is found (setUpBoard.ts),
@@ -283,7 +296,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     project: (slug) =>
       Promise.resolve().then(() => {
         const p = project(slug);
-        return { ...p, brand: brandFor(p) };
+        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p) };
       }),
 
     personas: () =>

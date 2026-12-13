@@ -7,6 +7,7 @@ import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { Failed } from "./Reading.tsx";
+import { ChecklistBar, progressWords } from "./Checklist.tsx";
 
 /**
  * Live task rows for work the operator asked for in the Project conversation
@@ -27,6 +28,11 @@ function duration(minutes: number): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
+/** "Running the tests" reads "running the tests" mid-sentence; "PR 12" and "README" keep their capitals. */
+function lowerFirst(text: string): string {
+  return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+}
+
 const pullOf = (task: LoopTask): string | undefined => task.attempts.flatMap((a) => a.links).filter((l) => /\/pull\/\d+/.test(l)).at(-1);
 
 /** The row's status without the worker's name, for a list that already shows who. */
@@ -35,6 +41,11 @@ export function taskStatusWords(task: LoopTask, now = Date.now()): string {
   const pr = pullOf(task);
   switch (task.status) {
     case "running": {
+      // The worker's own list says how far along it is; without one, how long it has been at it.
+      if (task.progress && task.progress.total > 0) {
+        const on = task.progress.now ? `, ${lowerFirst(task.progress.now)}` : "";
+        return `working: ${progressWords(task.progress)}${on}`;
+      }
       const m = minutesSince(last?.startedAt, now);
       return m === null ? "working" : `working, ${duration(m)}`;
     }
@@ -95,6 +106,7 @@ export function TaskRow({ slug, task, people, from = "conversation" }: { slug: s
           <StatusGlyph status={taskStatus(task.status)} size="md" />
           <span>{sentence}</span>
         </span>
+        {task.status === "running" && task.progress && task.progress.total > 0 && <ChecklistBar progress={task.progress} />}
         {done && <span className="t-small">Done when: {done}</span>}
       </div>
       <div className="row-tight task-row-actions">
@@ -138,7 +150,10 @@ export function WorkList({ project, people }: { project: Pick<LoopProject, "slug
               <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })} aria-label={`${t.title}. ${sentence}.`}>
                 <Insignia persona={t.persona} size="md" people={people} />
                 <StatusGlyph status={taskStatus(t.status)} size="md" />
-                <span className="grow">{t.title}</span>
+                <span className="grow stack work-list-title" style={{ gap: 2 }}>
+                  <span>{t.title}</span>
+                  {t.progress && t.progress.total > 0 && <ChecklistBar progress={t.progress} />}
+                </span>
                 <span className="t-small" aria-hidden="true">
                   {words}
                 </span>

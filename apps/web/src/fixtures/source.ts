@@ -31,6 +31,7 @@ import { projectHealth } from "../design/status.ts";
 import { withCards } from "../contract/conversation.ts";
 import {
   BRANDS,
+  FIXTURE_CHECKLIST,
   FIXTURE_NOW,
   PERSONAS,
   PORTFOLIO_BRAND,
@@ -164,7 +165,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       : task.status === "skipped" ? `"${task.title}" is skipped, so there's nothing to resume.`
       : task.openCardId && cards.some((c) => c.id === task.openCardId && isOpenCard(c) && c.kind === "needs-you") ? `"${task.title}" is waiting on a card: answer it there, and the next worker gets your answer.`
       : null;
-    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal, notes: notesOf(task) };
+    return { project: slug, taskId: task.id, persona: task.persona, attemptId: latest.id, sessionId: attempt.sessionId, running, found: true, entries, truncated: false, resumeRefusal: refusal, notes: notesOf(task), ...(running && task.progress ? { checklist: FIXTURE_CHECKLIST } : {}) };
   }
 
   function stepView(step: Omit<BoardStep, "task">): BoardStep {

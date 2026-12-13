@@ -56,7 +56,7 @@ import {
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
-import { readTaskSession, type TaskSession } from "./session.js";
+import { readTaskSession, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -477,6 +477,11 @@ export class LoopApi {
   taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
     const task = requireTask(this.store.requireProject(slug), taskId);
     return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+  }
+
+  /** How far a running task's worker is through its own to-do list (null when it keeps none). Read-only. */
+  taskProgress(task: LoopTask, opts: { configDir?: string } = {}): TaskProgress | null {
+    return taskProgress(task, opts);
   }
 
   /**
