@@ -13,6 +13,8 @@ import { SESSION_EVENTS_PATH, SESSION_STATUS_PATH, SESSION_STREAM_PATH, checkSes
 import type { SessionHub } from "./session.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
+import { APP_UPDATE_OFF, APP_UPDATE_PATH } from "../src/contract/appUpdate.ts";
+import type { SelfRestart } from "./selfRestart.ts";
 import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
 import { ASK_ROUTE_PATH, MAX_PICTURES, MAX_PICTURE_BYTES, PICTURES_PATH, checkTurnInput } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
@@ -37,6 +39,8 @@ export interface OperatorHandlerOptions {
   session?: SessionHub;
   /** The PR flow (ARCADIA_PR_FLOW=1). Absent (the default), GET /prs answers that it is off. */
   prFlow?: PrFlow;
+  /** The app's Update press; absent unless it runs under the restarting supervisor. */
+  appUpdate?: Pick<SelfRestart, "view" | "update">;
   /** Workspace assets (GET /assets/<project>/<key>). Absent, that route answers not found. */
   assets?: AssetReader;
   /** Pictures pasted into a conversation (pictures.ts). Absent, POST /projects/<slug>/pictures answers that they are off. */
@@ -106,6 +110,10 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           return send(res, 200, opts.session.publish(input));
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+      }
+      if (path === APP_UPDATE_PATH && (req.method === "GET" || req.method === "POST")) {
+        if (!opts.appUpdate) return send(res, 200, APP_UPDATE_OFF);
+        return send(res, 200, req.method === "POST" ? await opts.appUpdate.update() : await opts.appUpdate.view());
       }
       if (req.method === "GET" && path === PR_FLOW_PATH) return send(res, 200, opts.prFlow?.view() ?? PR_FLOW_OFF);
       if (req.method === "POST" && path === PR_FLOW_ACT_PATH) {

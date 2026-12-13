@@ -82,6 +82,11 @@ export async function sendNow(cardId: string): Promise<void> {
   }
 }
 
+/** Answers not yet through: waiting out Undo, on their way, or failed and kept for another try. */
+export function pendingAnswers(): number {
+  return entries.size;
+}
+
 export function answerStateOf(cardId: string): AnswerState | null {
   return entries.get(cardId)?.state ?? null;
 }

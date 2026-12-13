@@ -2975,6 +2975,46 @@ main[data-labs] {
 .more {
   position: relative;
 }
+/* Update: the arrow in working blue with its count; Arcadia's mark pings while it updates. */
+.update-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  color: var(--color-status-working);
+}
+.update-button[data-phase="failed"] {
+  color: var(--color-status-failed);
+}
+.update-button[data-phase="reload"] {
+  color: var(--color-status-done);
+}
+.update-button[aria-disabled="true"] {
+  cursor: progress;
+}
+.update-dot {
+  position: absolute;
+  top: var(--space-gap-tight);
+  right: var(--space-gap-tight);
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: var(--radius-round);
+  background: var(--color-status-working);
+}
+.update-dot[data-phase="failed"] {
+  background: var(--color-status-failed);
+}
+.update-dot[data-phase="reload"] {
+  background: var(--color-status-done);
+}
+.update-mark {
+  display: inline-block;
+}
+.update-count {
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .more-button {
   position: relative;
 }

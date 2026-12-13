@@ -28,6 +28,8 @@ import { ZEN } from "./client/labs.ts";
 import { setZenFull, useZenFull } from "./client/zen.ts";
 import { Zen } from "./views/Zen.tsx";
 import { BackButton } from "./components/BackButton.tsx";
+import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
+import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -113,7 +115,10 @@ function Places() {
   const zenFull = useZenFull();
   const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
-  const busy = useNetworkBusy();
+  // An update under way pings it too, until the page is back on the new build.
+  const talking = useNetworkBusy();
+  const updating = useUpdating();
+  const busy = talking || updating;
   return (
     <nav className="places" aria-label="Places">
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
@@ -192,14 +197,16 @@ function Places() {
  */
 function ChromeTools({ labs }: { labs: boolean }) {
   const phone = usePhone();
+  const update = useAppUpdate();
   return (
     <div className="chrome-tools">
       {labs && <ActivityTicker quiet={phone} />}
+      {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}
-      {phone ? <MoreMenu labs={labs} /> : <SchemeSwitch />}
+      {phone ? <MoreMenu labs={labs} update={update} /> : <SchemeSwitch />}
     </div>
   );
 }
@@ -221,7 +228,7 @@ function Weather() {
 }
 
 /** The phone header's menu: one button, a short list behind it. */
-function MoreMenu({ labs }: { labs: boolean }) {
+function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof useAppUpdate> }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -237,7 +244,7 @@ function MoreMenu({ labs }: { labs: boolean }) {
         className="btn btn-quiet more-button"
         aria-expanded={open}
         aria-controls={id}
-        aria-label={`More${alarm && w ? `. ${w.line}` : ""}`}
+        aria-label={`More${alarm && w ? `. ${w.line}` : ""}${update.phase !== "hidden" ? `. ${updateLabel(update)}` : ""}`}
         onClick={() => setOpen(!open)}
       >
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
@@ -250,9 +257,11 @@ function MoreMenu({ labs }: { labs: boolean }) {
             <StatusGlyph status={alarm} size="sm" />
           </span>
         )}
+        {!alarm && update.phase !== "hidden" && <span className="update-dot" data-phase={update.phase} aria-hidden="true" />}
       </button>
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
+          <UpdateButton update={update} menu />
           <div className="menu-line" title={w ? w.reasons.join("\n") : undefined}>
             <StatusGlyph status={w?.health ?? "unknown"} size="md" label={w ? w.line : "Reading health"} />
             <span className="t-small grow" aria-hidden="true">

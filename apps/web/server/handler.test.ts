@@ -75,3 +75,38 @@ describe("operator handler hardening", () => {
     });
   });
 });
+
+describe("the app's Update press", () => {
+  it("reads off without a restarting supervisor, and presses only same-site JSON posts", async () => {
+    const off = createServer(operatorAppHandler({ source: createFixtureSource(), distDir: "/nonexistent-dist" }));
+    await new Promise<void>((r) => off.listen(0, "127.0.0.1", r));
+    try {
+      const res = await raw((off.address() as AddressInfo).port, { path: "/api/v1/app/update" });
+      expect(JSON.parse(res.body)).toMatchObject({ on: false });
+    } finally {
+      off.close();
+    }
+    let presses = 0;
+    const view = { on: true, running: "aaaaaaa", latest: "bbbbbbb", behind: 2, state: "behind" as const, waitingOn: [] };
+    const server = createServer(
+      operatorAppHandler({
+        source: createFixtureSource(),
+        distDir: "/nonexistent-dist",
+        appUpdate: { view: async () => view, update: async () => ((presses += 1), { ...view, state: "preparing" as const }) }
+      })
+    );
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      expect(JSON.parse((await raw(port, { path: "/api/v1/app/update" })).body)).toMatchObject({ behind: 2 });
+      expect((await raw(port, { method: "POST", path: "/api/v1/app/update", headers: { "content-type": "text/plain" }, body: "{}" })).status).toBe(403);
+      expect((await raw(port, { method: "POST", path: "/api/v1/app/update", headers: { "content-type": "application/json", origin: "https://evil.example" }, body: "{}" })).status).toBe(403);
+      expect(presses).toBe(0);
+      const pressed = await raw(port, { method: "POST", path: "/api/v1/app/update", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(JSON.parse(pressed.body)).toMatchObject({ state: "preparing" });
+      expect(presses).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+});
