@@ -3,7 +3,11 @@
 #
 #   scripts/harden-litellm.sh --budget-usd <USD> [--budget-duration 30d]            dry run (default): prints, changes nothing
 #   scripts/harden-litellm.sh --budget-usd <USD> [--budget-duration 30d] --apply    makes the changes
+#   scripts/harden-litellm.sh --check [--budget-usd <USD>]                              read-only: run the checks below, change nothing
 #   scripts/harden-litellm.sh --help
+#
+# Operators use `arcadia local` (status, budget, start/stop/restart, key), which runs --check and this
+# script's helper; this script stays the one-time setup of the launcher and compose file.
 #
 # Changes (each printed first, applied only with --apply):
 #   1. compose file: publish host port 4000 on 127.0.0.1 only, not every interface.
@@ -39,6 +43,7 @@ KC_ACCOUNT="litellm-proxy"
 NO_RESTART=false
 IGNORE_WINDOW=false
 DIAGNOSE=false
+CHECK=false
 
 usage() {
   cat <<'EOF'
@@ -57,6 +62,8 @@ Dry run unless --apply is given. --budget-usd is required (no default); it is yo
   --env-var NAME          default OPENAI_API_KEY
   --keychain-service S    default arcadia-litellm-openai (account litellm-proxy)
   --no-restart            apply the files but skip restart and verification
+  --check                 read-only: run the verification checks (liveness, listener, container variable, no
+                          literal key, keychain item; max_budget only when --budget-usd is given), then exit
   --diagnose              read-only: show where key-like settings live in the config, compose and .env files,
                           with every value hidden, then exit (no budget needed)
   --ignore-production-window
@@ -85,6 +92,7 @@ while [ $# -gt 0 ]; do
     --no-restart) NO_RESTART=true ;;
     --ignore-production-window) IGNORE_WINDOW=true ;;
     --diagnose) DIAGNOSE=true ;;
+    --check) CHECK=true ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
@@ -117,6 +125,76 @@ if ${DIAGNOSE}; then
   python3 -I "${HERE}/lib/harden_litellm_edit.py" diagnose "${CONFIG}" "${COMPOSE}" ${ENVFILES[@]+"${ENVFILES[@]}"}
   exit 0
 fi
+# ---- checks (shared by --apply and --check; `arcadia local status` runs --check) ----------------
+FAIL=0
+LIVENESS_TRIES=30
+verify_fail() { say "VERIFY FAIL: $1"; FAIL=1; }
+run_checks() {
+  if ${NO_RESTART}; then
+    say "verify: skipped (--no-restart)"
+  else
+    local alive=false
+    for _ in $(seq 1 "${LIVENESS_TRIES}"); do
+      if curl -fsS --max-time 5 http://127.0.0.1:4000/health/liveliness >/dev/null 2>&1; then alive=true; break; fi
+      [ "${LIVENESS_TRIES}" -gt 1 ] && sleep 2
+    done
+    if ${alive}; then say "verify ok: liveness http://127.0.0.1:4000/health/liveliness"; else verify_fail "liveness did not answer$([ "${LIVENESS_TRIES}" -gt 1 ] && echo " within 60 s")"; fi
+
+    local now
+    now="$(listeners)"
+    if [ -z "${now}" ]; then
+      verify_fail "nothing is listening on TCP 4000"
+    elif [ "${now}" = "127.0.0.1:4000" ]; then
+      say "verify ok: listening only on 127.0.0.1:4000"
+    else
+      verify_fail "listeners on 4000 are not only 127.0.0.1:4000: $(printf '%s' "${now}" | tr '\n' ' ')"
+    fi
+
+    if [ -n "${DOCKER_BIN}" ] && "${DOCKER_BIN}" exec "${CONTAINER}" sh -c "[ -n \"\${${ENV_VAR}:-}\" ]" >/dev/null 2>&1; then
+      say "verify ok: container ${CONTAINER} has ${ENV_VAR} set (value not read)"
+    else
+      verify_fail "container ${CONTAINER} has no ${ENV_VAR}; the key is not reaching the service"
+    fi
+  fi
+
+  local f literal=false
+  for f in "${CONFIG}" "${COMPOSE}" "${LAUNCHER}" "${PLIST}"; do
+    [ -f "${f}" ] || continue
+    if grep -Eq '(API_KEY|api_key)["'\'']?[:=] *["'\'']?sk-[A-Za-z0-9_-]{20,}' "${f}"; then verify_fail "${f} still contains a key-shaped literal"; literal=true; fi
+  done
+  for f in ${ENVFILES[@]+"${ENVFILES[@]}"}; do
+    if grep -Eq "^[[:space:]]*(export[[:space:]]+)?[\"']?${ENV_VAR}[\"']?[:=] *[\"']?sk-[A-Za-z0-9_-]{20,}" "${f}"; then verify_fail "${f} still contains a literal ${ENV_VAR}"; literal=true; fi
+  done
+  ${literal} || say "verify ok: no key-shaped api_key literal in config, compose, .env files, launcher or plist"
+  if [ -n "${BUDGET}" ]; then
+    awk -v b="${BUDGET}" '/^litellm_settings:/ { f = 1; next } /^[^ #\t]/ { f = 0 } f && /^[ \t]+max_budget:/ { if ($2 + 0 == b + 0) ok = 1 } END { exit !ok }' "${CONFIG}" || verify_fail "max_budget is not ${BUDGET} under litellm_settings in the config"
+  fi
+  if kc_has; then say "verify ok: keychain item ${KC_SERVICE}/${KC_ACCOUNT} exists"; else verify_fail "keychain item ${KC_SERVICE}/${KC_ACCOUNT} is missing"; fi
+}
+listeners() { lsof -nP -iTCP:4000 -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u || true; }
+kc_has() { security find-generic-password -s "${KC_SERVICE}" -a "${KC_ACCOUNT}" >/dev/null 2>&1; }
+
+if ${CHECK}; then
+  CONFIG="${CONFIG:-${DIR}/litellm_config.docker.yaml}"
+  if [ -z "${COMPOSE}" ]; then
+    COMPOSE="${DIR}/docker-compose.yml"
+    [ -f "${COMPOSE}" ] || COMPOSE="${DIR}/docker-compose.yaml"
+  fi
+  for f in "${CONFIG}" "${COMPOSE}"; do
+    [ -f "${f}" ] || die "missing file: ${f} (pass --litellm-dir/--config/--compose)" 3
+  done
+  LAUNCHER="$(dirname "${COMPOSE}")/start-litellm.sh"
+  DOCKER_BIN=""
+  if [ -f "${LAUNCHER}" ]; then DOCKER_BIN="$(sed -n 's/^exec "\([^"]*\)" compose.*$/\1/p' "${LAUNCHER}")"; fi
+  [ -n "${DOCKER_BIN}" ] || DOCKER_BIN="$(command -v docker || true)"
+  [ -f "${LAUNCHER}" ] && say "verify ok: launcher ${LAUNCHER} reads the key from the keychain" || verify_fail "no launcher at ${LAUNCHER}; run scripts/harden-litellm.sh --apply once to set it up"
+  collect_envfiles
+  LIVENESS_TRIES=1
+  run_checks
+  [ "${FAIL}" -eq 0 ] || exit 4
+  exit 0
+fi
+
 [ -n "${BUDGET}" ] || die "--budget-usd is required: there is no default budget. Choose an amount and pass it."
 [[ "${BUDGET}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget-usd must be a positive number, got: ${BUDGET}"
 awk -v b="${BUDGET}" 'BEGIN { exit !(b > 0) }' || die "--budget-usd must be greater than zero"
@@ -150,11 +228,9 @@ say "  plist:   ${PLIST}"
 say "  budget:  \$${BUDGET} per ${DURATION}"
 
 # ---- current state (read-only) -----------------------------------------------------------------
-listeners() { lsof -nP -iTCP:4000 -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u || true; }
 CURRENT_LISTENERS="$(listeners)"
 say "  current listeners on :4000: ${CURRENT_LISTENERS:-none}"
 
-kc_has() { security find-generic-password "${KC_ARGS[@]}" >/dev/null 2>&1; }
 collect_envfiles
 find_key() { "${EDIT[@]}" key-find --env-var "${ENV_VAR}" "$@" "${CONFIG}" "${COMPOSE}" ${ENVFILES[@]+"${ENVFILES[@]}"}; }
 HAS_LITERAL=false
@@ -327,44 +403,8 @@ fi
 
 # ---- verify --------------------------------------------------------------------------------------
 FAIL=0
-verify_fail() { say "VERIFY FAIL: $1"; FAIL=1; }
 ${RESTART_FAILED} && verify_fail "the restart command failed; the restore line printed above puts the old files back"
-if ${NO_RESTART}; then
-  say "verify: skipped (--no-restart)"
-else
-  alive=false
-  for _ in $(seq 1 30); do
-    if curl -fsS --max-time 5 http://127.0.0.1:4000/health/liveliness >/dev/null 2>&1; then alive=true; break; fi
-    sleep 2
-  done
-  if ${alive}; then say "verify ok: liveness http://127.0.0.1:4000/health/liveliness"; else verify_fail "liveness did not recover within 60 s"; fi
-
-  NOW="$(listeners)"
-  if [ -z "${NOW}" ]; then
-    verify_fail "nothing is listening on TCP 4000"
-  elif [ "${NOW}" = "127.0.0.1:4000" ]; then
-    say "verify ok: listening only on 127.0.0.1:4000"
-  else
-    verify_fail "listeners on 4000 are not only 127.0.0.1:4000: $(printf '%s' "${NOW}" | tr '\n' ' ')"
-  fi
-
-  if "${DOCKER_BIN}" exec "${CONTAINER}" sh -c "[ -n \"\${${ENV_VAR}:-}\" ]" >/dev/null 2>&1; then
-    say "verify ok: container ${CONTAINER} has ${ENV_VAR} set (value not read)"
-  else
-    verify_fail "container ${CONTAINER} has no ${ENV_VAR}; the key is not reaching the service"
-  fi
-fi
-
-for f in "${CONFIG}" "${COMPOSE}" "${LAUNCHER}" "${PLIST}"; do
-  if grep -Eq '(API_KEY|api_key)["'\'']?[:=] *["'\'']?sk-[A-Za-z0-9_-]{20,}' "${f}"; then verify_fail "${f} still contains a key-shaped literal"; fi
-done
-for f in ${ENVFILES[@]+"${ENVFILES[@]}"}; do
-  if grep -Eq "^[[:space:]]*(export[[:space:]]+)?[\"']?${ENV_VAR}[\"']?[:=] *[\"']?sk-[A-Za-z0-9_-]{20,}" "${f}"; then verify_fail "${f} still contains a literal ${ENV_VAR}"; fi
-done
-[ "${FAIL}" -eq 0 ] && say "verify ok: no key-shaped api_key literal in config, compose, .env files, launcher or plist"
-awk -v b="${BUDGET}" '/^litellm_settings:/ { f = 1; next } /^[^ #\t]/ { f = 0 } f && /^[ \t]+max_budget:/ { if ($2 + 0 == b + 0) ok = 1 } END { exit !ok }' "${CONFIG}" || verify_fail "max_budget is not ${BUDGET} under litellm_settings in the config"
-kc_has && say "verify ok: keychain item ${KC_SERVICE}/${KC_ACCOUNT} exists" || verify_fail "keychain item missing"
-
+run_checks
 say ""
 [ "${CHANGED_COUNT}" -gt 0 ] || say "restore: nothing was changed, so there is nothing to restore."
 if [ "${CHANGED_COUNT}" -gt 0 ]; then

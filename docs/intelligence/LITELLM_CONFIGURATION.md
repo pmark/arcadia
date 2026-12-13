@@ -183,6 +183,25 @@ while the smoke test proves the changed backend can actually serve requests.
 - Do not use `scripts/bootstrap-arcadia-intelligence-v0.1.sh`; it is a historic
   bootstrap artifact, not the live configuration surface.
 
+## Arcadia Local: the operator's only interface
+
+The operator manages the proxy only with `arcadia local` (Part of #2376); nobody
+edits `litellm_config.docker.yaml` by hand any more.
+
+| Command | What it does |
+|---|---|
+| `arcadia local status` | launchd job loaded or not, the budget, served and parked models, and the checks from `scripts/harden-litellm.sh --check` (liveness, listener on 127.0.0.1 only, container has the key variable, no literal key in any file, keychain item present, `max_budget` matches) |
+| `arcadia local budget 0` | No paid spend. LiteLLM skips its budget check when `max_budget` is 0, and a tiny cap would also block free local routes, so 0 is never written as `max_budget`. Every paid model (one whose `api_base` is not this machine) moves to `arcadia-local-parked-models.yaml` beside the config; `max_budget` and `budget_duration` are removed. A request for a paid model then fails as an unknown model. |
+| `arcadia local budget <USD> [--duration 30d]` | Puts parked models back and sets `litellm_settings.max_budget`. |
+| `arcadia local start`, `stop`, `restart` | The `com.litellm.proxy` launchd job. A budget or key change takes effect on restart (`budget ... --restart` does both). |
+| `arcadia local key set` | Stores the provider key in the keychain item `arcadia-litellm-openai` (the keychain prompts; or pipe it on stdin, never as an argument) and replaces any literal key in the config with `os.environ/OPENAI_API_KEY`. |
+
+Every edit is backed up beside the file (`.bak.<Pacific time>`, mode 600). The
+edits and checks are the hardening script's own (`scripts/lib/harden_litellm_edit.py`
+and `harden-litellm.sh --check`), so there is one implementation. The Operator
+app calls the same code through `LoopApi`. The hardening script below stays the
+one-time setup of the launcher and compose file.
+
 ## Harden the proxy (operator-run script)
 
 `scripts/harden-litellm.sh` applies the spend-safety hardening from

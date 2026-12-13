@@ -6,11 +6,15 @@ Every subcommand reads one file, writes the edited text to OUT and prints one
 is shaped in a way this helper will not guess at; nothing is written then.
 
   config-key  CONFIG [--print-key]       exit 0 when a literal key exists; print it to stdout only with --print-key
-  config-edit CONFIG OUT --env-var N --budget X --duration D
+  config-edit CONFIG OUT --env-var N [--budget X --duration D]   without a budget: only moves literal keys out
+  budget-read CONFIG [--parked FILE]     JSON: max_budget, budget_duration, served models (paid or local), parked models
+  paid-off CONFIG OUT --parked FILE --parked-out OUT2   budget 0: park every paid model and drop max_budget entirely
+  paid-on CONFIG OUT --parked FILE       put parked paid models back in model_list (the caller then sets a budget)
   compose-edit COMPOSE OUT --container C --env-var N
   plist-edit PLIST OUT --launcher PATH
 """
 import argparse
+import json
 import plistlib
 import re
 import sys
@@ -173,6 +177,19 @@ def cmd_config_edit(args):
         changes.append("config: remove %d literal %s line(s); the container gets it from the environment (value not shown)" % (removed, args.env_var))
     if any(MASTER_LINE.match(line) for line in lines):
         print("advisory: master_key is a literal in the config; not changed by this script")
+
+    if args.budget is None and args.duration is None:
+        write_or_copy(args.file, args.out, lines, bool(changes))
+        for change in changes:
+            print("change: " + change)
+        return
+    if args.budget is None or args.duration is None:
+        refuse("--budget and --duration go together")
+    try:
+        if float(args.budget) <= 0:
+            refuse("a budget of zero is not written as max_budget (LiteLLM reads 0 as no budget); use paid-off")
+    except ValueError:
+        refuse("--budget must be a number")
 
     # global budget under litellm_settings
     want = {"max_budget": args.budget, "budget_duration": args.duration}
@@ -377,6 +394,193 @@ def cmd_diagnose(args):
             print("%s: no api_key / master_key / sk- / OPENAI lines" % path)
 
 
+# ---- budget 0 (arcadia local) ---------------------------------------------------------------------
+# LiteLLM skips its global budget check when max_budget is 0 (it only checks max_budget > 0), so a zero
+# budget is never written as max_budget: 0. Instead every paid model leaves model_list and waits in a
+# parked file beside the config; only models served from this machine stay. A model is local only when
+# its api_base names this machine; a model with no api_base goes to a provider and is paid.
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]", "host.docker.internal"}
+API_BASE = re.compile(r"""^\s*(?:-\s*)?api_base:\s*(["']?)([^"'#\s]+)\1\s*(#.*)?$""")
+MODEL_NAME = re.compile(r"""^\s*(?:-\s*)?model_name:\s*(["']?)([^"'#]+?)\1\s*(#.*)?$""")
+PARKED_HEADER = [
+    "# Paid models parked by `arcadia local budget 0`. LiteLLM does not read this file.",
+    "# `arcadia local budget <USD>` puts them back. Do not edit by hand.",
+    "parked_models:",
+]
+
+
+def top_block(lines, key):
+    """(start, end) of a top-level `key:` block; end is exclusive and excludes trailing blank/comment lines."""
+    start = next((i for i, l in enumerate(lines) if re.match(r"^%s:\s*(#.*)?$" % re.escape(key), l)), None)
+    if start is None:
+        if any(re.match(r"^%s:\s*\S" % re.escape(key), l) for l in lines):
+            refuse("%s is written in flow style; this tool will not guess at it" % key)
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if not is_blank_or_comment(lines[j]) and indent_of(lines[j]) == 0:
+            end = j
+            break
+    while end > start + 1 and is_blank_or_comment(lines[end - 1]):
+        end -= 1
+    return start, end
+
+
+def model_items(lines):
+    """[(start, end, indent)] for each `- ` item directly under model_list."""
+    block = top_block(lines, "model_list")
+    if block is None:
+        return []
+    start, end = block
+    first = next((j for j in range(start + 1, end) if not is_blank_or_comment(lines[j])), None)
+    if first is None:
+        return []
+    if not lines[first].lstrip().startswith("-"):
+        refuse("model_list is not a block list; this tool will not guess at it")
+    item_indent = indent_of(lines[first])
+    heads = [j for j in range(first, end) if not is_blank_or_comment(lines[j]) and indent_of(lines[j]) == item_indent and lines[j].lstrip().startswith("-")]
+    items = []
+    for n, head in enumerate(heads):
+        stop = heads[n + 1] if n + 1 < len(heads) else end
+        while stop > head + 1 and is_blank_or_comment(lines[stop - 1]):
+            stop -= 1
+        items.append((head, stop, item_indent))
+    return items
+
+
+def item_name(lines):
+    for line in lines:
+        m = MODEL_NAME.match(line)
+        if m:
+            return m.group(2).strip()
+    return "<unnamed>"
+
+
+def item_is_paid(lines):
+    for line in lines:
+        m = API_BASE.match(line)
+        if m:
+            host = re.sub(r"^[a-z]+://", "", m.group(2)).split("/")[0]
+            host = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+            return host not in LOCAL_HOSTS
+    return True
+
+
+def dedent(lines, n):
+    return [l[n:] if l[:n].strip() == "" else l.lstrip() for l in lines]
+
+
+def read_parked(path):
+    """Parked items as lists of lines dedented to column 0. A missing file is no parked models."""
+    try:
+        lines = read_lines(path)
+    except FileNotFoundError:
+        return []
+    items, current = [], None
+    for line in lines:
+        if line.startswith("#") or line.strip() == "" and current is None or line.startswith("parked_models:"):
+            continue
+        if line.startswith("  - "):
+            current = [line[2:]]
+            items.append(current)
+        elif current is not None:
+            current.append(line[2:] if line.startswith("  ") else line)
+    for item in items:
+        while item and item[-1].strip() == "":
+            item.pop()
+    return items
+
+
+def strip_budget(lines, changes):
+    block = top_block(lines, "litellm_settings")
+    if block is None:
+        return lines
+    start, end = block
+    keep = []
+    for j in range(start + 1, end):
+        if re.match(r"^\s+(max_budget|budget_duration):", lines[j]):
+            changes.append("config: remove litellm_settings %s (budget 0 is enforced by parking paid models)" % lines[j].strip().split(":")[0])
+        else:
+            keep.append(lines[j])
+    if all(is_blank_or_comment(l) for l in keep):
+        changes.append("config: remove the now-empty litellm_settings block")
+        out = lines[:start] + lines[end:]
+        while len(out) > 1 and out[-1].strip() == "" and out[-2].strip() == "":
+            out.pop()
+        return out
+    return lines[:start + 1] + keep + lines[end:]
+
+
+def cmd_budget_read(args):
+    lines = read_lines(args.file)
+    models = [{"name": item_name(lines[s:e]), "paid": item_is_paid(lines[s:e])} for s, e, _ in model_items(lines)]
+    settings = {}
+    block = top_block(lines, "litellm_settings")
+    if block is not None:
+        for j in range(block[0] + 1, block[1]):
+            m = re.match(r"^\s+(max_budget|budget_duration):\s*([^#\s]+)", lines[j])
+            if m:
+                settings[m.group(1)] = m.group(2).strip("\"'")
+    parked = [item_name(item) for item in read_parked(args.parked)] if args.parked else []
+    print(json.dumps({
+        "maxBudget": settings.get("max_budget"),
+        "budgetDuration": settings.get("budget_duration"),
+        "models": models,
+        "parked": parked,
+    }))
+
+
+def cmd_paid_off(args):
+    lines = read_lines(args.file)
+    check_shapes(lines)
+    changes = []
+    parked = read_parked(args.parked)
+    moved = []
+    for s, e, indent in reversed(model_items(lines)):
+        item = lines[s:e]
+        if not item_is_paid(item):
+            continue
+        if any(KEY_LINE.match(l) for l in item):
+            refuse("paid model %s holds a literal api_key; move it to the keychain first (arcadia local key set)" % item_name(item))
+        moved.insert(0, dedent(item, indent))
+        del lines[s:e]
+    for item in moved:
+        changes.append("config: park paid model %s (not served while the budget is 0)" % item_name(item))
+    lines = strip_budget(lines, changes)
+    all_parked = parked + moved
+    out = list(PARKED_HEADER)
+    for item in all_parked:
+        out += ["  " + l if l.strip() else "" for l in item]
+    write_lines(args.parked_out, out)
+    write_or_copy(args.file, args.out, lines, bool(changes))
+    for change in changes:
+        print("change: " + change)
+
+
+def cmd_paid_on(args):
+    lines = read_lines(args.file)
+    parked = read_parked(args.parked)
+    changes = []
+    if parked:
+        items = model_items(lines)
+        if items:
+            at, indent = items[-1][1], items[-1][2]
+        else:
+            block = top_block(lines, "model_list")
+            if block is None:
+                lines = ["model_list:"] + lines
+                block = (0, 1)
+            at, indent = block[1], 2
+        add = []
+        for item in parked:
+            add += [" " * indent + l if l.strip() else "" for l in item]
+            changes.append("config: serve paid model %s again" % item_name(item))
+        lines[at:at] = add
+    write_or_copy(args.file, args.out, lines, bool(changes))
+    for change in changes:
+        print("change: " + change)
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -401,9 +605,24 @@ def main():
     p.add_argument("file")
     p.add_argument("out")
     p.add_argument("--env-var", required=True)
-    p.add_argument("--budget", required=True)
-    p.add_argument("--duration", required=True)
+    p.add_argument("--budget")
+    p.add_argument("--duration")
     p.set_defaults(fn=cmd_config_edit)
+    p = sub.add_parser("budget-read")
+    p.add_argument("file")
+    p.add_argument("--parked")
+    p.set_defaults(fn=cmd_budget_read)
+    p = sub.add_parser("paid-off")
+    p.add_argument("file")
+    p.add_argument("out")
+    p.add_argument("--parked", required=True)
+    p.add_argument("--parked-out", required=True)
+    p.set_defaults(fn=cmd_paid_off)
+    p = sub.add_parser("paid-on")
+    p.add_argument("file")
+    p.add_argument("out")
+    p.add_argument("--parked", required=True)
+    p.set_defaults(fn=cmd_paid_on)
     p = sub.add_parser("compose-edit")
     p.add_argument("file")
     p.add_argument("out")
