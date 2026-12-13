@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
+import type { IssueTracker, TrackedIssue } from "./bug.js";
 
 export const githubMergeCheck: MergeCheck = (url) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
@@ -226,4 +227,62 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return out;
+}
+
+/**
+ * The `arcadia bug` intake's issue tracker, through the gh CLI. Searches see open
+ * and closed Issues (never pull requests). Writes are only Issue creation and
+ * comments, and are refused under a test runner so no test can post to GitHub.
+ */
+export function githubIssueTracker(env: NodeJS.ProcessEnv = process.env): IssueTracker {
+  const refuseUnderTest = () => {
+    if (env.VITEST || env.NODE_ENV === "test") throw new Error("arcadia bug won't write to GitHub Issues under a test runner.");
+  };
+  const toIssue = (item: { number: number; html_url: string; title?: string; state?: string; body?: string | null }): TrackedIssue => ({
+    number: item.number,
+    url: item.html_url,
+    title: item.title ?? "",
+    state: item.state === "closed" ? "closed" : "open",
+    body: item.body ?? ""
+  });
+  const search = async (repo: string, terms: string): Promise<TrackedIssue[]> => {
+    const q = encodeURIComponent(`repo:${repo} is:issue ${terms}`);
+    const found = (await ghJson(`search/issues?q=${q}&per_page=50`)) as { items?: Parameters<typeof toIssue>[0][] };
+    return (found.items ?? []).map(toIssue);
+  };
+  const post = (apiPath: string, body: Record<string, string>): Promise<{ number?: number; html_url: string }> => {
+    refuseUnderTest();
+    const fields = Object.entries(body).flatMap(([key, value]) => ["-f", `${key}=${value}`]);
+    return new Promise((resolve, reject) => {
+      execFile("gh", ["api", "-X", "POST", apiPath, ...fields], { encoding: "utf8", timeout: 30_000 }, (error, stdout, stderr) => {
+        if (error) return reject(new Error(`${stderr ?? ""}`.trim().split("\n").filter(Boolean).at(-1) || error.message));
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          reject(new Error("gh returned something that isn't JSON."));
+        }
+      });
+    });
+  };
+  return {
+    searchPhrase: (repo, phrase) => search(repo, `"${phrase.replace(/"/g, "")}"`),
+    searchWords: (repo, words) => search(repo, words.map((word) => word.replace(/[^a-z0-9]/gi, "")).filter(Boolean).join(" OR ")),
+    comments: async (repo, issue) => {
+      const bodies: string[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const batch = (await ghJson(`repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`)) as { body?: string }[];
+        bodies.push(...batch.map((comment) => comment.body ?? ""));
+        if (batch.length < 100) break;
+      }
+      return bodies;
+    },
+    createIssue: async (repo, title, body) => {
+      const made = await post(`repos/${repo}/issues`, { title, body });
+      return { number: made.number ?? 0, url: made.html_url };
+    },
+    comment: async (repo, issue, body) => {
+      const made = await post(`repos/${repo}/issues/${issue}/comments`, { body });
+      return { url: made.html_url };
+    }
+  };
 }
