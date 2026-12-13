@@ -54,6 +54,7 @@ describe("project skills", () => {
     expect(writer).toContain("Never write up failed attempts");
     const reader = skillsBrief([], false).join("\n");
     expect(reader).toContain("no skills yet");
+    expect(listProjectSkills(undefined as unknown as string)).toEqual([]);
     expect(reader).not.toContain("Keep a skill");
 
     const project = { slug: "ppn", title: "PPN", repoPath: "/nowhere", memoryIndex: "docs/INDEX.md", modules: [], proposals: [], plans: [plan], tasks: [] } as unknown as LoopProject;

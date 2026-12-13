@@ -467,9 +467,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       } finally {
         clearTimeout(timer);
       }
+      if (timedOut) return { failed: "the turn ran too long and was stopped. Try again, or ask in the Operator app." };
       const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
       if (last?.kind === "reply") return { reply: chatReplyText(last.data.message) || "(Rowan sent an empty reply.)" };
-      if (timedOut) return { failed: "the turn ran too long and was stopped. Try again, or ask in the Operator app." };
       return { failed: typeof last?.data.message === "string" ? last.data.message : "no reply" };
     },
 

@@ -119,7 +119,7 @@ export function chunks(text: string, max: number): string[] {
     let at = cut > max / 2 ? cut : max;
     // Never split an emoji's surrogate pair across two messages.
     const code = rest.charCodeAt(at - 1);
-    if (at === max && code >= 0xd800 && code <= 0xdbff) at -= 1;
+    if (at === max && max > 1 && code >= 0xd800 && code <= 0xdbff) at -= 1;
     out.push(rest.slice(0, at));
     rest = rest.slice(at).replace(/^\n/, "");
   }
@@ -273,6 +273,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       if (isYes(answer) && !(text && heard)) return turn(pending.project, pending.text);
       await say(`Dropped the memo you didn't confirm (“${pending.text}”).`);
     }
+    if (heard && isYes(heard) && !text) return void (await say("There's no memo waiting for a yes. Say what you want Rowan to do."));
     if (heard) {
       const here = await current(state);
       if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
@@ -374,8 +375,9 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       void (async () => {
         const lost = readInflight();
         if (lost.length > 0) {
-          writeInflight([]);
+          // Cleared only once the notice is sent (or logged as unsendable by say), so a crash in between tells it again.
           await say(`The Arcadia host restarted before Rowan answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`);
+          writeInflight(readInflight().filter((text) => !lost.includes(text)));
         }
         while (!abort.signal.aborted) {
           try {

@@ -134,6 +134,13 @@ describe("messaging front door", () => {
     expect(asked).toEqual([["ppn", "Something else"]]);
   });
 
+  it("doesn't turn a stray spoken yes into a memo", async () => {
+    const { run, sent, asked } = door([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } })], {}, async () => "Yes.");
+    await run();
+    expect(sent.at(-1)).toBe("There's no memo waiting for a yes. Say what you want Rowan to do.");
+    expect(asked).toEqual([]);
+  });
+
   it("tells the operator which messages a restart left unanswered", async () => {
     const { adapter, sent } = fakeAdapter([]);
     const file = join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json");
@@ -229,6 +236,7 @@ describe("transcription", () => {
     expect(plainLinks("See [the plan](#/plans/p1) and [docs](https://x.dev/a).")).toBe("See the plan and [docs](https://x.dev/a).");
     expect(chunks("abc", 10)).toEqual(["abc"]);
     expect(chunks(`abc${"😀"}`, 4)).toEqual(["abc", "😀"]);
+    expect(chunks("😀", 1)).toHaveLength(2);
   });
 });
 

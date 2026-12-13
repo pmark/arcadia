@@ -26,6 +26,8 @@ export interface ProjectSkill {
 
 /** The project's own skills, by name and one-line description; empty when it has none or the folder can't be read. */
 export function listProjectSkills(repoPath: string): ProjectSkill[] {
+  // An older or hand-written project record may lack a repo path: no skills, rather than a brief that fails.
+  if (typeof repoPath !== "string" || !repoPath) return [];
   const root = path.join(repoPath, SKILLS_DIR);
   if (!existsSync(root)) return [];
   let names: string[];
