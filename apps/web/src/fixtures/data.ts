@@ -130,7 +130,7 @@ function ppn(): LoopProject {
         acceptance: ["A client can book a free slot without calling"],
         closeout: {
           closedAt: t(150),
-          headline: "3 of 3 steps done; 1 concern; 1 idea saved for later.",
+          headline: "3 of 3 steps done; 1 concern; 1 skill learned; 1 idea saved for later.",
           checks: [{ criterion: "A client can book a free slot without calling", met: "yes", evidence: "Booked a slot on staging as a test client" }],
           steps: [
             { taskId: "s1", title: "Show practitioner availability by week", status: "done", checks: [{ criterion: "Week view renders availability", met: "yes", evidence: "pnpm test: 14 passed" }, { criterion: "Timezone shown on every slot", met: "partly", evidence: "missing on the mobile list view" }], concerns: [], deviations: [], links: [] },
@@ -140,6 +140,7 @@ function ppn(): LoopProject {
           concerns: ['Show practitioner availability by week: "Timezone shown on every slot" partly met'],
           decisions: ["Slots are stored in UTC and shown in the client's time zone"],
           deferred: ["SMS reminders a day before"],
+          skills: [{ name: "booking-slots", action: "created", summary: "Store slots in UTC; hold a slot during checkout" }],
           proposalIds: ["p-sms"]
         }
       },

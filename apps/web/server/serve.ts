@@ -24,6 +24,7 @@ import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandle
 import { selfProject } from "./learned.ts";
 import { createPictureStore } from "./pictures.ts";
 import { createTaskReporter } from "./taskReports.ts";
+import { frontDoorFromEnv } from "./messaging.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
@@ -325,6 +326,15 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     }, opts.watchEveryMs ?? WATCH_EVERY_MS);
     timer.unref();
     server.once("close", () => clearInterval(timer));
+  }
+  // The messaging front door: Rowan in a private Telegram chat, voice memos transcribed on the host (messaging.ts). Off by default.
+  const front = frontDoorFromEnv({ env, source, coordinator, file: join(webState, "messaging.json"), log });
+  if ("door" in front) {
+    const polling = front.door.start();
+    server.once("close", () => polling.stop());
+    log("Telegram front door: on.");
+  } else if (env.ARCADIA_TELEGRAM === "1") {
+    log(`Telegram front door: off (${front.off}).`);
   }
   if (refresh) {
     const quietly = () => void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));

@@ -137,6 +137,19 @@ describe("failure causes", () => {
 });
 
 describe("plan close-out", () => {
+  it("keeps a reworded check that wasn't met as a concern", () => {
+    const { api } = setup();
+    const { plan: made, tasks } = plan(api, ["A"]);
+    const project = api.getProject("ppn");
+    const p = project.plans.find((item) => item.id === made.id)!;
+    const t = project.tasks.find((item) => item.id === tasks[0].id)!;
+    t.status = "done";
+    t.attempts = [{ id: "a1", persona: "ellis", workerId: "w", startedAt: "x", endedAt: "y", outcome: "done", summary: "ok", links: [], report: { checks: [{ criterion: "A has tests", met: "partly", evidence: "one" }] } }];
+    settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"));
+    expect(p.closeout?.concerns).toEqual(['A: "A has tests" partly met']);
+    expect(p.closeout?.headline).toBe("1 of 1 step done; 1 concern.");
+  });
+
   it("keeps the worst result when several steps check the same plan line", () => {
     const { api } = setup();
     const { plan: made, tasks } = plan(api, ["A", "B"]);
@@ -150,8 +163,9 @@ describe("plan close-out", () => {
     }
     settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"));
     expect(p.closeout?.checks).toEqual([{ criterion: "Clients can book", met: "no", evidence: "step 1" }]);
+    // The unmet plan line shows once, on the plan's checks, not again as a step concern.
+    expect(p.closeout?.concerns).toEqual([]);
   });
-
 
   it("rebuilds the close-out when a plan closes again, without saving an idea twice", () => {
     const { api } = setup();
@@ -165,14 +179,13 @@ describe("plan close-out", () => {
     expect(p.closeout?.headline).toBe("1 of 1 step done; no concerns; 1 idea saved for later.");
     // Resumed: the plan runs again, and the new attempt has a concern and a second idea.
     p.status = "approved";
-    t.attempts.push({ id: "a2", persona: "ellis", workerId: "w2", startedAt: "x", endedAt: "z", outcome: "done", summary: "ok", links: [], report: { concerns: ["Slow"], deferred: ["Idea one", "Idea two"] } });
+    t.attempts.push({ id: "a2", persona: "ellis", workerId: "w2", startedAt: "x", endedAt: "z", outcome: "done", summary: "ok", links: [], report: { concerns: ["Slow"], deferred: ["idea one.", "Idea two"] } });
     expect(settlePlanIfComplete(project, p.id, new Date("2026-12-13T14:00:00Z"))).toBe(true);
     expect(p.closeout).toMatchObject({ closedAt: "2026-12-13T14:00:00.000Z", concerns: ["A: Slow"], deferred: ["Idea one", "Idea two"] });
     expect(p.closeout?.headline).toBe("1 of 1 step done; 1 concern; 2 ideas saved for later.");
     expect(p.closeout?.proposalIds).toHaveLength(2);
     expect(project.proposals.filter((item) => item.title.startsWith("Idea"))).toHaveLength(2);
   });
-
 
   it("writes planned against actual once when the last step settles, and saves deferred ideas as proposals", async () => {
     const { api, launcher, tick } = setup();

@@ -76,6 +76,7 @@ export function Closeout({ slug, closeout, proposals }: { slug: string; closeout
         </section>
       ))}
       <List title="Decisions" items={closeout.decisions} />
+      <List title="Skills learned" items={(closeout.skills ?? []).map((skill) => `${skill.name} (${skill.action})${skill.summary ? `: ${skill.summary}` : ""}`)} />
       {saved.length > 0 && (
         <section className="stack" aria-label="Saved for later">
           <h4 className="t-label" style={{ margin: 0 }}>

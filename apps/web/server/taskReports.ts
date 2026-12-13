@@ -54,7 +54,8 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       // A ledger from before `since` existed: from now on is new; what ended before stays unreported.
       const since = typeof parsed.since === "string" ? parsed.since : now().toISOString();
       const strings = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
-      return { reported: strings(parsed.reported), closed: strings(parsed.closed), since };
+      // A ledger from before close-outs were reported has no `closed`: plans closed until now are old news (seeded in once()).
+      return { reported: strings(parsed.reported), ...(Array.isArray(parsed.closed) ? { closed: strings(parsed.closed) } : {}), since };
     } catch {
       return { reported: [], closed: [], since: now().toISOString() };
     }
@@ -76,6 +77,7 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       write({ since: now().toISOString(), reported: projects.flatMap((p) => endedAttempts(p).map(({ attempt }) => attempt.id)), closed: projects.flatMap(closedPlanKeys) });
       return;
     }
+    if (!ledger.closed) ledger.closed = projects.flatMap(closedPlanKeys);
     write(ledger);
     const done = new Set(ledger.reported);
     const people = await opts.source.personas().catch(() => [] as Persona[]);
@@ -181,6 +183,7 @@ function reportFacts(attempt: Attempt, who: string): string[] {
   if (unmet.length) facts.push(`Not fully met: ${unmet.map((check) => `“${clip(check.criterion, 160)}” (${check.met})`).join("; ")}`);
   if (report?.concerns?.length) facts.push(`Concerns: ${report.concerns.map((line) => clip(line, 200)).join("; ")}`);
   if (report?.deviations?.length) facts.push(`Did differently: ${report.deviations.map((line) => clip(line, 200)).join("; ")}`);
+  if (report?.skills?.length) facts.push(`Skills it kept for next time: ${report.skills.map((skill) => `${skill.name} (${skill.action})`).join(", ")}`);
   return facts;
 }
 
@@ -206,6 +209,7 @@ export function closeoutReport(plan: ClosedPlan): CoordinatorReport {
     `The plan “${plan.title}” is finished: ${closeout.headline}`,
     ...(closeout.concerns.length ? [`Concerns: ${closeout.concerns.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.decisions.length ? [`Decisions: ${closeout.decisions.map((line) => clip(line, 200)).join("; ")}`] : []),
+    ...(closeout.skills?.length ? [`Skills learned: ${closeout.skills.map((skill) => `${skill.name} (${skill.action})`).join(", ")}`] : []),
     ...(closeout.deferred.length ? [`Saved as proposals for later: ${closeout.deferred.map((line) => clip(line, 120)).join("; ")}`] : [])
   ];
   const text = [

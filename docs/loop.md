@@ -78,6 +78,21 @@ Discord is one way to hear from the loop, not a requirement. The same one-line d
 
 The pilot installer (`install.sh`, guide in `docs/pilot/GETTING_STARTED.md`) sets up ntfy by default. Pilot installs follow the `beta` branch, promoted from `main` by hand with `scripts/pilot/promote-beta.sh`.
 
+## Talk to Rowan from a chat app (Telegram, voice memos)
+
+Borrowed from Hermes Agent's messaging gateway. Code: `apps/web/server/messaging.ts`. Off by default.
+
+The operator writes, or sends a voice memo, to a private Telegram bot, and the current Project's Rowan answers there. Each message is an ordinary turn of that Project's conversation: it shows in the Operator app too, and every verb keeps its gates. The host long-polls Telegram, so no port is opened.
+
+Set up on the Arcadia host:
+
+1. In Telegram, talk to @BotFather, send `/newbot`, and copy the token. Put it in `~/.config/arcadia/secrets.env` (owner-only) as `ARCADIA_TELEGRAM_TOKEN=...`, never in Arcadia's JSON or on a command line.
+2. Start the app with `ARCADIA_TELEGRAM=1` and Rowan's live conversation on (`ARCADIA_COORDINATOR_CHAT`). Send the bot any message: the app's log names your chat id. Set `ARCADIA_TELEGRAM_CHAT=<that id>` and restart. Only that private chat is ever answered; any other chat, and every group chat (where anyone could speak as you), is dropped and only logged.
+3. Optional: `ARCADIA_TELEGRAM_PROJECT=<slug>` picks the Project a fresh chat starts on.
+4. Voice memos: set `ARCADIA_TRANSCRIBE_CMD`, run without a shell. `{wav}` becomes a 16 kHz mono WAV made with `ffmpeg`; `{audio}` is the file as sent. With whisper.cpp (`brew install whisper-cpp ffmpeg`, then download a model): `ARCADIA_TRANSCRIBE_CMD="whisper-cli -m /path/to/ggml-base.en.bin -nt -np -f {wav}"`. Audio stays on the Mac. The bot says back what it heard and waits: say or type yes to send it to Rowan; anything else drops it. A mishearing ("start" for "don't start") is never acted on unseen.
+
+In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/use <slug>` switches, `/where` names the current one. Messages in the chat are handled one at a time, in order. If Rowan is already answering that Project elsewhere (in the Operator app), the message is refused with a note, not queued.
+
 ## Focus Board (hand launches)
 
 The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).
@@ -134,6 +149,15 @@ Borrowed from PAUL (github.com/ChristopherKahler/paul): its UNIFY close-out, its
 - **Done, with concerns.** A done worker with concerns, or a criterion it didn't fully meet, gets a card titled "…, with concerns" listing them, a "done, with concerns" task row, and Rowan names the one that matters in the conversation.
 - **Sort the failure.** A failed worker may give `cause`: `code` (retried quietly as before), `spec` (the step's Done when must change first), `intent` (the step asks for the wrong thing) or `blocked` (access, a tool or a service). Anything but `code` goes to the operator at once with a card that says which, instead of burning attempts on a plan that is wrong. Missing information is still a `needs-you` question, never a guess.
 - **Close-out.** When a plan's last step settles, the loop writes `plan.closeout` once, with no model call: the plan's and each step's Done when as the workers checked them (a line no worker checked reads "Not checked", never met), concerns, decisions, and one exploring proposal per deferred idea in the plan's module. The plan sheet shows it as "How it went" while the plan is done, and Rowan reports it once, on its own, when the plan closes (often when the last PR merges). A plan that closes again gets a fresh close-out; an idea already saved isn't saved twice.
+
+### Project skills: workers keep their own
+
+Borrowed from Hermes Agent (github.com/NousResearch/hermes-agent), whose agent writes and improves its own skills after hard tasks. Code: `src/loop/skills.ts`.
+
+- A project's skills are its procedural memory ("how to do this kind of task here"), beside `docs/` (what is true). They live in the project repo at `.agents/skills/<name>/SKILL.md` (Codex reads it) with a link at `.claude/skills/<name>` (Claude Code reads it).
+- Every brief lists the project's skills by name and description, so a worker reads the one that covers its task first.
+- A worker that may change the repo keeps a skill when the task taught it something the next worker needs: a hard-won technique or fix, an operator's correction, or a skill that proved wrong. It patches the skill it used before creating one, names new skills for a class of work, never writes up failed attempts, and keeps secrets out. It lists them in its report's `skills`.
+- Unlike Hermes, nothing is written outside a reviewed change: the skill rides in the worker's pull request and merges with the code or not at all. The done card, Rowan's report and the plan's close-out ("Skills learned") say which skills changed.
 
 ### Telling a running worker something
 
