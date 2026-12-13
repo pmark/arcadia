@@ -137,6 +137,22 @@ describe("failure causes", () => {
 });
 
 describe("plan close-out", () => {
+  it("keeps the worst result when several steps check the same plan line", () => {
+    const { api } = setup();
+    const { plan: made, tasks } = plan(api, ["A", "B"]);
+    const project = api.getProject("ppn");
+    const p = project.plans.find((item) => item.id === made.id)!;
+    p.acceptance = ["Clients can book"];
+    for (const [i, met] of (["yes", "no"] as const).entries()) {
+      const t = project.tasks.find((item) => item.id === tasks[i].id)!;
+      t.status = "done";
+      t.attempts = [{ id: `a${i}`, persona: "ellis", workerId: "w", startedAt: "x", endedAt: "y", outcome: "done", summary: "ok", links: [], report: { checks: [{ criterion: "Clients can book", met, evidence: `step ${i}` }] } }];
+    }
+    settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"));
+    expect(p.closeout?.checks).toEqual([{ criterion: "Clients can book", met: "no", evidence: "step 1" }]);
+  });
+
+
   it("rebuilds the close-out when a plan closes again, without saving an idea twice", () => {
     const { api } = setup();
     const { plan: made, tasks } = plan(api, ["A"]);
@@ -152,6 +168,7 @@ describe("plan close-out", () => {
     t.attempts.push({ id: "a2", persona: "ellis", workerId: "w2", startedAt: "x", endedAt: "z", outcome: "done", summary: "ok", links: [], report: { concerns: ["Slow"], deferred: ["Idea one", "Idea two"] } });
     expect(settlePlanIfComplete(project, p.id, new Date("2026-12-13T14:00:00Z"))).toBe(true);
     expect(p.closeout).toMatchObject({ closedAt: "2026-12-13T14:00:00.000Z", concerns: ["A: Slow"], deferred: ["Idea one", "Idea two"] });
+    expect(p.closeout?.headline).toBe("1 of 1 step done; 1 concern; 2 ideas saved for later.");
     expect(p.closeout?.proposalIds).toHaveLength(2);
     expect(project.proposals.filter((item) => item.title.startsWith("Idea"))).toHaveLength(2);
   });

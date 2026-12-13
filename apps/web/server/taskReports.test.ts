@@ -80,24 +80,27 @@ describe("reporting finished work", () => {
   });
 
   it("reports a plan's close-out once, on its own, when the plan closes after its last ending", async () => {
-    const step = task({ status: "done", pendingMerges: [PR] });
+    const step = task({ planId: "drafted", status: "done", pendingMerges: [PR] });
     const p = project([step]);
+    // A plan Rowan drafted and the operator approved: the conversation's own holder plan never closes.
+    p.plans.push({ id: "drafted", title: "Fix the emails", status: "approved", source: { kind: "coordinator" } } as LoopProject["plans"][number]);
     const reports: CoordinatorReport[] = [];
     const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
     const reporter = createTaskReporter({ source: fakeSource(p), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file, now: () => new Date("2026-12-11T17:15:00Z") });
     await reporter.check();
     // The PR merges later and the plan closes.
     const closeout = { closedAt: "2026-12-11T18:00:00Z", headline: "1 of 1 step done; 1 concern.", checks: [], steps: [], concerns: ["Fix the email: slow"], decisions: [], deferred: ["Add a footer"], proposalIds: ["prop_1"] };
-    Object.assign(p.plans[0], { status: "done", closeout });
+    const drafted = p.plans.find((plan) => plan.id === "drafted")!;
+    Object.assign(drafted, { status: "done", closeout });
     await reporter.check();
     await reporter.check();
     expect(reports).toHaveLength(1);
-    expect(reports[0].text).toContain("The plan “From the conversation” is finished: 1 of 1 step done; 1 concern.");
+    expect(reports[0].text).toContain("The plan “Fix the emails” is finished: 1 of 1 step done; 1 concern.");
     expect(reports[0].text).toContain("Saved as proposals for later: Add a footer");
-    expect(reports[0].parts).toEqual([{ kind: "ref", ref: { kind: "plan", id: "talk" } }]);
+    expect(reports[0].parts).toEqual([{ kind: "ref", ref: { kind: "plan", id: "drafted" } }]);
     expect(reports[0].verbs).toEqual([]);
     // Closing again (a step resumed) is news again.
-    Object.assign(p.plans[0], { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
+    Object.assign(drafted, { closeout: { ...closeout, closedAt: "2026-12-11T19:00:00Z" } });
     await reporter.check();
     expect(reports).toHaveLength(2);
   });

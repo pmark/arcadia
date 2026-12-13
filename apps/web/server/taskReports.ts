@@ -82,7 +82,7 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
     const closed = new Set(ledger.closed ?? []);
     projects: for (const project of projects) {
       const endings = endedAttempts(project).filter(({ attempt }) => !done.has(attempt.id) && (attempt.endedAt ?? "") >= ledger.since);
-      const cards = await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]);
+      const cards = endings.length > 0 ? await opts.source.cards({ project: project.slug }).catch(() => [] as DecisionCard[]) : [];
       for (const { task, attempt } of endings) {
         // A stop the operator pressed needs no report; they know.
         if (attempt.summary !== CANCELLED) {
@@ -186,9 +186,14 @@ function reportFacts(attempt: Attempt, who: string): string[] {
 
 type ClosedPlan = LoopProject["plans"][number] & { closeout: NonNullable<LoopProject["plans"][number]["closeout"]> };
 
-/** Plans of the conversation's work (asked for there, or launched from the Focus Board) that closed with a close-out. */
+/**
+ * Plans that closed with a close-out. Only approved plans close (the
+ * conversation's and the board's own plans are standing holders that never
+ * do), so this is every real plan of the Project: Rowan's drafts, promoted
+ * ideas, imported plans. The PR flow's holder is left out.
+ */
 function closedPlans(project: Pick<LoopProject, "plans">): ClosedPlan[] {
-  return project.plans.filter((plan): plan is ClosedPlan => plan.status === "done" && plan.closeout !== undefined && (plan.source?.kind === "conversation" || plan.source?.kind === "board"));
+  return project.plans.filter((plan): plan is ClosedPlan => plan.status === "done" && plan.closeout !== undefined && plan.source?.kind !== "pr-flow");
 }
 
 const closedKey = (plan: ClosedPlan) => `${plan.id}@${plan.closeout.closedAt}`;

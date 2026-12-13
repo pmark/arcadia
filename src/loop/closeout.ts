@@ -104,9 +104,12 @@ function lastReport(task: LoopTask): { report: WorkReport | undefined; links: st
   return { report: attempt?.report, links: attempt?.links ?? [] };
 }
 
+const WORST = { no: 0, partly: 1, yes: 2 } as const;
+
 function checksFor(criteria: string[], reported: CriterionCheck[]): CloseoutStep["checks"] {
   return criteria.map((criterion) => {
-    const found = reported.find((check) => norm(check.criterion) === norm(criterion));
+    // Several steps may check the same line: the worst result stands, so a later "no" is never hidden by an earlier "yes".
+    const found = reported.filter((check) => norm(check.criterion) === norm(criterion)).sort((a, b) => WORST[a.met] - WORST[b.met])[0];
     return found ? { criterion, met: found.met, evidence: found.evidence } : { criterion, met: "unchecked" as const, evidence: "" };
   });
 }
@@ -116,7 +119,7 @@ function checksFor(criteria: string[], reported: CriterionCheck[]): CloseoutStep
  * its checks ("1. …") or reworded them still counts where the text matches
  * after trimming; anything else stays "unchecked" rather than guessed.
  */
-export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date): Omit<PlanCloseout, "proposalIds"> {
+export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, savedBefore: string[] = []): Omit<PlanCloseout, "proposalIds"> {
   const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
   const allChecks: CriterionCheck[] = [];
   const steps: CloseoutStep[] = tasks.map((task) => {
@@ -140,7 +143,8 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date): O
     ...step.checks.filter((check) => check.met === "partly" || check.met === "no").map((check) => `${step.title}: "${check.criterion}" ${check.met === "no" ? "not met" : "partly met"}`)
   ]));
   const decisions = unique(reports.flatMap((report) => report?.decisions ?? []));
-  const deferred = unique(reports.flatMap((report) => report?.deferred ?? []));
+  // Ideas an earlier close of this plan saved stay listed, so the headline and the list agree.
+  const deferred = unique([...savedBefore, ...reports.flatMap((report) => report?.deferred ?? [])]);
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
   const parts = [
@@ -165,9 +169,9 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date): O
  * it closed) gets a fresh close-out; ideas it already saved aren't saved twice.
  */
 export function closePlan(project: LoopProject, plan: LoopPlan, at: Date): PlanCloseout {
-  const built = buildCloseout(project, plan, at);
-  const stamp = at.toISOString();
   const earlier = plan.closeout;
+  const built = buildCloseout(project, plan, at, earlier?.deferred ?? []);
+  const stamp = at.toISOString();
   const proposalIds = [...(earlier?.proposalIds ?? [])];
   const known = new Set(earlier?.deferred ?? []);
   for (const idea of built.deferred) {
@@ -185,6 +189,6 @@ export function closePlan(project: LoopProject, plan: LoopPlan, at: Date): PlanC
     });
     proposalIds.push(id);
   }
-  plan.closeout = { ...built, deferred: [...new Set([...(earlier?.deferred ?? []), ...built.deferred])], proposalIds };
+  plan.closeout = { ...built, proposalIds };
   return plan.closeout;
 }

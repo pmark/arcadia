@@ -226,4 +226,3 @@ function WorkGroupRows({ slug, state, tasks, people, settings, now, bare = false
     </div>
   );
 }
-
