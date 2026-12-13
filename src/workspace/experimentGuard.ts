@@ -250,6 +250,11 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   // Board writes happen only for Projects bound by `schedule github link`, which is guarded.
   "schedule reconcile": ALLOWED,
   "schedule resume": ALLOWED,
+  bug: guarded(
+    "Files Issues and comments in the owning GitHub repository; experiment fixture repositories have no remote to file into.",
+    `Pass --dry-run to search and preview here, or ${FROM_LIVE_TERMINAL.charAt(0).toLowerCase()}${FROM_LIVE_TERMINAL.slice(1)}`,
+    ({ options }) => options.dryRun === true
+  ),
   "schedule github link": guarded(
     "Creates or edits a GitHub Project board and its fields.",
     `${FROM_LIVE_TERMINAL} Experiment fixture repositories have no remote to project to.`

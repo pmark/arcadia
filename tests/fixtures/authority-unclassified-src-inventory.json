@@ -75,6 +75,10 @@
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []
     },
+    "src/commands/bug.ts": {
+      "reason": "CLI wrapper over the bug intake (capture): searching, deduping and the Issue/comment writes run in src/loop/bug.ts and src/loop/github.ts, which are classified production_policy; it grants no authority.",
+      "gateScanPatterns": []
+    },
     "src/commands/capture.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
       "gateScanPatterns": []

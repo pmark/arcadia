@@ -40,8 +40,25 @@ existing launcher ownership and sole-writer constraints.
 
 Use the repository's [shared role skill](../.agents/skills/arcadia-role/SKILL.md) and
 [supervisor skill](../.agents/skills/arcadia-supervisor/SKILL.md) for the common protocol and assigned
-supervision. Supervisor event automation, enforced caps and `arcadia bug` remain
-unavailable; the installed release-manager skill remains usable.
+supervision. Supervisor event automation and enforced caps remain unavailable;
+the installed release-manager skill remains usable.
+
+### Log a bug without searching for duplicates: `arcadia bug`
+
+```bash
+arcadia bug "loop tick crashes when the plan file is missing" --evidence logs/tick.log
+arcadia bug --dry-run "same bug, other words"    # say what would happen, write nothing
+```
+
+First slice of #2379. It searches the owning repository's open and closed
+Issues (default: this checkout's GitHub origin; `--repo owner/name` overrides),
+then prints one receipt: **created** (new Issue), **appended** (a comment on the
+matching open Issue, with a recurrence count), **regression** (a new Issue that
+links the closed match; it never reopens or closes one) or **unchanged** (this
+exact text and evidence is already recorded). Matching is deterministic: the bug
+key printed in every report it writes, then word similarity with the Issue title.
+It writes only Issues and comments. Not yet built: matching `arcadia learn`
+lessons and governed Actions, and promoting recurring lessons.
 
 
 This guide shows the most common command paths for daily use.
