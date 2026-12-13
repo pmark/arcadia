@@ -452,7 +452,8 @@ describe("a thread opened from a view on a phone shows the room it renders in", 
   });
 
   it("uses the same width at which app.css hides the room behind a view", () => {
-    const rule = new RegExp(`@media ${NARROW.replace(/[()]/g, "\\$&")} \\{\\s*\\.project\\[data-pane="map"\\] \\.pane-talk \\{\\s*display: none;`);
+    const em = Number(/max-width: ([\d.]+)em/.exec(NARROW)?.[1]);
+    const rule = new RegExp(`@media \\(max-width: ${em * 16}px\\) \\{\\s*\\.project\\[data-pane="map"\\] \\.pane-talk \\{\\s*display: none;`);
     expect(css).toMatch(rule);
   });
 });

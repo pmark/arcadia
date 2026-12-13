@@ -25,7 +25,7 @@ export type FullProject = LoopProject & { brand: Brand | null };
 const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "history";
 
 /** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
-export const NARROW = "(max-width: 900px)";
+export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
 
 /** A thread renders in the room, so where the room hides behind a view (a phone) an open thread shows the room. */
 export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narrow && isThreadSheet(sheet);
