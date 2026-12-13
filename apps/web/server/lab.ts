@@ -53,6 +53,19 @@ const TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".csv": "text/csv; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".avif": "image/avif",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".webm": "video/webm",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".pdf": "application/pdf",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".mp4": "video/mp4",
@@ -182,7 +195,7 @@ export function createLab(opts: LabOptions): Lab {
    * it, and nothing under a wrong token answers. /lab/<name>/ only redirects
    * there, and a redirect is never readable across origins.
    */
-  const secret = randomBytes(32);
+  const secret = labSecret(opts.stateDir);
   const tokenFor = (name: string) => createHmac("sha256", secret).update(name).digest("base64url");
   const tokenOk = (name: string, given: string | null) => {
     if (!given) return false;
@@ -308,6 +321,8 @@ export function createLab(opts: LabOptions): Lab {
     const branch = await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder);
     if (!branch.ok || branch.out !== "main") return `The Lab's folder is on ${branch.out || "no branch"}, not main, so it didn't take GitHub's latest.`;
     const fetched = await run("git", ["-C", folder, "fetch", "-q", "origin", "main"], folder);
+    // A repository whose first push never landed has no main yet: nothing to take.
+    if (!fetched.ok && /couldn't find remote ref/i.test(fetched.err)) return null;
     if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
     const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
     if (merged.ok) return null;
@@ -436,7 +451,7 @@ export function createLab(opts: LabOptions): Lab {
 
   // ---- pages ----
 
-  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean): void {
+  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean, query: string): void {
     const notFound = () => {
       res.statusCode = 404;
       res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -456,7 +471,9 @@ export function createLab(opts: LabOptions): Lab {
         if (!slashed && segments.length > 0) {
           // Relative links in a folder's index.html need the trailing slash.
           res.statusCode = 308;
-          res.setHeader("location", `/lab/${KEYED}/${token}/${name}/${segments.join("/")}/`);
+          res.setHeader("location", `/lab/${KEYED}/${token}/${name}/${segments.join("/")}/${query}`);
+          res.setHeader("access-control-allow-origin", "null");
+          res.setHeader("referrer-policy", "no-referrer");
           return void res.end();
         }
         file = join(file, "index.html");
@@ -738,11 +755,13 @@ export function createLab(opts: LabOptions): Lab {
         if (rest.length === 1) {
           // Relative links need the trailing slash.
           res.statusCode = 308;
-          res.setHeader("location", `/lab/${KEYED}/${token}/${rest[0]}/`);
+          res.setHeader("location", `/lab/${KEYED}/${token}/${rest[0]}/${queryOf(req.url)}`);
+          res.setHeader("access-control-allow-origin", "null");
+          res.setHeader("referrer-policy", "no-referrer");
           res.end();
           return true;
         }
-        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"));
+        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url));
         return true;
       }
       if (req.method !== "GET" && req.method !== "HEAD") return false;
@@ -750,7 +769,7 @@ export function createLab(opts: LabOptions): Lab {
       if (!EXPERIMENT_NAME.test(name)) return notHere();
       // The address to open or share on this host: it sends the page to its keyed address.
       res.statusCode = 303;
-      const query = (req.url ?? "").includes("?") ? (req.url ?? "").slice((req.url ?? "").indexOf("?")) : "";
+      const query = queryOf(req.url);
       res.setHeader("location", `/lab/${KEYED}/${tokenFor(name)}/${parts.slice(1).join("/") ? `${name}/${parts.slice(1).join("/")}` : `${name}/`}${query}`);
       res.setHeader("referrer-policy", "no-referrer");
       res.end();
@@ -759,12 +778,45 @@ export function createLab(opts: LabOptions): Lab {
   };
 }
 
+/** The key behind every page's token, kept with the host's state so open and bookmarked Lab pages outlive a restart. */
+function labSecret(stateDir: string): Buffer {
+  const file = join(stateDir, "lab-secret");
+  try {
+    const kept = Buffer.from(readFileSync(file, "utf8").trim(), "base64url");
+    if (kept.length >= 32) return kept;
+  } catch {
+    // none yet
+  }
+  const made = randomBytes(32);
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(file, `${made.toString("base64url")}\n`, { encoding: "utf8", mode: 0o600 });
+  } catch {
+    // Kept for this run only: pages opened now will need reopening after a restart.
+  }
+  return made;
+}
+
+function queryOf(url: string | undefined): string {
+  const at = (url ?? "").indexOf("?");
+  return at < 0 ? "" : (url ?? "").slice(at);
+}
+
+function sameFolder(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
 /** True when a Project is registered at the folder, false when none is, null when the loop can't say. */
 async function registeredAtWith(source: OperatorSource, folder: string): Promise<boolean | null> {
   try {
     for (const p of (await source.portfolio()).projects) {
       const project = await source.project(p.slug);
-      if (project.repoPath === folder) return true;
+      if (project.repoPath === folder || sameFolder(project.repoPath, folder)) return true;
     }
     return false;
   } catch {

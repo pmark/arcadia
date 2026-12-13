@@ -299,8 +299,23 @@ describe("Lab pages and the store", () => {
       expect(await (await fetch(`${at}/hello/more/`)).text()).toBe("more");
       expect((await fetch(`${at}/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
       // A page asked for under a name that isn't this server's (DNS rebinding) is never a Lab page.
-      const foreign = await new Promise<number>((resolve) => request(`${at}/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
-      expect(foreign).toBe(0);
+      const foreign = await new Promise<number>((resolve) => request(`${at}/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.statusCode ?? 0)).end());
+      expect(foreign).toBe(403);
+      // Folder redirects keep the query and stay readable from the page's "null" origin.
+      const folderHop = await fetch(`${at}/hello/more?x=2`, { redirect: "manual", headers: { origin: "null" } });
+      expect(folderHop.headers.get("location")).toBe(`/lab/_/${token}/hello/more/?x=2`);
+      expect(folderHop.headers.get("access-control-allow-origin")).toBe("null");
+      // Fonts and data files are served like once deployed.
+      writeFileSync(join(folder, "experiments/hello/f.woff"), "w");
+      writeFileSync(join(folder, "experiments/hello/d.csv"), "a,b");
+      expect((await fetch(`${at}/hello/f.woff`)).headers.get("content-type")).toBe("font/woff");
+      expect((await fetch(`${at}/hello/d.csv`)).status).toBe(200);
+      // The same page keeps its address across a restart of the host.
+      const again = createLab({ source: h.source, stateDir: h.stateDir, env: { ARCADIA_PROJECTS_ROOT: h.root } });
+      expect(await new Promise<string | undefined>((resolve) => {
+        const fake = { statusCode: 0, headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, end() { resolve(this.headers.location); } };
+        void again.serve({ method: "GET", url: "/lab/hello/", headers: {} } as never, fake as never, "/lab/hello/");
+      })).toBe(`/lab/_/${token}/hello/`);
 
       // Under the right token, everything the page asks for (its files, modules, the shared lab.js) is readable from "null".
       writeFileSync(join(folder, "experiments/hello/part.js"), "export const a = 1;");

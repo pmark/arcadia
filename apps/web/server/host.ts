@@ -63,7 +63,16 @@ export function operatorAppHandler(opts: { source: OperatorSource; distDir?: str
         } catch {
           /* the app's page */
         }
-        if (opts.lab && (pathname.startsWith("/lab/") || pathname === "/lab") && hostAllowed(req, opts.allowedHosts) && (await opts.lab.serve(req, res, pathname))) return;
+        if (opts.lab && (pathname.startsWith("/lab/") || pathname === "/lab")) {
+          if (!hostAllowed(req, opts.allowedHosts)) {
+            // A Lab page under a name that isn't this server's (DNS rebinding) is refused, never the app's page.
+            if (pathname.length > "/lab/".length) {
+              res.statusCode = 403;
+              res.setHeader("content-type", "text/plain; charset=utf-8");
+              return void res.end("This host doesn't answer to that name.");
+            }
+          } else if (await opts.lab.serve(req, res, pathname)) return;
+        }
         await serveStatic(dist, req, res);
       })().catch(() => {
         if (!res.headersSent) res.statusCode = 500;
