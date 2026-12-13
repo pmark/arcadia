@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
 import { checkGraduate, checkNewExperiment, checkSetUp, experimentName } from "../src/contract/lab.ts";
-import { LAB_PAGE_CSP, createLab, runCommand, starterPage, withToken, type Run } from "./lab.ts";
+import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -90,14 +90,6 @@ describe("the Lab's requests", () => {
     expect(starterPage("x", "a & b")).toContain("a &amp; b");
   });
 
-  it("puts the store's token in the page's head, never in a header", () => {
-    const tag = '<meta name="arcadia-lab-token" content="k">';
-    expect(withToken("<header>x</header><head lang=en></head>", "k")).toBe(`<header>x</header><head lang=en>${tag}</head>`);
-    expect(withToken("<HEAD></HEAD>", "k")).toBe(`<HEAD>${tag}</HEAD>`);
-    expect(withToken("<p>no head</p>", "k")).toBe(`${tag}<p>no head</p>`);
-    expect(withToken("<!DOCTYPE html><p>x</p>", "k")).toBe(`<!DOCTYPE html>${tag}<p>x</p>`);
-    expect(withToken("<!-- <head> --><head></head>", "k")).toBe(`<!-- <head> --><head>${tag}</head>`);
-  });
 });
 
 describe("setting up the Lab", () => {
@@ -189,6 +181,20 @@ describe("experiments", () => {
     expect(h.tasks).toHaveLength(1);
   });
 
+  it("lets a graduated experiment's name be used again for a new one", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    await h.lab.graduate({ name: "tide", folder: "tide-app", github: null });
+    expect((await h.lab.view()).experiments.find((e) => e.name === "tide")?.graduated).not.toBeNull();
+    git(folder, "rm", "-q", "-r", "experiments/tide");
+    git(folder, "commit", "-q", "-m", "Tide moved out");
+    await h.lab.newExperiment({ name: "tide", title: "Tide again", idea: "" });
+    expect((await h.lab.view()).experiments.find((e) => e.name === "tide")?.graduated).toBeNull();
+    await h.lab.graduate({ name: "tide", folder: "tide-2", github: null });
+  });
+
   it("starts and graduates nothing when it can't tell the Lab's branch", async () => {
     const refuseBranch = { on: false };
     const h = host({ refuseBranch });
@@ -270,40 +276,45 @@ describe("Lab pages and the store", () => {
     symlinkSync(join(h.root, "outside"), join(folder, "experiments/leak"));
     const s = await serve(h);
     try {
-      const page = await fetch(`${s.url}/lab/hello/`);
+      // /lab/<name>/ sends the page to its keyed address; every relative address on the page then carries the token.
+      const opened = await fetch(`${s.url}/lab/hello/?x=1`, { redirect: "manual" });
+      expect(opened.status).toBe(303);
+      expect(opened.headers.get("access-control-allow-origin")).toBeNull();
+      const keyed = /^\/lab\/_\/([A-Za-z0-9_-]+)\/hello\/\?x=1$/.exec(opened.headers.get("location") ?? "");
+      expect(keyed).not.toBeNull();
+      const token = keyed?.[1] ?? "";
+      const at = `${s.url}/lab/_/${token}`;
+      const page = await fetch(`${at}/hello/`);
       expect(page.status).toBe(200);
       expect(page.headers.get("content-security-policy")).toBe(LAB_PAGE_CSP);
+      expect(page.headers.get("referrer-policy")).toBe("no-referrer");
       expect(await page.text()).toContain("Hello, Lab");
-      expect((await fetch(`${s.url}/lab/_lab/lab.js`)).status).toBe(200);
-      expect((await fetch(`${s.url}/lab/hello`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/");
-      expect((await fetch(`${s.url}/lab/hello/leak.txt`)).status).toBe(404);
-      expect((await fetch(`${s.url}/lab/leak/secret.txt`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/hello/`)).url).toBe(`${at}/hello/`);
+      expect((await fetch(`${at}/hello`, { redirect: "manual" })).headers.get("location")).toBe(`/lab/_/${token}/hello/`);
+      expect((await fetch(`${at}/hello/leak.txt`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/${(await fetch(`${s.url}/lab/leak/`, { redirect: "manual" })).headers.get("location")?.split("/")[3]}/leak/secret.txt`)).status).toBe(404);
       mkdirSync(join(folder, "experiments/hello/more"));
       writeFileSync(join(folder, "experiments/hello/more/index.html"), "more");
-      expect((await fetch(`${s.url}/lab/hello/more`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/more/");
-      expect(await (await fetch(`${s.url}/lab/hello/more/`)).text()).toMatch(/^<meta name="arcadia-lab-token" content="[^"]+">more$/);
-      expect((await fetch(`${s.url}/lab/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
+      expect((await fetch(`${at}/hello/more`, { redirect: "manual" })).headers.get("location")).toBe(`/lab/_/${token}/hello/more/`);
+      expect(await (await fetch(`${at}/hello/more/`)).text()).toBe("more");
+      expect((await fetch(`${at}/hello/..%2F..%2F..%2Fsecret.txt`)).status).toBe(404);
       // A page asked for under a name that isn't this server's (DNS rebinding) is never a Lab page.
-      const foreign = await new Promise<number>((resolve) => request(`${s.url}/lab/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
+      const foreign = await new Promise<number>((resolve) => request(`${at}/hello/`, { headers: { host: "evil.example" } }, (r) => resolve(r.headers["content-security-policy"] ? 1 : 0)).end());
       expect(foreign).toBe(0);
 
-      const kv = `${s.url}/lab/_lab/kv/hello/`;
-      // Each page this server sends carries its store's token; a store call without it is refused.
-      const html = await (await globalThis.fetch(`${s.url}/lab/hello/`)).text();
-      const token = /<meta name="arcadia-lab-token" content="([^"]+)">/.exec(html)?.[1] ?? "";
-      expect(token).not.toBe("");
-      const own = (url: string, init: RequestInit = {}) => globalThis.fetch(`${url}?t=${token}`, init);
-      expect((await globalThis.fetch(`${kv}count`)).status).toBe(403);
-      expect((await globalThis.fetch(`${kv}count?t=${token}x`)).status).toBe(403);
-      // A foreign page's sandboxed frame is "null" too: it can't read a page (so never has the token).
-      expect((await globalThis.fetch(`${kv}count`, { method: "POST", headers: { origin: "null" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
-      expect((await globalThis.fetch(`${s.url}/lab/hello/index.html`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
-      // The page's own files are readable across origins only with its token (lab.fetch); shared scripts load as plain tags.
-      writeFileSync(join(folder, "experiments/hello/data.json"), '{"secret":1}');
-      expect((await globalThis.fetch(`${s.url}/lab/hello/data.json`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
-      expect((await globalThis.fetch(`${s.url}/lab/hello/data.json?t=${token}x`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
-      expect((await own(`${s.url}/lab/hello/data.json`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
-      expect((await globalThis.fetch(`${s.url}/lab/_lab/lab.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
+      // Under the right token, everything the page asks for (its files, modules, the shared lab.js) is readable from "null".
+      writeFileSync(join(folder, "experiments/hello/part.js"), "export const a = 1;");
+      expect((await fetch(`${at}/hello/part.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
+      expect((await fetch(`${at}/_lab/lab.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
+      // Under a wrong or another experiment's token, nothing answers, files and store alike.
+      expect((await fetch(`${s.url}/lab/_/${token}x/hello/part.js`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/${token}x/_lab/lab.js`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_lab/lab.js`, { redirect: "manual" })).status).toBe(404);
+
+      const kv = `${at}/_lab/kv/hello/`;
+      const own = (url: string, init: RequestInit = {}) => globalThis.fetch(url, init);
+      expect((await globalThis.fetch(`${s.url}/lab/_/${token}x/_lab/kv/hello/count`)).status).toBe(403);
+      expect((await globalThis.fetch(`${s.url}/lab/_/${token}x/_lab/kv/hello/count`, { method: "POST", headers: { origin: "null" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
       expect(await (await own(`${kv}count`)).json()).toEqual({ value: null });
       // A sandboxed page writes with a plain-text POST from the opaque origin "null".
       const put = await own(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });
@@ -311,7 +322,7 @@ describe("Lab pages and the store", () => {
       expect(put.headers.get("access-control-allow-origin")).toBe("null");
       // Any other page's request is refused, store and files alike.
       expect((await own(`${kv}count`, { method: "POST", headers: { origin: "https://evil.example" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
-      expect((await own(`${s.url}/lab/hello/`, { headers: { origin: "https://evil.example" } })).status).toBe(403);
+      expect((await own(`${at}/hello/`, { headers: { origin: "https://evil.example" } })).status).toBe(403);
       // Every key is a plain key, even one an object would take as its prototype.
       await own(`${kv}__proto__`, { method: "POST", body: JSON.stringify({ value: { a: 1 } }) });
       expect(await (await own(`${kv}__proto__`)).json()).toEqual({ value: { a: 1 } });
@@ -322,7 +333,7 @@ describe("Lab pages and the store", () => {
       expect(await (await own(kv)).json()).toEqual({ keys: [] });
       expect((await own(`${kv}big`, { method: "POST", body: JSON.stringify({ value: "x".repeat(70_000) }) })).status).toBe(413);
       // One experiment's token opens only its own store.
-      expect((await own(`${s.url}/lab/_lab/kv/nobody/k`)).status).toBe(403);
+      expect((await own(`${at}/_lab/kv/nobody/k`)).status).toBe(403);
       expect((await own(`${kv}bad%20key`)).status).toBe(400);
       expect((await own(`${kv}..`)).status).not.toBe(200);
       // A key with a colon travels encoded (as lab.js sends it) and is still a plain key.

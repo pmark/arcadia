@@ -64,7 +64,9 @@ const TYPES: Record<string, string> = {
  * Every Lab page runs as an opaque origin: its scripts run, but it can't read
  * the app's storage or call the operator API (which refuses foreign origins).
  */
-export const LAB_PAGE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock";
+export const LAB_PAGE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock; frame-ancestors 'self'";
+/** Where an experiment is served: /lab/_/<its token>/<name>/, so every relative address on the page carries its token. */
+const KEYED = "_";
 
 export type Run = (cmd: "git" | "gh", args: string[], cwd: string) => Promise<{ ok: boolean; out: string; err: string }>;
 
@@ -173,9 +175,12 @@ export function createLab(opts: LabOptions): Lab {
   const templateDir = opts.templateDir ?? fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
   const kvDir = join(opts.stateDir, "lab-kv");
   /**
-   * Each experiment page this server sends carries a token for its own store
-   * (a meta tag lab.js reads). A foreign page can frame or link to a Lab page
-   * but can't read it, so it never has the token and can't use the store.
+   * Each experiment is served under its own token: /lab/_/<token>/<name>/. The
+   * page runs in a sandbox (origin "null"), and a foreign site's sandboxed frame
+   * is "null" too, so the token is what tells them apart: every relative address
+   * on the page (its files, modules, fonts, ../_lab/lab.js and its store) carries
+   * it, and nothing under a wrong token answers. /lab/<name>/ only redirects
+   * there, and a redirect is never readable across origins.
    */
   const secret = randomBytes(32);
   const tokenFor = (name: string) => createHmac("sha256", secret).update(name).digest("base64url");
@@ -233,6 +238,13 @@ export function createLab(opts: LabOptions): Lab {
     const saved = readJson<{ graduated?: Record<string, unknown> }>(stateFile)?.graduated ?? {};
     return new Map(Object.entries(saved).filter((e): e is [string, string] => typeof e[1] === "string"));
   };
+  /** A name started again as a new experiment is no longer the graduated one. */
+  const forgetGraduation = (name: string) => {
+    const state = readJson<{ graduated?: Record<string, unknown> }>(stateFile);
+    if (!state?.graduated || !Object.hasOwn(state.graduated, name)) return;
+    const { [name]: _gone, ...rest } = state.graduated;
+    writeFileSync(stateFile, `${JSON.stringify({ ...state, graduated: rest }, null, 2)}\n`, "utf8");
+  };
 
   async function origin(folder: string): Promise<string | null> {
     // As written in the config (get-url would apply url.*.insteadOf rewrites).
@@ -288,7 +300,7 @@ export function createLab(opts: LabOptions): Lab {
   let synced = 0;
   let syncing = false;
   let syncProblem: string | null = null;
-  async function sync(folder: string): Promise<string | null> {
+  async function sync(folder: string, mend = false): Promise<string | null> {
     synced = Date.now();
     if (!(await origin(folder))) return null;
     syncProblem = null;
@@ -299,6 +311,8 @@ export function createLab(opts: LabOptions): Lab {
     if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
     const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
     if (merged.ok) return null;
+    // Only a press mends a folder that has its own commits; just looking at the Lab changes nothing on GitHub.
+    if (!mend) return `The Lab's folder has commits GitHub doesn't, and GitHub has new ones too. Starting an experiment puts them together.`;
     // Commits made here that never reached GitHub (a push that failed) go on top of GitHub's latest, then up.
     const rebased = await run("git", ["-C", folder, "-c", "user.name=Arcadia", "-c", "user.email=arcadia@localhost", "rebase", "-q", "FETCH_HEAD"], folder);
     if (!rebased.ok) {
@@ -309,19 +323,21 @@ export function createLab(opts: LabOptions): Lab {
     return pushed.ok ? null : `The Lab's folder took GitHub's latest, but its own commits couldn't be pushed: ${pushed.err}`;
   }
 
-  function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
-    const dir = join(lab.path, "experiments");
-    const graduated = graduations();
-    let names: string[];
+  function experimentNames(lab: Found): string[] {
     try {
-      names = readdirSync(dir, { withFileTypes: true })
+      return readdirSync(join(lab.path, "experiments"), { withFileTypes: true })
         .filter((d) => d.isDirectory() && EXPERIMENT_NAME.test(d.name))
         .map((d) => d.name)
         .sort();
     } catch {
-      names = [];
+      return [];
     }
-    return names.map((name) => {
+  }
+
+  function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
+    const dir = join(lab.path, "experiments");
+    const graduated = graduations();
+    return experimentNames(lab).map((name) => {
       const meta = readJson<{ title?: unknown; about?: unknown }>(join(dir, name, "experiment.json")) ?? {};
       const slug = graduated.get(name);
       return {
@@ -420,7 +436,7 @@ export function createLab(opts: LabOptions): Lab {
 
   // ---- pages ----
 
-  function page(res: ServerResponse, lab: Found, name: string, rest: string, slashed: boolean, readable: boolean): void {
+  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean): void {
     const notFound = () => {
       res.statusCode = 404;
       res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -440,7 +456,7 @@ export function createLab(opts: LabOptions): Lab {
         if (!slashed && segments.length > 0) {
           // Relative links in a folder's index.html need the trailing slash.
           res.statusCode = 308;
-          res.setHeader("location", `/lab/${name}/${segments.join("/")}/`);
+          res.setHeader("location", `/lab/${KEYED}/${token}/${name}/${segments.join("/")}/`);
           return void res.end();
         }
         file = join(file, "index.html");
@@ -455,14 +471,11 @@ export function createLab(opts: LabOptions): Lab {
       res.setHeader("content-security-policy", LAB_PAGE_CSP);
       res.setHeader("x-content-type-options", "nosniff");
       res.setHeader("cache-control", "no-store");
-      if (type.startsWith("text/html")) {
-        // A page is never readable across origins (it carries its store's token); only navigation shows it.
-        return void res.end(withToken(readFileSync(real, "utf8"), tokenFor(name)));
-      }
-      // The page is an opaque origin, so its fetches of its own files are cross-origin (origin "null"). A foreign
-      // site's sandboxed frame is "null" too, so only a request carrying this experiment's token (lab.fetch adds
-      // it) may read the answer. Plain <script>, <img> and <link> tags need no reading permission.
-      if (readable) res.setHeader("access-control-allow-origin", "null");
+      // The token is in the address: never send it on to another site.
+      res.setHeader("referrer-policy", "no-referrer");
+      // The page is an opaque origin, so its own modules, fonts and fetches are cross-origin (origin "null").
+      // Only an address with the right token gets here, so they may be read.
+      res.setHeader("access-control-allow-origin", "null");
       res.end(readFileSync(real));
     } catch {
       notFound();
@@ -553,12 +566,13 @@ export function createLab(opts: LabOptions): Lab {
         const lab = await need();
         const did: string[] = [];
         const dir = join(lab.path, "experiments", req.name);
-        const behind = await sync(lab.path);
+        const behind = await sync(lab.path, true);
         if (behind) did.push(behind);
         if (existsSync(dir)) throw new OperatorError("conflict", `There's already an experiment called ${req.name}.`);
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
         if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
         mkdirSync(dir, { recursive: true });
+        forgetGraduation(req.name);
         writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
         writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
         did.push(`Made experiments/${req.name}/ with a starter page you can open now.`);
@@ -603,7 +617,7 @@ export function createLab(opts: LabOptions): Lab {
         const from = join(lab.path, "experiments", req.name);
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
         if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
-        const behind = await sync(lab.path);
+        const behind = await sync(lab.path, true);
         if (behind) did.push(behind);
         if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${req.name}.`);
         if (graduations().has(req.name)) throw new OperatorError("conflict", `${req.name} is already a project.`);
@@ -696,32 +710,50 @@ export function createLab(opts: LabOptions): Lab {
       } catch {
         decoded = [];
       }
-      if (decoded[0] === "_lab" && decoded[1] === "kv" && decoded.length === 4) {
-        if (req.method !== "OPTIONS" && !tokenOk(decoded[2], new URL(req.url ?? "/", "http://l").searchParams.get("t"))) {
-          res.statusCode = 403;
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          res.setHeader("access-control-allow-origin", "null");
-          res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
+      const notHere = () => {
+        res.statusCode = 404;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.setHeader("referrer-policy", "no-referrer");
+        res.end("There's no such page in the Lab.");
+        return true;
+      };
+      if (decoded[0] === KEYED) {
+        const token = decoded[1] ?? "";
+        const rest = decoded.slice(2);
+        if (rest[0] === "_lab" && rest[1] === "kv" && rest.length === 4) {
+          if (!tokenOk(rest[2], token)) {
+            res.statusCode = 403;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.setHeader("access-control-allow-origin", "null");
+            res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
+            return true;
+          }
+          await store(req, res, lab, rest[2], rest[3]);
           return true;
         }
-        await store(req, res, lab, decoded[2], decoded[3]);
+        if (req.method !== "GET" && req.method !== "HEAD") return false;
+        // The Lab's shared folder, for any experiment's page; an experiment's own folder, for its page only.
+        const owner = rest[0] === "_lab" ? experimentNames(lab).find((n) => tokenOk(n, token)) : rest[0];
+        if (!owner || !EXPERIMENT_NAME.test(owner) || !tokenOk(owner, token)) return notHere();
+        if (rest.length === 1) {
+          // Relative links need the trailing slash.
+          res.statusCode = 308;
+          res.setHeader("location", `/lab/${KEYED}/${token}/${rest[0]}/`);
+          res.end();
+          return true;
+        }
+        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"));
         return true;
       }
       if (req.method !== "GET" && req.method !== "HEAD") return false;
       const name = decoded[0] ?? "";
-      if (name === "_lab") {
-        page(res, lab, "_lab", decoded.slice(1).join("/"), pathname.endsWith("/"), false);
-        return true;
-      }
-      if (!EXPERIMENT_NAME.test(name)) return false;
-      if (parts.length === 1) {
-        // Relative links need the trailing slash.
-        res.statusCode = 308;
-        res.setHeader("location", `/lab/${name}/`);
-        res.end();
-        return true;
-      }
-      page(res, lab, name, decoded.slice(1).join("/"), pathname.endsWith("/"), tokenOk(name, new URL(req.url ?? "/", "http://l").searchParams.get("t")));
+      if (!EXPERIMENT_NAME.test(name)) return notHere();
+      // The address to open or share on this host: it sends the page to its keyed address.
+      res.statusCode = 303;
+      const query = (req.url ?? "").includes("?") ? (req.url ?? "").slice((req.url ?? "").indexOf("?")) : "";
+      res.setHeader("location", `/lab/${KEYED}/${tokenFor(name)}/${parts.slice(1).join("/") ? `${name}/${parts.slice(1).join("/")}` : `${name}/`}${query}`);
+      res.setHeader("referrer-policy", "no-referrer");
+      res.end();
       return true;
     }
   };
@@ -738,18 +770,6 @@ async function registeredAtWith(source: OperatorSource, folder: string): Promise
   } catch {
     return null;
   }
-}
-
-/** The page with its store's token as the first thing in its head (lab.js reads it). */
-export function withToken(html: string, token: string): string {
-  const tag = `<meta name="arcadia-lab-token" content="${token}">`;
-  // The first <head> outside comments; with none, right after any doctype (before it would force quirks mode).
-  const found = /<!--[\s\S]*?-->|<head(?:\s[^>]*)?>/gi;
-  for (let m = found.exec(html); m; m = found.exec(html)) {
-    if (!m[0].startsWith("<!--")) return html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length);
-  }
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  return doctype ? doctype[0] + tag + html.slice(doctype[0].length) : tag + html;
 }
 
 function resolveFolderOr(input: string | null, root: string): string {

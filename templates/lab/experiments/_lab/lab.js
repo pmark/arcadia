@@ -7,10 +7,6 @@
  * deployed (/<name>/): the store sits at ../_lab/kv/<name>/ beside the page.
  * Writes are plain-text POSTs, so a sandboxed page can make them with no
  * preflight.
- *
- * To read one of the experiment's own files (JSON, text, a module), use
- * `lab.fetch("data.json")` or `import(lab.file("part.js"))`: on the Operator
- * app a page may read only its own files, and these add its token.
  */
 (function () {
   "use strict";
@@ -19,14 +15,9 @@
   var root = new URL("../", script && script.src ? script.src : new URL("../_lab/lab.js", window.location.href));
   var name = window.location.pathname.slice(root.pathname.length).split("/")[0] || "";
   var base = new URL("_lab/kv/" + encodeURIComponent(name) + "/", root);
-  // On the Arcadia Operator app each page carries its store's token; the deployed Lab needs none.
-  var meta = document.querySelector('meta[name="arcadia-lab-token"]');
-  var token = meta ? meta.getAttribute("content") : "";
   var at = function (key) {
     // Encoded, so a key like "a:b" is a key and never read as an address.
-    var url = new URL(encodeURIComponent(key), base);
-    if (token) url.searchParams.set("t", token);
-    return url;
+    return new URL(encodeURIComponent(key), base);
   };
   var KEY = /^[A-Za-z0-9._:-]{1,200}$/;
 
@@ -47,18 +38,8 @@
     return reply(await fetch(at(key), { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) }));
   }
 
-  var file = function (path) {
-    var url = new URL(path, window.location.href);
-    if (token) url.searchParams.set("t", token);
-    return url.href;
-  };
-
   window.lab = {
     name: name,
-    file: file,
-    fetch: function (path, init) {
-      return fetch(file(path), init);
-    },
     get: async function (key) {
       check(key);
       var value = (await reply(await fetch(at(key)))).value;
@@ -71,9 +52,7 @@
       return write(key, { remove: true }).then(function () {});
     },
     keys: async function () {
-      var url = new URL(base);
-      if (token) url.searchParams.set("t", token);
-      return (await reply(await fetch(url))).keys;
+      return (await reply(await fetch(base))).keys;
     }
   };
 })();

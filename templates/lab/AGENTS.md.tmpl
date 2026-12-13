@@ -17,11 +17,6 @@ README.md once; these are the rules.
   `await lab.set(key, value)`, `await lab.remove(key)`, `await lab.keys()`.
   Values are JSON, up to 64 KB each. The store is public to anyone with the
   link, so keep nothing private in it.
-- Read the experiment's own files with `lab.fetch("data.json")` and import
-  its own modules with `import(lab.file("part.js"))`, not a bare `fetch` or
-  `<script type="module" src>`: on the Operator app a page may read only its
-  own files, and these add its pass. Plain `<script src>`, `<img>` and
-  `<link>` tags work as usual.
 - Every experiment in a deployed Lab shares one address, so one experiment
   could read another's store. The Lab is for your own experiments; graduate
   one before it holds anything another shouldn't touch.
