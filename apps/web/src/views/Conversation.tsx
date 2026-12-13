@@ -15,6 +15,11 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { rowSource, TaskRow } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { JumpToEnd } from "../components/JumpToEnd.tsx";
+import { ThreadMark } from "../components/ThreadMark.tsx";
+import type { ThreadSummary } from "../contract/threads.ts";
+import { readThreads, threadsKey } from "../client/threads.ts";
+import { markedMessages, type MarkEntry } from "../design/thread.ts";
+import { asks } from "../design/room.ts";
 
 /**
  * Views > History: the Project's whole conversation with its coordinator,
@@ -25,13 +30,34 @@ export function History({ project, people }: { project: FullProject; people: Per
   const slug = project.slug;
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
+  const threads = useRead(threadsKey(slug), (s) => readThreads(s, slug, project));
+  if (!messages.data) return messages.state === "error" ? <Failed error={messages.error} /> : <Reading what="the conversation" />;
+  return <HistoryView project={project} people={people} messages={messages.data} cards={cards.data ?? []} threads={threads.data ?? []} />;
+}
+
+/** History drawn from what was read: every message, a day divider where the day changes, a thread mark at the head of each run. */
+export function HistoryView({
+  project,
+  people,
+  messages,
+  cards,
+  threads
+}: {
+  project: FullProject;
+  people: Persona[];
+  messages: ConversationMessage[];
+  cards: DecisionCard[];
+  threads: ThreadSummary[];
+}) {
+  const slug = project.slug;
   const [query, setQuery] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const findId = `history-find-${slug}`;
-
-  if (!messages.data) return messages.state === "error" ? <Failed error={messages.error} /> : <Reading what="the conversation" />;
-  const byId = new Map((cards.data ?? []).map((c) => [c.id, c]));
-  const found = findMessages(messages.data, query, (id) => byId.get(id)?.title);
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const found = findMessages(messages, query, (id) => byId.get(id)?.title);
+  const newDay = (i: number) => dayOf(found[i].at) !== (i > 0 ? dayOf(found[i - 1].at) : null);
+  const marked = markedMessages(found.flatMap((m, i): MarkEntry[] => [...(newDay(i) ? [{ kind: "day" as const }] : []), { kind: "message", id: m.id, thread: m.thread?.key ?? null }]));
+  const summaries = new Map(threads.map((t) => [t.key, t]));
 
   return (
     <div className="convo history">
@@ -44,19 +70,19 @@ export function History({ project, people }: { project: FullProject; people: Per
         {query.trim() && (
           <span className="t-small" role="status">
             {found.length}
-            <span className="sr-only"> of {messages.data.length} messages</span>
+            <span className="sr-only"> of {messages.length} messages</span>
           </span>
         )}
       </div>
       <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
-        {found.map((m, i, all) => (
+        {found.map((m, i) => (
           <Fragment key={m.id}>
-            {dayOf(m.at) !== (i > 0 ? dayOf(all[i - 1].at) : null) && (
+            {newDay(i) && (
               <li className="msgs-day">
                 <span className="t-label on-sky">{dayWords(m.at)}</span>
               </li>
             )}
-            <Message message={m} project={project} people={people} cards={byId} />
+            <Message message={m} project={project} people={people} cards={byId} mark={marked.has(m.id) ? markOf(m, slug, summaries, true) : null} />
           </Fragment>
         ))}
       </ol>
@@ -64,6 +90,15 @@ export function History({ project, people }: { project: FullProject; people: Per
       <JumpToEnd end={end} className="jump-end-page" />
     </div>
   );
+}
+
+export type MarkOf = { name: string; to: string; needsYou: boolean; sky: boolean };
+
+/** The thread mark for a message: its thread's name, a link into it, ▲ while a question waits there. */
+export function markOf(m: ConversationMessage, slug: string, threads: Map<string, ThreadSummary>, sky: boolean): MarkOf | null {
+  if (!m.thread) return null;
+  const t = threads.get(m.thread.key);
+  return { name: t?.title ?? m.thread.title, to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: m.thread.key } }), needsYou: !!t && asks(t), sky };
 }
 
 /** Messages holding every word searched for, in their words, card titles or thread title. */
@@ -138,13 +173,16 @@ export function Message({
   project,
   people,
   cards,
-  anchor = true
+  anchor = true,
+  mark = null
 }: {
   message: ConversationMessage;
   project: FullProject;
   people: Persona[];
   cards: Map<string, DecisionCard>;
   anchor?: boolean;
+  /** The thread mark over its bubble (History and the room only, the first of a run). */
+  mark?: MarkOf | null;
 }) {
   const from = message.from;
   const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
@@ -160,6 +198,7 @@ export function Message({
         </span>
       )}
       <div className="stack">
+        {mark && <ThreadMark {...mark} />}
         {text.length > 0 && (
           <div className="bubble">
             {text.map((p, i) =>
@@ -186,7 +225,7 @@ export function Message({
   );
 }
 
-function Part({ part, project, cards, people, anchor }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; people: Persona[]; anchor: boolean }) {
+export function Part({ part, project, cards, people, anchor }: { part: MessagePart; project: FullProject; cards: Map<string, DecisionCard>; people: Persona[]; anchor: boolean }) {
   // Work started from this conversation, or launched from the Focus Board, is drawn live where it began.
   if (part.kind === "ref" && part.ref.kind === "task") {
     const id = part.ref.id;

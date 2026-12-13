@@ -163,7 +163,8 @@ describe("2. rows: insignia plate, what, bold while unseen, age, dot, amber only
     const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
     expect(css).toMatch(/\.thread-row\[data-unseen\] \.thread-title,\s*\.thread-row\[data-asks\] \.thread-title \{\s*font-weight: var\(--type-heading-weight\)/);
     const amber = [...css.matchAll(/([^{}]+)\{[^}]*--color-status-attention[^}]*\}/g)].map((m) => m[1].trim()).filter((sel) => /thread|room/.test(sel));
-    for (const sel of amber) expect(sel, sel).toMatch(/data-asks|thread-card|threads-group-ask/);
+    // The thread mark's ▲ (ThreadMark) is drawn only while a question waits in its thread.
+    for (const sel of amber) expect(sel, sel).toMatch(/data-asks|thread-card|threads-group-ask|thread-mark-ask/);
   });
 
   it("carries Merge as its only action when the task's pull request is ready", () => {

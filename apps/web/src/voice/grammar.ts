@@ -36,6 +36,12 @@ export type Command =
   | { kind: "companion"; open: boolean }
   /** "Ask about this": the open step or task's ask box, else the companion. */
   | { kind: "ask-about" }
+  /** Threads (views/ThreadView.tsx): open one by name, read it, hear what came earlier, reply in it, go back to the room. */
+  | { kind: "open-thread"; name: string }
+  | { kind: "read-thread" }
+  | { kind: "earlier" }
+  | { kind: "reply"; text: string }
+  | { kind: "back-to-room" }
   | { kind: "unknown"; text: string };
 
 export interface ProjectName {
@@ -116,6 +122,16 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(help|what can i say|commands|what can you do)$/.test(t)) return { kind: "help" };
   if (/^(repeat|repeat that|say that again|again|what did you say)$/.test(t)) return { kind: "repeat" };
   if (SUMMARY.test(t)) return { kind: "summary" };
+  if (/^(?:read|read me|read out)(?: the| this)? thread$/.test(t)) return { kind: "read-thread" };
+  if (/^(?:earlier|before that|go back further|(?:show |read )?(?:the )?earlier(?: ones| messages)?|older(?: messages)?)$/.test(t)) return { kind: "earlier" };
+  if (/^(?:(?:go )?back to(?: the)? room|close(?: the)? thread|leave(?: the)? thread)$/.test(t)) return { kind: "back-to-room" };
+  const thread = /^(?:open|go to|show(?: me)?|switch to)(?: the)? thread(?: about| called| named| on)?\s+(.+)$/.exec(t);
+  if (thread) return { kind: "open-thread", name: thread[1] };
+  if (/^(?:reply|answer back|respond)\b/.test(t)) {
+    // Keep the operator's own casing for the words sent.
+    const words = /^\s*(?:reply|answer back|respond)(?:\s+(?:with|saying|that))?[\s,:]+(.+)$/i.exec(raw)?.[1]?.trim();
+    if (words) return { kind: "reply", text: words };
+  }
   if (READ.test(t)) return { kind: "read-card" };
   if (/^(next|next card|next one|skip)$/.test(t)) return { kind: "next-card" };
   if (/^(previous|previous card|last card|prev)$/.test(t)) return { kind: "previous-card" };
@@ -197,4 +213,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Stop.";
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. Stop.";
