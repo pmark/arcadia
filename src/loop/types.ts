@@ -53,6 +53,8 @@ export interface LoopPlan {
   proposalId: string | null;
   /** Lower runs first among approved plans. */
   priority: number;
+  /** Planned against actual, written when the plan closes; absent on open and older plans. */
+  closeout?: PlanCloseout;
   /** Set when the plan was imported from a governed plan document (docs/plans/<slug>.md). */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
   approvedAt: string | null;
@@ -89,6 +91,76 @@ export interface TaskAttempt {
   stalled?: boolean;
   /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
   afterStall?: boolean;
+  /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
+  report?: WorkReport;
+  /** Why a failed attempt failed, in the worker's judgement (FailureCause); absent when it didn't say. */
+  cause?: FailureCause;
+}
+
+/**
+ * Where a failure lives, sorted before anything is fixed (after PAUL's
+ * intent/spec/code check): fixing the wrong layer wastes attempts.
+ * - "code": the step was right and the work doesn't meet it yet; a fresh attempt can fix it.
+ * - "spec": the step's "Done when" is wrong or missing something; it must change before a retry helps.
+ * - "intent": the step asks for the wrong thing; the plan needs rethinking.
+ * - "blocked": something outside the work stops it (access, a missing tool, a broken service).
+ * Only "code" is retried quietly; the rest go to the operator at once.
+ */
+export const FAILURE_CAUSES = ["code", "spec", "intent", "blocked"] as const;
+export type FailureCause = typeof FAILURE_CAUSES[number];
+
+/** One "Done when" line and what the worker found when it checked it fresh. */
+export interface CriterionCheck {
+  criterion: string;
+  met: "yes" | "partly" | "no";
+  /** What it ran or read that shows it: a command and its result, a file, a link. */
+  evidence: string;
+}
+
+/**
+ * A worker's planned-against-actual close-out of one attempt (after PAUL's
+ * UNIFY summary). Every part is optional: a worker that gives none still ends.
+ */
+export interface WorkReport {
+  checks?: CriterionCheck[];
+  /** Doubts about finished work: "done, but…" (PAUL's DONE_WITH_CONCERNS). */
+  concerns?: string[];
+  /** What it did differently from the step as written, and why. */
+  deviations?: string[];
+  /** Choices it made that later work should know. */
+  decisions?: string[];
+  /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
+  deferred?: string[];
+}
+
+/** One step of a finished plan, as the close-out shows it. */
+export interface CloseoutStep {
+  taskId: string;
+  title: string;
+  status: "done" | "skipped";
+  /** The step's criteria with the worker's checks; a criterion it didn't check reads "unchecked". */
+  checks: { criterion: string; met: CriterionCheck["met"] | "unchecked"; evidence: string }[];
+  concerns: string[];
+  deviations: string[];
+  links: string[];
+}
+
+/**
+ * The plan's planned-against-actual record, written once when it closes
+ * (model.ts closePlan). Built from the workers' reports, with no model call.
+ */
+export interface PlanCloseout {
+  closedAt: string;
+  /** One line, e.g. "3 of 4 steps done, 1 skipped; 1 concern; 2 ideas saved for later." */
+  headline: string;
+  /** The plan's own "Done when" checks, met where a worker checked the same line. */
+  checks: CloseoutStep["checks"];
+  steps: CloseoutStep[];
+  concerns: string[];
+  decisions: string[];
+  deferred: string[];
+  /** The exploring proposals opened for the deferred items. */
+  proposalIds: string[];
 }
 
 export interface LoopTask {
@@ -283,8 +355,10 @@ export interface CardBatch {
 export type WorkerOutcome = (
   | { kind: "done"; summary: string; links?: string[] }
   | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
-  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean }
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean; cause?: FailureCause }
 ) & {
+  /** Planned against actual, in the worker's words. */
+  report?: WorkReport;
   /** Pictures for the card, by file name inside artifactsDir. Unchecked until the card imports them. */
   artifacts?: unknown[];
   /** Set by the launcher: the folder the worker saved its pictures in. */

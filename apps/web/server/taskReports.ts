@@ -14,7 +14,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { DecisionCard, LoopProject, LoopTask, OperatorSource, Persona } from "../src/contract/operator.ts";
+import { hasDoubts, type DecisionCard, type LoopProject, type LoopTask, type OperatorSource, type Persona } from "../src/contract/operator.ts";
 import type { CoordinatorChat, CoordinatorReport } from "./coordinator.ts";
 
 export interface TaskReporterOptions {
@@ -83,7 +83,7 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       for (const { task, attempt } of endings) {
         // A stop the operator pressed needs no report; they know.
         if (attempt.summary !== CANCELLED) {
-          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people));
+          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people, project));
           if (result === "busy") break; // the operator is talking with Rowan; report after that turn
         }
         done.add(attempt.id);
@@ -120,17 +120,20 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const pullOf = (links: string[]) => links.filter((l) => /\/pull\/\d+/.test(l)).at(-1);
 
 /** The report turn for one ending: what happened, what to say, and the plain sentence if the coordinator can't. */
-export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[]): CoordinatorReport {
+export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[], project?: Pick<LoopProject, "plans">): CoordinatorReport {
   const who = people.find((p) => p.id === attempt.persona)?.name ?? attempt.persona;
   const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
   const pr = pullOf(attempt.links);
   const summary = clip((attempt.summary ?? "").trim(), 600);
-  const how = attempt.outcome === "done" ? "finished" : attempt.outcome === "needs-you" ? "stopped to ask the operator something" : "couldn't finish";
+  const doubts = attempt.outcome === "done" && hasDoubts(attempt.report);
+  const how = attempt.outcome === "done" ? (doubts ? "finished, with concerns" : "finished") : attempt.outcome === "needs-you" ? "stopped to ask the operator something" : "couldn't finish";
   const facts = [
     `Task ${task.id}, “${task.title}”, done by ${who}, ${how}.`,
     `Done when: ${task.acceptance.join("; ")}`,
     ...(summary ? [`${who}'s summary: ${summary}`] : []),
     ...(attempt.links.length ? [`Links: ${attempt.links.slice(0, 5).join(" ")}`] : []),
+    ...reportFacts(attempt, who),
+    ...closeoutFacts(project, task),
     ...(card ? [`Open card ${card.id} (${card.kind}): “${card.title}”${card.options.length ? `; options: ${card.options.map((o) => o.label).join(", ")}` : ""}`] : []),
     `The task is now ${task.status}.`
   ];
@@ -139,13 +142,43 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
     "",
     ...facts,
     "",
-    "Tell the operator in one sentence what happened and what, if anything, is theirs to decide. A worker's card already asks its own question: point to it, never raise a second one. If it couldn't finish, add one short sentence on what you would do next, and wait for their word. Use raise_card only for a decision no card asks yet."
+    "Tell the operator in one sentence what happened and what, if anything, is theirs to decide. If the worker had concerns or left a criterion unmet, name the one that matters most. A worker's card already asks its own question: point to it, never raise a second one. If it couldn't finish, add one short sentence on what you would do next (a spec cause means the step's \"Done when\" should change first; intent means the plan needs rethinking; blocked means something outside the work needs fixing), and wait for their word. Use raise_card only for a decision no card asks yet."
   ].join("\n");
   const fallback =
     attempt.outcome === "done"
-      ? `${who} finished “${task.title}”.${pr ? ` ${pr} is yours to decide.` : ""}`
+      ? `${who} finished “${task.title}”${doubts ? ", with concerns" : ""}.${pr ? ` ${pr} is yours to decide.` : ""}`
       : attempt.outcome === "needs-you"
         ? `${who} needs you on “${task.title}”${card ? `: ${card.title}` : "."}`
         : `${who} couldn't finish “${task.title}”${summary ? `: ${clip(summary, 200)}` : "."}`;
   return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"], about: { kind: "task", id: task.id } };
+}
+
+const CAUSES: Record<NonNullable<Attempt["cause"]>, string> = {
+  code: "the code doesn't meet the step yet",
+  spec: "the step's \"Done when\" is wrong or missing something",
+  intent: "the step asks for the wrong thing",
+  blocked: "something outside the work blocks it"
+};
+
+/** What the worker's own report adds: unmet criteria, concerns, deviations, and where a failure lives. */
+function reportFacts(attempt: Attempt, who: string): string[] {
+  const report = attempt.report;
+  const facts: string[] = [];
+  if (attempt.cause) facts.push(`${who} says the problem is ${attempt.cause}: ${CAUSES[attempt.cause]}.`);
+  const unmet = (report?.checks ?? []).filter((check) => check.met !== "yes");
+  if (unmet.length) facts.push(`Not fully met: ${unmet.map((check) => `“${clip(check.criterion, 160)}” (${check.met})`).join("; ")}`);
+  if (report?.concerns?.length) facts.push(`Concerns: ${report.concerns.map((line) => clip(line, 200)).join("; ")}`);
+  if (report?.deviations?.length) facts.push(`Did differently: ${report.deviations.map((line) => clip(line, 200)).join("; ")}`);
+  return facts;
+}
+
+/** When this ending closed its plan: the close-out's headline and what it saved for later. */
+function closeoutFacts(project: Pick<LoopProject, "plans"> | undefined, task: LoopTask): string[] {
+  const plan = project?.plans.find((item) => item.id === task.planId);
+  const closeout = plan?.status === "done" ? plan.closeout : undefined;
+  if (!plan || !closeout) return [];
+  return [
+    `This closed the plan “${plan.title}”: ${closeout.headline}`,
+    ...(closeout.deferred.length ? [`Saved as proposals for later: ${closeout.deferred.map((line) => clip(line, 120)).join("; ")}`] : [])
+  ];
 }

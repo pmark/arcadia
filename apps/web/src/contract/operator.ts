@@ -74,8 +74,48 @@ export interface LoopPlan {
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
+  /** Planned against actual, written when the plan closes (src/loop/closeout.ts); absent on open and older plans. */
+  closeout?: PlanCloseout;
   createdAt?: string;
   updatedAt?: string;
+}
+
+/** Where a failure lives (copies src/loop/types.ts): only "code" is retried quietly. */
+export type FailureCause = "code" | "spec" | "intent" | "blocked";
+
+/** One "Done when" line and what the worker found when it checked it (copies src/loop/types.ts). */
+export interface CriterionCheck {
+  criterion: string;
+  met: "yes" | "partly" | "no";
+  evidence: string;
+}
+
+/** A worker's planned-against-actual account of one attempt (copies src/loop/types.ts). */
+export interface WorkReport {
+  checks?: CriterionCheck[];
+  concerns?: string[];
+  deviations?: string[];
+  decisions?: string[];
+  deferred?: string[];
+}
+
+/** A worker's doubts about finished work: concerns, or a criterion it checked and didn't fully meet (src/loop/closeout.ts hasConcerns). */
+export function hasDoubts(report: WorkReport | undefined): boolean {
+  return (report?.concerns?.length ?? 0) > 0 || (report?.checks ?? []).some((check) => check.met !== "yes");
+}
+
+export type CloseoutCheck = { criterion: string; met: CriterionCheck["met"] | "unchecked"; evidence: string };
+
+/** A finished plan's planned-against-actual record (copies src/loop/types.ts). */
+export interface PlanCloseout {
+  closedAt: string;
+  headline: string;
+  checks: CloseoutCheck[];
+  steps: { taskId: string; title: string; status: "done" | "skipped"; checks: CloseoutCheck[]; concerns: string[]; deviations: string[]; links: string[] }[];
+  concerns: string[];
+  decisions: string[];
+  deferred: string[];
+  proposalIds: string[];
 }
 
 export type PlanMove = "up" | "down" | "top";
@@ -137,6 +177,10 @@ export interface TaskAttempt {
   sessionId?: string | null;
   /** The attempt whose session this one continued (the operator's Resume). */
   resumedFrom?: string;
+  /** The worker's planned-against-actual account; absent when it gave none. */
+  report?: WorkReport;
+  /** Where a failed attempt's problem lives, in the worker's judgement. */
+  cause?: FailureCause;
 }
 
 /** One entry of a worker's session (copies src/loop/session.ts). */

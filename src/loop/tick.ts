@@ -9,6 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
+import { causeWords, concernLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
@@ -477,9 +478,10 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       if (imported.problems.length > 0) card.body = `${card.body}\n(Not shown: ${imported.problems.join("; ")}.)`;
     });
   };
+  const failedWords = causeWords(outcome.kind === "failed" ? outcome.cause : undefined, task.title);
   const raiseFailed = (summary: string, recommended: "retry" | "skip") => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
-    title: `Failed: ${task.title}`, body: summary, links,
+    title: failedWords.title, body: failedWords.line ? `${failedWords.line}\n${summary}` : summary, links,
     options: [
       byOperator
         ? { id: "retry", label: "Try again", consequence: "It's ready to launch again; press Launch when you want a fresh worker on it." }
@@ -509,10 +511,12 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
       }
     }
+    // "Done, but…": the worker's own doubts and any criterion it didn't fully meet go on the card, not under it.
+    const doubts = concernLines(outcome.report);
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}: ${task.title}` : `Done${ship ? " (not deployed)" : ""}: ${task.title}`,
-      body: `${deployLine}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}`,
+      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
+      body: `${deployLine}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
@@ -536,10 +540,12 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       if (raised.kind === "raised") showArtifacts(cardId);
     }
   } else {
-    const giveUp = outcome.retryable === false || byOperator || failedSince >= project.settings.maxAttempts || capReached;
+    // A wrong step, a wrong goal or an outside block isn't fixed by another attempt: only code failures retry quietly.
+    const notCode = outcome.cause !== undefined && outcome.cause !== "code";
+    const giveUp = outcome.retryable === false || notCode || byOperator || failedSince >= project.settings.maxAttempts || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      cardId = raiseFailedShowing(outcome.summary, outcome.retryable === false ? "skip" : "retry");
+      cardId = raiseFailedShowing(outcome.summary, outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry");
     } else {
       nextStatus = "ready";
     }
@@ -613,6 +619,8 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   attempt.outcome = outcome.kind;
   attempt.summary = outcome.summary;
   attempt.links = outcome.links ?? [];
+  if (outcome.report) attempt.report = outcome.report;
+  if (outcome.kind === "failed" && outcome.cause) attempt.cause = outcome.cause;
 }
 
 /** Failed attempts after the operator last pressed "Try again" on this task. */

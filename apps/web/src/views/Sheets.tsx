@@ -10,6 +10,7 @@ import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
+import { Closeout } from "../components/Closeout.tsx";
 import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
@@ -200,7 +201,8 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
       {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
       {from && <span className="t-small muted">{from}</span>}
-      {plan.acceptance && plan.acceptance.length > 0 && (
+      {plan.closeout && <Closeout slug={project.slug} closeout={plan.closeout} proposals={project.proposals} />}
+      {!plan.closeout && plan.acceptance && plan.acceptance.length > 0 && (
         <section className="stack" aria-label="Done when">
           <h3 className="t-label" style={{ margin: 0 }}>
             Done when

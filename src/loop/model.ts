@@ -3,6 +3,7 @@
  * anything; the store and the tick call these.
  */
 import { randomBytes } from "node:crypto";
+import { closePlan } from "./closeout.js";
 import { inferPersona } from "./personas.js";
 import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
@@ -451,6 +452,8 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
   if (tasks.length === 0 || !tasks.every((task) => isSettled(task) || task.status === "skipped")) return false;
   plan.status = "done";
   plan.updatedAt = now.toISOString();
+  // Planned against actual, from the workers' reports; deferred ideas become proposals.
+  closePlan(project, plan, now);
   return true;
 }
 

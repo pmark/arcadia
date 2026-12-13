@@ -125,7 +125,24 @@ function ppn(): LoopProject {
     plans: [
       { id: "intake-v2", moduleId: "intake", title: "Ship intake v2", outcome: "New clients finish intake in one sitting, and practitioners see it at once.", status: "approved", proposalId: "p-intake-v2", priority: 1, approvedAt: t(48) },
       { id: "billing-sync", moduleId: "billing", title: "Stop duplicate invoices", outcome: "Each payment produces exactly one invoice.", status: "approved", proposalId: null, priority: 2, approvedAt: t(30) },
-      { id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200) },
+      {
+        id: "scheduling", moduleId: "scheduling", title: "Self-serve booking", outcome: "Clients book their own appointments.", status: "done", proposalId: null, priority: 3, approvedAt: t(200),
+        acceptance: ["A client can book a free slot without calling"],
+        closeout: {
+          closedAt: t(150),
+          headline: "3 of 3 steps done; 1 concern; 1 idea saved for later.",
+          checks: [{ criterion: "A client can book a free slot without calling", met: "yes", evidence: "Booked a slot on staging as a test client" }],
+          steps: [
+            { taskId: "s1", title: "Show practitioner availability by week", status: "done", checks: [{ criterion: "Week view renders availability", met: "yes", evidence: "pnpm test: 14 passed" }, { criterion: "Timezone shown on every slot", met: "partly", evidence: "missing on the mobile list view" }], concerns: [], deviations: [], links: [] },
+            { taskId: "s2", title: "Let clients book from the week view", status: "done", checks: [{ criterion: "Booking creates an appointment", met: "yes", evidence: "e2e booking test" }, { criterion: "Double booking is refused", met: "yes", evidence: "race test" }], concerns: [], deviations: ["Held a slot for 5 minutes during checkout, not in the plan"], links: [] },
+            { taskId: "s3", title: "Write the booking help article", status: "done", checks: [{ criterion: "Article published in the help centre", met: "yes", evidence: "help.example.com/booking" }], concerns: [], deviations: [], links: [] }
+          ],
+          concerns: ['Show practitioner availability by week: "Timezone shown on every slot" partly met'],
+          decisions: ["Slots are stored in UTC and shown in the client's time zone"],
+          deferred: ["SMS reminders a day before"],
+          proposalIds: ["p-sms"]
+        }
+      },
       { id: "board", moduleId: null, title: "Focus Board", outcome: "Agent steps launched from the Focus Board.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "board" } },
       { id: "talk", moduleId: null, title: "From the conversation", outcome: "Work the operator asked for in Private Practice Now's conversation.", status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } },
       { id: "sms-reminders", moduleId: "scheduling", title: "SMS reminders", outcome: "Fewer no-shows.", status: "approved", proposalId: null, priority: 3, approvedAt: t(10) },
