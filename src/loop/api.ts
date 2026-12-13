@@ -14,6 +14,7 @@ import {
   createProject,
   draftPlan,
   nextReadyTask,
+  planInTheWay,
   nextReadyTaskIn,
   promoteProposal,
   requirePlan,
@@ -798,6 +799,8 @@ export class LoopApi {
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
       if (!next) return { plan, launch: null, note: nothingToStart(project, planId) };
+      const inTheWay = planInTheWay(project, plan);
+      if (inTheWay) return { plan, launch: null, note: `Started, and waiting its turn: "${inTheWay.title}" is working on the same part of ${project.title}, and two plans there at once would edit the same files. Autopilot starts it when that step finishes, or press Start again then.` };
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = { ...deps, store: this.store, env: this.env, now: this.clock };
       const railRefusal = launchRefusal(full, project, this.clock());

@@ -127,4 +127,40 @@ describe("a drafted plan", () => {
     expect(bad({ title: "T", outcome: "o", acceptance: ["y"], steps: [{ title: "z" }] })).toThrow(/title and a list of criteria/);
     expect(bad({ title: 3, outcome: "o", acceptance: ["y"], steps: [] })).toThrow(/as text/);
   });
+
+  it("holds a second plan on the same part of the project until the first one's step finishes", async () => {
+    const { api, plan, launcher, deps } = setup();
+    api.updateSettings("arc", { maxConcurrent: 6, maxStartsPerDay: 80 });
+    const make = (title: string, module: string | null) => {
+      const p = api.addPlan("arc", { title, outcome: "x", module });
+      api.addTask("arc", { planId: p.id, title: `${title} step`, acceptance: ["ok"], persona: "ellis" });
+      return p;
+    };
+    const other = make("Polish Focus", null);
+    expect((await api.startPlan("arc", plan.id, deps)).launch).not.toBeNull();
+    // No module: it may touch anything, so it waits, approved, and says why.
+    const held = await api.startPlan("arc", other.id, deps);
+    expect(held).toMatchObject({ plan: { status: "approved" }, launch: null, note: expect.stringMatching(/waiting its turn: "Triage the Issues"/) });
+    expect(launcher.started).toHaveLength(1);
+    // Autopilot's pick skips it too, while the first plan runs.
+    const { nextReadyTask } = await import("../src/loop/model.js");
+    expect(nextReadyTask(api.getProject("arc"))).toBeNull();
+  });
+
+  it("lets plans on different modules run side by side", async () => {
+    const { api, launcher, deps } = setup();
+    api.updateSettings("arc", { maxConcurrent: 6, maxStartsPerDay: 80 });
+    const make = (title: string, module: string) => {
+      const p = api.addPlan("arc", { title, outcome: "x", module });
+      api.addTask("arc", { planId: p.id, title: `${title} step`, acceptance: ["ok"], persona: "ellis" });
+      return p;
+    };
+    const billing = make("Invoices", "Billing");
+    const sms = make("Reminders", "SMS");
+    const billing2 = make("Refunds", "Billing");
+    expect((await api.startPlan("arc", billing.id, deps)).launch).not.toBeNull();
+    expect((await api.startPlan("arc", sms.id, deps)).launch).not.toBeNull();
+    expect((await api.startPlan("arc", billing2.id, deps)).note).toMatch(/waiting its turn: "Invoices"/);
+    expect(launcher.started).toHaveLength(2);
+  });
 });
