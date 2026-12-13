@@ -191,7 +191,8 @@ export const chatReplyText = (message: unknown, raisedCards = 0): string => {
   }
   // raise_card writes its card in a message of its own, so the caller counts the cards the turn raised.
   const cards = Math.max(raisedCards, parts.filter((part) => part.kind === "card").length);
-  if (cards > 0) lines.push(`${cards === 1 ? "A card is" : `${cards} cards are`} waiting for you in the Operator app.`);
+  // Counted as new open cards over the turn, so one the loop raised meanwhile counts too: the line says new, not whose.
+  if (cards > 0) lines.push(`${cards === 1 ? "A new card is" : `${cards} new cards are`} waiting for you in the Operator app.`);
   return lines.filter(Boolean).join("\n").trim();
 };
 

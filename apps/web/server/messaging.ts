@@ -180,7 +180,8 @@ export function cleanTranscript(stdout: string): string {
 
 /** Rowan writes Markdown links for the Operator app; an in-app link ("#/plans/…") means nothing in a chat app, so keep only its words. */
 export function plainLinks(text: string): string {
-  return text.replace(/\[([^\]]+)\]\((?!https?:\/\/)[^)\s]*\)/g, "$1");
+  // Only links with no scheme (an in-app "#/plans/…" or "plans/…") lose their target; https:, mailto:, tel: and the rest stay whole.
+  return text.replace(/\[([^\]]+)\]\((?![a-z][a-z0-9+.-]*:)[^)\s]*\)/gi, "$1");
 }
 
 /** What the front door needs from the host: Projects, and one Rowan turn. */
@@ -200,13 +201,17 @@ export interface FrontDoorOptions {
   transcribe?: Transcriber | null;
   defaultProject?: string | null;
   log?: (line: string) => void;
+  now?: () => Date;
 }
+
+/** A memo waits this long for its yes; an "ok" a day later is about something else. */
+const PENDING_MS = 30 * 60_000;
 
 interface DoorState {
   offset: number;
   project: string | null;
   /** A transcribed memo waiting for the operator's yes, with the Project it was heard for. */
-  pending?: { text: string; project: string } | null;
+  pending?: { text: string; project: string; at?: string } | null;
 }
 
 /** A short yes, typed or said ("Yes.", "yep, send it"). */
@@ -222,6 +227,7 @@ export interface FrontDoor {
 }
 
 export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
+  const now = opts.now ?? (() => new Date());
   const log = opts.log ?? (() => undefined);
   const read = (): DoorState => {
     if (!existsSync(opts.file)) return { offset: 0, project: opts.defaultProject ?? null };
@@ -270,6 +276,11 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       if (!heard) return void (await say("I couldn't make out any words in that memo."));
     }
     // A memo waiting for its yes: a yes (typed or said) sends it; a /command leaves it waiting; anything else drops it, says so, and is read on its own.
+    const stale = state.pending?.at !== undefined && now().getTime() - Date.parse(state.pending.at) > PENDING_MS;
+    if (stale) {
+      state.pending = null;
+      write(state);
+    }
     const pending = state.pending;
     if (pending && !(text.startsWith("/") && !message.audio)) {
       state.pending = null;
@@ -285,13 +296,13 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       // Never acted on as heard: a mishearing ("start" for "don't start") must be caught first.
       // Confirmable only once the operator has seen all of what was heard.
       if (await say(`Heard: “${heard}”\nSay or type yes to send it to Rowan on ${here.title}, or send it again.`)) {
-        state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug };
+        state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug, at: now().toISOString() };
         write(state);
       }
       return;
     }
     if (!text) return;
-    const command = /^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/.exec(text);
+    const command = /^\/(\w+)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(text);
     if (command) {
       const [, name, arg] = command;
       const projects = await opts.host.projects();
@@ -311,6 +322,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         const found = projects.find((p) => p.slug === wanted) ?? projects.find((p) => p.title.toLowerCase() === wanted);
         if (!found) return void (await say(`No Project "${wanted}". Send /projects to see them.`));
         state.project = found.slug;
+        state.pending = null; // a memo heard for the old Project is never sent to the new one
         write(state);
         return void (await say(`Now talking to Rowan on ${found.title}.`));
       }
@@ -392,9 +404,15 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       void (async () => {
         const lost = readInflight();
         if (lost.length > 0) {
-          // Cleared only once the notice is sent (or logged as unsendable by say), so a crash in between tells it again.
-          await say(`The Arcadia host restarted before Rowan answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`);
-          writeInflight(readInflight().filter((text) => !lost.includes(text)));
+          // Cleared only once the notice arrived, and only the entries it named (one each), so a repeat message queued since stays.
+          if (await say(`The Arcadia host restarted before Rowan answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`)) {
+            const left = readInflight();
+            for (const text of lost) {
+              const at = left.indexOf(text);
+              if (at >= 0) left.splice(at, 1);
+            }
+            writeInflight(left);
+          }
         }
         while (!abort.signal.aborted) {
           try {

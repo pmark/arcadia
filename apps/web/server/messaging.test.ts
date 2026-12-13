@@ -57,7 +57,7 @@ describe("messaging front door", () => {
     expect(asked).toEqual([["ppn", "How is billing?"]]);
     // Rowan's reply and the /where answer may arrive in either order: commands don't wait for a turn.
     expect(sent.slice(2).sort()).toEqual(["Rowan on ppn: ok", "Talking to Rowan on Private Practice Now (ppn)."]);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ offset: 5, project: "ppn" });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ offset: 5, project: "ppn" });
     // Nothing is handled twice.
     await run();
     expect(sent).toHaveLength(4);
@@ -148,6 +148,33 @@ describe("messaging front door", () => {
     await d.settled();
     expect(asked).toEqual(["yes"]);
     expect(sent).not.toContain("Rowan on ppn: Start the billing plan");
+  });
+
+  it("lets a memo go stale after half an hour, and drops it on /use", async () => {
+    let clock = new Date("2026-12-13T10:00:00Z");
+    const { adapter } = fakeAdapter([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "ok")]);
+    const asked: string[] = [];
+    const d = createFrontDoor({
+      adapter: { ...adapter, poll: async (offset) => [message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "ok")].filter((m) => m.updateId >= offset).slice(0, 1) },
+      chatId: CHAT,
+      file: join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json"),
+      now: () => clock,
+      transcribe: async () => "Start the billing plan",
+      host: { projects: async () => [{ slug: "ppn", title: "Private Practice Now" }], ask: async (_s, text) => (asked.push(text), { reply: "ok" }) }
+    });
+    await d.once(never);
+    await d.once(never);
+    clock = new Date("2026-12-13T11:00:00Z");
+    await d.once(never);
+    await d.settled();
+    expect(asked).toEqual(["ok"]);
+  });
+
+  it("reads a multi-line message that starts with a command as that command", async () => {
+    const { run, sent, asked } = door([message(1, "/use ppn\nthanks")]);
+    await run();
+    expect(asked).toEqual([]);
+    expect(sent[0]).toMatch(/^No Project "ppn\nthanks"|^Now talking/);
   });
 
   it("doesn't turn a stray spoken yes into a memo", async () => {
@@ -250,6 +277,7 @@ describe("transcription", () => {
     expect(cleanTranscript("[00:00:00.000 --> 00:00:03.000]  [BLANK_AUDIO]\n(silence)")).toBe("");
     expect(cleanTranscript("Rename [old] to new [MUSIC]")).toBe("Rename [old] to new");
     expect(plainLinks("See [the plan](#/plans/p1) and [docs](https://x.dev/a).")).toBe("See the plan and [docs](https://x.dev/a).");
+    expect(plainLinks("[Mail me](mailto:a@b.c)")).toBe("[Mail me](mailto:a@b.c)");
     expect(chunks("abc", 10)).toEqual(["abc"]);
     expect(chunks(`abc${"😀"}`, 4)).toEqual(["abc", "😀"]);
     expect(chunks("😀", 1)).toHaveLength(2);
@@ -296,7 +324,7 @@ describe("one turn from outside the app", () => {
         { kind: "card", cardId: "card_1" }
       ]
     });
-    expect(text).toBe("Noted.\n✦ Saved: Invoices go out on Fridays (undo in the app's Learned view)\nA card is waiting for you in the Operator app.");
+    expect(text).toBe("Noted.\n✦ Saved: Invoices go out on Fridays (undo in the app's Learned view)\nA new card is waiting for you in the Operator app.");
   });
 
   it("stops a turn from outside the app that runs too long", async () => {
