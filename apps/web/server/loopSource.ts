@@ -82,6 +82,7 @@ export interface LoopApiLike {
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
+  renameProject(slug: string, title: string): { slug: string; title: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
@@ -402,6 +403,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     setPaused: (slug, paused) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { paused }))),
     setAutoMode: (slug, on) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, { autoMode: on }))),
+    renameProject: (slug, title) =>
+      Promise.resolve().then(() =>
+        guard(() => {
+          const { slug: renamed, title: name } = api.renameProject(slug, title);
+          return { slug: renamed, title: name };
+        })
+      ),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
