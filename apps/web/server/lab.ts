@@ -281,9 +281,12 @@ export function createLab(opts: LabOptions): Lab {
    * anything else is reported and left alone.
    */
   let synced = 0;
+  let syncing = false;
+  let syncProblem: string | null = null;
   async function sync(folder: string): Promise<string | null> {
     if (!(await origin(folder))) return null;
     synced = Date.now();
+    syncProblem = null;
     // Only main follows GitHub: a folder someone switched to another branch is left as it is.
     const branch = await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder);
     if (!branch.ok || branch.out !== "main") return `The Lab's folder is on ${branch.out || "no branch"}, not main, so it didn't take GitHub's latest.`;
@@ -455,13 +458,20 @@ export function createLab(opts: LabOptions): Lab {
     async view() {
       const lab = await find();
       // The crew's merged work shows up here: the Lab follows GitHub's main at most once a minute.
-      if (lab && Date.now() - synced > 60_000) await serial(() => sync(lab.path));
+      // It runs behind any change under way and never holds this view up; its problem shows on the next look.
+      if (lab && !syncing && Date.now() - synced > 60_000) {
+        syncing = true;
+        void serial(() => sync(lab.path))
+          .then((problem) => (syncProblem = problem), (error: unknown) => (syncProblem = `Couldn't check GitHub for the Lab's latest: ${error instanceof Error ? error.message : String(error)}`))
+          .finally(() => (syncing = false));
+      }
       const root = projectsRoot(env);
       return {
         lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github: await origin(lab.path), url: lab.url } : null,
         experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title]))) : [],
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
-        githubLogin: lab ? null : await login()
+        githubLogin: lab ? null : await login(),
+        notice: lab ? syncProblem : null
       };
     },
 
@@ -538,8 +548,13 @@ export function createLab(opts: LabOptions): Lab {
         writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
         did.push(`Made experiments/${req.name}/ with a starter page you can open now.`);
         const saved = await commit(lab.path, `Start the ${req.title} experiment`, [`experiments/${req.name}`]);
-        if (!saved.ok) did.push(`Couldn't commit it: ${saved.err}`);
-        else if (await origin(lab.path)) {
+        if (!saved.ok) {
+          // Leave nothing half-made behind, so the same name can be tried again.
+          await run("git", ["-C", lab.path, "reset", "-q", "--", `experiments/${req.name}`], lab.path);
+          rmSync(dir, { recursive: true, force: true });
+          throw new OperatorError("conflict", `Couldn't commit the new experiment, so it was taken back out: ${saved.err}`);
+        }
+        if (await origin(lab.path)) {
           const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
           did.push(push.ok ? "Committed and pushed it." : `Committed it, but couldn't push: ${push.err}`);
         } else did.push("Committed it.");
@@ -708,7 +723,7 @@ async function registeredAtWith(source: OperatorSource, folder: string): Promise
 /** The page with its store's token as the first thing in its head (lab.js reads it). */
 export function withToken(html: string, token: string): string {
   const tag = `<meta name="arcadia-lab-token" content="${token}">`;
-  const head = /<head[^>]*>/i.exec(html);
+  const head = /<head(?:\s[^>]*)?>/i.exec(html);
   return head ? html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length) : tag + html;
 }
 

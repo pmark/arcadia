@@ -7,13 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
 import { checkGraduate, checkNewExperiment, checkSetUp, experimentName } from "../src/contract/lab.ts";
-import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
+import { LAB_PAGE_CSP, createLab, runCommand, starterPage, withToken, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 /** A host: a projects root, a fake gh that "makes" repositories as local bare ones, and a small loop. */
-function host(opts: { startTask?: OperatorSource["startTask"] } = {}) {
+function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean } } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lab-root-")));
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "lab-gh-")));
   const stateDir = mkdtempSync(join(tmpdir(), "lab-state-"));
@@ -22,6 +22,7 @@ function host(opts: { startTask?: OperatorSource["startTask"] } = {}) {
   const tasks: Parameters<OperatorSource["startTask"]>[1][] = [];
   const ghCalls: string[][] = [];
   const run: Run = async (cmd, args, cwd) => {
+    if (cmd === "git" && opts.refuseCommits?.on && args.includes("commit")) return { ok: false, out: "", err: "refused" };
     if (cmd === "gh") {
       ghCalls.push(args);
       if (args[0] === "api") return { ok: true, out: "octo", err: "" };
@@ -86,6 +87,13 @@ describe("the Lab's requests", () => {
   it("escapes the operator's words in a starter page", () => {
     expect(starterPage("<b>", "a & b")).toContain("<title>&lt;b&gt;</title>");
     expect(starterPage("x", "a & b")).toContain("a &amp; b");
+  });
+
+  it("puts the store's token in the page's head, never in a header", () => {
+    const tag = '<meta name="arcadia-lab-token" content="k">';
+    expect(withToken("<header>x</header><head lang=en></head>", "k")).toBe(`<header>x</header><head lang=en>${tag}</head>`);
+    expect(withToken("<HEAD></HEAD>", "k")).toBe(`<HEAD>${tag}</HEAD>`);
+    expect(withToken("<p>no head</p>", "k")).toBe(`${tag}<p>no head</p>`);
   });
 });
 
@@ -160,6 +168,22 @@ describe("experiments", () => {
     const report = await h.lab.newExperiment({ name: "x", title: "X", idea: "Something." });
     expect(report.did.at(-1)).toMatch(/didn't start: Launching is off/);
     expect(existsSync(join(h.root, "lab/experiments/x/index.html"))).toBe(true);
+  });
+
+  it("takes a new experiment back out when it can't be committed, so the name can be tried again", async () => {
+    const refuseCommits = { on: false };
+    const h = host({ refuseCommits });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const folder = join(h.root, "lab");
+    refuseCommits.on = true;
+    await expect(h.lab.newExperiment({ name: "kites", title: "Kites", idea: "Fly." })).rejects.toThrow(/taken back out/);
+    expect(existsSync(join(folder, "experiments/kites"))).toBe(false);
+    expect(git(folder, "status", "--porcelain")).toBe("");
+    expect(h.tasks).toHaveLength(0);
+    refuseCommits.on = false;
+    await h.lab.newExperiment({ name: "kites", title: "Kites", idea: "Fly." });
+    expect(git(folder, "log", "-1", "--format=%s")).toBe("Start the Kites experiment");
+    expect(h.tasks).toHaveLength(1);
   });
 
   it("graduates one into its own repository and Project, with its history", async () => {

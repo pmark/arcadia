@@ -41,7 +41,8 @@ export function fixtureLab(): LabClient {
       { name: "tide-clock", title: "Tide clock", about: "When the tide turns at the nearest beach.", href: "/lab/tide-clock/", share: "https://lab.example.workers.dev/tide-clock/", graduated: { slug: "tide-clock", title: "Tide Clock" } }
     ],
     suggestedFolder: "~/Dev",
-    githubLogin: "octocat"
+    githubLogin: "octocat",
+    notice: null
   };
   return {
     view: async () => view,

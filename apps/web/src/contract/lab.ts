@@ -48,6 +48,8 @@ export interface LabView {
   suggestedFolder: string;
   /** The signed-in GitHub account on the host, for the repository's owner; null when gh isn't signed in. */
   githubLogin: string | null;
+  /** Why the Lab's folder didn't take GitHub's latest on the last check, or null. */
+  notice: string | null;
 }
 
 export interface LabSetUpRequest {

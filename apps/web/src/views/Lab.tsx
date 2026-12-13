@@ -35,6 +35,11 @@ export function Lab() {
           </button>
         </p>
       )}
+      {view.notice && (
+        <p className="panel lab-note t-small" role="status">
+          {view.notice}
+        </p>
+      )}
       {setUpReport && view.lab && (
         <div className="panel">
           <Report report={setUpReport} error={null} />
