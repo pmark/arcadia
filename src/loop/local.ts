@@ -89,7 +89,8 @@ export interface LocalChange {
 const LOCAL_DEFAULT_DIR = path.join("Dev", "MR", "Arcadia", "litellm-database");
 
 /** The operator's real installation, the same defaults scripts/harden-litellm.sh uses. */
-export function defaultLocalPaths(env: NodeJS.ProcessEnv = process.env, home = homedir()): LocalPaths {
+/** Paths come from the given environment (LITELLM_DIR, HOME) so a caller's env, not the process's, decides them. */
+export function defaultLocalPaths(env: NodeJS.ProcessEnv = process.env, home = env.HOME?.trim() || homedir()): LocalPaths {
   const dir = env.LITELLM_DIR?.trim() || path.join(home, LOCAL_DEFAULT_DIR);
   const config = path.join(dir, "litellm_config.docker.yaml");
   return {

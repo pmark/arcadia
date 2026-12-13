@@ -247,6 +247,9 @@ describe("arcadia local: status and control", () => {
 describe("arcadia local: the loop API seam", () => {
   it("LoopApi reaches the same proxy owner through LITELLM_DIR", () => {
     const f = fixture({ keychain: true });
+    const launchAgents = path.join(f.root, "Library", "LaunchAgents");
+    mkdirSync(launchAgents, { recursive: true });
+    writeFileSync(path.join(launchAgents, "com.litellm.proxy.plist"), "<plist/>\n");
     const api = new LoopApi(path.join(f.root, "loop-state"), { LITELLM_DIR: f.dir, HOME: f.root });
     api.localDeps = f.deps;
     expect(api.localSetBudget(0).changes.join("\n")).toContain("park paid model");
@@ -254,5 +257,10 @@ describe("arcadia local: the loop API seam", () => {
     expect(api.localControl("start").loaded).toBe(true);
     expect(api.localStatus().budget.usd).toBe(0);
     expect(parkedPathFor(f.config)).toBe(path.join(f.dir, "arcadia-local-parked-models.yaml"));
+  });
+
+  it("takes the launchd plist from the given HOME, never the process's home", () => {
+    const home = path.join("/", "nowhere", "home");
+    expect(defaultLocalPaths({ HOME: home }).plist).toBe(path.join(home, "Library", "LaunchAgents", "com.litellm.proxy.plist"));
   });
 });
