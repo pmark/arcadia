@@ -233,6 +233,20 @@ describe("launching a board step", () => {
     expect(api.markBoardStep("PPN-1", { done: false }).doneAt).toBeNull();
   });
 
+  it("renames a project on its record and its board entry, and a re-import keeps the new name", () => {
+    const { api, state } = setup();
+    expect(api.renameProject("ppn", "  PPN   Platform ")).toEqual({ slug: "ppn", title: "PPN Platform", before: "Private Practice Now" });
+    expect(new LoopApi(state, {}, () => new Date()).getProject("ppn").title).toBe("PPN Platform");
+    expect(api.board().projects.find((p) => p.slug === "ppn")!.title).toBe("PPN Platform");
+    api.importBoard(BOARD);
+    expect(api.board().projects.find((p) => p.slug === "ppn")!.title).toBe("PPN Platform");
+    expect(api.board().projects.find((p) => p.slug === "midi")!.title).toBe("MIDI Opener");
+    expect(() => api.renameProject("ppn", "   ")).toThrow(/letter or digit/);
+    expect(() => api.renameProject("ppn", "x".repeat(81))).toThrow(/80 characters/);
+    expect(() => api.renameProject("nope", "Name")).toThrow();
+    expect(api.getProject("ppn").title).toBe("PPN Platform");
+  });
+
   it("rewrites a step's words for the coordinator, keeping the earlier wording", () => {
     const { api } = setup();
     api.markBoardStep("PPN-2", { checked: [0] });

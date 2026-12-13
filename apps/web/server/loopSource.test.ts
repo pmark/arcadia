@@ -52,7 +52,12 @@ function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards:
     setPlanStatus: (slug, id, status) => ({ ...get(slug).plans.find((p) => p.id === id)!, status }),
     movePlan: (slug) => get(slug).plans,
     pausePlan: (slug, id) => ({ ...get(slug).plans.find((p) => p.id === id)!, status: "paused" as const }),
-    updateSettings: (slug, s) => Object.assign(get(slug).settings, s)
+    updateSettings: (slug, s) => Object.assign(get(slug).settings, s),
+    renameProject: (slug, title) => {
+      if (!title.trim()) throw new Error("A project's name needs at least one letter or digit.");
+      get(slug).title = title.trim();
+      return { slug, title: title.trim() };
+    }
   };
 }
 
@@ -97,6 +102,13 @@ describe("loop source", () => {
     await expect(source.answerCard("card-ppn-email", { optionId: "short" })).rejects.toMatchObject({ code: "conflict" });
     await expect(source.project("ghost")).rejects.toMatchObject({ code: "not_found" });
     await expect(source.promoteProposal("ppn", "p-intake-v2")).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("renames a project and refuses an empty name as invalid", async () => {
+    const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    expect(await source.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
+    expect((await source.project("ppn")).title).toBe("PPN Platform");
+    await expect(source.renameProject("ppn", " ")).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("maps personas to registered roles and one-sentence purposes", async () => {

@@ -148,7 +148,15 @@ Deploys and publishes always ask, even when a task's own `allowTools` or a broad
 
 Deny rules are checked by Claude Code before it asks, so no card can allow a merge, a force push, `git config` or `git reset --hard`. A question nobody answers within `ARCADIA_PERMIT_WAIT_MINUTES` (default 240) is a no. A waiting question keeps its file fresh, so the stall check doesn't stop a worker that is waiting on the operator; the 360-minute run backstop still applies. When a worker ends with a question still open, its card is closed by Arcadia (`answer.by: "arcadia"`), which allows nothing. `ARCADIA_WORKER_ASKS=0` turns asking off, and workers are refused quietly as before.
 
-### Auto mode (fewer cards)
+### Renaming a project
+
+A project's name is what people see in the app and on the Focus Board. Ask the
+project's coordinator ("rename this project to MIDI Opener"; verb
+`rename_project`) or call `POST /projects/:slug/rename {title}`. Both change the
+title on the loop record and on its board entry. The slug, folder, history and
+settings stay the same. A later board import keeps the new name.
+
+## Auto mode (fewer cards)
 
 Auto mode is on for every project unless turned off. It keeps cards for the steps that matter and lets routine work go ahead:
 

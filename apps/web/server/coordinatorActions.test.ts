@@ -258,6 +258,13 @@ describe("the other verbs", () => {
     expect(await s.verb("set_auto_mode").run({ on: true, quote: "stop auto approving things here" })).toMatch(/^Auto mode is on here/);
     expect((await s.source.project("ppn")).settings.autoMode).toBe(true);
   });
+
+  it("renames the project", async () => {
+    const s = setup("rename this project to PPN Platform");
+    expect(await s.verb("rename_project").run({ title: "PPN Platform", quote: "rename this project to PPN Platform" })).toMatch(/now called “PPN Platform”/);
+    expect((await s.source.project("ppn")).title).toBe("PPN Platform");
+    expect(await s.verb("rename_project").run({ title: " ", quote: "rename this project to PPN Platform" })).not.toMatch(/now called/);
+  });
 });
 
 describe("starting work from the conversation", () => {
