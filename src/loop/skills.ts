@@ -32,7 +32,7 @@ export function listProjectSkills(repoPath: string): ProjectSkill[] {
   if (!existsSync(root)) return [];
   let names: string[];
   try {
-    names = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => entry.name).sort();
+    names = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => entry.name).filter((name) => /^[A-Za-z0-9]/.test(name)).sort(); // a hidden folder is not a skill
   } catch {
     return [];
   }
