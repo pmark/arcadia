@@ -4380,9 +4380,19 @@ span.learned-mark {
   white-space: nowrap;
   text-decoration: line-through;
 }
+.room-shipped-row {
+  color: var(--color-ink-secondary);
+}
+.room-shipped-count {
+  font-variant-numeric: tabular-nums;
+}
+.room-shipped-titles {
+  font-weight: inherit;
+}
 .room-all,
 .room-more,
-.room-undo .btn {
+.room-undo .btn,
+.room-shipped-clear {
   min-width: var(--size-target-min);
   justify-content: center;
 }

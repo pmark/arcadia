@@ -2,9 +2,11 @@
  * The room's thread list, as plain rules (views/Room.tsx draws them).
  *
  * The room holds what needs the operator and what is still going on: every
- * thread the operator hasn't cleared, less the finished ones already seen
- * (or finished over a day ago). A result card ("Ready to merge", "Done")
- * lives in its task's thread and is never counted as unread.
+ * thread the operator hasn't cleared, less the finished ones. Finished work
+ * gathers in one quiet ✓ N row (shippedThreads) the operator clears with one
+ * press; what they did themselves (a card they answered, a permission they
+ * granted) isn't shown at all. A result card ("Ready to merge", "Done") lives
+ * in its task's thread and is never counted as unread.
  * A thread open on screen stays where it is until it is closed. Five rows
  * show at first; '⌄ N' adds ten at a time, up to 25; the rest live in All
  * threads, grouped by what they want.
@@ -26,8 +28,8 @@ export const ROOM_MAX = 25;
  * past the rows shown, the moment it opened. Questions still come first: the
  * row is kept inside the thread's own block (questions, then the rest).
  */
-export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null, now = Date.now()): ThreadSummary[] {
-  const listed = all.filter((t) => t.key === keep || (!t.cleared && !shipped(t, now)));
+export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null): ThreadSummary[] {
+  const listed = all.filter((t) => t.key === keep || (!t.cleared && !finished(t)));
   const rows = [...listed.filter(asks), ...listed.filter((t) => !asks(t))];
   const i = keep === null || at === null ? -1 : rows.findIndex((t) => t.key === keep);
   if (i < 0) return rows;
@@ -39,14 +41,21 @@ export function roomThreads(all: ThreadSummary[], keep: string | null = null, at
   return rows;
 }
 
-/** A finished thread stays in the room at most this long, read or not; All threads keeps it under done. */
-export const DONE_LINGER_MS = 24 * 3_600_000;
+/** Its subject is finished and nothing waits in it: it leaves the rows for the ✓ N row. */
+const finished = (t: ThreadSummary) => t.done && !t.openCardId;
 
-/** Finished and nothing left to read, or finished a day ago: it leaves the room. */
-function shipped(t: ThreadSummary, now: number): boolean {
-  if (!t.done || t.openCardId) return false;
-  return t.unseen === 0 || (!!t.lastAt && now - Date.parse(t.lastAt) > DONE_LINGER_MS);
+/**
+ * The ✓ N row: finished threads not put away yet, newest first, less what the
+ * operator did themselves (`byYou`: a card they answered, a permission they
+ * granted). One press clears them all; All threads keeps them under done.
+ */
+export function shippedThreads(all: ThreadSummary[], byYou: (t: ThreadSummary) => boolean = () => false): ThreadSummary[] {
+  return all.filter((t) => finished(t) && !t.cleared && !byYou(t)).sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
 }
+
+/** Answered by the operator: they know, so it never shows as news. */
+export const answeredByYou = (t: ThreadSummary, card: (id: string) => { answer: { by: string } | null } | undefined) =>
+  t.about.kind === "card" && card(t.about.id)?.answer?.by === "operator";
 
 /** How many rows show, and what '⌄ N' would add (0: no button). */
 export function roomPage(count: number, limit: number): { shown: number; more: number } {
