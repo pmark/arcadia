@@ -28,7 +28,7 @@ export function SetUpProject({ slug, title }: { slug: string; title: string }) {
           {answer.candidates.length > 0 && (
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
               {answer.candidates.map((c) => (
-                <button key={c.path} type="button" className="btn" disabled={busy} onClick={() => setUp(c.path)} title={c.path}>
+                <button key={c.path} type="button" className="btn btn-wrap" disabled={busy} onClick={() => setUp(c.path)} title={c.path}>
                   Use {c.shown}
                 </button>
               ))}

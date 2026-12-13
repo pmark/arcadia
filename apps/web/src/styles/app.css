@@ -305,6 +305,14 @@ a {
   opacity: var(--state-disabled);
   cursor: default;
 }
+/* A button whose label carries a name or title (a step, a path) may be long: it wraps inside its button rather than run off the card. */
+.btn.btn-wrap {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding-block: var(--space-gap-tight);
+}
 .btn-primary {
   background: var(--color-brand-accent);
   border-color: transparent;
