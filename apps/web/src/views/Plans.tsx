@@ -264,7 +264,6 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
   );
 }
 
-/** Start: approves the plan and launches its next ready step now. The loop's answer is shown word for word. */
 /**
  * Up and down for one plan among the plans its group shows (Up next): each
  * moves it past the neighbour you see, so the list changes as pressed. Each
@@ -332,6 +331,7 @@ export function QueueControls({ project, plan }: { project: FullProject; plan: L
   );
 }
 
+/** Start: approves the plan and launches its next ready step now. The loop's answer is shown word for word. */
 export function StartButton({
   project,
   plan,

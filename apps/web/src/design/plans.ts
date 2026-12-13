@@ -51,7 +51,7 @@ function inQueueOrder(plans: readonly LoopPlan[]): LoopPlan[] {
   return [...plans].sort(
     (a, b) =>
       a.priority - b.priority ||
-      (a.approvedAt ?? "\uffff").localeCompare(b.approvedAt ?? "\uffff") ||
+      (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "") ||
       (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
       (made.get(a) ?? 0) - (made.get(b) ?? 0)
   );

@@ -340,7 +340,8 @@ export function planQueue(project: LoopProject): LoopPlan[] {
     .sort(
       (a, b) =>
         a.priority - b.priority ||
-        (a.approvedAt ?? "\uffff").localeCompare(b.approvedAt ?? "\uffff") ||
+        // Same tie-break as nextReadyTask, so the queue shown is the order Autopilot takes.
+        (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "") ||
         a.createdAt.localeCompare(b.createdAt) ||
         (made.get(a) ?? 0) - (made.get(b) ?? 0)
     );
@@ -360,6 +361,8 @@ export function movePlan(project: LoopProject, planId: string, to: "up" | "down"
   // "past": move just before (up) or just after (down) that plan, as a view showing part of the queue sees its neighbour.
   const other = past ? queue.findIndex((p) => p.id === past) : -1;
   if (past && other < 0) throw new Error(`Plan ${past} isn't in the queue.`);
+  // A view that was behind would move the plan the wrong way: refuse, so it reads the queue again.
+  if (other >= 0 && (to === "up" ? other >= at : other < at)) throw new Error("The queue changed since you looked; look again and move it.");
   const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
   queue.splice(target, 0, plan);
   const stamp = now.toISOString();

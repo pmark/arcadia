@@ -614,7 +614,7 @@ function guard<T>(fn: () => T): T {
     if (error instanceof OperatorError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
-    if (/already|running|only|cannot|can't/i.test(message)) throw new OperatorError("conflict", message);
+    if (/already|running|only|cannot|can't|changed since/i.test(message)) throw new OperatorError("conflict", message);
     throw new OperatorError("invalid", message);
   }
 }

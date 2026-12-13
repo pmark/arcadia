@@ -47,6 +47,8 @@ describe("the plan queue", () => {
     const { api, a, c } = setup();
     expect(titles(api.movePlan("arc", c.id, "up", a.id))).toEqual(["C", "A", "B"]);
     expect(() => api.movePlan("arc", c.id, "down", "nope")).toThrow(/isn't in the queue/);
+    // A stale view naming a neighbour on the wrong side is refused, not obeyed.
+    expect(() => api.movePlan("arc", c.id, "up", api.planQueue("arc")[2].id)).toThrow(/queue changed/);
     expect(titles(api.movePlan("arc", c.id, "down", api.planQueue("arc")[2].id))).toEqual(["A", "B", "C"]);
   });
 

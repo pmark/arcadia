@@ -418,9 +418,16 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       queue.splice(at, 1);
       const other = past ? queue.findIndex((x) => x.id === past) : -1;
       if (past && other < 0) throw new OperatorError("invalid", `Plan ${past} isn't in the queue.`);
+      if (other >= 0 && (to === "up" ? other >= at : other < at)) throw new OperatorError("conflict", "The queue changed since you looked; look again and move it.");
       const target = to === "top" ? 0 : other >= 0 ? (to === "up" ? other : other + 1) : to === "up" ? Math.max(0, at - 1) : Math.min(queue.length, at + 1);
       queue.splice(target, 0, plan);
-      queue.forEach((x, i) => (x.priority = i + 1));
+      const stamp = now();
+      queue.forEach((x, i) => {
+        if (x.priority !== i + 1) {
+          x.priority = i + 1;
+          x.updatedAt = stamp;
+        }
+      });
       return wait(queue);
     },
     pausePlan: (slug, planId) => {
