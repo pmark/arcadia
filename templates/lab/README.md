@@ -33,6 +33,14 @@ Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:
 </script>
 ```
 
+Read the experiment's own files with `lab.fetch("data.json")`, and import its
+own modules with `import(lab.file("part.js"))`. On the Arcadia Operator app a
+page may read only its own files, and these add its pass.
+
+Every experiment in a deployed Lab shares one address, so experiments can
+reach each other's stores. Graduate an experiment before it keeps anything
+another shouldn't touch.
+
 Each experiment has its own store, named after its folder. Values are JSON, up
 to 64 KB each and 1,000 keys per experiment. Locally the Operator app keeps
 them on your machine; once deployed, a Durable Object keeps them at Cloudflare.

@@ -95,6 +95,8 @@ describe("the Lab's requests", () => {
     expect(withToken("<header>x</header><head lang=en></head>", "k")).toBe(`<header>x</header><head lang=en>${tag}</head>`);
     expect(withToken("<HEAD></HEAD>", "k")).toBe(`<HEAD>${tag}</HEAD>`);
     expect(withToken("<p>no head</p>", "k")).toBe(`${tag}<p>no head</p>`);
+    expect(withToken("<!DOCTYPE html><p>x</p>", "k")).toBe(`<!DOCTYPE html>${tag}<p>x</p>`);
+    expect(withToken("<!-- <head> --><head></head>", "k")).toBe(`<!-- <head> --><head>${tag}</head>`);
   });
 });
 
@@ -296,7 +298,12 @@ describe("Lab pages and the store", () => {
       // A foreign page's sandboxed frame is "null" too: it can't read a page (so never has the token).
       expect((await globalThis.fetch(`${kv}count`, { method: "POST", headers: { origin: "null" }, body: JSON.stringify({ value: 9 }) })).status).toBe(403);
       expect((await globalThis.fetch(`${s.url}/lab/hello/index.html`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
-      expect((await globalThis.fetch(`${s.url}/lab/_lab/lab.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
+      // The page's own files are readable across origins only with its token (lab.fetch); shared scripts load as plain tags.
+      writeFileSync(join(folder, "experiments/hello/data.json"), '{"secret":1}');
+      expect((await globalThis.fetch(`${s.url}/lab/hello/data.json`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
+      expect((await globalThis.fetch(`${s.url}/lab/hello/data.json?t=${token}x`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
+      expect((await own(`${s.url}/lab/hello/data.json`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBe("null");
+      expect((await globalThis.fetch(`${s.url}/lab/_lab/lab.js`, { headers: { origin: "null" } })).headers.get("access-control-allow-origin")).toBeNull();
       expect(await (await own(`${kv}count`)).json()).toEqual({ value: null });
       // A sandboxed page writes with a plain-text POST from the opaque origin "null".
       const put = await own(`${kv}count`, { method: "POST", headers: { "content-type": "text/plain", origin: "null" }, body: JSON.stringify({ value: 3 }) });

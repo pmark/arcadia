@@ -271,7 +271,12 @@ export function createLab(opts: LabOptions): Lab {
   function login(): Promise<string | null> {
     if (who && Date.now() - who.at < 10 * 60_000) return who.login;
     const asked = run("gh", ["api", "user", "--jq", ".login"], opts.stateDir).then((got) => (got.ok && /^[A-Za-z0-9-]{1,39}$/.test(got.out) ? got.out : null));
-    who = { at: Date.now(), login: asked };
+    const entry = { at: Date.now(), login: asked };
+    who = entry;
+    // Only an answer is kept: once the operator signs in to gh, the next look finds them.
+    void asked.then((login) => {
+      if (login === null && who === entry) who = null;
+    });
     return asked;
   }
 
@@ -284,8 +289,8 @@ export function createLab(opts: LabOptions): Lab {
   let syncing = false;
   let syncProblem: string | null = null;
   async function sync(folder: string): Promise<string | null> {
-    if (!(await origin(folder))) return null;
     synced = Date.now();
+    if (!(await origin(folder))) return null;
     syncProblem = null;
     // Only main follows GitHub: a folder someone switched to another branch is left as it is.
     const branch = await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder);
@@ -293,7 +298,15 @@ export function createLab(opts: LabOptions): Lab {
     const fetched = await run("git", ["-C", folder, "fetch", "-q", "origin", "main"], folder);
     if (!fetched.ok) return `Couldn't fetch the Lab from GitHub: ${fetched.err}`;
     const merged = await run("git", ["-C", folder, "merge", "-q", "--ff-only", "FETCH_HEAD"], folder);
-    return merged.ok ? null : `The Lab's folder couldn't take GitHub's latest by fast-forward: ${merged.err}`;
+    if (merged.ok) return null;
+    // Commits made here that never reached GitHub (a push that failed) go on top of GitHub's latest, then up.
+    const rebased = await run("git", ["-C", folder, "-c", "user.name=Arcadia", "-c", "user.email=arcadia@localhost", "rebase", "-q", "FETCH_HEAD"], folder);
+    if (!rebased.ok) {
+      await run("git", ["-C", folder, "rebase", "--abort"], folder);
+      return `The Lab's folder and GitHub both changed and couldn't be put together: ${rebased.err}`;
+    }
+    const pushed = await run("git", ["-C", folder, "push", "-q", "origin", "main"], folder);
+    return pushed.ok ? null : `The Lab's folder took GitHub's latest, but its own commits couldn't be pushed: ${pushed.err}`;
   }
 
   function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
@@ -407,7 +420,7 @@ export function createLab(opts: LabOptions): Lab {
 
   // ---- pages ----
 
-  function page(res: ServerResponse, lab: Found, name: string, rest: string, slashed: boolean): void {
+  function page(res: ServerResponse, lab: Found, name: string, rest: string, slashed: boolean, readable: boolean): void {
     const notFound = () => {
       res.statusCode = 404;
       res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -446,8 +459,10 @@ export function createLab(opts: LabOptions): Lab {
         // A page is never readable across origins (it carries its store's token); only navigation shows it.
         return void res.end(withToken(readFileSync(real, "utf8"), tokenFor(name)));
       }
-      // The page is an opaque origin: its modules and fetches of its own files are cross-origin (origin "null").
-      res.setHeader("access-control-allow-origin", "null");
+      // The page is an opaque origin, so its fetches of its own files are cross-origin (origin "null"). A foreign
+      // site's sandboxed frame is "null" too, so only a request carrying this experiment's token (lab.fetch adds
+      // it) may read the answer. Plain <script>, <img> and <link> tags need no reading permission.
+      if (readable) res.setHeader("access-control-allow-origin", "null");
       res.end(readFileSync(real));
     } catch {
       notFound();
@@ -636,9 +651,14 @@ export function createLab(opts: LabOptions): Lab {
           did.push(...report.did);
           if (req.github) await publish(folder, req.github, did);
           did.push("It still loads the Lab's store (../_lab/lab.js); give it its own when it needs one.");
-          const state = readJson<{ graduated?: Record<string, string> }>(stateFile) ?? {};
-          mkdirSync(opts.stateDir, { recursive: true });
-          writeFileSync(stateFile, `${JSON.stringify({ ...state, graduated: { ...(state.graduated ?? {}), [req.name]: report.slug } }, null, 2)}\n`, "utf8");
+          try {
+            const state = readJson<{ graduated?: Record<string, string> }>(stateFile) ?? {};
+            mkdirSync(opts.stateDir, { recursive: true });
+            writeFileSync(stateFile, `${JSON.stringify({ ...state, graduated: { ...(state.graduated ?? {}), [req.name]: report.slug } }, null, 2)}\n`, "utf8");
+          } catch (error) {
+            // The project is made and registered; only the Lab's note of it is missing.
+            did.push(`The Lab couldn't note that it graduated (${error instanceof Error ? error.message : String(error)}), so it may still show as an experiment.`);
+          }
           return { did, href: `#/p/${encodeURIComponent(report.slug)}` };
         } catch (error) {
           // This press made the folder; until it is a Project, take it away again so the next press can use the name.
@@ -690,7 +710,7 @@ export function createLab(opts: LabOptions): Lab {
       if (req.method !== "GET" && req.method !== "HEAD") return false;
       const name = decoded[0] ?? "";
       if (name === "_lab") {
-        page(res, lab, "_lab", decoded.slice(1).join("/"), pathname.endsWith("/"));
+        page(res, lab, "_lab", decoded.slice(1).join("/"), pathname.endsWith("/"), false);
         return true;
       }
       if (!EXPERIMENT_NAME.test(name)) return false;
@@ -701,7 +721,7 @@ export function createLab(opts: LabOptions): Lab {
         res.end();
         return true;
       }
-      page(res, lab, name, decoded.slice(1).join("/"), pathname.endsWith("/"));
+      page(res, lab, name, decoded.slice(1).join("/"), pathname.endsWith("/"), tokenOk(name, new URL(req.url ?? "/", "http://l").searchParams.get("t")));
       return true;
     }
   };
@@ -723,8 +743,13 @@ async function registeredAtWith(source: OperatorSource, folder: string): Promise
 /** The page with its store's token as the first thing in its head (lab.js reads it). */
 export function withToken(html: string, token: string): string {
   const tag = `<meta name="arcadia-lab-token" content="${token}">`;
-  const head = /<head(?:\s[^>]*)?>/i.exec(html);
-  return head ? html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length) : tag + html;
+  // The first <head> outside comments; with none, right after any doctype (before it would force quirks mode).
+  const found = /<!--[\s\S]*?-->|<head(?:\s[^>]*)?>/gi;
+  for (let m = found.exec(html); m; m = found.exec(html)) {
+    if (!m[0].startsWith("<!--")) return html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length);
+  }
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  return doctype ? doctype[0] + tag + html.slice(doctype[0].length) : tag + html;
 }
 
 function resolveFolderOr(input: string | null, root: string): string {

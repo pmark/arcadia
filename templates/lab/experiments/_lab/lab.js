@@ -7,6 +7,10 @@
  * deployed (/<name>/): the store sits at ../_lab/kv/<name>/ beside the page.
  * Writes are plain-text POSTs, so a sandboxed page can make them with no
  * preflight.
+ *
+ * To read one of the experiment's own files (JSON, text, a module), use
+ * `lab.fetch("data.json")` or `import(lab.file("part.js"))`: on the Operator
+ * app a page may read only its own files, and these add its token.
  */
 (function () {
   "use strict";
@@ -43,8 +47,18 @@
     return reply(await fetch(at(key), { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) }));
   }
 
+  var file = function (path) {
+    var url = new URL(path, window.location.href);
+    if (token) url.searchParams.set("t", token);
+    return url.href;
+  };
+
   window.lab = {
     name: name,
+    file: file,
+    fetch: function (path, init) {
+      return fetch(file(path), init);
+    },
     get: async function (key) {
       check(key);
       var value = (await reply(await fetch(at(key)))).value;
