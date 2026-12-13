@@ -7,7 +7,7 @@
 - Cadence window: [2026-12-07T08:00:00Z, 2026-12-14T08:00:00Z); timezone: America/Los_Angeles (week in progress)
 - Evidence collection: [2026-12-13T21:00:00Z, 2026-12-13T22:00:00Z): the work in thread "Absorb the best of PAUL into Arcadia"
 - Previous verified publication/cutoff: newest dated article is 2026-11-18 (essay); no ship note in this window
-- Eligibility: merged work (#3521) plus one open PR (#3522), labelled In review in the article
+- Eligibility: merged work (#3521). Ship notes normally cover merged work only; the open PR (#3522) is included, labelled Proposed with "built and tested, not merged", under the operator's 2026-12-13 request for a piece about both enhancements
 - Decision: [0120](../../decisions/0120-decide-whether-agents-may-publish-field-notes-ship-notes-and-essays-to-the.md)
 - Requested by the operator on 2026-12-13: a Field Notes piece by Clara showing appreciation for the two pieces of prior art and explaining how their scenarios and user types differ from Arcadia's.
 
@@ -15,17 +15,18 @@
 
 | ID | Exact factual sentence, summary or number | Pinned public evidence | What it proves and its limits |
 | --- | --- | --- | --- |
-| C1 | "Two open-source projects gave Arcadia five ideas this week." | Both repos carry an MIT LICENSE; #3521 (close-out, done with concerns, failure sorting = 3) and #3522 (project skills, Telegram front door = 2), both opened 2026-12-13 | Counts the ideas built, not every idea considered |
+| C1 | "This week Arcadia built five ideas from two open-source projects: three are merged, two are in an open pull request." | Both repos carry an MIT LICENSE; #3521 (close-out, done with concerns, failure sorting = 3) and #3522 (project skills, Telegram front door = 2), both opened 2026-12-13 | Counts the ideas built, not every idea considered |
 | C2 | PAUL is by Christopher Kahler; Hermes Agent is by Nous Research | github.com/ChristopherKahler/paul; hermes-agent README "built by Nous Research" | Authorship as the repos state it |
-| C3 | "We read their source code before building, not only their READMEs." | PAUL `src/workflows/apply-phase.md`, `unify-phase.md`, `templates/SUMMARY.md`; Hermes `agent/background_review.py`, `tools/skill_manager_tool.py`, `plugins/platforms/telegram/adapter.py`, `gateway/run_inbound_transcription.py`; cited in both PR descriptions | Read before the code was written in this thread; not an audit of either project |
-| C4 | PAUL: a developer in a Claude Code session; plan, apply and close one piece of work at a time | PAUL README: "Plan-Apply-Unify Loop — Structured AI-assisted development for Claude Code"; "In-session context over subagent sprawl"; `workflows/unify-phase.md` | Our summary of its stated purpose |
-| C5 | Hermes: one person, with an agent that runs on any model; chat, automations and research from a terminal or chat apps | Hermes README: "Use any model you want"; "Telegram, Discord, Slack, WhatsApp, Signal, and CLI"; "Built-in cron scheduler"; "Research-ready" | Our summary of its stated purpose |
+| C3 | "We read their source code before building, not only their READMEs." | PAUL `src/workflows/apply-phase.md`, `unify-phase.md`, `src/templates/SUMMARY.md`; Hermes `agent/background_review.py`, `tools/skill_manager_tool.py`, `plugins/platforms/telegram/adapter.py`, `gateway/run_inbound_transcription.py`; cited in both PR descriptions | Read before the code was written in this thread; not an audit of either project |
+| C4 | PAUL: a builder working in Claude Code, on software or other work such as campaigns and automations; plan, apply and close one piece of work at a time | PAUL README: "Plan-Apply-Unify Loop — Structured AI-assisted development for Claude Code"; "Who This Is For": "Builders who use AI to ship — software, campaigns, workflows, automations"; "Every plan closes with UNIFY"; `workflows/unify-phase.md` | Our summary of its stated purpose |
+| C5 | Hermes: one person, with an agent that runs on any model; a personal agent on a laptop or server, talked to from a terminal or chat apps, that runs scheduled jobs and writes its own skills | Hermes README: "Use any model you want"; "Telegram, Discord, Slack, WhatsApp, Signal, and CLI"; "Built-in cron scheduler"; "Autonomous skill creation after complex tasks"; "Runs anywhere, not just your laptop" | Our summary of its stated purpose |
 | C6 | Arcadia: a solo operator with a portfolio of projects; many workers build and maintain many projects in parallel, with the operator deciding | `docs/loop.md` (per-project caps, decision cards, personas); `MISSION_LOG.md`/project memory on the portfolio goal | Describes the design; parallel portfolio use is not yet proven at scale |
-| C7 | #3521: plans close with a planned-against-actual record; "done, with concerns"; failures sorted into code, spec, intent or blocked before a retry | `src/loop/closeout.ts`, `src/loop/tick.ts` (applyOutcome) at d178652; `tests/loop-closeout.test.ts` | Merged; tested with a fake launcher, not yet in real use |
+| C7 | #3521: plans close with a planned-against-actual record; "done, with concerns"; a failing worker can give cause code, spec, intent or blocked, and only code retries quietly; tested with a fake worker | `src/loop/closeout.ts`, `src/loop/tick.ts` (applyOutcome) at d178652; `tests/loop-closeout.test.ts` | Merged; tested with a fake launcher, not yet in real use |
 | C8 | #3522: workers keep project skills inside reviewed pull requests | `src/loop/skills.ts` (skillsBrief: "Commit it in your pull request"), `tests/loop-skills.test.ts` at c386c16 | Open PR; the brief instructs this, nothing enforces it beyond review |
 | C9 | #3522: a private Telegram bot carries typed messages and voice memos to Rowan | `apps/web/server/messaging.ts`, `apps/web/server/messaging.test.ts` at c386c16 | Open PR; tested with a faked Telegram API |
 | C10 | "The Telegram door is off by default and has not run against Telegram itself." | `frontDoorFromEnv` returns off unless `ARCADIA_TELEGRAM=1`; the cloud container cannot reach api.telegram.org | Limit stated |
 | C11 | "No worker has written a report or a skill in real use yet." | Both features were merged or opened on 2026-12-13; no live run is recorded | Absence claim as of 2026-12-13 22:00Z |
+| C12 | Operator suggestion: a closed plan's sheet shows "How it went" with each Done when line marked | `apps/web/src/components/Closeout.tsx`, `apps/web/src/views/Sheets.tsx` at d178652 | Merged UI; shown only while the plan is done |
 | S1 | Summary sentence | C7, C8, C9 | As above |
 
 ## Mechanical checks
@@ -35,7 +36,7 @@
 
 ## Independent review
 
-- Pending. A separate reviewer must fact-check every row and record the verdict and the editorial verdict here before `status` may become `approved`.
+- Round 1: independent read-only reviewer (a separate subagent session, not the author), article at e449a59, source d178652 / c386c16. Verdict: HOLD; editorial: REVISE. Findings: table undersold PAUL (C4) and misread Hermes "Research-ready" (C5); Arcadia scenario unlabelled; "In review" not a Clara label; failure sorting overstated (cause is optional) and no fixture label; "front door" metaphor; ❓ items without owner; receipt path and missing suggestion row. All applied in the next revision.
 
 ## Delivery handoff
 
