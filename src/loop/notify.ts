@@ -40,7 +40,21 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   // One ask with everyday words (Zen Mode): the ping says that sentence, the same words as the card.
   const asking = cards.filter((card) => card.kind !== "done" && card.answer === null);
   const plain = asking.length === 1 && cards.length === 1 && asking[0].kind === "needs-you" && asking[0].plain?.request ? asking[0].plain.sentence.replace(/[.?!]*$/, ".") : null;
-  return { message: plain ?? `${batch.headline}${where}.`, link, kind: needsYou ? "attention" : "fyi" };
+  // Name the question, so two decisions close together are two different pings
+  // (the outbox and push guard drop an identical line inside their windows).
+  const question = asking.find((card) => card.kind === "needs-you");
+  const named = question
+    ? asking.length === 1 && cards.length === 1
+      ? `Arcadia needs you${where}: ${clip(question.title)}`
+      : `${batch.headline}${where}. First: ${clip(question.title)}`
+    : null;
+  return { message: plain ?? named ?? `${batch.headline}${where}.`, link, kind: needsYou ? "attention" : "fyi" };
+}
+
+/** One line, at most 140 characters. */
+function clip(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  return line.length > 140 ? `${line.slice(0, 139).trimEnd()}…` : line;
 }
 
 export function discordDigestNotifier(workspace: string, config: LoopDiscordConfig, appUrl?: string | null) {
@@ -73,11 +87,11 @@ export function discordBackend(workspace: string, channel: string | null, agent:
   return {
     name: "discord",
     send(message: PushMessage) {
-      withDatabase(workspace, (db) => {
+      const queued = withDatabase(workspace, (db) => {
         ensureOperatorPingTable(db);
-        queueOperatorPing(db, { message: message.message, kind: message.kind, link: message.link, channel, agent });
+        return queueOperatorPing(db, { message: message.message, kind: message.kind, link: message.link, channel, agent });
       });
-      return Promise.resolve();
+      return Promise.resolve(queued.deduplicated ? ("duplicate" as const) : undefined);
     }
   };
 }
@@ -90,6 +104,8 @@ export interface LoopNotifierOptions {
   fetchImpl?: typeof fetch;
   /** Hears about a push backend that is on but misconfigured (default: stderr). It is left out; the rest still send. */
   report?: (problem: string) => void;
+  /** Hears one line per digest sent: the message and where it went (default: nowhere). */
+  log?: (line: string) => void;
 }
 
 /**
@@ -114,6 +130,8 @@ export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOpti
   const backends = digestBackends(config, options);
   if (!backends.length) return undefined;
   return async (batch, cards) => {
-    await sendToAll(backends, digestPing(batch, cards, config.appUrl));
+    const ping = digestPing(batch, cards, config.appUrl);
+    const sent = await sendToAll(backends, ping);
+    options.log?.(`Digest ${batch.id} (${batch.cardIds.length} card${batch.cardIds.length === 1 ? "" : "s"}): "${ping.message}" sent through ${sent.join(", ") || "nothing"}`);
   };
 }

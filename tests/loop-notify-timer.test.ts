@@ -32,7 +32,7 @@ const batch = (headline: string, ids: string[]): CardBatch => ({ id: "batch_1", 
 describe("Discord digest", () => {
   it("is one short line with one link into the app", () => {
     const one = digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", options: [{ id: "a", label: "A", consequence: "" }, { id: "b", label: "B", consequence: "" }] })], "http://arcadia.local:5173/");
-    expect(one).toEqual({ message: "Arcadia: 1 needs you in ppn.", link: "http://arcadia.local:5173/#/p/ppn/task/task_1", kind: "attention" });
+    expect(one).toEqual({ message: "Arcadia needs you in ppn: Done: A", link: "http://arcadia.local:5173/#/p/ppn/task/task_1", kind: "attention" });
     const project = digestPing(batch("Arcadia: 2 done", ["card_1", "card_2"]), [card({}), card({ id: "card_2", taskId: "task_2" })], "http://h");
     expect(project).toMatchObject({ link: "http://h/#/p/ppn", kind: "fyi" });
     const portfolio = digestPing(batch("Arcadia: 2 done", ["card_1", "card_2"]), [card({}), card({ id: "card_2", project: "numbertrek" })], "http://h");
@@ -44,9 +44,20 @@ describe("Discord digest", () => {
     const ping = digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain })], "http://h");
     expect(ping.message).toBe("The builder wants to test its work on PPN.");
     const { request: _request, ...old } = plain;
-    expect(digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain: old })], "http://h").message).toBe("Arcadia: 1 needs you in ppn.");
+    expect(digestPing(batch("Arcadia: 1 needs you", ["card_1"]), [card({ kind: "needs-you", plain: old })], "http://h").message).toBe("Arcadia needs you in ppn: Done: A");
     // A failed card keeps the headline: the builder doesn't "want" a failure.
     expect(digestPing(batch("Arcadia: 1 failed", ["card_1"]), [card({ kind: "failed", plain })], "http://h").message).toBe("Arcadia: 1 failed in ppn.");
+  });
+
+  it("names the question, so two decisions close together are two pings", () => {
+    const ask = (id: string, title: string) => card({ id, kind: "needs-you", title, taskId: null });
+    const a = digestPing(batch("Arcadia: 1 needs you", ["a"]), [ask("a", "Ship it?")], "http://h");
+    const b = digestPing(batch("Arcadia: 1 needs you", ["b"]), [ask("b", "Rename it?")], "http://h");
+    expect(a.message).toBe("Arcadia needs you in ppn: Ship it?");
+    expect(b.message).not.toBe(a.message);
+    const two = digestPing(batch("Arcadia: 2 need you", ["a", "b"]), [ask("a", "Ship it?"), ask("b", "Rename it?")], "http://h");
+    expect(two.message).toBe("Arcadia: 2 need you in ppn. First: Ship it?");
+    expect(digestPing(batch("Arcadia: 1 needs you", ["a"]), [ask("a", "x".repeat(300))], "http://h").message.length).toBeLessThan(170);
   });
 
   it("sends a failed card as attention, since it waits on a retry or skip", () => {
