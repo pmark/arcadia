@@ -23,7 +23,7 @@ import { ThreadMark } from "../components/ThreadMark.tsx";
 import { ThreadView } from "./ThreadView.tsx";
 import { HistoryView } from "./Conversation.tsx";
 import { RoomView } from "./Room.tsx";
-import type { FullProject } from "./Project.tsx";
+import { NARROW, threadShowsRoom, type FullProject } from "./Project.tsx";
 
 const SLUG = "ppn";
 const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
@@ -441,3 +441,18 @@ function over(top: RGBA, under: RGBA): RGBA {
 
 const rgb = (c: RGBA): [number, number, number] => [c[0], c[1], c[2]];
 const entitiesOut = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+
+describe("a thread opened from a view on a phone shows the room it renders in", () => {
+  it("switches to the room only where the room hides behind a view", () => {
+    expect(threadShowsRoom({ kind: "thread", id: "t1" }, true)).toBe(true);
+    expect(threadShowsRoom({ kind: "card", id: "c1" }, true)).toBe(true);
+    expect(threadShowsRoom({ kind: "thread", id: "t1" }, false)).toBe(false);
+    expect(threadShowsRoom({ kind: "task", id: "x" }, true)).toBe(false);
+    expect(threadShowsRoom(null, true)).toBe(false);
+  });
+
+  it("uses the same width at which app.css hides the room behind a view", () => {
+    const rule = new RegExp(`@media ${NARROW.replace(/[()]/g, "\\$&")} \\{\\s*\\.project\\[data-pane="map"\\] \\.pane-talk \\{\\s*display: none;`);
+    expect(css).toMatch(rule);
+  });
+});
