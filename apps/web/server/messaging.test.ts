@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import { createCoordinatorChat, createEchoRuntime } from "./coordinator.ts";
-import { chunks, cleanTranscript, plainLinks, isYes, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
+import { chatReplyText, createCoordinatorChat, createEchoRuntime } from "./coordinator.ts";
+import { chunks, cleanTranscript, plainLinks, splitCommand, isYes, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
 
 const CHAT = "4242";
 const never = new AbortController().signal;
@@ -34,27 +34,33 @@ function door(inbox: Inbound[], host: Partial<FrontDoorHost> = {}, transcribe?: 
     file,
     transcribe: transcribe ?? null,
     log: (line) => void logged.push(line),
+    retryMs: 0,
     host: {
       projects: async () => [{ slug: "ppn", title: "Private Practice Now" }, { slug: "arcadia", title: "Arcadia" }],
       ask: async (slug, text) => (asked.push([slug, text]), { reply: `Rowan on ${slug}: ok` }),
       ...host
     }
   });
-  return { d, sent, asked, logged, file };
+  // One poll, then wait for the Rowan turns it started (they run off the poll loop).
+  const run = async () => {
+    await d.once(never);
+    await d.settled();
+  };
+  return { d, run, sent, asked, logged, file };
 }
 
 describe("messaging front door", () => {
   it("talks to the chosen Project's Rowan, and remembers where it is", async () => {
-    const { d, sent, asked, file } = door([message(1, "Hi"), message(2, "/use ppn"), message(3, "How is billing?"), message(4, "/where")]);
-    await d.once(never);
+    const { run, sent, asked, file } = door([message(1, "Hi"), message(2, "/use ppn"), message(3, "How is billing?"), message(4, "/where")]);
+    await run();
     expect(sent[0]).toBe("Which Project? Send /use <project> first (/projects lists them).");
     expect(sent[1]).toBe("Now talking to Rowan on Private Practice Now.");
     expect(asked).toEqual([["ppn", "How is billing?"]]);
-    expect(sent[2]).toBe("Rowan on ppn: ok");
-    expect(sent[3]).toBe("Talking to Rowan on Private Practice Now (ppn).");
+    // Rowan's reply and the /where answer may arrive in either order: commands don't wait for a turn.
+    expect(sent.slice(2).sort()).toEqual(["Rowan on ppn: ok", "Talking to Rowan on Private Practice Now (ppn)."]);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ offset: 5, project: "ppn" });
     // Nothing is handled twice.
-    await d.once(never);
+    await run();
     expect(sent).toHaveLength(4);
   });
 
@@ -69,7 +75,7 @@ describe("messaging front door", () => {
   it("says back what it heard from a voice memo, and sends it to Rowan only on a yes", async () => {
     const heard: string[] = [];
     const words = ["Start the billing plan", "Yes.", "Don't start the billing plan"];
-    const { d, sent, asked } = door(
+    const { run, sent, asked } = door(
       [
         message(1, "/use arcadia"),
         message(2, null, { audio: { fileId: "f1", ext: "ogg" } }),
@@ -80,13 +86,13 @@ describe("messaging front door", () => {
       {},
       async (audio) => (heard.push(audio.toString()), words.shift()!)
     );
-    await d.once(never);
+    await run();
     expect(heard).toEqual(["audio:f1", "audio:f2", "audio:f3"]);
     expect(sent[1]).toBe("Heard: “Start the billing plan”\nSay or type yes to send it to Rowan on Arcadia, or send it again.");
-    expect(sent[2]).toBe("Rowan on arcadia: ok");
+    expect(sent).toContain("Rowan on arcadia: ok");
     expect(asked).toEqual([["arcadia", "Start the billing plan"]]);
     // A third memo waits again; a different message drops it.
-    expect(sent[3]).toMatch(/^Heard: “Don't start the billing plan”/);
+    expect(sent.some((line) => line.startsWith("Heard: “Don't start the billing plan”"))).toBe(true);
     expect(asked).toHaveLength(1);
   });
 
@@ -97,14 +103,51 @@ describe("messaging front door", () => {
     expect(logged[0]).toMatch(/ignored a message from group chat/);
   });
 
+  it("answers commands at once while Rowan is still on a long turn, and keeps turns in order", async () => {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const asked: string[] = [];
+    const { d, sent } = door([message(1, "/use ppn"), message(2, "First"), message(3, "/where"), message(4, "Second")], {
+      ask: async (_slug, text) => {
+        asked.push(text);
+        if (text === "First") await gate;
+        return { reply: `re: ${text}` };
+      }
+    });
+    await d.once(never);
+    expect(sent).toContain("Talking to Rowan on Private Practice Now (ppn).");
+    expect(asked).toEqual(["First"]);
+    release();
+    await d.settled();
+    expect(asked).toEqual(["First", "Second"]);
+    expect(sent.filter((line) => line.startsWith("re:"))).toEqual(["re: First", "re: Second"]);
+  });
+
+  it("tries a failed send once more before only logging it", async () => {
+    const { adapter, sent } = fakeAdapter([message(1, "/where")]);
+    let fails = 1;
+    const logged: string[] = [];
+    const d = createFrontDoor({
+      adapter: { ...adapter, send: async (chat, text) => (fails-- > 0 ? Promise.reject(new Error("network")) : adapter.send(chat, text)) },
+      chatId: CHAT,
+      file: join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json"),
+      retryMs: 0,
+      log: (line) => void logged.push(line),
+      host: { projects: async () => [{ slug: "ppn", title: "Private Practice Now" }], ask: async () => ({ reply: "ok" }) }
+    });
+    await d.once(never);
+    expect(sent).toEqual(["Talking to Rowan on Private Practice Now (ppn)."]);
+    expect(logged).toEqual([]);
+  });
+
   it("knows a yes", () => {
     for (const yes of ["yes", "Yes.", "yep, send it", "OK", "go ahead"]) expect(isYes(yes)).toBe(true);
     for (const no of ["no", "yes but change the title", "start it"]) expect(isYes(no)).toBe(false);
   });
 
   it("explains a memo it can't take, and a busy Rowan", async () => {
-    const { d, sent } = door([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "Hello")], { ask: async () => ({ busy: true }) });
-    await d.once(never);
+    const { run, sent } = door([message(1, "/use ppn"), message(2, null, { audio: { fileId: "f", ext: "ogg" } }), message(3, "Hello")], { ask: async () => ({ busy: true }) });
+    await run();
     expect(sent[1]).toMatch(/ARCADIA_TRANSCRIBE_CMD/);
     expect(sent[2]).toMatch(/still answering/);
   });
@@ -158,6 +201,7 @@ describe("transcription", () => {
     expect(ran[1][1].at(-1)).toMatch(/memo\.wav$/);
     expect(() => commandTranscriber("whisper-cli -m model.bin")).toThrow(/\{wav\} or \{audio\}/);
     expect(cleanTranscript("hello\n\n  world ")).toBe("hello world");
+    expect(splitCommand(`whisper-cli -m "/Users/me/My Models/base.bin" -f {wav}`)).toEqual(["whisper-cli", "-m", "/Users/me/My Models/base.bin", "-f", "{wav}"]);
     expect(cleanTranscript("[00:00:00.000 --> 00:00:03.000]  [BLANK_AUDIO]\n(silence)")).toBe("");
     expect(plainLinks("See [the plan](#/plans/p1) and [docs](https://x.dev/a).")).toBe("See the plan and [docs](https://x.dev/a).");
     expect(chunks("abc", 10)).toEqual(["abc"]);
@@ -193,5 +237,16 @@ describe("one turn from outside the app", () => {
     expect(after.length).toBe(before + 2);
     expect(after.at(-2)!.from).toEqual({ kind: "operator" });
     expect((answer as { reply: string }).reply).toBe((after.at(-1)!.parts[0] as { text: string }).text);
+  });
+
+  it("tells a chat app what the turn saved and raised, which it can't show as marks", () => {
+    const text = chatReplyText({
+      parts: [
+        { kind: "text", text: "Noted." },
+        { kind: "learned", marks: [{ id: "L1", change: "noted", text: "Invoices go out on Fridays", scope: "project:ppn" }, { id: "L2", change: "applied", text: "Old one", scope: "project:ppn" }] },
+        { kind: "card", cardId: "card_1" }
+      ]
+    });
+    expect(text).toBe("Noted.\n✦ Saved: Invoices go out on Fridays (undo in the app's Learned view)\nA card is waiting for you in the Operator app.");
   });
 });

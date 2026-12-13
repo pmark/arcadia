@@ -150,7 +150,6 @@ describe("plan close-out", () => {
     expect(p.closeout?.headline).toBe("1 of 1 step done; 1 concern.");
   });
 
-
   it("keeps the worst result when several steps check the same plan line", () => {
     const { api } = setup();
     const { plan: made, tasks } = plan(api, ["A", "B"]);
@@ -167,7 +166,6 @@ describe("plan close-out", () => {
     // The unmet plan line shows once, on the plan's checks, not again as a step concern.
     expect(p.closeout?.concerns).toEqual([]);
   });
-
 
   it("rebuilds the close-out when a plan closes again, without saving an idea twice", () => {
     const { api } = setup();
@@ -188,7 +186,6 @@ describe("plan close-out", () => {
     expect(p.closeout?.proposalIds).toHaveLength(2);
     expect(project.proposals.filter((item) => item.title.startsWith("Idea"))).toHaveLength(2);
   });
-
 
   it("writes planned against actual once when the last step settles, and saves deferred ideas as proposals", async () => {
     const { api, launcher, tick } = setup();

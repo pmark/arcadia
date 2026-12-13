@@ -166,6 +166,24 @@ class EventSink {
 const replyText = (message: unknown): string =>
   ((message as ConversationMessage | undefined)?.parts ?? []).flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n").trim();
 
+/**
+ * A reply for a chat app, where the room's ✦ marks and inline cards can't show:
+ * the text, then one line per learning the turn saved, proposed or changed, and
+ * a note when it raised a card. Undo stays in the Operator app's Learned view.
+ */
+export const chatReplyText = (message: unknown): string => {
+  const parts = (message as ConversationMessage | undefined)?.parts ?? [];
+  const lines = [replyText(message)];
+  const said: Record<string, string> = { noted: "Saved", proposed: "Proposed", changed: "Changed", forgotten: "Forgot" };
+  for (const part of parts) {
+    if (part.kind !== "learned") continue;
+    for (const mark of part.marks) if (said[mark.change]) lines.push(`✦ ${said[mark.change]}: ${mark.text} (undo in the app's Learned view)`);
+  }
+  const cards = parts.filter((part) => part.kind === "card").length;
+  if (cards > 0) lines.push(`${cards === 1 ? "A card is" : `${cards} cards are`} waiting for you in the Operator app.`);
+  return lines.filter(Boolean).join("\n").trim();
+};
+
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
   const persona = opts.persona ?? "rowan";
   const now = opts.now ?? (() => new Date());
@@ -435,7 +453,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         return { failed: error instanceof Error ? error.message : String(error) };
       }
       const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
-      if (last?.kind === "reply") return { reply: replyText(last.data.message) || "(Rowan sent an empty reply.)" };
+      if (last?.kind === "reply") return { reply: chatReplyText(last.data.message) || "(Rowan sent an empty reply.)" };
       return { failed: typeof last?.data.message === "string" ? last.data.message : "no reply" };
     },
 

@@ -1,5 +1,6 @@
 # Articles for Arcadia Mission Control
 
+- [Borrowed from PAUL and Hermes](2026-12-13-borrowed-from-paul-and-hermes.md) — Clara's ship note: what Arcadia took from PAUL and Hermes Agent, with thanks, and how the three differ in users and scenarios.
 - [One contact, three agents](2026-11-14-one-contact-three-agents.md) — how the operator describes working with Signal, Flynn and Rowan, every claim labelled observed, operator-stated or direction.
 - [What’s an eval? Start with a lesson you should have found](2026-11-09-whats-an-eval.md) — a beginner-friendly draft on repeatable checks, with a proposed lesson-search example.
 
@@ -30,7 +31,6 @@ for evidence, discoverability and channel boundaries.
 
 ## Drafts
 
-- [Borrowed from PAUL and Hermes](2026-12-13-borrowed-from-paul-and-hermes.md) — Field Notes ship note by Clara: what Arcadia took from PAUL and Hermes Agent, with thanks, and how the three differ in users and scenarios. Fact-checked; awaiting the operator's OK to publish.
 - [Way lookup finds words, not answers](2026-11-03-way-lookup-finds-words-not-answers.md) — Field Notes essay draft: what `arcadia way lookup` does, and development-data measurements showing a match means words were found, not that the answer is right. Unreviewed.
 - [Relay mode labels what the agent made up](2026-11-03-relay-mode-labelled-simulation.md) — Field Notes essay draft: the labelled simulation of Relay, which does not exist yet, and how its three labels separate receipts from improvisation. Unreviewed.
 - [Arcadia Design checks the trail, not the truth](2026-11-03-arcadia-design-checked-archive.md) — Field Notes essay draft: what `arcadia design check` proves and does not, using the Relay design's first review. Unreviewed.

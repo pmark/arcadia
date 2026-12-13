@@ -7,7 +7,7 @@ summary: "Arcadia's loop now closes each plan with a planned-against-actual reco
 author: "Arcadia (drafted by Claudia Atlas as Clara, technical writer)"
 writer: clara
 operator_suggestion: "After your next plan closes, open its plan sheet and read How it went: check that each Done when line is marked the way you would have marked it."
-status: draft
+status: approved
 claims_receipt: "docs/articles/receipts/borrowed-from-paul-and-hermes.md"
 not_done: true
 canonical: "https://pmark.github.io/arcadia/posts/borrowed-from-paul-and-hermes/"
@@ -26,9 +26,9 @@ tags: [agent-workflows, automation]
 
 ✅ **Done, from PAUL** ([#3521](https://github.com/pmark/arcadia/pull/3521)): each plan now closes with a planned-against-actual record, workers can finish "done, with concerns", and a failing worker can name the cause (code, spec, intent or blocked), so spec, intent and blocked failures go to the operator. Tested with a fake worker only.
 
-🔎 **Checked, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested, not merged): workers keep project skills in reviewed pull requests, and a private Telegram bot carries typed and voice messages to Rowan, Arcadia's coordinator.
+🔎 **Checked, from Hermes** ([#3522](https://github.com/pmark/arcadia/pull/3522), built and tested with fakes): workers keep project skills in reviewed pull requests, and a private Telegram bot carries typed and voice messages to Rowan, Arcadia's coordinator.
 
 ## What is not done
 
-- ❓ #3522 is not merged. The Telegram bot is off by default and untested against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
+- ❓ The Telegram bot is off by default and untested against Telegram itself; voice memos need a transcription command on the host. No owner assigned.
 - ❓ No worker has written a report or skill in real use. No owner assigned.

@@ -126,13 +126,18 @@ export function chunks(text: string, max: number): string[] {
 /** Turns an audio file into words, on the host; null when transcription isn't set up. */
 export type Transcriber = (audio: Buffer, ext: string) => Promise<string>;
 
+/** Splits a command line into words like a shell would for quotes only: no variables, globs or escapes. */
+export function splitCommand(command: string): string[] {
+  return [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+}
+
 /**
- * The host's transcriber from ARCADIA_TRANSCRIBE_CMD, split on spaces (no
- * shell). "{wav}" gets a 16 kHz mono WAV converted with ffmpeg first;
+ * The host's transcriber from ARCADIA_TRANSCRIBE_CMD, split into words (no
+ * shell; "double" or 'single' quotes keep a path with spaces in one word). "{wav}" gets a 16 kHz mono WAV converted with ffmpeg first;
  * "{audio}" gets the file as it came. Its standard output is the transcript.
  */
 export function commandTranscriber(command: string, runImpl: typeof run = run): Transcriber {
-  const argv = command.trim().split(/\s+/);
+  const argv = splitCommand(command);
   if (argv.length === 0 || !argv[0]) throw new Error("ARCADIA_TRANSCRIBE_CMD is empty.");
   if (!argv.some((arg) => arg.includes("{wav}") || arg.includes("{audio}"))) throw new Error("ARCADIA_TRANSCRIBE_CMD must name the file as {wav} or {audio}.");
   return async (audio, ext) => {
@@ -188,6 +193,8 @@ export interface FrontDoorOptions {
   transcribe?: Transcriber | null;
   defaultProject?: string | null;
   log?: (line: string) => void;
+  /** Pause before the one retry of a failed send (tests pass 0). */
+  retryMs?: number;
 }
 
 interface DoorState {
@@ -203,6 +210,8 @@ export const isYes = (text: string): boolean => /^(yes|yeah|yep|y|ok|okay|send|s
 export interface FrontDoor {
   /** One poll and everything it brought, in order. */
   once(signal: AbortSignal): Promise<void>;
+  /** Resolves when every Rowan turn started so far has answered. */
+  settled(): Promise<void>;
   /** Polls until stopped; a failed poll waits and tries again. */
   start(): { stop(): void };
 }
@@ -224,7 +233,13 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     writeFileSync(`${opts.file}.tmp`, `${JSON.stringify(state, null, 2)}\n`, "utf8");
     renameSync(`${opts.file}.tmp`, opts.file);
   };
-  const say = (text: string) => opts.adapter.send(opts.chatId, text).catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
+  const retryMs = opts.retryMs ?? 3000;
+  // One retry after a pause: a reply Rowan already wrote is worth a second try before it is only logged.
+  const say = (text: string) =>
+    opts.adapter
+      .send(opts.chatId, text)
+      .catch(() => new Promise((resolve) => setTimeout(resolve, retryMs)).then(() => opts.adapter.send(opts.chatId, text)))
+      .catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
 
   const current = async (state: DoorState): Promise<{ slug: string; title: string } | null> => {
     const projects = await opts.host.projects();
@@ -256,7 +271,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       write(state);
       if (!message.audio || heard) {
         const answer = (heard ?? text).trim();
-        if (isYes(answer) && !(text && heard)) return void (await turn(pending.project, pending.text));
+        if (isYes(answer) && !(text && heard)) return turn(pending.project, pending.text);
       }
     }
     if (heard) {
@@ -295,14 +310,23 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     }
     const here = await current(state);
     if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
-    await turn(here.slug, text);
+    turn(here.slug, text);
   };
 
-  const turn = async (slug: string, text: string) => {
-    const answer = await opts.host.ask(slug, text);
-    if ("reply" in answer) await say(plainLinks(answer.reply));
-    else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
-    else await say(`Rowan couldn't answer: ${answer.failed}`);
+  // Rowan's turns run one at a time, in order, off the poll loop, so /projects, /use and /where answer at once during a long turn.
+  let turns: Promise<void> = Promise.resolve();
+  const turn = (slug: string, text: string) => {
+    turns = turns.then(async () => {
+      try {
+        const answer = await opts.host.ask(slug, text);
+        if ("reply" in answer) await say(plainLinks(answer.reply));
+        else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
+        else await say(`Rowan couldn't answer: ${answer.failed}`);
+      } catch (error) {
+        log(`${opts.adapter.name}: a turn failed: ${error instanceof Error ? error.message : String(error)}`);
+        await say("Something went wrong on the Arcadia host with that message. It's in the host's log.");
+      }
+    });
   };
 
   const once = async (signal: AbortSignal) => {
@@ -323,6 +347,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
 
   return {
     once,
+    settled: () => turns,
     start() {
       const abort = new AbortController();
       void (async () => {
