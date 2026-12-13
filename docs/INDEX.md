@@ -22,6 +22,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 - [planning-process.md](planning-process.md): how Plans are written, critiqued and approved.
 - [plans/](plans/): governed Plans, one file each, with Actions and acceptance criteria in YAML front matter. `arcadia loop import` brings one into the loop.
 - [proposals/](proposals/): ideas not yet promoted to Plans.
+- [proposals/front-doors.md](proposals/front-doors.md): many chat front doors (Discord, Slack, Telegram, GitHub Projects) into one Relay, with answerable decisions. Not planned yet; read before adding a chat adapter.
 - [decisions/](decisions/): the operator's numbered Decisions. They are authoritative.
 - [strategy/current.md](strategy/current.md): the current strategy, the engine freeze and the PRs admitted through it.
 - [settling-actions.md](settling-actions.md): closing a finished Action.
