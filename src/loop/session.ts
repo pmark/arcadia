@@ -368,6 +368,24 @@ export function taskProgress(task: LoopTask, opts: { configDir?: string } = {}):
   return progress;
 }
 
+/**
+ * When a running task's worker last wrote to its transcript, or null when
+ * unknown (not running, no session yet, transcript not on this host). The app
+ * calls a long silence "stuck", even when no loop tick is running to stop it.
+ */
+export function taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}): string | null {
+  if (task.status !== "running") return null;
+  const attempt = task.attempts.at(-1);
+  if (!attempt?.sessionId || attempt.endedAt !== null) return null;
+  const file = findTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
+  if (!file) return null;
+  try {
+    return new Date(statSync(file).mtimeMs).toISOString();
+  } catch {
+    return null;
+  }
+}
+
 /** The latest attempt of a task that carries a session (or the named one). */
 export function sessionAttempt(task: LoopTask, attemptId?: string): LoopTask["attempts"][number] | null {
   if (attemptId) return task.attempts.find((attempt) => attempt.id === attemptId && attempt.sessionId) ?? null;

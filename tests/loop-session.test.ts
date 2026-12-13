@@ -212,6 +212,10 @@ describe("the worker's own checklist", () => {
     expect(api.taskSession("ppn", taskId, { configDir: config }).checklist).toHaveLength(2);
     expect(api.taskProgress({ ...task, status: "done" }, { configDir: config })).toBeNull();
     expect(api.taskProgress(task, { configDir: tempDir() })).toBeNull();
+    // When it last wrote, for the Work list's "stuck": the transcript's own time, and nothing once it ended.
+    expect(Date.parse(api.taskActiveAt(task, { configDir: config })!)).toBeGreaterThan(Date.now() - 60_000);
+    expect(api.taskActiveAt({ ...task, status: "done" }, { configDir: config })).toBeNull();
+    expect(api.taskActiveAt(task, { configDir: tempDir() })).toBeNull();
   });
 });
 

@@ -229,7 +229,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     portfolio: () =>
       wait({ id: "pmark", title: "Portfolio", brand: PORTFOLIO_BRAND, projects: [...projects.values()].map(summary) }),
-    project: (slug) => wait({ ...get(slug), brand: brand(slug) }),
+    // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
+    project: (slug) => {
+      const p = get(slug);
+      const recent = new Date(Date.now() - 2 * 60_000).toISOString();
+      return wait({ ...p, tasks: p.tasks.map((x) => (x.status === "running" && !x.activeAt ? { ...x, activeAt: recent } : x)), brand: brand(slug) });
+    },
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {
       let list = withCards(convo(slug), cards.filter((c) => c.project === slug), slug);

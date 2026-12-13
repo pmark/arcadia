@@ -102,6 +102,8 @@ export interface LoopApiLike {
   taskSession?(slug: string, taskId: string, opts?: { attemptId?: string }): TaskSession;
   /** A running task's progress through its worker's own to-do list (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskProgress?(task: LoopTask): TaskProgress | null;
+  /** When a running task's worker last wrote to its transcript (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskActiveAt?(task: LoopTask): string | null;
 }
 
 /** Approves a plan and launches its next ready step (LoopApi.startPlan with the host's launcher, or none). */
@@ -189,14 +191,23 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
+  // Also when it last wrote anything, so a long silence reads as stuck.
   const withProgress = (task: LoopTask): LoopTask => {
-    if (task.status !== "running" || !api.taskProgress) return task;
+    if (task.status !== "running") return task;
+    let out = task;
     try {
-      const progress = api.taskProgress(task);
-      return progress ? { ...task, progress } : task;
+      const progress = api.taskProgress?.(task) ?? null;
+      if (progress) out = { ...out, progress };
     } catch {
-      return task;
+      /* the row stays as it was */
     }
+    try {
+      const activeAt = api.taskActiveAt?.(task) ?? null;
+      if (activeAt) out = { ...out, activeAt };
+    } catch {
+      /* the row stays as it was */
+    }
+    return out;
   };
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };

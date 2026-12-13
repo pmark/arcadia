@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { LoopProject, LoopTask, Persona } from "../contract/operator.ts";
+import { groupWork, quietWords, stuckFor, WORK_HEADING, WORK_STATUS, type WorkState } from "../design/work.ts";
 import { useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { taskStatus } from "../design/status.ts";
@@ -131,28 +133,84 @@ export function TaskRow({ slug, task, people, from = "conversation" }: { slug: s
   );
 }
 
-/** The few tasks this conversation started that aren't settled yet, above the thread. */
-export function WorkList({ project, people }: { project: Pick<LoopProject, "slug" | "plans" | "tasks">; people: Persona[] }) {
-  // Under way means a worker is on it now; waiting and needs-you tasks have their own rows and cards.
-  const live = liveConversationTasks(project).filter((t) => t.status === "running");
-  if (live.length === 0) return null;
+/** Done tasks shown when the Done group opens; older ones stay in Plans. */
+const DONE_SHOWN = 10;
+
+/** The tasks the Work list covers: work that has started, and anything asked for in the conversation or launched from the board. */
+export function workTasks(project: Pick<LoopProject, "plans" | "tasks">): LoopTask[] {
+  return project.tasks.filter((t) => !t.withdrawn && (t.attempts.length > 0 || rowSource(project, t) !== null));
+}
+
+/** A row's short words for its group: how long a stuck one has been quiet, otherwise its status. */
+function rowWords(task: LoopTask, state: WorkState, settings: LoopProject["settings"] | undefined, now: number): string {
+  if (state === "stuck") {
+    const quiet = stuckFor(task, settings, now);
+    return quiet === null ? taskStatusWords(task, now) : task.activeAt ? quietWords(quiet) : `running ${quietWords(quiet).replace(/^quiet for /, "for ")}`;
+  }
+  if (state === "done") {
+    const at = task.attempts.at(-1)?.endedAt;
+    return at ? new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "done";
+  }
+  return taskStatusWords(task, now);
+}
+
+/**
+ * The Project's one list of work, with honest states (design/work.ts): needs
+ * you, couldn't finish, stuck, waiting to merge, working, up next, then Done
+ * folded. One line per task; the task's sheet has the rest.
+ */
+export function WorkList({ project, people }: { project: Pick<LoopProject, "slug" | "plans" | "tasks"> & { settings?: LoopProject["settings"] }; people: Persona[] }) {
+  const [doneOpen, setDoneOpen] = useState(false);
+  const now = Date.now();
+  const groups = groupWork(workTasks(project), project.settings, now);
+  const open = groups.filter((g) => g.state !== "done" && g.state !== "set-aside");
+  const done = groups.find((g) => g.state === "done");
+  if (open.length === 0 && !done) return null;
+  const head = `work-${project.slug}`;
   return (
-    <section className="panel stack work-list" aria-labelledby={`work-${project.slug}`}>
-      <h2 id={`work-${project.slug}`} className="t-label">
-        Work under way · {live.length}
+    <section className="panel stack work-list" aria-labelledby={head}>
+      <h2 id={head} className="sr-only">
+        Work
       </h2>
-      <ul className="stack">
-        {live.map((t) => {
-          const sentence = taskSentence(t, people);
-          const words = taskStatusWords(t);
+      {open.map((g) => (
+        <WorkGroupRows key={g.state} slug={project.slug} state={g.state} tasks={g.tasks} people={people} settings={project.settings} now={now} />
+      ))}
+      {done && (
+        <div className="stack work-done">
+          <button type="button" className="btn btn-quiet work-done-toggle" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
+            <StatusGlyph status="done" size="sm" />
+            <span className="t-label">
+              {WORK_HEADING.done} · {done.tasks.length}
+            </span>
+          </button>
+          {doneOpen && <WorkGroupRows slug={project.slug} state="done" tasks={done.tasks.slice(0, DONE_SHOWN)} people={people} settings={project.settings} now={now} bare />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorkGroupRows({ slug, state, tasks, people, settings, now, bare = false }: { slug: string; state: WorkState; tasks: LoopTask[]; people: Persona[]; settings: LoopProject["settings"] | undefined; now: number; bare?: boolean }) {
+  const id = `work-${slug}-${state}`;
+  return (
+    <div className="stack work-group" data-state={state}>
+      {!bare && (
+        <h3 id={id} className="t-label">
+          {WORK_HEADING[state]} · {tasks.length}
+        </h3>
+      )}
+      <ul className="stack" aria-labelledby={bare ? undefined : id} aria-label={bare ? WORK_HEADING[state] : undefined}>
+        {tasks.map((t) => {
+          const words = rowWords(t, state, settings, now);
+          const who = people.find((p) => p.id === t.persona)?.name ?? t.persona;
           return (
             <li key={t.id}>
-              <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })} aria-label={`${t.title}. ${sentence}.`}>
+              <a className="node" href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: t.id } })} aria-label={`${t.title}. ${WORK_HEADING[state]}: ${who}, ${words}.`}>
                 <Insignia persona={t.persona} size="md" people={people} />
-                <StatusGlyph status={taskStatus(t.status)} size="md" />
+                <StatusGlyph status={WORK_STATUS[state]} size="md" />
                 <span className="grow stack work-list-title" style={{ gap: 2 }}>
                   <span>{t.title}</span>
-                  {t.progress && t.progress.total > 0 && <ChecklistBar progress={t.progress} />}
+                  {state === "working" && t.progress && t.progress.total > 0 && <ChecklistBar progress={t.progress} />}
                 </span>
                 <span className="t-small" aria-hidden="true">
                   {words}
@@ -162,6 +220,6 @@ export function WorkList({ project, people }: { project: Pick<LoopProject, "slug
           );
         })}
       </ul>
-    </section>
+    </div>
   );
 }
