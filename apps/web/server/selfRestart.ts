@@ -107,6 +107,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
   let exiting = false;
   /** The last try's failure, shown until the next press or update. */
   let failure: string | null = null;
+  /** The newest merged commit when that failure happened; newer merged code shows as an update again. */
+  let failedAt: string | null = null;
   /** The operator pressed Update: the view says "preparing" from the press, before the pull is done. */
   let pressed = false;
   let fetchedAt = 0;
@@ -133,6 +135,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
         if (due === target) due = null;
         const why = `${install.ok ? "the build" : "pnpm install"} failed: ${(build.out.split("\n").filter(Boolean).at(-1) ?? "no output").slice(0, 300)}`;
         failure = why[0].toUpperCase() + why.slice(1);
+        failedAt = target;
         opts.log(`App: not restarting; ${why}`);
         return;
       }
@@ -164,6 +167,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
     }
     const head = await latest();
     const target = due ?? head;
+    if (failure && !due && failedAt && head && head !== failedAt) failure = null; // newer code merged since: offer it afresh
     let behind = 0;
     if (target && target !== running) {
       const counted = await exec("git", ["rev-list", "--count", `${running}..${target}`, "--", ...RESTART_PATHSPECS], opts.root, 60_000);
@@ -197,10 +201,13 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
       const synced = await (opts.sync?.() ?? Promise.resolve({ state: "skipped", why: "nothing pulls this checkout" }));
       const head = await exec("git", ["rev-parse", "HEAD"], opts.root, 60_000);
       const at = head.ok ? head.out.trim() : null;
-      if (!at || at === running) {
-        // Nothing newer was checked out: either it is current, or the pull couldn't move it.
+      // A refused pull never restarts: the checkout may hold uncommitted or local work, not the merged code asked for.
+      if (synced.state === "skipped" || !at || at === running) {
         const known = await latest();
-        if (known && known !== running) failure = `Couldn't pull the latest code${synced.why ? `: ${synced.why}` : ""}.`;
+        if (synced.state === "skipped" || (known && known !== running)) {
+          failure = `Couldn't pull the latest code${synced.why ? `: ${synced.why}` : ""}.`;
+          failedAt = known;
+        }
         pressed = false;
         return await view();
       }

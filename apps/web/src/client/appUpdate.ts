@@ -110,8 +110,11 @@ export function useAppUpdate(pollMs = 60_000, fastMs = 2000): { view: AppUpdateV
 
   useEffect(() => {
     let live = true;
+    // The first read happens even in a hidden tab: it records the commit this page was loaded on.
+    let first = loadedOn.current === null;
     const read = () => {
-      if (document.visibilityState !== "visible") return;
+      if (!first && document.visibilityState !== "visible") return;
+      first = false;
       client.current
         .view()
         .then((v) => live && take(v))
