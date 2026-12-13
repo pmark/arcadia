@@ -536,8 +536,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         try {
           return opts.notes.change(slug, taskId, noteId, text);
         } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message === "No such note.") throw new OperatorError("not_found", message);
           // Already read by the worker, or the worker stopped: the operator's to read, word for word.
-          throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+          if (/already has this note|isn't running|doesn't take notes/.test(message)) throw new OperatorError("conflict", message);
+          throw new OperatorError("invalid", message);
         }
       }),
 

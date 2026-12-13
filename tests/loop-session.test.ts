@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findTranscript, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseTranscript, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { findTranscript, HIDDEN_ENV_OUTPUT, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseTranscript, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -99,6 +99,30 @@ describe("session transcript", () => {
     expect(a.output).toMatch(/line 399$/);
     expect(a.output!.length).toBeLessThan(OUTPUT_HEAD + OUTPUT_TAIL + 40);
     expect(trimOutput("short\n\n")).toBe("short");
+  });
+
+  it("never shows an .env file's output, and masks key shapes and terminal codes elsewhere", () => {
+    const entries = parseTranscript([
+      line({ type: "user", timestamp: "t0", message: { content: "brief" } }),
+      line({ type: "assistant", timestamp: "t1", message: { content: [
+        { type: "tool_use", id: "a", name: "Bash", input: { command: "cat .env.local", description: "Show settings" } },
+        { type: "tool_use", id: "b", name: "Read", input: { file_path: "/w/app/.env" } },
+        { type: "tool_use", id: "c", name: "Bash", input: { command: "env | grep TOKEN" } },
+        { type: "tool_use", id: "d", name: "Grep", input: { pattern: "process.env.PORT" } }
+      ] } }),
+      line({ type: "user", timestamp: "t2", message: { content: [
+        { type: "tool_result", tool_use_id: "a", content: "STRIPE_KEY=sk_live_abc" },
+        { type: "tool_result", tool_use_id: "b", content: "DATABASE_URL=postgres://u:p@h/db" },
+        { type: "tool_result", tool_use_id: "c", content: "\u001b[32mGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\u001b[0m" },
+        { type: "tool_result", tool_use_id: "d", content: "server.ts: const port = process.env.PORT" }
+      ] } })
+    ].join("\n"));
+    const [a, b, c, d] = (entries[1] as Extract<SessionEntry, { kind: "tools" }>).steps;
+    expect([a.output, b.output]).toEqual([HIDDEN_ENV_OUTPUT, HIDDEN_ENV_OUTPUT]);
+    expect(c.output).toMatch(/^GITHUB_TOKEN=\[redacted/);
+    expect(c.output).not.toContain("ghp_");
+    expect(c.output).not.toContain("\u001b");
+    expect(d.output).toBe("server.ts: const port = process.env.PORT");
   });
 
   it("reads only the operator's words back out of a resume prompt", () => {
