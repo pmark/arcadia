@@ -206,6 +206,11 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
+      {!phone && (
+        <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
+          <span aria-hidden="true">🧪</span>
+        </a>
+      )}
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}

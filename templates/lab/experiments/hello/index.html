@@ -26,12 +26,17 @@
       async function show() {
         out.textContent = String((await lab.get("count")) ?? 0);
       }
-      document.getElementById("more").addEventListener("click", async () => {
+      const more = document.getElementById("more");
+      more.addEventListener("click", async () => {
+        // One press at a time, so two quick presses both count.
+        more.disabled = true;
         try {
           await lab.set("count", ((await lab.get("count")) ?? 0) + 1);
           await show();
         } catch (error) {
           note.textContent = `The store didn't answer: ${error.message}`;
+        } finally {
+          more.disabled = false;
         }
       });
       show().catch((error) => {

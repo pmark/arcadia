@@ -32,6 +32,8 @@ export const LAB_KIND = "arcadia-lab";
 export const LAB_ACCENT = "#7c5cff";
 export const LAB_MARK = "🧪";
 const KEY = /^[A-Za-z0-9._:-]{1,200}$/;
+/** A key is a store key, never a path step: "." and ".." are refused everywhere. */
+const keyOk = (key: string) => KEY.test(key) && !/^\.+$/.test(key);
 export const MAX_VALUE = 64 * 1024;
 export const MAX_KEYS = 1000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
@@ -204,6 +206,7 @@ export function createLab(opts: LabOptions): Lab {
     });
     return lab;
   }
+  const registeredAt = (folder: string) => registeredAtWith(opts.source, folder);
   const forget = () => {
     found = null;
   };
@@ -225,7 +228,11 @@ export function createLab(opts: LabOptions): Lab {
     return lab;
   }
 
-  const graduations = (): Record<string, string> => readJson<{ graduated?: Record<string, string> }>(stateFile)?.graduated ?? {};
+  /** Experiment name → the Project it became; only names saved there (never "constructor" and the like). */
+  const graduations = (): Map<string, string> => {
+    const saved = readJson<{ graduated?: Record<string, unknown> }>(stateFile)?.graduated ?? {};
+    return new Map(Object.entries(saved).filter((e): e is [string, string] => typeof e[1] === "string"));
+  };
 
   async function origin(folder: string): Promise<string | null> {
     // As written in the config (get-url would apply url.*.insteadOf rewrites).
@@ -300,7 +307,7 @@ export function createLab(opts: LabOptions): Lab {
     }
     return names.map((name) => {
       const meta = readJson<{ title?: unknown; about?: unknown }>(join(dir, name, "experiment.json")) ?? {};
-      const slug = graduated[name];
+      const slug = graduated.get(name);
       return {
         name,
         title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name,
@@ -339,15 +346,15 @@ export function createLab(opts: LabOptions): Lab {
     res.end(JSON.stringify(value));
   }
 
+  /** The request's text, or null when it is too big (read to the end either way, so the 413 still reaches the page). */
   async function body(req: IncomingMessage): Promise<string | null> {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req as AsyncIterable<Buffer>) {
       size += chunk.length;
-      if (size > MAX_VALUE + 1024) return null;
-      chunks.push(chunk);
+      if (size <= MAX_VALUE + 1024) chunks.push(chunk);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    return size > MAX_VALUE + 1024 ? null : Buffer.concat(chunks).toString("utf8");
   }
 
   let storeChain: Promise<unknown> = Promise.resolve();
@@ -361,7 +368,7 @@ export function createLab(opts: LabOptions): Lab {
       return void res.end();
     }
     if (!EXPERIMENT_NAME.test(name) || !existsSync(join(lab.path, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
-    if (key && !KEY.test(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
+    if (key && !keyOk(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
     if (req.method === "GET" || req.method === "HEAD") {
       const data = readStore(name);
       if (!key) return sendJson(res, 200, { keys: [...data.keys()].slice(0, MAX_KEYS) });
@@ -378,7 +385,7 @@ export function createLab(opts: LabOptions): Lab {
       return sendJson(res, 400, { message: "Send { value } or { remove: true } as JSON" });
     }
     if (!parsed || typeof parsed !== "object" || (parsed.remove !== true && !("value" in parsed))) return sendJson(res, 400, { message: "Send { value } or { remove: true } as JSON" });
-    if (parsed.remove !== true && JSON.stringify(parsed.value ?? null).length > MAX_VALUE) return sendJson(res, 413, { message: "Values are up to 64 KB" });
+    if (parsed.remove !== true && Buffer.byteLength(JSON.stringify(parsed.value ?? null)) > MAX_VALUE) return sendJson(res, 413, { message: "Values are up to 64 KB" });
     // Writes to the files one at a time, so two presses never lose each other's keys.
     const result = storeChain.then(() => {
       const data = readStore(name);
@@ -410,6 +417,8 @@ export function createLab(opts: LabOptions): Lab {
     let file = join(base, ...segments);
     try {
       const realBase = realpathSync(base);
+      // The experiment's own folder must itself be inside the Lab's experiments (not a link out of it).
+      if (!inside(realpathSync(join(lab.path, "experiments")), realBase)) return notFound();
       let real = realpathSync(file);
       if (statSync(real).isDirectory()) {
         if (!slashed && segments.length > 0) {
@@ -460,6 +469,13 @@ export function createLab(opts: LabOptions): Lab {
       return serial(async () => {
         const did: string[] = [];
         const existing = await find();
+        if (existing && req.github && !(await origin(existing.path))) {
+          // A Lab kept on this computer (or whose GitHub step failed) can be put on GitHub later.
+          const behind = await run("git", ["-C", existing.path, "rev-parse", "--abbrev-ref", "HEAD"], existing.path);
+          if (!behind.ok || behind.out !== "main") throw new OperatorError("conflict", "The Lab's folder isn't on main. Switch it back to main first.");
+          await publish(existing.path, req.github, did);
+          return { did, href: "#/lab" };
+        }
         if (existing) throw new OperatorError("conflict", `The Lab is already set up at ${shownPath(existing.path)}.`);
         if (!existsSync(join(templateDir, "lab.json"))) throw new OperatorError("unavailable", "This Arcadia checkout has no Lab template (templates/lab). Update it.");
         const root = projectsRoot(env);
@@ -555,10 +571,12 @@ export function createLab(opts: LabOptions): Lab {
         const lab = await need();
         const did: string[] = [];
         const from = join(lab.path, "experiments", req.name);
+        const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+        if (branch.ok && branch.out !== "main") throw new OperatorError("conflict", `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.`);
         const behind = await sync(lab.path);
         if (behind) did.push(behind);
         if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${req.name}.`);
-        if (graduations()[req.name]) throw new OperatorError("conflict", `${req.name} is already a project.`);
+        if (graduations().has(req.name)) throw new OperatorError("conflict", `${req.name} is already a project.`);
         const problem = folderNameProblem(req.folder);
         if (problem) throw new OperatorError("invalid", problem);
         const folder = join(dirname(lab.path), req.folder);
@@ -609,7 +627,8 @@ export function createLab(opts: LabOptions): Lab {
           return { did, href: `#/p/${encodeURIComponent(report.slug)}` };
         } catch (error) {
           // This press made the folder; until it is a Project, take it away again so the next press can use the name.
-          if (!registered) rmSync(folder, { recursive: true, force: true });
+          // A Project registered before a later step failed (or one we can't tell about) keeps its folder.
+          if (!registered && (await registeredAt(folder)) === false) rmSync(folder, { recursive: true, force: true });
           throw error;
         }
       });
@@ -671,6 +690,19 @@ export function createLab(opts: LabOptions): Lab {
       return true;
     }
   };
+}
+
+/** True when a Project is registered at the folder, false when none is, null when the loop can't say. */
+async function registeredAtWith(source: OperatorSource, folder: string): Promise<boolean | null> {
+  try {
+    for (const p of (await source.portfolio()).projects) {
+      const project = await source.project(p.slug);
+      if (project.repoPath === folder) return true;
+    }
+    return false;
+  } catch {
+    return null;
+  }
 }
 
 /** The page with its store's token as the first thing in its head (lab.js reads it). */

@@ -8,6 +8,8 @@ import { DurableObject } from "cloudflare:workers";
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KEY = /^[A-Za-z0-9._:-]{1,200}$/;
+const keyOk = (key) => KEY.test(key) && !/^\.+$/.test(key);
+const bytes = (text) => new TextEncoder().encode(text).length;
 const MAX_VALUE = 64 * 1024;
 const MAX_KEYS = 1000;
 
@@ -31,19 +33,19 @@ export class LabStore extends DurableObject {
       return json(200, { value: value === undefined ? null : value });
     }
     const text = await request.text();
-    if (text.length > MAX_VALUE + 64) return json(413, { message: "Values are up to 64 KB" });
+    if (bytes(text) > MAX_VALUE + 1024) return json(413, { message: "Values are up to 64 KB" });
     let body;
     try {
       body = JSON.parse(text);
     } catch {
       return json(400, { message: "Send { value } or { remove: true } as JSON" });
     }
-    if (body && body.remove === true) {
+    if (body && typeof body === "object" && body.remove === true) {
       await storage.delete(key);
       return json(200, { ok: true });
     }
-    if (!body || !("value" in body)) return json(400, { message: "Send { value } or { remove: true } as JSON" });
-    if (JSON.stringify(body.value).length > MAX_VALUE) return json(413, { message: "Values are up to 64 KB" });
+    if (!body || typeof body !== "object" || !("value" in body)) return json(400, { message: "Send { value } or { remove: true } as JSON" });
+    if (bytes(JSON.stringify(body.value ?? null)) > MAX_VALUE) return json(413, { message: "Values are up to 64 KB" });
     if ((await storage.get(key)) === undefined && (await storage.list({ limit: MAX_KEYS })).size >= MAX_KEYS) {
       return json(413, { message: "An experiment keeps up to 1,000 keys" });
     }
@@ -72,7 +74,7 @@ export default {
     }
     // Only an experiment that is really here gets a store, so a stranger can't make stores at will.
     if (!NAME.test(name) || !(await env.ASSETS.fetch(new URL(`/${name}/experiment.json`, url))).ok) return json(404, { message: "No such experiment" });
-    if (key && !KEY.test(key)) return json(400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
+    if (key && !keyOk(key)) return json(400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
     if (request.method !== "GET" && !(request.method === "POST" && key)) return json(405, { message: "GET a key or the list; POST a key" });
     const stub = env.STORE.get(env.STORE.idFromName(name));
     return stub.fetch(`https://store/?key=${encodeURIComponent(key)}`, { method: request.method, body: request.method === "POST" ? request.body : undefined });

@@ -2,8 +2,9 @@
 // experiment.json with a title, and its name is one the Lab's store accepts.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../experiments/", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../experiments/", import.meta.url));
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const problems = [];
 for (const name of readdirSync(root)) {

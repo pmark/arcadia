@@ -19,14 +19,15 @@
   var meta = document.querySelector('meta[name="arcadia-lab-token"]');
   var token = meta ? meta.getAttribute("content") : "";
   var at = function (key) {
-    var url = new URL(key, base);
+    // Encoded, so a key like "a:b" is a key and never read as an address.
+    var url = new URL(encodeURIComponent(key), base);
     if (token) url.searchParams.set("t", token);
     return url;
   };
   var KEY = /^[A-Za-z0-9._:-]{1,200}$/;
 
   function check(key) {
-    if (typeof key !== "string" || !KEY.test(key)) throw new Error("A Lab key is 1 to 200 letters, numbers or . _ : -");
+    if (typeof key !== "string" || !KEY.test(key) || /^\.+$/.test(key)) throw new Error("A Lab key is 1 to 200 letters, numbers or . _ : -");
   }
 
   async function reply(res) {
@@ -56,7 +57,9 @@
       return write(key, { remove: true }).then(function () {});
     },
     keys: async function () {
-      return (await reply(await fetch(at("")))).keys;
+      var url = new URL(base);
+      if (token) url.searchParams.set("t", token);
+      return (await reply(await fetch(url))).keys;
     }
   };
 })();

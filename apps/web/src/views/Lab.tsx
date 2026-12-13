@@ -12,6 +12,8 @@ import { Reading } from "../components/Reading.tsx";
 
 export function Lab() {
   const { view, state, client, reload } = useLab();
+  // The set-up report outlives the set-up form, which goes once the Lab exists.
+  const [setUpReport, setSetUpReport] = useState<LabReport | null>(null);
   if (state === "off" || (state === "error" && !view))
     return (
       <div className="lab-page stack">
@@ -25,13 +27,27 @@ export function Lab() {
   return (
     <div className="lab-page stack">
       <Head view={view} />
+      {state === "error" && (
+        <p className="panel row lab-note" role="alert">
+          <span className="grow">Couldn't read the Lab again; this may be out of date.</span>
+          <button type="button" className="btn" onClick={reload}>
+            Try again
+          </button>
+        </p>
+      )}
+      {setUpReport && view.lab && (
+        <div className="panel">
+          <Report report={setUpReport} error={null} />
+        </div>
+      )}
+      {view.lab && !view.lab.github && <PutOnGithub client={client} owner={view.githubLogin} onDone={reload} />}
       {view.lab ? (
         <>
           <NewExperiment client={client} names={view.experiments.map((e) => e.name)} onDone={reload} />
           <Experiments view={view} client={client} onDone={reload} />
         </>
       ) : (
-        <SetUp view={view} client={client} onDone={reload} />
+        <SetUp view={view} client={client} onDone={reload} onReport={setSetUpReport} />
       )}
     </div>
   );
@@ -104,12 +120,16 @@ function useAction(run: () => Promise<LabReport>, onDone: () => void) {
   return { busy, report, error, go };
 }
 
-function SetUp({ view, client, onDone }: { view: LabView; client: LabClient; onDone: () => void }) {
+function SetUp({ view, client, onDone, onReport }: { view: LabView; client: LabClient; onDone: () => void; onReport: (report: LabReport) => void }) {
   const [folder, setFolder] = useState(view.suggestedFolder);
   const [name, setName] = useState("lab");
   const [onGithub, setOnGithub] = useState(!!view.githubLogin);
   const [repo, setRepo] = useState(view.githubLogin ? `${view.githubLogin}/lab` : "");
-  const action = useAction(() => client.setUp({ folder, name: name.trim(), github: onGithub && repo.trim() ? repo.trim() : null }), onDone);
+  const action = useAction(async () => {
+    const report = await client.setUp({ folder, name: name.trim(), github: onGithub && repo.trim() ? repo.trim() : null });
+    onReport(report);
+    return report;
+  }, onDone);
   return (
     <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="lab-setup-head">
       <h2 className="t-heading" id="lab-setup-head">
@@ -146,6 +166,26 @@ function SetUp({ view, client, onDone }: { view: LabView; client: LabClient; onD
   );
 }
 
+/** A Lab kept on this computer (or whose GitHub step failed) goes on GitHub with one press. */
+function PutOnGithub({ client, owner, onDone }: { client: LabClient; owner: string | null; onDone: () => void }) {
+  const [repo, setRepo] = useState(owner ? `${owner}/lab` : "");
+  const action = useAction(() => client.setUp({ folder: null, name: "lab", github: repo.trim() }), onDone);
+  return (
+    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-label="Put the Lab on GitHub">
+      <label className="stack">
+        <span className="t-label">Put it on GitHub as a private repository (owner/name)</span>
+        <input className="field" value={repo} onChange={(e) => setRepo(e.target.value)} autoComplete="off" spellCheck={false} placeholder="you/lab" />
+      </label>
+      <div className="row">
+        <button type="submit" className="btn" disabled={action.busy || !repo.includes("/")}>
+          {action.busy ? "Putting it on GitHub…" : "Put it on GitHub"}
+        </button>
+      </div>
+      <Report report={action.report} error={action.error} />
+    </form>
+  );
+}
+
 function NewExperiment({ client, names, onDone }: { client: LabClient; names: string[]; onDone: () => void }) {
   const [idea, setIdea] = useState("");
   const [title, setTitle] = useState("");
@@ -164,11 +204,11 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
       </h2>
       <label className="stack">
         <span className="t-label">What do you want to try?</span>
-        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="A page that…" />
+        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="A page that…" readOnly={action.busy} />
       </label>
       <label className="stack">
         <span className="t-label">Call it</span>
-        <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder="Tide clock" maxLength={80} />
+        <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder="Tide clock" maxLength={80} readOnly={action.busy} />
       </label>
       {title.trim() && (
         <p className="t-small lab-note" role={taken ? "alert" : undefined}>

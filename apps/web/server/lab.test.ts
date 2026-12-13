@@ -119,6 +119,19 @@ describe("setting up the Lab", () => {
     await h.lab.setUp({ folder: null, name: "lab", github: null });
     expect(h.ghCalls.filter((a) => a[0] === "repo")).toEqual([]);
     expect((await h.lab.view()).lab?.github).toBeNull();
+    // Later, one press puts it on GitHub (also the retry when that step failed the first time).
+    const later = await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    expect(later.did.join(" ")).toMatch(/private repository github\.com\/octo\/lab/);
+    expect((await h.lab.view()).lab?.github).toBe("octo/lab");
+    await expect(h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" })).rejects.toThrow(/already set up/);
+  });
+
+  it("never takes an experiment called constructor for a graduated one", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await h.lab.newExperiment({ name: "constructor", title: "Constructor", idea: "" });
+    expect((await h.lab.view()).experiments.find((e) => e.name === "constructor")?.graduated).toBeNull();
+    await h.lab.graduate({ name: "constructor", folder: "constructor-app", github: null });
   });
 });
 
@@ -211,6 +224,11 @@ describe("Lab pages and the store", () => {
     const folder = join(h.root, "lab");
     writeFileSync(join(h.root, "secret.txt"), "no");
     symlinkSync(join(h.root, "secret.txt"), join(folder, "experiments/hello/leak.txt"));
+    // An experiment folder that is a link out of the Lab serves nothing.
+    mkdirSync(join(h.root, "outside"));
+    writeFileSync(join(h.root, "outside/experiment.json"), "{}");
+    writeFileSync(join(h.root, "outside/secret.txt"), "no");
+    symlinkSync(join(h.root, "outside"), join(folder, "experiments/leak"));
     const s = await serve(h);
     try {
       const page = await fetch(`${s.url}/lab/hello/`);
@@ -220,6 +238,7 @@ describe("Lab pages and the store", () => {
       expect((await fetch(`${s.url}/lab/_lab/lab.js`)).status).toBe(200);
       expect((await fetch(`${s.url}/lab/hello`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/");
       expect((await fetch(`${s.url}/lab/hello/leak.txt`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/leak/secret.txt`)).status).toBe(404);
       mkdirSync(join(folder, "experiments/hello/more"));
       writeFileSync(join(folder, "experiments/hello/more/index.html"), "more");
       expect((await fetch(`${s.url}/lab/hello/more`, { redirect: "manual" })).headers.get("location")).toBe("/lab/hello/more/");
@@ -261,6 +280,13 @@ describe("Lab pages and the store", () => {
       // One experiment's token opens only its own store.
       expect((await own(`${s.url}/lab/_lab/kv/nobody/k`)).status).toBe(403);
       expect((await own(`${kv}bad%20key`)).status).toBe(400);
+      expect((await own(`${kv}..`)).status).not.toBe(200);
+      // A key with a colon travels encoded (as lab.js sends it) and is still a plain key.
+      expect((await own(`${kv}a%3Ab`, { method: "POST", body: JSON.stringify({ value: 1 }) })).status).toBe(200);
+      expect(await (await own(`${kv}a%3Ab`)).json()).toEqual({ value: 1 });
+      // A body past the limit gets its 413 answer, not a broken connection.
+      const big = await own(`${kv}big2`, { method: "POST", body: "x".repeat(200_000) });
+      expect(big.status).toBe(413);
       // The operator API still refuses the page's opaque origin.
       expect((await fetch(`${s.url}/api/v1/lab`, { headers: { origin: "null" } })).status).toBe(403);
     } finally {
