@@ -4,10 +4,10 @@
  * short brief, not an authority: it shapes how the worker approaches the task.
  * Roles follow docs/arcadia-semantics.md.
  */
-import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
+import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
 
 export interface Persona {

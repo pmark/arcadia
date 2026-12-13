@@ -164,6 +164,8 @@ describe("plan close-out", () => {
     }
     settlePlanIfComplete(project, p.id, new Date("2026-12-13T13:00:00Z"));
     expect(p.closeout?.checks).toEqual([{ criterion: "Clients can book", met: "no", evidence: "step 1" }]);
+    // The unmet plan line shows once, on the plan's checks, not again as a step concern.
+    expect(p.closeout?.concerns).toEqual([]);
   });
 
 

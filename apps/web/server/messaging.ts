@@ -68,7 +68,9 @@ export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSec
   return {
     name: "telegram",
     async poll(offset, signal) {
-      const updates = await call<TelegramUpdate[]>("getUpdates", { offset, timeout: pollSeconds, allowed_updates: ["message"] }, signal);
+      // Telegram holds the poll for pollSeconds; a socket stalled past that (plus slack) is dropped so the next poll can start.
+      const deadline = AbortSignal.timeout((pollSeconds + 15) * 1000);
+      const updates = await call<TelegramUpdate[]>("getUpdates", { offset, timeout: pollSeconds, allowed_updates: ["message"] }, signal ? AbortSignal.any([signal, deadline]) : deadline);
       return updates.map(fromTelegram);
     },
     async send(chatId, text) {
@@ -149,15 +151,24 @@ export function commandTranscriber(command: string, runImpl: typeof run = run): 
   };
 }
 
-/** whisper.cpp prints "[00:00:00.000 --> 00:00:04.000]  words" lines; keep only the words. */
+/**
+ * whisper.cpp prints "[00:00:00.000 --> 00:00:04.000]  words" lines; keep only the words.
+ * Its non-speech markers ("[BLANK_AUDIO]", "[MUSIC]", "(silence)") are not words, so a silent memo comes out empty.
+ */
 export function cleanTranscript(stdout: string): string {
   return stdout
     .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*\[[\d:.]+\s*-->\s*[\d:.]+\]\s*/, "").trim())
+    .map((line) => line.replace(/^\s*\[[\d:.]+\s*-->\s*[\d:.]+\]\s*/, ""))
+    .map((line) => line.replace(/\[[A-Z_ ]+\]|\((?:silence|music|inaudible|blank audio|no speech)\)/gi, "").trim())
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Rowan writes Markdown links for the Operator app; an in-app link ("#/plans/…") means nothing in a chat app, so keep only its words. */
+export function plainLinks(text: string): string {
+  return text.replace(/\[([^\]]+)\]\((?!https?:\/\/)[^)\s]*\)/g, "$1");
 }
 
 /** What the front door needs from the host: Projects, and one Rowan turn. */
@@ -289,7 +300,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
 
   const turn = async (slug: string, text: string) => {
     const answer = await opts.host.ask(slug, text);
-    if ("reply" in answer) await say(answer.reply);
+    if ("reply" in answer) await say(plainLinks(answer.reply));
     else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
     else await say(`Rowan couldn't answer: ${answer.failed}`);
   };

@@ -91,7 +91,7 @@ Set up on the Arcadia host:
 3. Optional: `ARCADIA_TELEGRAM_PROJECT=<slug>` picks the Project a fresh chat starts on.
 4. Voice memos: set `ARCADIA_TRANSCRIBE_CMD`, run without a shell. `{wav}` becomes a 16 kHz mono WAV made with `ffmpeg`; `{audio}` is the file as sent. With whisper.cpp (`brew install whisper-cpp ffmpeg`, then download a model): `ARCADIA_TRANSCRIBE_CMD="whisper-cli -m /path/to/ggml-base.en.bin -nt -np -f {wav}"`. Audio stays on the Mac. The bot says back what it heard and waits: say or type yes to send it to Rowan; anything else drops it. A mishearing ("start" for "don't start") is never acted on unseen.
 
-In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/use <slug>` switches, `/where` names the current one. A second message while Rowan is still answering on that Project is refused with a note, not queued.
+In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/use <slug>` switches, `/where` names the current one. Messages in the chat are handled one at a time, in order. If Rowan is already answering that Project elsewhere (in the Operator app), the message is refused with a note, not queued.
 
 ## Focus Board (hand launches)
 

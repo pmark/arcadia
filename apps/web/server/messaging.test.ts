@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, createEchoRuntime } from "./coordinator.ts";
-import { chunks, cleanTranscript, isYes, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
+import { chunks, cleanTranscript, plainLinks, isYes, commandTranscriber, createFrontDoor, frontDoorFromEnv, telegramAdapter, type ChatAdapter, type FrontDoorHost, type Inbound } from "./messaging.ts";
 
 const CHAT = "4242";
 const never = new AbortController().signal;
@@ -158,6 +158,8 @@ describe("transcription", () => {
     expect(ran[1][1].at(-1)).toMatch(/memo\.wav$/);
     expect(() => commandTranscriber("whisper-cli -m model.bin")).toThrow(/\{wav\} or \{audio\}/);
     expect(cleanTranscript("hello\n\n  world ")).toBe("hello world");
+    expect(cleanTranscript("[00:00:00.000 --> 00:00:03.000]  [BLANK_AUDIO]\n(silence)")).toBe("");
+    expect(plainLinks("See [the plan](#/plans/p1) and [docs](https://x.dev/a).")).toBe("See the plan and [docs](https://x.dev/a).");
     expect(chunks("abc", 10)).toEqual(["abc"]);
     expect(chunks(`abc${"😀"}`, 4)).toEqual(["abc", "😀"]);
   });

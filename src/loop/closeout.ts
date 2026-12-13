@@ -151,7 +151,8 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
       concerns: [
         ...(report?.concerns ?? []),
         ...reported
-          .filter((check) => check.met !== "yes" && !task.acceptance.some((criterion) => norm(criterion) === norm(check.criterion)))
+          // A check of a plan-level "Done when" line is shown on the plan's own checks, not repeated here.
+          .filter((check) => check.met !== "yes" && ![...task.acceptance, ...(plan.acceptance ?? [])].some((criterion) => norm(criterion) === norm(check.criterion)))
           .map((check) => `"${check.criterion}" ${check.met === "no" ? "not met" : "partly met"}`)
       ],
       deviations: report?.deviations ?? [],
