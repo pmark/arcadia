@@ -71,12 +71,14 @@ export function fromOklch([L, C, H]: [number, number, number]): RGB {
 export function walkTo(color: RGB, bg: RGB, min: number, direction: "darker" | "lighter"): RGB {
   const [, , H] = toOklch(color);
   let [L, C] = toOklch(color);
-  let out = color;
+  // Check the colour as it will be written (rounded to #rrggbb), so a value
+  // that passes only before rounding never ships.
+  let out = hexToRgb(rgbToHex(color));
   for (let i = 0; i < 100 && contrast(out, bg) < min; i += 1) {
     L = direction === "darker" ? L - 0.01 : L + 0.01;
     if (L <= 0 || L >= 1) break;
     C *= 0.99;
-    out = fromOklch([L, C, H]);
+    out = hexToRgb(rgbToHex(fromOklch([L, C, H])));
   }
   return out;
 }

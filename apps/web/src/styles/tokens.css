@@ -113,7 +113,7 @@
 :root[data-scheme="dark"] {
   --color-surface-canvas: #171b2e;
   --color-surface-panel: rgb(31 30 39 / 0.86);
-  --color-surface-raised: rgb(40 39 49 / 0.94);
+  --color-surface-raised: rgb(40 39 49 / 0.92);
   --color-surface-sunken: rgb(0 0 0 / 0.25);
   --color-surface-scrim: rgb(0 0 0 / 0.55);
   --color-surface-bubble: rgb(124 192 255 / 0.09);
@@ -147,7 +147,7 @@
   :root:not([data-scheme="light"]) {
     --color-surface-canvas: #171b2e;
     --color-surface-panel: rgb(31 30 39 / 0.86);
-    --color-surface-raised: rgb(40 39 49 / 0.94);
+    --color-surface-raised: rgb(40 39 49 / 0.92);
     --color-surface-sunken: rgb(0 0 0 / 0.25);
     --color-surface-scrim: rgb(0 0 0 / 0.55);
     --color-surface-bubble: rgb(124 192 255 / 0.09);
