@@ -111,7 +111,9 @@ describe("1. order: head and arrival, the thread list, the composer; only the ro
     expect(html.match(/class="msg"/g)).toHaveLength(2);
     expect(html).toContain("Hello there");
     expect(html.indexOf('class="room-routed')).toBeLessThan(html.indexOf('class="room-composer"'));
-    expect(html).toMatch(/aria-label="Sent to General"/);
+    // No toast and no "Sent to": the thread mark says where it went.
+    expect(html).toMatch(/aria-label="Just said"/);
+    expect(html).not.toContain("Sent to");
   });
 
   it("routedPair picks the operator's newest new message and the answer in its thread", () => {
@@ -367,7 +369,7 @@ describe("5. seen, cleared, undone; calm; no Work list", () => {
 });
 
 describe("6. no visible word describes the interface", () => {
-  it("keeps Threads, Needs you, Recommended, more, All threads, Sent to, Talk to Rowan, Card, Task and Step out of sight and in the names", async () => {
+  it("keeps Threads, Needs you, Recommended, more, All threads, Just said, Talk to Rowan, Card, Task and Step out of sight and in the names", async () => {
     const source = createFixtureSource();
     const before = (await source.conversation(SLUG)).map((m) => m.id);
     await source.say(SLUG, "Hello there");
@@ -375,7 +377,7 @@ describe("6. no visible word describes the interface", () => {
     const sheet = wrap(source, createElement(AllThreads, { threads: d.threads, people: d.people, onClose: () => {}, onPick: () => {} }));
     const shown = visible(html + sheet);
     const named = accessible(html + sheet);
-    for (const word of ["Threads", "Needs you", "Recommended", "more", "All threads", "Sent to", "Talk to Rowan", "Card", "Task", "Step"]) {
+    for (const word of ["Threads", "Needs you", "Recommended", "more", "All threads", "Just said", "Talk to Rowan", "Card", "Task", "Step"]) {
       expect(shown, `visible: ${word}`).not.toMatch(new RegExp(`\\b${word}\\b`));
       expect(named, `named: ${word}`).toMatch(new RegExp(`\\b${word}\\b`));
     }

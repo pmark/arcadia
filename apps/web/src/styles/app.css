@@ -4396,6 +4396,20 @@ span.learned-mark {
 .room-routed .msgs {
   padding-bottom: 0;
 }
+/* Move, New, Undo and the routing question: every target at least 44 units. */
+.room-routed-said {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+.room-routed-tools,
+.room-routed-ask {
+  flex-wrap: wrap;
+}
+.room-routed-more,
+.room-routed-choice {
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+}
 .project-health {
   display: inline-grid;
   place-items: center;

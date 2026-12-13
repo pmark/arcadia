@@ -20,6 +20,7 @@ import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../clie
 import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
 import { openCompanion } from "../client/talk.tsx";
+import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
 import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
@@ -400,6 +401,34 @@ function Voice({ children }: { children: ReactNode }) {
         const title = open.thread?.title ?? "this thread";
         setPending({ kind: "reply", slug: open.slug, title, about, text: cmd.text });
         return say(`Reply in ${title}: ${cmd.text}. Say yes to send, or cancel.`);
+      }
+      case "where-message":
+      case "move-message":
+      case "new-thread": {
+        const slug = currentSlug();
+        if (!slug) return say("Open a project first.", "refused");
+        const messages = await source.conversation(slug);
+        const said = lastRouted(messages);
+        if (!said) return say("Nothing you sent from the room is waiting to be filed.", "refused");
+        const where = said.thread?.title ?? "General";
+        if (cmd.kind === "where-message") return say(`In thread ${where}. Say move, or new, to change it.`);
+        if (cmd.kind === "new-thread") {
+          const done = await newThreadFor(source, slug, messages, said);
+          undo.current = { label: `moved back to ${where}`, run: done.undo };
+          refresh();
+          return say(`Moved to a new thread, ${done.title}. Say undo to put it back.`, "done");
+        }
+        const threads = (await threadsOf(slug)).filter((t) => t.key !== said.thread?.key);
+        if (!cmd.to) {
+          const offer = [...(said.route?.choices ?? []), ...threads].filter((t) => t.key !== said.thread?.key).map((t) => t.title).filter((x, i, all) => all.indexOf(x) === i).slice(0, 3);
+          return say(`It's in ${where}. Say move to, then a thread's name${offer.length ? `: ${offer.join(", ")}` : ""}. Or say new.`);
+        }
+        const key = matchThread(cmd.to, threads);
+        if (!key) return say(`I couldn't tell which thread you mean by ${cmd.to}. Say move to, then more of its name.`, "refused");
+        const done = await moveRouted(source, slug, messages, said, key);
+        undo.current = { label: `moved back to ${where}`, run: done.undo };
+        refresh();
+        return say(`Moved to ${done.title}. Say undo to put it back.`, "done");
       }
       case "back-to-room": {
         const p = placeRef.current;

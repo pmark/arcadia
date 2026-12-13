@@ -29,7 +29,8 @@ import { preferencesPath } from "./preferences.ts";
 import { LearnedStore, learnedPath, selfProject } from "./learned.ts";
 import { cliReviewRunner, createReviewGate, describeReceipt, REVIEW_COMMENT_MARKER, REVIEW_STATUS_CONTEXT, type ReviewCommentPublisher, type ReviewGate, type ReviewRunner, type ReviewStatusPublisher } from "./reviewGate.ts";
 import { join as joinPath } from "node:path";
-import { createAgentSdkClassifier } from "./agentSdkRuntime.ts";
+import { createAgentSdkClassifier, createAgentSdkThreadClassifier } from "./agentSdkRuntime.ts";
+import { createThreadRouter, routeModeFromEnv, type ThreadRouter } from "./threadRoute.ts";
 import { createAskRouter, type AskRouter } from "./askRoute.ts";
 import type { PictureStore } from "./pictures.ts";
 
@@ -128,8 +129,22 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           selfSlug
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
 }
+
+/**
+ * Files room messages sent with no thread named (threadRoute.ts): plain
+ * reading always; with the Agent SDK coordinator, a classifier on
+ * ARCADIA_ROUTE_MODEL (default haiku). ARCADIA_ROUTE_MODE=auto lets the
+ * classifier file on its own word; otherwise (ask) it always asks.
+ */
+export function threadRouterFromEnv(opts: { source: OperatorSource; env: NodeJS.ProcessEnv; echo: boolean }): ThreadRouter | undefined {
+  if (!opts.source.threads) return undefined;
+  return createThreadRouter({ source: opts.source, classify: opts.echo ? undefined : createAgentSdkThreadClassifier({ model: routeModel(opts.env) }), mode: routeModeFromEnv(opts.env) });
+}
+
+/** The small model that files room messages: ARCADIA_ROUTE_MODEL, default haiku. */
+export const routeModel = (env: NodeJS.ProcessEnv): string => env.ARCADIA_ROUTE_MODEL?.trim() || "haiku";
 
 /** Turns off what Arcadia learns (the Learned store and its verbs) when set to 0. On by default. */
 export const LEARNED_ENV = "ARCADIA_LEARNED";

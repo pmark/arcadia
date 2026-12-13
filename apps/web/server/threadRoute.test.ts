@@ -1,0 +1,319 @@
+/**
+ * Routing room messages to their threads (threadRoute.ts, coordinator.ts).
+ * One block per acceptance criterion of "Route new messages to their thread
+ * automatically"; the room's side is in src/views/routedPair.test.ts.
+ */
+import { describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { About, ConversationMessage, LoopTask, OperatorSource } from "../src/contract/operator.ts";
+import type { ThreadSummary } from "../src/contract/threads.ts";
+import { createFixtureSource } from "../src/fixtures/source.ts";
+import { createCoordinatorChat, createEchoRuntime, type CoordinatorRuntime, type CoordinatorTurnInput } from "./coordinator.ts";
+import { createCoordinatorActions, type PullRequests } from "./coordinatorActions.ts";
+import type { ReviewGate } from "./reviewGate.ts";
+import { LearnedStore } from "./learned.ts";
+import { createAgentSdkThreadClassifier } from "./agentSdkRuntime.ts";
+import { routeModel, threadRouterFromEnv } from "./host.ts";
+import {
+  DEFAULT_ROUTE_MODE,
+  FOLLOW_UP_MS,
+  ROUTE_CANDIDATES,
+  ROUTE_CORRECTIONS,
+  createThreadRouter,
+  followUpTask,
+  parseThreadGuess,
+  readThreadPlainly,
+  routeCandidates,
+  routeModeFromEnv,
+  threadClassifierPrompt,
+  type RouteContext,
+  type ThreadClassifier,
+  type ThreadGuess
+} from "./threadRoute.ts";
+
+const SLUG = "ppn";
+const NOW = Date.parse("2026-12-13T10:30:00.000Z");
+
+const msg = (id: string, at: string, from: ConversationMessage["from"], text: string, about?: About): ConversationMessage => ({ id, project: SLUG, at, from, parts: [{ kind: "text", text }], ...(about ? { about } : {}) });
+const summary = (key: string, title: string, extra: Partial<ThreadSummary> = {}): ThreadSummary => ({
+  key,
+  about: key.startsWith("task:") ? { kind: "task", id: key.slice(5) } : key.startsWith("card:") ? { kind: "card", id: key.slice(5) } : { kind: "topic", id: key.slice(6) },
+  title,
+  needsYou: false,
+  openCardId: null,
+  unseen: 0,
+  messages: 1,
+  lastAt: null,
+  lastMessageId: null,
+  preview: "",
+  cleared: false,
+  who: null,
+  done: false,
+  waiting: false,
+  ...extra
+});
+const task = (id: string, title: string, extra: Partial<LoopTask> = {}): LoopTask => ({ id, planId: "p", title, acceptance: [], persona: "ellis", status: "running", dependsOn: [], order: 0, attempts: [], openCardId: null, ...extra });
+const ctx = (extra: Partial<RouteContext> = {}): RouteContext => ({ now: NOW, messages: [], threads: [summary("topic:general", "General")], tasks: [], steps: [], ...extra });
+
+/** A source with just what the router reads. */
+function stubSource(c: RouteContext, moves: { at: string; messageId: string; to: string }[] = []): OperatorSource {
+  return {
+    conversation: async () => c.messages,
+    threads: async () => ({ threads: c.threads, next: null, total: c.threads.length }),
+    project: async () => ({ tasks: c.tasks }) as never,
+    board: async () => ({ steps: c.steps }) as never,
+    threadCorrections: async (_slug: string, limit = 10) => moves.slice(-limit)
+  } as unknown as OperatorSource;
+}
+
+/** The Back-button exchange as it happened in Arcadia's room on 2026-12-13, as the room files it now (#3510 moves a started turn into its task). */
+const BACK_TASK = "task_3f9b6e10f2";
+const BACK_TITLE = "Add a Back button that returns to the previous view";
+const backButton: ConversationMessage[] = [
+  msg("coord-mxlp4vgi-1bajh", "2026-12-13T10:23:54.691Z", { kind: "operator" }, "Urgent: We need a Back button to return to the previous view", { kind: "task", id: BACK_TASK }),
+  msg("coord-act-mxlp57td-1", "2026-12-13T10:24:10.705Z", { kind: "system" }, `Started “${BACK_TITLE}” with Ellis (Rowan, on your words: “Urgent: We need a Back button to return to the previous view”)`, { kind: "task", id: BACK_TASK }),
+  msg("coord-mxlp5aqf-2lj34", "2026-12-13T10:24:14.488Z", { kind: "persona", persona: "rowan" }, "I started Ellis on a Back button. It will come back as one reviewed PR, and I'll tell you when it's ready to merge.", { kind: "task", id: BACK_TASK })
+];
+const backTask = task(BACK_TASK, BACK_TITLE, { ask: "Urgent: We need a Back button to return to the previous view", createdAt: "2026-12-13T10:24:10.000Z", attempts: [{ id: "att_1", persona: "ellis", startedAt: "2026-12-13T10:24:11.000Z", endedAt: null, outcome: null, summary: null, links: [] }] });
+
+describe("1. order: explicit about, then plain reading, then the classifier over 12 or fewer threads and the last 10 corrections", () => {
+  const steps = [{ code: "PPN-2", project: SLUG, title: "Wire up email", kind: "agent" }] as never[];
+  const prTask = task("t-pr", "Fix the typo", { pendingMerges: ["https://github.com/pmark/arcadia/pull/3399"] });
+  const plain = ctx({ steps, tasks: [prTask], threads: [summary("topic:general", "General"), summary("task:t-pr", "Fix the typo"), summary("card:c1", "Pick the reminder icon")] });
+
+  it("reads a step code, 'PR n', a thread's title and 'new thread' plainly, with no model", () => {
+    expect(readThreadPlainly("how is PPN-2 coming along", plain)).toMatchObject({ about: { kind: "step", code: "PPN-2" }, route: { sure: true, by: "plain" } });
+    expect(readThreadPlainly("is PR 3399 green yet", plain)).toMatchObject({ about: { kind: "task", id: "t-pr" }, route: { sure: true, by: "plain" } });
+    expect(readThreadPlainly("about pick the reminder icon: go with the bell", plain)).toMatchObject({ about: { kind: "card", id: "c1" }, route: { sure: true } });
+    const fresh = readThreadPlainly("new thread: holiday hours for the clinic website", plain)!;
+    expect(fresh.route).toEqual({ sure: true, by: "new" });
+    expect(fresh.newTopic!.split(" ").length).toBeLessThanOrEqual(5);
+    expect(readThreadPlainly("what should we do next", plain)).toBeNull();
+  });
+
+  it("asks the classifier only when plain reading finds nothing, with 12 or fewer candidates and the last 10 corrections", async () => {
+    const many = ctx({
+      threads: [summary("topic:general", "General"), ...Array.from({ length: 20 }, (_, i) => summary(`topic:t${i}`, `Topic number ${i}`))],
+      messages: Array.from({ length: 15 }, (_, i) => msg(`m${i}`, `2026-12-13T09:${String(i).padStart(2, "0")}:00.000Z`, { kind: "operator" }, `moved words ${i}`))
+    });
+    const moves = Array.from({ length: 15 }, (_, i) => ({ at: `2026-12-13T09:${String(i).padStart(2, "0")}:30.000Z`, messageId: `m${i}`, to: `topic:t${i % 3}` }));
+    const seen: Parameters<ThreadClassifier>[0][] = [];
+    const classify: ThreadClassifier = async (input) => (seen.push(input), { key: "topic:t4", sure: true });
+    const router = createThreadRouter({ source: stubSource(many, moves), classify, mode: "auto", now: () => new Date(NOW) });
+
+    const r = await router.route(SLUG, "what should we do next");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].candidates.length).toBeLessThanOrEqual(ROUTE_CANDIDATES);
+    expect(seen[0].candidates.some((c) => c.key === "topic:general")).toBe(true);
+    expect(seen[0].corrections).toHaveLength(ROUTE_CORRECTIONS);
+    expect(seen[0].corrections.at(-1)).toEqual({ words: "moved words 14", to: "Topic number 2" });
+    expect(r).toEqual({ about: { kind: "topic", id: "t4" }, route: { sure: true, by: "model" } });
+
+    // Plain reading settles it before the classifier is asked.
+    seen.length = 0;
+    await createThreadRouter({ source: stubSource(plain), classify, mode: "auto" }).route(SLUG, "how is PPN-2");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("never routes a message that names its thread: the explicit about wins", async () => {
+    let routed = 0;
+    const s = await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "How is PPN-2?", about: { kind: "card", id: "card-ppn-email" } }, { route: async () => (routed++, { about: { kind: "topic", id: "general" }, route: { sure: true, by: "plain" } }), proposal: async () => null });
+    expect(routed).toBe(0);
+    expect(s.said.about).toEqual({ kind: "card", id: "card-ppn-email" });
+    expect(s.said.route).toBeUndefined();
+  });
+
+  it("runs the classifier on ARCADIA_ROUTE_MODEL, default haiku, with no tools", async () => {
+    expect(routeModel({})).toBe("haiku");
+    expect(routeModel({ ARCADIA_ROUTE_MODEL: "sonnet" })).toBe("sonnet");
+    const asked: Record<string, unknown>[] = [];
+    const query = ((args: { prompt: string; options: Record<string, unknown> }) => {
+      asked.push(args.options);
+      return (async function* () {
+        yield { type: "result", subtype: "success", is_error: false, result: '{"key": "topic:general", "sure": true}' };
+      })();
+    }) as never;
+    const guess = await createAgentSdkThreadClassifier({ model: routeModel({}), query })({ text: "hi", candidates: [{ key: "topic:general", title: "General", preview: "" }], corrections: [] });
+    expect(guess).toEqual({ key: "topic:general", sure: true });
+    expect(asked[0]).toMatchObject({ model: "haiku", tools: [], maxTurns: 1 });
+    expect(threadRouterFromEnv({ source: createFixtureSource(), env: {}, echo: true })).toBeDefined();
+  });
+});
+
+describe("5. unsure asks once (3 choices plus New); nothing fits starts a topic titled in 5 words or fewer; echo never blocks; the reply inherits the thread", () => {
+  const four = ctx({ threads: ["General", "Billing", "Reminder emails", "Clinic hours", "Logo"].map((t, i) => summary(i === 0 ? "topic:general" : `topic:x${i}`, t)) });
+
+  it("an unsure guess files the message where it fits best and offers up to three threads", async () => {
+    const classify: ThreadClassifier = async () => ({ key: "topic:x2", sure: false, maybe: ["topic:x1", "topic:x3", "topic:x4"] });
+    const r = await createThreadRouter({ source: stubSource(four), classify, mode: "auto" }).route(SLUG, "the wording feels off");
+    expect(r.about).toEqual({ kind: "topic", id: "x2" });
+    expect(r.route.sure).toBe(false);
+    expect(r.route.choices!.map((c) => c.title)).toEqual(["Reminder emails", "Billing", "Clinic hours"]);
+  });
+
+  it("ask mode never files on the classifier's word alone", async () => {
+    const classify: ThreadClassifier = async () => ({ key: "topic:x2", sure: true });
+    const r = await createThreadRouter({ source: stubSource(four), classify, mode: "ask" }).route(SLUG, "the wording feels off");
+    expect(r.route).toMatchObject({ sure: false, by: "model" });
+    expect(r.route.choices![0].key).toBe("topic:x2");
+  });
+
+  it("nothing fits: a new topic thread, titled in five words or fewer", async () => {
+    const classify: ThreadClassifier = async () => ({ key: "new", sure: true, title: "Holiday opening hours for every clinic location" });
+    const r = await createThreadRouter({ source: stubSource(four), classify, mode: "auto" }).route(SLUG, "we close on the 24th");
+    expect(r.newTopic).toBe("Holiday opening hours every clinic");
+    expect(r.newTopic!.split(" ").length).toBeLessThanOrEqual(5);
+    // The coordinator starts it and files the message there.
+    const s = await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "we close on the 24th" }, { route: async () => r, proposal: async () => null });
+    expect(s.said.about).toMatchObject({ kind: "topic" });
+    expect(s.said.thread?.title).toBe("Holiday opening hours every clinic");
+  });
+
+  it("echo mode (no classifier) never blocks: General, a question, and Rowan still answers in the same thread", async () => {
+    const s = await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "what should we do about the wording" }, "echo");
+    expect(s.said.about).toEqual({ kind: "topic", id: "general" });
+    expect(s.said.route).toMatchObject({ sure: false, by: "none" });
+    expect(s.said.route!.choices!.length).toBeLessThanOrEqual(3);
+    expect(s.reply.from).toEqual({ kind: "persona", persona: "rowan" });
+    expect(s.reply.about).toEqual(s.said.about);
+    expect(s.reply.route).toBeUndefined();
+  });
+
+  it("the answer to Rowan's question inherits its thread", () => {
+    const asked = ctx({ messages: [msg("q", new Date(NOW - 60_000).toISOString(), { kind: "persona", persona: "rowan" }, "Should the reminder go a day before, or two?", { kind: "task", id: "t-rem" })] });
+    expect(readThreadPlainly("a day before", asked)).toMatchObject({ about: { kind: "task", id: "t-rem" }, route: { sure: true, by: "reply" } });
+  });
+
+  it("a router that fails leaves the message in General and the turn goes on", async () => {
+    const s = await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "hello" }, { route: async () => Promise.reject(new Error("down")), proposal: async () => null });
+    expect(s.said.about).toEqual({ kind: "topic", id: "general" });
+    expect(s.reply.from.kind).toBe("persona");
+  });
+});
+
+describe("6. repeated corrections may only propose a Learned note", () => {
+  it("three moves to one thread among the last ten propose a preference; it is never in force", async () => {
+    const c = ctx({ threads: [summary("topic:general", "General"), summary("topic:billing", "Billing")] });
+    const moves = [1, 2, 3].map((i) => ({ at: `2026-12-13T09:0${i}:00.000Z`, messageId: `m${i}`, to: "topic:billing" }));
+    const router = createThreadRouter({ source: stubSource(c, moves) });
+    expect(await createThreadRouter({ source: stubSource(c, moves.slice(0, 2)) }).proposal(SLUG)).toBeNull();
+    const text = (await router.proposal(SLUG))!;
+    expect(text).toMatch(/Billing/);
+
+    const learned = new LearnedStore(join(mkdtempSync(join(tmpdir(), "route-learned-")), "learned.json"));
+    const s = await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "invoice totals look wrong" }, router, learned);
+    const mark = s.reply.parts.find((p) => p.kind === "learned");
+    expect(mark).toMatchObject({ marks: [{ change: "proposed" }] });
+    expect(learned.all().map((l) => l.state)).toEqual(["proposed"]);
+    // Asked again: no second proposal, still not in force.
+    await turnOnFixture(createEchoRuntime({ delayMs: 0 }), { text: "and the tax line" }, router, learned);
+    expect(learned.all().map((l) => l.state)).toEqual(["proposed"]);
+  });
+});
+
+describe("7. the replay sets the mode", () => {
+  it("ships ask mode unless ARCADIA_ROUTE_MODE=auto (the recorded replay did not reach 85% right and under 5% wrong-but-sure)", () => {
+    expect(DEFAULT_ROUTE_MODE).toBe("ask");
+    expect(routeModeFromEnv({})).toBe("ask");
+    expect(routeModeFromEnv({ ARCADIA_ROUTE_MODE: "auto" })).toBe("auto");
+  });
+
+  it("parses the classifier's answer and keeps the prompt to the candidates", () => {
+    expect(parseThreadGuess('Sure: {"key": "new", "title": "Clinic hours", "sure": false, "maybe": ["topic:a"]}')).toEqual({ key: "new", title: "Clinic hours", sure: false, maybe: ["topic:a"] } satisfies ThreadGuess);
+    expect(parseThreadGuess("no json")).toBeNull();
+    const prompt = threadClassifierPrompt("make it bigger", routeCandidates(ctx()), [{ words: "the logo", to: "Logo" }]);
+    expect(prompt).toContain("- topic:general: General");
+    expect(prompt).toContain("“the logo” → Logo");
+  });
+});
+
+describe("8. a follow-up within 10 minutes of work the room started goes to that task, and Rowan relays it", () => {
+  it("replays the Back-button exchange plus 'make it bigger': filed in the Back button's thread", () => {
+    const at = Date.parse("2026-12-13T10:27:00.000Z");
+    const c = ctx({ now: at, messages: backButton, tasks: [backTask], threads: [summary("topic:general", "General"), summary(`task:${BACK_TASK}`, BACK_TITLE)] });
+    const r = readThreadPlainly("make it bigger", c)!;
+    expect(r).toEqual({ about: { kind: "task", id: BACK_TASK }, route: { sure: true, by: "follow-up" }, relay: { taskId: BACK_TASK, title: BACK_TITLE } });
+    // Ten minutes on, or once the work is done, it is no longer a follow-up.
+    expect(followUpTask("make it bigger", { ...c, now: Date.parse("2026-12-13T10:24:10.705Z") + FOLLOW_UP_MS + 1 })).toBeNull();
+    expect(followUpTask("make it bigger", { ...c, tasks: [{ ...backTask, status: "done" }] })).toBeNull();
+    // Words that point at nothing just said are not a follow-up.
+    expect(followUpTask("what's on the roadmap", c)).toBeNull();
+  });
+
+  it("on a live host, the follow-up lands in the task's thread and Rowan passes it to the running worker with tell_worker", async () => {
+    const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
+    const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
+    let append: (m: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const log = { append: (m: ConversationMessage) => append(m) };
+    const actions = createCoordinatorActions({ source, log, pulls, reviews, allowedRepos: async () => [], logFile: join(mkdtempSync(join(tmpdir(), "acts-")), "a.jsonl"), settleMs: 0 });
+    const inputs: CoordinatorTurnInput[] = [];
+    const told: string[] = [];
+    const rowan: CoordinatorRuntime = {
+      async *turn(input) {
+        inputs.push(input);
+        yield { kind: "session", id: "s1" };
+        if (inputs.length === 1) {
+          await input.actions!.find((a) => a.name === "start_task")!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: "We need a Back button" });
+          yield { kind: "done", text: "I started Ellis on a Back button." };
+        } else {
+          const taskId = input.about!.join(" ").match(/task (task_[0-9a-f]+)/)![1];
+          told.push(await input.actions!.find((a) => a.name === "tell_worker")!.run({ taskId, message: "Make the Back button bigger.", quote: "make it bigger" }));
+          yield { kind: "done", text: "I passed that to Ellis." };
+        }
+      }
+    };
+    const coordinator = createCoordinatorChat({ source, log, runtime: rowan, actions, router: createThreadRouter({ source }) });
+    await stream(coordinator, { text: "Urgent: We need a Back button to return to the previous view" });
+    const started = (await source.project(SLUG)).tasks.find((t) => t.title === BACK_TITLE)!;
+    expect(started.status).toBe("running");
+
+    await stream(coordinator, { text: "make it bigger" });
+    const all = await source.conversation(SLUG);
+    const follow = all.filter((m) => m.from.kind === "operator").at(-1)!;
+    expect(follow.about).toEqual({ kind: "task", id: started.id });
+    expect(follow.thread?.title).toBe(BACK_TITLE);
+    expect(follow.route).toEqual({ sure: true, by: "follow-up" });
+    expect(inputs[1].about!.join(" ")).toMatch(/tell_worker/);
+    expect(told[0]).not.toMatch(/refus|can't|cannot/i);
+    expect(all.at(-1)).toMatchObject({ from: { kind: "persona" }, about: { kind: "task", id: started.id } });
+  });
+});
+
+/* ---------- helpers ---------- */
+
+function fakeRes() {
+  const res = Object.assign(new EventEmitter(), {
+    statusCode: 0,
+    writableEnded: false,
+    writableFinished: false,
+    setHeader: () => undefined,
+    flushHeaders: () => undefined,
+    write: () => true,
+    end() {
+      res.writableEnded = res.writableFinished = true;
+    }
+  });
+  return res;
+}
+
+async function stream(coordinator: ReturnType<typeof createCoordinatorChat>, body: { text: string; about?: About }) {
+  const res = fakeRes();
+  await coordinator.stream(SLUG, body, {} as IncomingMessage, res as unknown as ServerResponse);
+  expect(res.writableEnded).toBe(true);
+}
+
+/** One turn on the fixture host, its log the source's own conversation. "echo": the router the host builds in echo mode. */
+async function turnOnFixture(runtime: CoordinatorRuntime, body: { text: string; about?: About }, router: Parameters<typeof createCoordinatorChat>[0]["router"] | "echo", learned?: LearnedStore) {
+  let append: (m: ConversationMessage) => void = () => {};
+  const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+  const coordinator = createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime, router: router === "echo" ? threadRouterFromEnv({ source, env: {}, echo: true }) : router, learned });
+  const before = new Set((await source.conversation(SLUG)).map((m) => m.id));
+  await stream(coordinator, body);
+  const fresh = (await source.conversation(SLUG)).filter((m) => !before.has(m.id));
+  return { said: fresh.find((m) => m.from.kind === "operator")!, reply: fresh.at(-1)!, all: fresh };
+}

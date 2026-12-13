@@ -42,6 +42,10 @@ export type Command =
   | { kind: "earlier" }
   | { kind: "reply"; text: string }
   | { kind: "back-to-room" }
+  /** The message just filed from the room (client/route.ts): move it (to a thread by name), start a new thread for it, or hear where it went. Undo is "undo". */
+  | { kind: "move-message"; to: string | null }
+  | { kind: "new-thread" }
+  | { kind: "where-message" }
   | { kind: "unknown"; text: string };
 
 export interface ProjectName {
@@ -125,6 +129,10 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(?:read|read me|read out)(?: the| this)? thread$/.test(t)) return { kind: "read-thread" };
   if (/^(?:earlier|before that|go back further|(?:show |read )?(?:the )?earlier(?: ones| messages)?|older(?: messages)?)$/.test(t)) return { kind: "earlier" };
   if (/^(?:(?:go )?back to(?: the)? room|close(?: the)? thread|leave(?: the)? thread)$/.test(t)) return { kind: "back-to-room" };
+  if (/^where (?:did|has) (?:that|it|my message|this) (?:go|gone|end up)$|^where(?:s| is) (?:that|it|my message)(?: gone)?$/.test(t)) return { kind: "where-message" };
+  const move = /^move(?: (?:it|that|this|my message))?(?: (?:to|into)(?: the)?(?: thread)? (.+))?$/.exec(t);
+  if (move) return { kind: "move-message", to: move[1]?.trim() || null };
+  if (/^(?:new|new thread|(?:put|move) (?:it|that) in a new thread|start a new thread(?: for (?:it|that))?)$/.test(t)) return { kind: "new-thread" };
   const thread = /^(?:open|go to|show(?: me)?|switch to)(?: the)? thread(?: about| called| named| on)?\s+(.+)$/.exec(t);
   if (thread) return { kind: "open-thread", name: thread[1] };
   if (/^(?:reply|answer back|respond)\b/.test(t)) {
@@ -213,4 +221,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. Stop.";
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

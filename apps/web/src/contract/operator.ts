@@ -13,7 +13,7 @@
  * loop decides what it permits.
  */
 import type { LearnedMark } from "./learned.ts";
-import type { ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
+import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
 
@@ -587,6 +587,8 @@ export interface ConversationMessage {
   about?: About;
   /** The thread it is drawn in (its key and title), filled by GET conversation for every message, older ones too. */
   thread?: { key: string; title: string };
+  /** How the room filed an operator's message sent with no thread named (server/threadRoute.ts); absent when the operator named it. */
+  route?: MessageRoute;
 }
 
 export interface Persona {
@@ -722,6 +724,8 @@ export interface OperatorSource {
   unmarkThreadSeen?(slug: string, key: string): Promise<ThreadSummary>;
   /** Starts a topic thread, or moves a message into a thread. */
   addThread?(slug: string, input: ThreadInput): Promise<ThreadSummary>;
+  /** The operator's newest moves, oldest first (at most `limit`, default 10): what the room's router learns from. */
+  threadCorrections?(slug: string, limit?: number): Promise<ThreadCorrection[]>;
   /** Operator speaks in the Project's one conversation. Returns the stored message. */
   say(slug: string, text: string): Promise<ConversationMessage>;
 
