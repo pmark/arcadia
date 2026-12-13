@@ -177,9 +177,11 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
     const before = skillsByName.get(change.name);
     skillsByName.set(change.name, before?.action === "created" ? { ...change, action: "created" } : change);
   }
-  // A skill counts only if its SKILL.md is in the Project's checkout; a host without the checkout takes the reports as given.
+  // A skill whose SKILL.md isn't in the Project's checkout yet (its PR unmerged, or the checkout behind) is still listed, marked so.
   const onDisk = project.repoPath && existsSync(project.repoPath) ? new Set(listProjectSkills(project.repoPath).map((skill) => skill.name)) : null;
-  const skills = [...skillsByName.values()].filter((change) => !onDisk || onDisk.has(change.name));
+  const skills = [...skillsByName.values()].map((change) =>
+    !onDisk || onDisk.has(change.name) ? change : { ...change, summary: [change.summary, "not in the checkout yet"].filter(Boolean).join("; ") }
+  );
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
   const parts = [

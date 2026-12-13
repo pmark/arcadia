@@ -90,6 +90,8 @@ export interface CoordinatorChatOptions {
   now?: () => Date;
   /** How long a report turn may take before it falls back to its plain sentence. */
   reportTimeoutMs?: number;
+  /** How long a turn from outside the app (ask, the chat-app front door) may run before it is stopped. Default 10 minutes. */
+  askTimeoutMs?: number;
   /** Where pictures pasted into the conversation are kept (pictures.ts). Absent, a turn with pictures is refused. */
   pictures?: PictureStore;
   /** What Arcadia has learned (learned.ts): its Learned block goes into every turn, and [L12] citations become marks. */
@@ -143,13 +145,21 @@ class EventSink {
   setHeader(): void {}
   flushHeaders(): void {}
   write(chunk: string): boolean {
-    const match = /^event: (\w+)\ndata: (.*)\n\n$/s.exec(chunk);
-    if (match) this.events.push({ kind: match[1], data: JSON.parse(match[2]) as Record<string, unknown> });
+    // JSON.stringify escapes newlines, so each event's data is one line; a chunk may hold several events.
+    for (const match of chunk.matchAll(/event: (\w+)\ndata: ([^\n]*)\n\n/g)) this.events.push({ kind: match[1], data: JSON.parse(match[2]) as Record<string, unknown> });
     return true;
   }
   end(): void {
     this.writableEnded = true;
     this.writableFinished = true;
+    this.emit("close");
+  }
+  /** As if the client went away: a turn still running is aborted. */
+  close(): void {
+    this.emit("close");
+  }
+  private emit(event: string): void {
+    for (const fn of [...(this.listeners.get(event) ?? [])]) fn();
   }
   on(event: string, fn: () => void): this {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());
@@ -446,14 +456,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     async ask(slug, text) {
       if (busy.has(slug)) return { busy: true };
       const sink = new EventSink();
+      // A turn from a chat app has no browser to close it, so a hung turn is closed after askTimeoutMs.
+      let timedOut = false;
+      const timer = setTimeout(() => ((timedOut = true), sink.close()), opts.askTimeoutMs ?? 600_000);
       try {
         await chat.stream(slug, { text }, {} as IncomingMessage, sink as unknown as ServerResponse);
       } catch (error) {
         if (error instanceof OperatorError && error.code === "conflict") return { busy: true };
         return { failed: error instanceof Error ? error.message : String(error) };
+      } finally {
+        clearTimeout(timer);
       }
       const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
       if (last?.kind === "reply") return { reply: chatReplyText(last.data.message) || "(Rowan sent an empty reply.)" };
+      if (timedOut) return { failed: "the turn ran too long and was stopped. Try again, or ask in the Operator app." };
       return { failed: typeof last?.data.message === "string" ? last.data.message : "no reply" };
     },
 

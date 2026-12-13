@@ -56,7 +56,7 @@ type Fetch = typeof fetch;
 const TELEGRAM_MAX = 4096;
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 
-export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSeconds = 30): ChatAdapter {
+export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSeconds = 30, retryMs = 3000): ChatAdapter {
   const api = `https://api.telegram.org/bot${token}`;
   const call = async <T>(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
     const res = await fetchImpl(`${api}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
@@ -74,7 +74,11 @@ export function telegramAdapter(token: string, fetchImpl: Fetch = fetch, pollSec
       return updates.map(fromTelegram);
     },
     async send(chatId, text) {
-      for (const chunk of chunks(text, TELEGRAM_MAX)) await call("sendMessage", { chat_id: chatId, text: chunk, link_preview_options: { is_disabled: true } });
+      // Each piece is tried twice on its own, so a failure partway never resends the pieces already delivered.
+      for (const chunk of chunks(text, TELEGRAM_MAX)) {
+        const body = { chat_id: chatId, text: chunk, link_preview_options: { is_disabled: true } };
+        await call("sendMessage", body).catch(() => new Promise((resolve) => setTimeout(resolve, retryMs)).then(() => call("sendMessage", body)));
+      }
     },
     async download(fileId) {
       const file = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
@@ -196,8 +200,6 @@ export interface FrontDoorOptions {
   transcribe?: Transcriber | null;
   defaultProject?: string | null;
   log?: (line: string) => void;
-  /** Pause before the one retry of a failed send (tests pass 0). */
-  retryMs?: number;
 }
 
 interface DoorState {
@@ -236,13 +238,8 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     writeFileSync(`${opts.file}.tmp`, `${JSON.stringify(state, null, 2)}\n`, "utf8");
     renameSync(`${opts.file}.tmp`, opts.file);
   };
-  const retryMs = opts.retryMs ?? 3000;
-  // One retry after a pause: a reply Rowan already wrote is worth a second try before it is only logged.
-  const say = (text: string) =>
-    opts.adapter
-      .send(opts.chatId, text)
-      .catch(() => new Promise((resolve) => setTimeout(resolve, retryMs)).then(() => opts.adapter.send(opts.chatId, text)))
-      .catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
+  // The adapter retries each piece of a reply; what still fails is logged.
+  const say = (text: string) => opts.adapter.send(opts.chatId, text).catch((error: unknown) => log(`${opts.adapter.name}: sending failed: ${error instanceof Error ? error.message : String(error)}`));
 
   const current = async (state: DoorState): Promise<{ slug: string; title: string } | null> => {
     const projects = await opts.host.projects();

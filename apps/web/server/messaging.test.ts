@@ -34,7 +34,6 @@ function door(inbox: Inbound[], host: Partial<FrontDoorHost> = {}, transcribe?: 
     file,
     transcribe: transcribe ?? null,
     log: (line) => void logged.push(line),
-    retryMs: 0,
     host: {
       projects: async () => [{ slug: "ppn", title: "Private Practice Now" }, { slug: "arcadia", title: "Arcadia" }],
       ask: async (slug, text) => (asked.push([slug, text]), { reply: `Rowan on ${slug}: ok` }),
@@ -123,23 +122,6 @@ describe("messaging front door", () => {
     expect(sent.filter((line) => line.startsWith("re:"))).toEqual(["re: First", "re: Second"]);
   });
 
-  it("tries a failed send once more before only logging it", async () => {
-    const { adapter, sent } = fakeAdapter([message(1, "/where")]);
-    let fails = 1;
-    const logged: string[] = [];
-    const d = createFrontDoor({
-      adapter: { ...adapter, send: async (chat, text) => (fails-- > 0 ? Promise.reject(new Error("network")) : adapter.send(chat, text)) },
-      chatId: CHAT,
-      file: join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json"),
-      retryMs: 0,
-      log: (line) => void logged.push(line),
-      host: { projects: async () => [{ slug: "ppn", title: "Private Practice Now" }], ask: async () => ({ reply: "ok" }) }
-    });
-    await d.once(never);
-    expect(sent).toEqual(["Talking to Rowan on Private Practice Now (ppn)."]);
-    expect(logged).toEqual([]);
-  });
-
   it("keeps a memo waiting through a /command, and says so when another message drops it", async () => {
     const words = ["Start the billing plan"];
     const { run, sent, asked } = door(
@@ -156,7 +138,7 @@ describe("messaging front door", () => {
     const { adapter, sent } = fakeAdapter([]);
     const file = join(mkdtempSync(join(tmpdir(), "door-")), "messaging.json");
     writeFileSync(`${file}.inflight.json`, JSON.stringify(["How is billing?"]));
-    const d = createFrontDoor({ adapter: { ...adapter, poll: () => new Promise(() => undefined) }, chatId: CHAT, file, retryMs: 0, host: { projects: async () => [], ask: async () => ({ reply: "ok" }) } });
+    const d = createFrontDoor({ adapter: { ...adapter, poll: () => new Promise(() => undefined) }, chatId: CHAT, file, host: { projects: async () => [], ask: async () => ({ reply: "ok" }) } });
     const handle = d.start();
     await new Promise((resolve) => setTimeout(resolve, 20));
     handle.stop();
@@ -202,6 +184,22 @@ describe("telegram adapter", () => {
     expect((await tg.download("v1")).toString()).toBe("OGG");
     await tg.send("4242", `${"a".repeat(4000)}\n${"b".repeat(200)}`);
     expect(calls.filter((c) => c.url.endsWith("/sendMessage")).map((c) => String(c.body.text).length)).toEqual([4000, 200]);
+  });
+
+  it("retries only the piece of a long reply that failed", async () => {
+    const texts: string[] = [];
+    let failNext = true;
+    const tg = telegramAdapter("T", (async (_url: string, init: RequestInit) => {
+      const text = String((JSON.parse(String(init.body)) as { text: string }).text);
+      if (text.startsWith("b") && failNext) {
+        failNext = false;
+        return Response.json({ ok: false, description: "Too Many Requests" }, { status: 429 });
+      }
+      texts.push(text[0]);
+      return Response.json({ ok: true, result: {} });
+    }) as typeof fetch, 1, 0);
+    await tg.send("4242", `${"a".repeat(4000)}\n${"b".repeat(200)}`);
+    expect(texts).toEqual(["a", "b"]);
   });
 
   it("names Telegram's own error, never the URL with the token", async () => {
@@ -275,5 +273,14 @@ describe("one turn from outside the app", () => {
       ]
     });
     expect(text).toBe("Noted.\n✦ Saved: Invoices go out on Fridays (undo in the app's Learned view)\nA card is waiting for you in the Operator app.");
+  });
+
+  it("stops a turn from outside the app that runs too long", async () => {
+    const source = createFixtureSource();
+    const chat = createCoordinatorChat({ source, log: { append: () => {} }, runtime: createEchoRuntime({ delayMs: 200 }), askTimeoutMs: 50 });
+    const started = Date.now();
+    const answer = await chat.ask!("ppn", "Hello");
+    expect(answer).toMatchObject({ failed: expect.stringMatching(/ran too long/) });
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
