@@ -2,7 +2,9 @@
  * The room's thread list, as plain rules (views/Room.tsx draws them).
  *
  * The room holds what needs the operator and what is still going on: every
- * thread the operator hasn't cleared, less the finished ones already seen.
+ * thread the operator hasn't cleared, less the finished ones already seen
+ * (or finished over a day ago). A result card ("Ready to merge", "Done")
+ * lives in its task's thread and is never counted as unread.
  * A thread open on screen stays where it is until it is closed. Five rows
  * show at first; '⌄ N' adds ten at a time, up to 25; the rest live in All
  * threads, grouped by what they want.
@@ -24,8 +26,8 @@ export const ROOM_MAX = 25;
  * past the rows shown, the moment it opened. Questions still come first: the
  * row is kept inside the thread's own block (questions, then the rest).
  */
-export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null): ThreadSummary[] {
-  const listed = all.filter((t) => t.key === keep || (!t.cleared && !(t.done && t.unseen === 0 && !t.openCardId)));
+export function roomThreads(all: ThreadSummary[], keep: string | null = null, at: number | null = null, now = Date.now()): ThreadSummary[] {
+  const listed = all.filter((t) => t.key === keep || (!t.cleared && !shipped(t, now)));
   const rows = [...listed.filter(asks), ...listed.filter((t) => !asks(t))];
   const i = keep === null || at === null ? -1 : rows.findIndex((t) => t.key === keep);
   if (i < 0) return rows;
@@ -35,6 +37,15 @@ export function roomThreads(all: ThreadSummary[], keep: string | null = null, at
   const [lo, hi] = asks(held) ? [0, questions] : [questions, rows.length];
   rows.splice(Math.min(Math.max(at!, lo), hi), 0, held);
   return rows;
+}
+
+/** A finished thread stays in the room at most this long, read or not; All threads keeps it under done. */
+export const DONE_LINGER_MS = 24 * 3_600_000;
+
+/** Finished and nothing left to read, or finished a day ago: it leaves the room. */
+function shipped(t: ThreadSummary, now: number): boolean {
+  if (!t.done || t.openCardId) return false;
+  return t.unseen === 0 || (!!t.lastAt && now - Date.parse(t.lastAt) > DONE_LINGER_MS);
 }
 
 /** How many rows show, and what '⌄ N' would add (0: no button). */

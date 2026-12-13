@@ -194,3 +194,40 @@ describe("fixture threads, through the routes", () => {
     await expect(Promise.resolve().then(() => ROUTES.conversation.call(s, { slug: "ppn" }, new URLSearchParams({ about: "nonsense" })))).rejects.toThrow(/A thread is/);
   });
 });
+
+describe("shipped work goes quiet", () => {
+  const result = (id: string, taskId: string | null, title: string): DecisionCard => ({ ...card(id, true, taskId), kind: "done", title, options: [], recommended: null });
+  const PR = "https://github.com/acme/app/pull/12";
+  const ctx = (pendingMerges: string[], asking = true): ThreadContext => ({
+    messages: [
+      msg("first", 0, SYS, { parts: [{ kind: "card", cardId: "r1" }] }),
+      msg("retry", 5, SYS, { parts: [{ kind: "card", cardId: "r2" }] }),
+      msg("lone", 6, SYS, { parts: [{ kind: "card", cardId: "r3" }] }),
+      msg("ask", 7, ROWAN, { parts: [{ kind: "card", cardId: "q" }] })
+    ],
+    tasks: [task("t1", { title: "Fix the Back button", status: "done", pendingMerges })],
+    cards: [result("r1", "t1", "Ready to merge: Fix the Back button"), result("r2", "t1", "Ready to merge: Fix the Back button"), result("r3", null, "Ready to merge: Old work"), card("q", asking, "t1")],
+    marks: foldMarks([], "p")
+  });
+
+  it("puts a task's result cards in the task's one thread, titled by the work, while a question keeps its own", () => {
+    const keys = threadsOf(ctx([PR]).messages, ctx([PR]));
+    expect(keys.get("first")).toBe("task:t1");
+    expect(keys.get("retry")).toBe("task:t1");
+    expect(keys.get("ask")).toBe("card:q");
+    const threads = listThreads(ctx([PR])).threads;
+    expect(threads.filter((t) => t.key === "task:t1")).toHaveLength(1);
+    expect(threads.find((t) => t.key === "task:t1")!.title).toBe("Fix the Back button");
+    expect(threads.find((t) => t.key === "card:r3")!.title).toBe("Old work");
+  });
+
+  it("keeps work going while its pull request waits, done once merged, and never counts a result card as unread", () => {
+    const waiting = listThreads(ctx([PR])).threads.find((t) => t.key === "task:t1")!;
+    expect(waiting.done).toBe(false);
+    const merged = listThreads(ctx([], false)).threads.find((t) => t.key === "task:t1")!;
+    expect(merged.done).toBe(true);
+    expect(merged.unseen).toBe(0);
+    const lone = listThreads(ctx([])).threads.find((t) => t.key === "card:r3")!;
+    expect([lone.done, lone.unseen]).toEqual([true, 0]);
+  });
+});

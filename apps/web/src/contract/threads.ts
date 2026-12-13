@@ -79,16 +79,42 @@ export function ownAbout(message: ConversationMessage, tasks: LoopTask[] = []): 
 }
 
 /**
+ * Where a message about something lives: a card that only tells (a result:
+ * "Ready to merge", "Done", a retried task's newer result) lives in its
+ * task's thread, so a piece of work is one thread however many results it
+ * raises. A question keeps its own thread, so two questions on one task are
+ * two rows the operator can answer one tap each.
+ */
+export function homeOf(about: About | null, ctx: { tasks?: LoopTask[]; cards?: DecisionCard[] }): About | null {
+  if (about?.kind !== "card") return about;
+  const card = ctx.cards?.find((c) => c.id === about.id);
+  const taskId = card && card.options.length === 0 ? card.taskId : null;
+  return taskId && (!ctx.tasks || ctx.tasks.some((t) => t.id === taskId)) ? { kind: "task", id: taskId } : about;
+}
+
+/** A result card (done, nothing to answer): it tells, it doesn't ask. */
+export const isResultCard = (card: DecisionCard | undefined) => !!card && card.options.length === 0 && card.kind === "done";
+
+/** A message that only carries a result card: the thread's state says it, so it is never counted as unread. */
+function quiet(m: ConversationMessage, cards: DecisionCard[]): boolean {
+  const shown = m.parts.filter((p) => p.kind !== "about");
+  return shown.length > 0 && shown.every((p) => p.kind === "card" && isResultCard(cards.find((c) => c.id === p.cardId)));
+}
+
+/** Words cards put in front of a title to say what kind of card it is: the row's glyph says that. */
+const KIND_PREFIX = /^(Ready to merge|Done|Merged|Failed|Closed without merging):\s*/i;
+
+/**
  * Every message's thread, oldest first. A message the operator moved goes
  * where they put it. One that names nothing (an older Rowan reply or note)
  * joins the thread of the operator's message it answers, when that came
  * within REPLY_WINDOW_MS before it; anything else is General.
  */
-export function threadsOf(messages: ConversationMessage[], ctx: { tasks?: LoopTask[]; moves?: Map<string, ThreadKey> } = {}): Map<string, ThreadKey> {
+export function threadsOf(messages: ConversationMessage[], ctx: { tasks?: LoopTask[]; cards?: DecisionCard[]; moves?: Map<string, ThreadKey> } = {}): Map<string, ThreadKey> {
   const out = new Map<string, ThreadKey>();
   let asked: { at: number; key: ThreadKey } | null = null;
   for (const m of [...messages].sort((a, b) => a.at.localeCompare(b.at))) {
-    const own = ownAbout(m, ctx.tasks);
+    const own = homeOf(ownAbout(m, ctx.tasks), ctx);
     let key = own ? threadKey(own) : null;
     if (!key && m.from.kind !== "operator" && asked && Date.parse(m.at) - asked.at <= REPLY_WINDOW_MS) key = asked.key;
     key = ctx.moves?.get(m.id) ?? key ?? GENERAL_KEY;
@@ -233,7 +259,7 @@ const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, 
 function titleOf(about: About, ctx: ThreadContext): string {
   switch (about.kind) {
     case "card":
-      return ctx.cards.find((c) => c.id === about.id)?.title ?? "A card";
+      return ctx.cards.find((c) => c.id === about.id)?.title.replace(KIND_PREFIX, "") ?? "A card";
     case "task":
       return ctx.tasks.find((t) => t.id === about.id)?.title ?? "A task";
     case "step": {
@@ -289,10 +315,14 @@ function whoOf(about: About, list: ConversationMessage[], ctx: ThreadContext): P
 
 function doneOf(about: About, openCardId: string | null, ctx: ThreadContext): boolean {
   if (openCardId) return false;
-  if (about.kind === "card") return !!ctx.cards.find((c) => c.id === about.id)?.answer;
+  if (about.kind === "card") {
+    const card = ctx.cards.find((c) => c.id === about.id);
+    return !!card?.answer || isResultCard(card);
+  }
   if (about.kind === "task") {
     const t = taskOf(about, ctx);
-    return !!t && (t.withdrawn === true || t.status === "done" || t.status === "skipped");
+    // Done means shipped: a pull request still waiting to merge keeps it going.
+    return !!t && (t.withdrawn === true || t.status === "skipped" || (t.status === "done" && (t.pendingMerges ?? []).length === 0));
   }
   if (about.kind === "step") return !!stepOf(about, ctx)?.doneAt;
   return false;
@@ -302,7 +332,7 @@ const waitingOf = (about: About, openCardId: string | null, ctx: ThreadContext) 
 
 /** Every thread of one Project, before ordering and paging. */
 export function summarizeThreads(ctx: ThreadContext): ThreadSummary[] {
-  const keys = threadsOf(ctx.messages, { tasks: ctx.tasks, moves: ctx.marks.moves });
+  const keys = threadsOf(ctx.messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves });
   const groups = new Map<ThreadKey, ConversationMessage[]>();
   for (const m of [...ctx.messages].sort((a, b) => a.at.localeCompare(b.at))) {
     const key = keys.get(m.id)!;
@@ -314,7 +344,7 @@ export function summarizeThreads(ctx: ThreadContext): ThreadSummary[] {
     const about = parseThreadKey(key)!;
     const last = list.at(-1) ?? null;
     const seenUpTo = ctx.marks.seen.get(key);
-    const unseen = list.filter((m) => m.from.kind !== "operator" && (!seenUpTo || m.at > seenUpTo)).length;
+    const unseen = list.filter((m) => m.from.kind !== "operator" && !quiet(m, ctx.cards) && (!seenUpTo || m.at > seenUpTo)).length;
     const openCardId = openCardOf(about, ctx);
     const clearedUpTo = ctx.marks.cleared.get(key);
     return {
@@ -359,7 +389,7 @@ export function noMarks(): ThreadMarks {
  * before about, before or limit narrow it.
  */
 export function withThreads(messages: ConversationMessage[], ctx: Omit<ThreadContext, "messages">): ConversationMessage[] {
-  const keys = threadsOf(messages, { tasks: ctx.tasks, moves: ctx.marks.moves });
+  const keys = threadsOf(messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves });
   const titles = new Map<ThreadKey, string>();
   return messages.map((m) => {
     const key = keys.get(m.id) ?? GENERAL_KEY;
@@ -370,7 +400,7 @@ export function withThreads(messages: ConversationMessage[], ctx: Omit<ThreadCon
 }
 
 /** One thread's messages, oldest first. */
-export function messagesIn(key: ThreadKey, messages: ConversationMessage[], ctx: { tasks?: LoopTask[]; moves?: Map<string, ThreadKey> }): ConversationMessage[] {
+export function messagesIn(key: ThreadKey, messages: ConversationMessage[], ctx: { tasks?: LoopTask[]; cards?: DecisionCard[]; moves?: Map<string, ThreadKey> }): ConversationMessage[] {
   const keys = threadsOf(messages, ctx);
   return messages.filter((m) => keys.get(m.id) === key);
 }
@@ -442,7 +472,7 @@ export function threadVerbs(deps: {
     markThreadSeen: async (slug: string, rawKey: string, input: { upTo?: string; clear?: boolean } = {}) => {
       const key = checkThreadKey(rawKey);
       const ctx = await ctxOf(slug);
-      const list = messagesIn(key, ctx.messages, { tasks: ctx.tasks, moves: ctx.marks.moves });
+      const list = messagesIn(key, ctx.messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves });
       let upTo = list.at(-1)?.at ?? deps.now();
       if (input.upTo) {
         const m = list.find((x) => x.id === input.upTo);
@@ -466,7 +496,7 @@ export function threadVerbs(deps: {
         deps.append({ kind: "move", at: deps.now(), project: slug, messageId: input.messageId, to: input.to });
         return one(slug, input.to);
       }
-      const taken = new Set([...ctx.marks.topics.keys(), ...threadsOf(ctx.messages, { tasks: ctx.tasks, moves: ctx.marks.moves }).values()]);
+      const taken = new Set([...ctx.marks.topics.keys(), ...threadsOf(ctx.messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves }).values()]);
       const key = `topic:${topicId(input.title, (k) => taken.has(k))}`;
       deps.append({ kind: "topic", at: deps.now(), project: slug, key, title: input.title });
       return one(slug, key);

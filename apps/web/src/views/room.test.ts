@@ -19,7 +19,7 @@ import type { FlowPr } from "../contract/prFlow.ts";
 import { AllThreads, RoomView, ThreadRow, routedPair } from "./Room.tsx";
 import { findMessages } from "./Conversation.tsx";
 import { ViewsMenu, type FullProject } from "./Project.tsx";
-import { ageWords, roomPage, roomThreads, seenMark, threadGroups, ROOM_FIRST } from "../design/room.ts";
+import { ageWords, roomPage, roomThreads, seenMark, threadGroups, ROOM_FIRST, DONE_LINGER_MS } from "../design/room.ts";
 
 const SLUG = "ppn";
 
@@ -293,17 +293,20 @@ describe("5. seen, cleared, undone; calm; no Work list", () => {
     const source = createFixtureSource();
     const d = await read(source);
     const done = d.threads.find((t) => t.done && t.unseen > 0)!;
-    expect(roomThreads(d.threads).map((t) => t.key)).toContain(done.key);
+    // Within a day of finishing (after a day it leaves the room, read or not).
+    const now = Date.parse(done.lastAt!) + 3_600_000;
+    expect(roomThreads(d.threads, null, null, now).map((t) => t.key)).toContain(done.key);
+    expect(roomThreads(d.threads, null, null, now + DONE_LINGER_MS).map((t) => t.key)).not.toContain(done.key);
     // What the room sends when a thread opens.
     expect(seenMark(done)).toEqual({ clear: true });
     expect(seenMark({ ...done, done: false })).toEqual({ clear: false });
     await source.markThreadSeen!(SLUG, done.key, seenMark(done));
     const after = (await read(source)).threads;
     // Kept while it is open on screen, gone once closed.
-    expect(roomThreads(after, done.key).map((t) => t.key)).toContain(done.key);
-    expect(roomThreads(after).map((t) => t.key)).not.toContain(done.key);
+    expect(roomThreads(after, done.key, null, now).map((t) => t.key)).toContain(done.key);
+    expect(roomThreads(after, null, null, now).map((t) => t.key)).not.toContain(done.key);
     await source.unmarkThreadSeen!(SLUG, done.key);
-    expect(roomThreads((await read(source)).threads).map((t) => t.key)).toContain(done.key);
+    expect(roomThreads((await read(source)).threads, null, null, now).map((t) => t.key)).toContain(done.key);
   });
 
   it("a seen thread that isn't finished stays, no longer bold", async () => {
