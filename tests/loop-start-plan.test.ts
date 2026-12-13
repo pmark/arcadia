@@ -140,7 +140,9 @@ describe("a drafted plan", () => {
     expect((await api.startPlan("arc", plan.id, deps)).launch).not.toBeNull();
     // No module: it may touch anything, so it waits, approved, and says why.
     const held = await api.startPlan("arc", other.id, deps);
-    expect(held).toMatchObject({ plan: { status: "approved" }, launch: null, note: expect.stringMatching(/waiting its turn: "Triage the Issues"/) });
+    expect(held).toMatchObject({ plan: { status: "approved" }, launch: null, note: expect.stringMatching(/nothing started yet: "Triage the Issues"/) });
+    // The project's line says which plan waits, not "no ready task".
+    expect(api.listProjects()[0].blockedBy).toMatch(/"Polish Focus" waits for "Triage the Issues"/);
     expect(launcher.started).toHaveLength(1);
     // Autopilot's pick skips it too, while the first plan runs.
     const { nextReadyTask } = await import("../src/loop/model.js");
@@ -160,7 +162,7 @@ describe("a drafted plan", () => {
     const billing2 = make("Refunds", "Billing");
     expect((await api.startPlan("arc", billing.id, deps)).launch).not.toBeNull();
     expect((await api.startPlan("arc", sms.id, deps)).launch).not.toBeNull();
-    expect((await api.startPlan("arc", billing2.id, deps)).note).toMatch(/waiting its turn: "Invoices"/);
+    expect((await api.startPlan("arc", billing2.id, deps)).note).toMatch(/nothing started yet: "Invoices"/);
     expect(launcher.started).toHaveLength(2);
   });
 });

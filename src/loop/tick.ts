@@ -12,7 +12,7 @@
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
-import { newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
+import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
@@ -634,7 +634,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   }
   const next = nextReadyTask(project);
   if (!next) {
-    report.skipped = "no ready task in an approved plan";
+    report.skipped = heldReason(project) ?? "no ready task in an approved plan";
     return;
   }
   const spend = spendCheck(deps.provider, deps.model);
