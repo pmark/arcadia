@@ -332,6 +332,39 @@ describe("show on big screen, and bring to phone", () => {
     phone.close();
   }, 60_000);
 
+  it("on the remote, Bring to phone opens the view the laptop still holds for the phone", async () => {
+    const laptop = await phonePairedTo("mac-d");
+    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote");
+    // The laptop holds a view it gave the phone, and the phone has gone back to the remote on its own.
+    await laptop.focus("#/p/ppn", "Private Practice Now", false, true);
+    await until(() => !button("Bring to phone ↓")?.disabled && !!document.querySelector(".remote-status")?.textContent?.includes("Private Practice Now"), "Bring to phone to be offered");
+    await click("Bring to phone ↓");
+    await until(() => window.location.hash === "#/p/ppn", "the held view on the phone");
+    expect(spoken.join(" | ")).toMatch(/Private Practice Now, on your phone\./);
+    laptop.close();
+  }, 60_000);
+
+  it("on the remote, Bring to phone refuses while the laptop hasn't said what it shows, and moves nothing", async () => {
+    const laptop = await phonePairedTo("mac-e");
+    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote");
+    expect(await talk("bring it to my phone")).toMatch(/^The big screen hasn't said what it shows yet/);
+    await wait(100);
+    expect(window.location.hash).toBe("#/remote");
+    expect(laptop.follows()).toHaveLength(0);
+    laptop.close();
+  }, 60_000);
+
+  it("on the laptop, forgetting the pair takes the view back from the phone", async () => {
+    const phone = await laptopPairedTo("phone-b");
+    window.location.hash = "#/p/ppn";
+    await until(() => text().includes("Private Practice Now"), "the room");
+    await click("Bring to iPhone");
+    await until(() => text().includes("Now on iPhone"), "the held laptop");
+    for (const p of hub.pairs()) hub.forget(p.id, "phone-b");
+    await until(() => !text().includes("Now on iPhone"), "the laptop to show the view again");
+    phone.close();
+  }, 60_000);
+
   it("a screen that isn't paired offers no move", async () => {
     await mount("#/p/ppn");
     expect(button("Bring to phone")).toBeUndefined();

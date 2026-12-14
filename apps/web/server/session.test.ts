@@ -113,6 +113,19 @@ describe("shared session", () => {
     });
   });
 
+  it("gives a fresh device the latest focus as where things are, never as a stale command to move", async () => {
+    await withServer(createSessionHub(), async (port) => {
+      await call(port, "POST", "/api/v1/session/events", { ...focus("mac", "#/p/a"), follow: true, held: true });
+      const fresh = listen(port, "device=phone&role=remote");
+      await fresh.ready;
+      await tick();
+      const first = fresh.got[0];
+      expect(first.kind === "focus" && first.focus.hash).toBe("#/p/a");
+      expect(first.kind === "focus" && first.follow).toBe(false);
+      fresh.close();
+    });
+  });
+
   it("carries held only when it is exactly true (Bring to phone)", () => {
     const focus = { hash: "#/p/ppn", cardId: null, label: "PPN" };
     expect(checkSessionInput({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: true })).toEqual({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: true });

@@ -74,6 +74,8 @@ export interface Handoff {
   move: (to: HandoffTo) => string;
 }
 
+const UNKNOWN = "The big screen hasn't said what it shows yet, so nothing moved. Try again in a moment.";
+
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function useHandoff(): Handoff {
@@ -89,14 +91,17 @@ export function useHandoff(): Handoff {
   // What the paired big screen last said it shows (the phone's view of the stage).
   const theirs = session?.theirFocus;
   const stageFocus = side === "remote" && pair && theirs?.device === pair.stage.device ? theirs : null;
-  const viewOn: "stage" | "phone" =
-    side === "stage" ? (heldNow ? "phone" : "stage") : side === "remote" ? (place.name !== "remote" || stageFocus?.held ? "phone" : "stage") : "stage";
+  // On the phone, the view is on the phone while it shows a place of its own. On the remote it is with
+  // the big screen, even one that still holds a view it gave away: both verbs then move that view.
+  const onPhone = side === "remote" && place.name !== "remote";
+  const stageHolds = side === "remote" && !onPhone && !!stageFocus?.held;
+  const viewOn: "stage" | "phone" = side === "stage" ? (heldNow ? "phone" : "stage") : onPhone ? "phone" : "stage";
 
   const move = (to: HandoffTo): string => {
     if (!side || !other) return "Pair a phone and a big screen first: press Pair a phone on the big screen.";
     if (!session?.live) return "The shared session is off on this host, so the view can't move.";
     const target = to === "here" ? (side === "stage" ? "stage" : "phone") : to === "other" ? (viewOn === "stage" ? "phone" : "stage") : to;
-    if (target === viewOn) return target === "stage" ? "It's already on the big screen." : "It's already on your phone.";
+    if (target === viewOn && !stageHolds) return target === "stage" ? "It's already on the big screen." : "It's already on your phone.";
     const here: Focus = { hash: href(place), cardId: null, label: placeLabel(place, portfolio.data ?? null) };
     if (side === "stage") {
       if (target === "phone") {
@@ -112,12 +117,15 @@ export function useHandoff(): Handoff {
     }
     if (target === "stage") {
       // From a place on the phone, that place; from the remote, the view the big screen holds.
-      const view = place.name !== "remote" ? here : (stageFocus?.focus ?? { hash: "#/", cardId: null, label: "the Focus Board" });
+      const view = onPhone ? here : stageFocus?.focus;
+      if (!view) return UNKNOWN;
       session.publishFocus(view, true);
       window.location.hash = href({ name: "remote" }).slice(1);
       return `Showing ${view.label} on ${other.name}.`;
     }
-    const view = stageFocus?.focus ?? { hash: "#/", cardId: null, label: "the Focus Board" };
+    const view = stageFocus?.focus;
+    // Never a made-up view: one the big screen hasn't named would replace what it really shows.
+    if (!view) return UNKNOWN;
     session.publishFocus(view, true, true);
     window.location.hash = view.hash.slice(1);
     return `${cap(view.label)}, on your phone.`;

@@ -528,6 +528,13 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
 
+  // A forgotten or lost pair takes the view back here: nothing else would show it.
+  const pairs = usePairs();
+  const isStage = pairs.some((p) => p.stage.device === pairDeviceId());
+  useEffect(() => {
+    if (!isStage || !live) setHeld(null);
+  }, [isStage, live]);
+
   // The stage's own navigation while it holds takes the view back here.
   const heldRef = useRef(held);
   heldRef.current = held;
