@@ -52,6 +52,8 @@ import {
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
+import { composeDigest, markSeen, sinceOf } from "../src/design/digest.ts";
+import { VisitStore } from "./visits.ts";
 import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
@@ -170,6 +172,8 @@ export interface LoopSourceOptions {
   refreshEveryMinutes?: number;
   /** Serve the New project flow (on unless the host sets ARCADIA_NEW_PROJECT=0). */
   newProjects?: boolean;
+  /** Where the operator's last visit is kept (server/visits.ts). Absent: in memory, lost on restart. */
+  visitsFile?: string;
 }
 
 export const NEW_PROJECT_OFF_REASON = "Making projects is off on this host. Restart the app without ARCADIA_NEW_PROJECT=0 to turn it on.";
@@ -199,6 +203,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const now = opts.now ?? (() => new Date());
   const conversations = new ConversationStore(opts.conversationsDir);
   const threads = opts.threadsFile ? new ThreadStore(opts.threadsFile) : null;
+  const visits = new VisitStore(opts.visitsFile);
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
@@ -665,6 +670,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }),
 
     designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath, slug)),
+
+    // The since-you-were-away digest: read-only over the loop's tasks and open cards, from the kept visit marks.
+    digest: () =>
+      Promise.resolve().then(() => {
+        const since = sinceOf(visits.read(), now());
+        if (since === null) return composeDigest([], [], null);
+        const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
+        return composeDigest(projects, guard(() => api.listCards({ open: true })), since);
+      }),
+    seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
 
     // Read-only counts from the loop's own files. A loop without them leaves both absent; the route says why.
     ...(api.projectVelocity && api.portfolioVelocity

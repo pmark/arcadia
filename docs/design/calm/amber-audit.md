@@ -20,6 +20,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 |---|---|---|---|---|
 | `src/contract/operator.ts` | 1 | The `Status` type | — | keep (vocabulary) |
 | `src/design/attention.ts` | 1 | The predicate's doc comment | — | keep (the one source) |
+| `src/design/digest.ts` | 1 | The digest's "need you" rows (`needsYouNow` cards only); the line's ▲ is amber only when that count is above zero | yes | keep (slice 4) |
 | `src/design/status.ts` | 4 | Status list, rollup precedence, `taskStatus("needs-you")`, `boardStepStatus` for a `needs-you` task | yes: a task at `needs-you` always holds an open card | keep |
 | `src/design/work.ts` | 1 | `needs-you` work group | yes, same reason | keep |
 | `src/design/thread.ts` | 2 | A thread whose `openCardId` is set | yes: an open card | keep |
