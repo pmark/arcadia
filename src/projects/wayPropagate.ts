@@ -144,6 +144,11 @@ function propagateOneProject(
   if (!context.runCommand(repoPath, "git", ["rev-parse", "--is-inside-work-tree"]).ok) {
     return { ...base, repoPath, status: "unreachable-repo", detail: `Not a Git working copy: ${repoPath}` };
   }
+  // A folder inside a repository would be planned there but written at the repository's top: refuse it.
+  const top = tryRunCommand(context.runCommand, repoPath, "git", ["rev-parse", "--show-toplevel"]);
+  if (top && safeRealpath(top) !== repoPath) {
+    return { ...base, repoPath, status: "unreachable-repo", detail: `${repoPath} is a folder inside the repository at ${top}; propagation works on a whole repository only.` };
+  }
   if (context.arcadiaRoot && sharesRepository(repoPath, context.arcadiaRoot)) {
     return { ...base, repoPath, status: "self", detail: "Arcadia does not propagate the Way to itself." };
   }

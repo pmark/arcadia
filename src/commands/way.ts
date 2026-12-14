@@ -29,13 +29,15 @@ const FILE_LABELS: Record<keyof WayDriftReport["files"], string> = {
 };
 
 export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommandData>): string[] {
-  const { projects, totals } = response.data;
+  const { projects, totals, problems } = response.data;
+  const warnings = problems.map((problem) => `Incomplete: ${problem}`);
 
   if (projects.length === 0) {
-    return ["No projects yet."];
+    return [...warnings, "No projects yet."];
   }
 
   const lines: string[] = [
+    ...warnings,
     `Arcadia Way — ${totals.projects} project${totals.projects === 1 ? "" : "s"}` +
       ` (${totals.current} current, ${totals.stale} stale, ${totals.unknown} unknown)`,
     ""

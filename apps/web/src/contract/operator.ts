@@ -98,7 +98,6 @@ export interface PortfolioSettings {
   keysProblem: string | null;
 }
 
-/** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 /** One file group's Way state (mirror src/projects/wayDrift.ts WayFileDriftStatus). */
 export type WayFileState = "match" | "differs" | "missing" | "unknown";
 
@@ -117,6 +116,8 @@ export interface WayProject {
 export interface WayStatus {
   projects: WayProject[];
   totals: { projects: number; current: number; stale: number; unknown: number };
+  /** Registries or project files that couldn't be read: the list may be incomplete. */
+  problems: string[];
 }
 
 /** The same labels `arcadia way` prints (src/commands/way.ts FILE_LABELS). */
@@ -136,6 +137,7 @@ export function wayDrifted(project: WayProject): string[] {
     .map((key) => `${WAY_FILE_LABELS[key]} (${project.files[key]})`);
 }
 
+/** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   appUrl?: string | null;

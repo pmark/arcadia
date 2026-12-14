@@ -5,7 +5,7 @@
  */
 import { useRead } from "../client/data.tsx";
 import { wayDrifted, type Status, type WayProject, type WayStatus } from "../contract/operator.ts";
-import { Failed, Reading } from "./Reading.tsx";
+import { Failed, Reading, Stale } from "./Reading.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 // Stale is not amber: amber is only for a card that asks the operator something (docs/design/calm/README.md §3.1).
@@ -37,6 +37,12 @@ export function WayPanel() {
         way.state === "error" ? <Failed error={way.error} /> : <Reading what="the Arcadia Way" />
       ) : (
         <>
+          <Stale read={way} />
+          {way.data.problems.map((problem) => (
+            <p key={problem} className="t-small settings-problem" role="status">
+              Incomplete: {problem}
+            </p>
+          ))}
           <p className="t-small">{wayHeadline(way.data)}</p>
           <ul className="stack way-list" role="list">
             {way.data.projects.map((project) => (
@@ -56,7 +62,7 @@ export function WayPanel() {
           </ul>
           {way.data.totals.stale > 0 && (
             <p className="t-small">
-              To bring a stale project current, Arcadia opens one pull request in its repository: <code>arcadia way propagate</code> (add <code>--dry-run</code> to see the files first).
+              To bring a stale project current, Arcadia opens one pull request in its repository (a git repository with a GitHub origin). See the files first with <code>arcadia way propagate --dry-run</code>, then open the pull requests with <code>arcadia way propagate --agent claude --tier standard</code>.
             </p>
           )}
         </>

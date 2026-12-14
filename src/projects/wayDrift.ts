@@ -55,6 +55,8 @@ export interface WayProjectRef {
 export interface WayStatus {
   projects: WayDriftReport[];
   totals: { projects: number; current: number; stale: number; unknown: number };
+  /** Registries or project files that couldn't be read: the list may be incomplete. */
+  problems: string[];
 }
 
 /**
@@ -127,7 +129,7 @@ export function reportWay(refs: WayProjectRef[]): WayDriftReport[] {
 }
 
 /** The report and its counts, as both the CLI and the app give them. */
-export function wayStatus(refs: WayProjectRef[]): WayStatus {
+export function wayStatus(refs: WayProjectRef[], problems: string[] = []): WayStatus {
   const projects = reportWay(refs);
   return {
     projects,
@@ -136,7 +138,8 @@ export function wayStatus(refs: WayProjectRef[]): WayStatus {
       current: projects.filter((project) => project.status === "current").length,
       stale: projects.filter((project) => project.status === "stale").length,
       unknown: projects.filter((project) => project.status === "unknown").length
-    }
+    },
+    problems
   };
 }
 

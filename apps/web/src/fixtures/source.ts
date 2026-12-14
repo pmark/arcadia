@@ -971,6 +971,7 @@ export function fixtureWay(list: { slug: string; title: string; repoPath: string
       current: projects.filter((p) => p.status === "current").length,
       stale: projects.filter((p) => p.status === "stale").length,
       unknown: projects.filter((p) => p.status === "unknown").length
-    }
+    },
+    problems: []
   };
 }

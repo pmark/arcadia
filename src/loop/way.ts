@@ -17,33 +17,35 @@ export function loopStateDirFor(workspace: string, env: NodeJS.ProcessEnv = proc
 }
 
 /** The loop's registered projects, as Way refs (slug for id, title for name). */
-export function loopWayProjects(stateDir: string): WayProjectRef[] {
+export function loopWayProjects(stateDir: string, problems: string[] = []): WayProjectRef[] {
   const store = new LoopStore(stateDir);
   const refs: WayProjectRef[] = [];
   for (const slug of store.listProjectSlugs()) {
     try {
       const project = store.readProject(slug);
       if (project) refs.push({ projectId: project.slug, projectName: project.title, repoPath: project.repoPath?.trim() || null, slug: project.slug, registry: "loop" });
-    } catch {
-      // A project file the loop can't read is the loop's problem to report, not this one's.
+    } catch (error) {
+      problems.push(`The app's project file for "${slug}" couldn't be read: ${message(error)}`);
     }
   }
   return refs;
 }
 
 /** The engine database's active projects, or none when the workspace has no database yet. */
-export function engineWayProjectsAt(workspace: string | null): WayProjectRef[] {
+export function engineWayProjectsAt(workspace: string | null, problems: string[] = []): WayProjectRef[] {
   if (!workspace || !existsSync(getWorkspacePaths(workspace).databaseFile)) return [];
   let db: ReturnType<typeof openReadOnlyDatabase>;
   try {
     db = openReadOnlyDatabase(workspace);
-  } catch {
+  } catch (error) {
     // A database that can't be opened (locked, native addon missing) still leaves the loop's list to report.
+    problems.push(`The engine's project list couldn't be read: ${message(error)}`);
     return [];
   }
   try {
     return engineWayProjects(db);
-  } catch {
+  } catch (error) {
+    problems.push(`The engine's project list couldn't be read: ${message(error)}`);
     return [];
   } finally {
     db.close();
@@ -51,12 +53,18 @@ export function engineWayProjectsAt(workspace: string | null): WayProjectRef[] {
 }
 
 /** Every project either registry knows, one per repository: the app's names first, since that is where the operator sees them. */
-export function allWayProjects(input: { workspace: string | null; stateDir: string | null }): WayProjectRef[] {
-  const loop = input.stateDir ? loopWayProjects(input.stateDir) : [];
-  return mergeWayProjects(loop, engineWayProjectsAt(input.workspace));
+export function allWayProjects(input: { workspace: string | null; stateDir: string | null }, problems: string[] = []): WayProjectRef[] {
+  const loop = input.stateDir ? loopWayProjects(input.stateDir, problems) : [];
+  return mergeWayProjects(loop, engineWayProjectsAt(input.workspace, problems));
 }
 
 /** The one Way report: the CLI prints it, the app shows it. */
 export function wayReport(input: { workspace: string | null; stateDir: string | null }): WayStatus {
-  return wayStatus(allWayProjects(input));
+  const problems: string[] = [];
+  const refs = allWayProjects(input, problems);
+  return wayStatus(refs, problems);
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

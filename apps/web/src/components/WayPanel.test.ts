@@ -7,8 +7,8 @@ const project = (extra: Partial<WayProject>): WayProject => ({ projectId: "p", p
 
 describe("the Way panel words it as `arcadia way` does", () => {
   it("heads with the same counts", () => {
-    expect(wayHeadline({ projects: [], totals: { projects: 5, current: 0, stale: 5, unknown: 0 } })).toBe("5 projects (0 current, 5 stale, 0 unknown)");
-    expect(wayHeadline({ projects: [], totals: { projects: 1, current: 1, stale: 0, unknown: 0 } })).toBe("1 project (1 current, 0 stale, 0 unknown)");
+    expect(wayHeadline({ projects: [], problems: [], totals: { projects: 5, current: 0, stale: 5, unknown: 0 } })).toBe("5 projects (0 current, 5 stale, 0 unknown)");
+    expect(wayHeadline({ projects: [], problems: [], totals: { projects: 1, current: 1, stale: 0, unknown: 0 } })).toBe("1 project (1 current, 0 stale, 0 unknown)");
   });
 
   it("names what drifted in the CLI's order and labels", () => {

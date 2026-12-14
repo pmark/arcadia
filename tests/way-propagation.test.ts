@@ -431,6 +431,19 @@ function tempWorkspace(): string {
 }
 
 describe("runWayPropagation", () => {
+  it("refuses a project folder inside a repository rather than writing at the repository's top", () => {
+    const { repo } = initGitRepo();
+    const nested = path.join(repo, "apps", "widget");
+    mkdirSync(nested, { recursive: true });
+    const workspace = tempWorkspace();
+    const calls: Array<{ command: string; args: string[] }> = [];
+    const summary = withDatabase(workspace, (db) =>
+      runWayPropagation({ db, projects: [{ projectId: "widget", projectName: "Widget", repoPath: nested }], runCommand: fakeGhRunner(calls) })
+    );
+    expect(summary.results[0]).toMatchObject({ status: "unreachable-repo", detail: expect.stringMatching(/inside the repository/) });
+    expect(calls.some((call) => call.args[0] === "worktree")).toBe(false);
+  });
+
   it("leaves no candidate worktree or branch after repeated no-op applies", () => {
     const { repo } = initGitRepo();
     const workspace = tempWorkspace();

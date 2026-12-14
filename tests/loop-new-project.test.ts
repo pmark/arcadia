@@ -71,13 +71,26 @@ describe("new project: browsing folders", () => {
 });
 
 describe("new project: making it", () => {
+  it("won't write the Way through a linked AGENTS.md", async () => {
+    const { loop, root } = setup();
+    const outside = temp("loop-new-outside-");
+    writeFileSync(path.join(outside, "elsewhere.md"), "not yours\n");
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    symlinkSync(path.join(outside, "elsewhere.md"), path.join(folder, "AGENTS.md"));
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
+    expect(report.did).toContain("Couldn't set it up with the Arcadia Way: AGENTS.md in that folder is a link, so Arcadia won't write through it.");
+    expect(readFileSync(path.join(outside, "elsewhere.md"), "utf8")).toBe("not yours\n");
+    expect(existsSync(path.join(folder, "CONSTITUTION.md"))).toBe(false);
+  });
+
   it("leaves a folder's own Constitution alone and says how to update it", async () => {
     const { loop, root } = setup();
     const folder = path.join(root, "kite-club");
     mkdirSync(folder);
     writeFileSync(path.join(folder, "CONSTITUTION.md"), "# Our own rules\n");
     const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
-    expect(report.did).toContain("Left its own CONSTITUTION.md alone. If `arcadia way` shows it stale, `arcadia way propagate` brings it current in a pull request.");
+    expect(report.did).toContain("Left its own CONSTITUTION.md alone. If `arcadia way` shows it stale, `arcadia way propagate` brings it current in a pull request (once the folder is a git repository with a GitHub origin).");
     expect(readFileSync(path.join(folder, "CONSTITUTION.md"), "utf8")).toBe("# Our own rules\n");
     expect(existsSync(path.join(folder, "AGENTS.md"))).toBe(false);
     expect(loop.wayStatus().projects[0]).toMatchObject({ projectId: "kite-club", status: "stale" });
