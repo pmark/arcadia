@@ -1969,6 +1969,27 @@ main[data-labs] {
 .notice-line {
   padding-block: var(--space-gap-tight);
 }
+/* The since-you-were-away line (docs/design/calm/README.md §4.3): one quiet disclosure, rows like the index's. */
+.digest-line {
+  padding-block: var(--space-gap-tight);
+}
+.digest-toggle,
+.digest-row {
+  min-height: var(--size-target-min);
+  flex-wrap: wrap;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.digest-row {
+  border-top: 1px solid var(--color-line-subtle);
+}
 .stage-foot {
   border-top: 1px solid var(--color-line-subtle);
   padding-top: var(--space-gap-tight);

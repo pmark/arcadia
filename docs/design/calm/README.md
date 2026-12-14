@@ -302,7 +302,7 @@ Two reads and one small write, all on the host, all deterministic:
 | 1 | `needsYouNow` in one module; badge, weather, Zen and Focus read it; fix leaks L1 to L6; a test that renders the fixtures with zero needs-you cards (drafts, failures, blocked, yours, to merge present) and finds no `data-status="attention"`, plus a lint test that `status="attention"` appears only through the predicate | amber only when needed | S |
 | 2 | The calm stage (§4.1, §4.2) in Focus; Zen's sentence becomes "Nothing needs you." | the calm state | S |
 | 3 | `operator.timeZone` setting and `operatorTime()`; Focus, digest and velocity use it; zone short name when the device differs | times in the operator's zone | S |
-| 4 | `seen`, `lastSeenAt`, `digestSince`; `digest()`; the digest line and its rows (§4.3); "Got it" | the digest | M |
+| 4 | `seen`, `lastSeenAt`, `digestSince`; `digest()`; the digest line and its rows (§4.3); "Got it". **Built** (2026-12-14): `apps/web/src/design/digest.ts` (counts and words), `apps/web/server/visits.ts` (`<state>/operators/operator-visits.json`), the line in `Focus.tsx`, said once per return on arrival with voice on. Times use the device's zone until slice 3 | the digest | M |
 | 5 | `brief()`; the Brief view; the 7:30 ping; "Hear it", "brief me" and "what changed?" | the morning brief | M |
 | 6 | Walkthrough on a phone and a laptop, light and dark, VoiceOver on: the five walks; findings filed | the plan's bar | — |
 

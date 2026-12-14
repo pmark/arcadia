@@ -19,6 +19,7 @@ const audit = readFileSync(fileURLToPath(new URL("../../../../docs/design/calm/a
 const AUDITED: Record<string, number> = {
   "src/contract/operator.ts": 1,
   "src/design/attention.ts": 1,
+  "src/design/digest.ts": 1,
   "src/design/status.ts": 4,
   "src/design/work.ts": 1,
   "src/design/thread.ts": 2,
