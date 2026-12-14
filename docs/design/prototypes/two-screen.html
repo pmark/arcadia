@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The two-screen workspace: sketch</title>
+<!-- Throwaway UX sketch of docs/design/two-screen/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. The QR code is a drawn stand-in, not a scannable code. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.laptop { width: 1280px; height: 680px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--space-gap-related); position: relative; }
+.phone { width: 360px; min-height: 740px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; gap: var(--space-gap-related); align-content: start; grid-template-columns: minmax(0, 1fr); }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control); }
+.raised { background: var(--color-surface-raised); }
+.featured { background: var(--color-surface-featured); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.tight { gap: var(--space-gap-tight); }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.stack { display: grid; gap: var(--space-gap-related); grid-template-columns: minmax(0, 1fr); }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.heading { margin: 0; font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+.btn-large { width: 100%; font-size: var(--type-body-size); }
+.talk { min-height: 88px; font-size: var(--type-heading-size); font-weight: 600; }
+:is(a, button, input):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.g-lg { width: 28px; height: 28px; }
+.head { display: flex; align-items: center; gap: var(--space-gap-related); }
+.seg { display: inline-flex; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); overflow: hidden; background: var(--color-surface-panel); }
+.seg a { min-height: var(--size-target-min); padding: 0 var(--space-inset-control); display: inline-flex; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-primary); text-decoration: none; font-size: var(--type-small-size); }
+.seg a[aria-current] { background: var(--color-surface-raised); font-weight: 600; }
+.badge { min-width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 600 12px/20px var(--font-mono); text-align: center; padding: 0 6px; }
+.pmark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; background: var(--color-surface-sunken); flex: none; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-edge { border-left: 4px solid var(--color-status-attention); }
+/* The presence chip */
+.chip { display: inline-flex; align-items: center; gap: var(--space-gap-tight); min-height: 32px; padding: 0 var(--space-gap-related); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); background: var(--color-surface-panel); font-size: var(--type-small-size); }
+/* The shared focus ring: line.focus, never amber */
+.focused { outline: 3px solid var(--color-line-focus); outline-offset: 3px; position: relative; }
+.focus-tag { position: absolute; top: -14px; right: 14px; background: var(--color-line-focus); color: var(--color-ink-inverse); border-radius: var(--radius-round); font: 600 12px/22px var(--font-mono); padding: 0 8px; }
+/* The caption band */
+.captions { border-top: 1px solid var(--color-line-subtle); padding-top: var(--space-gap-related); display: grid; gap: 2px; }
+.captions .heard { color: var(--color-ink-secondary); font-style: italic; }
+/* The route */
+.route { display: inline-flex; gap: 3px; align-items: center; }
+.steprow { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); padding: 0 var(--space-inset-control); }
+/* Pairing */
+.scrim { position: absolute; inset: 0; background: var(--color-surface-scrim); display: grid; place-items: center; }
+.pair { width: 640px; border-radius: var(--radius-sheet); padding: var(--space-gap-group); display: grid; gap: var(--space-gap-group); }
+.pair-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-gap-group); align-items: center; }
+.qr { width: 240px; height: 240px; background: #fff; border-radius: var(--radius-control); padding: 16px; display: grid; grid-template-columns: repeat(21, 1fr); }
+.qr i { display: block; }
+.qr i.k { background: #000; }
+ol.steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--space-gap-tight); }
+.code { font: 600 32px/1 var(--font-mono); letter-spacing: 0.3em; }
+.digits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-gap-related); }
+.digits input { min-height: 64px; width: 100%; text-align: center; font: 600 28px/1 var(--font-mono); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); background: var(--color-surface-raised); color: var(--color-ink-primary); }
+.held { display: grid; place-items: center; text-align: center; }
+.fromstage { border-radius: var(--radius-control); background: var(--color-surface-sunken); padding: var(--space-gap-tight) var(--space-gap-related); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="att" viewBox="0 0 16 16"><path style="fill:var(--color-status-attention)" d="M8 1.5 15 14H1z"/></symbol>
+  <symbol id="fail" viewBox="0 0 16 16"><g style="stroke:var(--color-status-failed);fill:none;stroke-width:2.2"><circle cx="8" cy="8" r="6"/><path d="M5.5 5.5l5 5m0-5l-5 5"/></g></symbol>
+  <symbol id="work" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-working);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="26 12"/></symbol>
+  <symbol id="wait" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-waiting);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="30 8"/></symbol>
+  <symbol id="hollow" viewBox="0 0 16 16"><circle style="stroke:var(--color-ink-muted);fill:none;stroke-width:1.6" cx="8" cy="8" r="6"/></symbol>
+  <symbol id="mic" viewBox="0 0 16 16"><g style="stroke:currentColor;fill:none;stroke-width:1.6"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5"/></g></symbol>
+  <symbol id="lock" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.6"><rect x="3" y="7" width="10" height="7.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></g></symbol>
+</svg>
+<h1 class="sheet-title">The two-screen workspace: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Laptop: pairing panel -->
+  <section class="frame">
+    <p class="caption">1 · Laptop · Pair a phone</p>
+    <div class="laptop" id="laptop-pair">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Projects</a></span>
+        <span class="grow"></span><a class="btn btn-quiet" href="#">More ▾</a>
+      </div>
+      <section class="panel featured"><div class="row"><svg class="g g-lg" role="img" aria-label="Your queue is clear"><use href="#done"/></svg><div class="grow"><p class="title">Nothing needs you.</p><p class="small sec" style="margin:4px 0 0">3 working on 2 projects.</p></div></div></section>
+      <div></div>
+      <div class="scrim">
+        <section class="panel raised pair" role="dialog" aria-labelledby="pair-h">
+          <h2 id="pair-h" class="title">Pair a phone</h2>
+          <div class="pair-body">
+            <div class="qr" role="img" aria-label="Pairing code 4 7 1 9. It expires in 1 minute 52 seconds." id="qr"></div>
+            <div class="stack">
+              <ol class="steps">
+                <li>Open your phone's camera</li>
+                <li>Point it at this code</li>
+                <li>Tap the link it shows</li>
+              </ol>
+              <p class="small sec" style="margin:var(--space-gap-related) 0 0">Or open Arcadia on your phone and enter</p>
+              <div class="row"><span class="code" aria-label="4 7 1 9">4719</span><span class="grow"></span><span class="small muted" style="font-variant-numeric:tabular-nums">1:52 left</span></div>
+            </div>
+          </div>
+          <div class="row"><svg class="g" aria-hidden="true"><use href="#lock"/></svg><span class="small sec grow">Only devices on your tailnet can open it.</span><button class="btn">New code</button><button class="btn btn-primary">Done</button></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Phone: code entry (fallback) -->
+  <section class="frame">
+    <p class="caption">2 · Phone · enter the code (fallback)</p>
+    <div class="phone" id="phone-pair">
+      <div class="row small"><a class="btn btn-quiet" href="#">‹ Back</a></div>
+      <h2 class="title">Pair with a big screen</h2>
+      <p class="small sec" style="margin:0">Enter the code it shows.</p>
+      <div class="digits" role="group" aria-label="Pairing code">
+        <input aria-label="Digit 1" inputmode="numeric" autocomplete="one-time-code" value="4">
+        <input aria-label="Digit 2" inputmode="numeric" value="7">
+        <input aria-label="Digit 3" inputmode="numeric" value="1">
+        <input aria-label="Digit 4" inputmode="numeric" value="">
+      </div>
+      <p class="small muted" style="margin:0">Or scan its QR code with your camera.</p>
+      <button class="btn btn-primary btn-large">Pair</button>
+    </div>
+  </section>
+
+  <!-- 3. Phone: paired -->
+  <section class="frame">
+    <p class="caption">3 · Phone · paired</p>
+    <div class="phone" id="phone-paired">
+      <p class="row heading" role="status"><svg class="g g-lg" aria-hidden="true"><use href="#done"/></svg>Paired with MacBook</p>
+      <p class="sec" style="margin:0">This phone is now the remote. Talk here; the big screen shows the view.</p>
+      <button class="btn btn-primary btn-large talk"><svg class="g g-lg" aria-hidden="true"><use href="#mic"/></svg>Tap and talk</button>
+      <p class="small muted" style="margin:0">Try: “show me Number Trek”</p>
+    </div>
+  </section>
+
+  <!-- 4. Laptop: paired stage -->
+  <section class="frame">
+    <p class="caption">4 · Laptop · the stage while paired</p>
+    <div class="laptop" id="laptop-stage">
+      <div class="head">
+        <span class="pmark" aria-hidden="true">🚀</span><b>Number Trek</b><span class="muted">›</span><span>Plans</span>
+        <span class="grow"></span>
+        <span class="chip" aria-label="iPhone is your remote, connected."><span aria-hidden="true">📱</span>iPhone<svg class="g" aria-hidden="true"><use href="#done"/></svg></span>
+      </div>
+      <div class="stack" style="align-content:start">
+        <div class="panel row"><b class="grow">Sound plan</b>
+          <span class="route" aria-label="Stop 3 of 5"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#att"/></svg><svg class="g"><use href="#hollow"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+          <span class="small muted">3 of 5</span></div>
+        <section class="panel featured card-edge focused" aria-label="Focused from your phone">
+          <span class="focus-tag" aria-hidden="true">📱</span>
+          <div class="row tight"><svg class="g" role="img" aria-label="Needs you"><use href="#att"/></svg><span class="label">Number Trek · needs you</span></div>
+          <p class="title" style="margin:var(--space-gap-tight) 0">The builder wants to add a sound library.</p>
+          <p class="small sec" style="margin:0 0 var(--space-gap-related)">Adds one package. Easy to undo. Costs nothing.</p>
+          <div class="row"><button class="btn btn-primary">Allow · Arcadia suggests</button><button class="btn">Don't allow</button></div>
+        </section>
+        <div class="panel" style="padding:0">
+          <div class="steprow"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Level map</span><span class="small muted">8:58 AM</span></div>
+          <div class="steprow"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Score screen</span><span class="small muted">8:31 AM</span></div>
+          <div class="steprow"><svg class="g" role="img" aria-label="Not started"><use href="#hollow"/></svg><span class="grow">Sound effects</span></div>
+        </div>
+      </div>
+      <div class="captions small" aria-label="Captions">
+        <span class="heard"><span aria-hidden="true">📱</span> “show me Number Trek's plans”</span>
+        <span>Showing Number Trek's plans. One needs you: a sound library.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Phone: remote while paired -->
+  <section class="frame">
+    <p class="caption">5 · Phone · the remote while paired</p>
+    <div class="phone" id="phone-remote">
+      <p class="row small" role="status" style="margin:0"><svg class="g" aria-hidden="true"><use href="#done"/></svg><span class="grow ellip">On the big screen: Number Trek, plans</span></p>
+      <button class="btn btn-primary btn-large talk"><svg class="g g-lg" aria-hidden="true"><use href="#mic"/></svg>Tap and talk</button>
+      <div class="row tight wrap"><button class="btn">What's new</button><button class="btn">Read card</button><button class="btn">Help</button></div>
+      <div class="panel row" style="justify-content:space-between;padding-block:0"><button class="btn btn-quiet" aria-label="Previous">‹</button><span class="small">1 of 3</span><button class="btn btn-quiet" aria-label="Next">›</button></div>
+      <section class="panel featured card-edge">
+        <div class="row tight"><span class="pmark" aria-hidden="true">🚀</span><span class="label">Number Trek</span></div>
+        <p class="heading" style="margin:var(--space-gap-tight) 0">Add a sound library?</p>
+        <div class="stack" style="gap:var(--space-gap-tight)"><button class="btn btn-primary btn-large">Allow · Arcadia suggests</button><button class="btn btn-large">Don't allow</button></div>
+      </section>
+      <button class="btn btn-large">Bring to phone ↓</button>
+      <p class="label" style="margin:var(--space-gap-tight) 0 0">Show on big screen</p>
+      <div class="panel" style="padding:0">
+        <div class="steprow"><span class="grow">Focus</span><span class="muted">›</span></div>
+        <div class="steprow"><span class="pmark" aria-hidden="true">🚀</span><span class="grow">Number Trek</span><svg class="g" role="img" aria-label="Needs you"><use href="#att"/></svg></div>
+        <div class="steprow"><span class="pmark" aria-hidden="true">🌱</span><span class="grow">Garden Log</span><svg class="g" role="img" aria-label="Working"><use href="#work"/></svg></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. Laptop: held -->
+  <section class="frame">
+    <p class="caption">6 · Laptop · held while the view is on the phone</p>
+    <div class="laptop" id="laptop-held">
+      <div class="head"><span class="grow"></span><span class="chip" aria-label="iPhone is your remote, connected."><span aria-hidden="true">📱</span>iPhone<svg class="g" aria-hidden="true"><use href="#done"/></svg></span></div>
+      <div class="held">
+        <div class="stack" style="justify-items:center;max-width:560px">
+          <svg class="g g-lg" role="img" aria-label="Waiting"><use href="#wait"/></svg>
+          <p class="title">Number Trek's plans are on your phone.</p>
+          <p class="sec" style="margin:0">Say “show it on the big screen”, or press Show here.</p>
+          <button class="btn">Show here</button>
+        </div>
+      </div>
+      <div></div>
+    </div>
+  </section>
+
+  <!-- 7. Phone: brought to the phone -->
+  <section class="frame">
+    <p class="caption">7 · Phone · brought from the big screen</p>
+    <div class="phone" id="phone-brought">
+      <div class="fromstage row small"><span class="grow sec">From the big screen</span><button class="btn">Show on big screen ↑</button></div>
+      <div class="row"><span class="pmark" aria-hidden="true">🚀</span><b class="grow">Number Trek</b><span class="muted">Plans</span></div>
+      <div class="panel row"><b class="grow">Sound plan</b><span class="route" aria-label="Stop 3 of 5"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#att"/></svg><svg class="g"><use href="#hollow"/></svg><svg class="g"><use href="#hollow"/></svg></span></div>
+      <section class="panel featured card-edge">
+        <p class="heading" style="margin:0 0 var(--space-gap-tight)">The builder wants to add a sound library.</p>
+        <div class="stack" style="gap:var(--space-gap-tight)"><button class="btn btn-primary btn-large">Allow · Arcadia suggests</button><button class="btn btn-large">Don't allow</button></div>
+      </section>
+      <div class="panel" style="padding:0">
+        <div class="steprow"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Level map</span></div>
+        <div class="steprow"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Score screen</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. Phone: voice steering, as a transcript -->
+  <section class="frame">
+    <p class="caption">8 · Phone · voice steering the big screen</p>
+    <div class="phone" id="phone-voice">
+      <p class="row small" role="status" style="margin:0"><svg class="g" aria-hidden="true"><use href="#done"/></svg><span class="grow ellip">On the big screen: Garden Log, plans</span></p>
+      <button class="btn btn-primary btn-large talk" data-state="listening"><svg class="g g-lg" aria-hidden="true"><use href="#mic"/></svg>Listening… tap to stop</button>
+      <ol class="panel small stack" style="list-style:none;margin:0" aria-label="This conversation">
+        <li class="sec"><i>“show me Garden Log”</i></li>
+        <li>Showing Garden Log. One stuck: the export. <span class="label">big screen moved</span></li>
+        <li class="sec"><i>“the export”</i></li>
+        <li>Export: checks failed twice. Retry or set aside? <span class="label">ring on Export</span></li>
+        <li class="sec"><i>“retry”</i></li>
+        <li>Retry Garden Log's export. Say yes, or cancel.</li>
+        <li class="sec"><i>“yes”</i></li>
+        <li class="row tight"><svg class="g" aria-hidden="true"><use href="#work"/></svg>Retrying. <span class="label">by voice on iPhone</span></li>
+      </ol>
+    </div>
+  </section>
+</div>
+<script>
+// A drawn stand-in for a QR code: finder squares and a fixed pseudo-random fill. Not scannable.
+(function () {
+  const n = 21, el = document.getElementById("qr");
+  const finder = (r, c) => [[0, 0], [0, n - 7], [n - 7, 0]].some(([fr, fc]) => {
+    const y = r - fr, x = c - fc;
+    if (y < 0 || x < 0 || y > 6 || x > 6) return null;
+    return y === 0 || y === 6 || x === 0 || x === 6 || (y >= 2 && y <= 4 && x >= 2 && x <= 4);
+  });
+  const inFinder = (r, c) => [[0, 0], [0, n - 7], [n - 7, 0]].some(([fr, fc]) => r - fr >= -1 && r - fr <= 7 && c - fc >= -1 && c - fc <= 7);
+  let s = 4719;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const i = document.createElement("i");
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    const on = inFinder(r, c) ? finder(r, c) : (s >> 16) % 2 === 0;
+    if (on) i.className = "k";
+    el.appendChild(i);
+  }
+})();
+</script>
+</body>
+</html>
