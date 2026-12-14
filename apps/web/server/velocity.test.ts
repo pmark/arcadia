@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
-import { createLoopSource, type LoopApiLike } from "./loopSource.ts";
+import { createLoopSource } from "./loopSource.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import type { OperatorSource, PortfolioVelocity, VelocityView } from "../src/contract/operator.ts";
 
@@ -47,7 +47,7 @@ describe("velocity routes", () => {
       task.pendingMerges = [];
       task.mergedAt = now.toISOString();
     });
-    const source = createLoopSource(api as unknown as LoopApiLike, { conversationsDir: tempDir() });
+    const source = createLoopSource(api, { conversationsDir: tempDir() });
 
     const ppn = await get<VelocityView>(source, "/projects/ppn/velocity");
     expect(ppn.days).toHaveLength(7);
@@ -67,8 +67,8 @@ describe("velocity routes", () => {
   it("refuse in words on a loop that can't count velocity", async () => {
     const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-13T20:00:00Z"));
     const older = new Proxy(api, { get: (target, key) => (key === "projectVelocity" || key === "portfolioVelocity" ? undefined : Reflect.get(target, key, target)) });
-    const source = createLoopSource(older as unknown as LoopApiLike, { conversationsDir: tempDir() });
-    expect(source.velocity).toBeUndefined();
+    const source = createLoopSource(older, { conversationsDir: tempDir() });
+    expect(Reflect.get(source, "velocity")).toBeUndefined();
     await expect(get(source, "/velocity")).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/can't count velocity/) });
   });
 });
