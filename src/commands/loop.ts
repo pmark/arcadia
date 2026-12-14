@@ -11,6 +11,7 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
+import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -644,7 +645,13 @@ type WorkerOpts = { harness?: string; provider?: string; worker?: string };
 
 function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store" | "env" | "now"> {
   const launcher = workerLauncher(loopApi, options);
-  return { launcher, provider: options.provider ?? launcher.spendProvider, mergeCheck: githubMergeCheck, notify: digestNotifier(loopApi) };
+  return {
+    launcher,
+    provider: options.provider ?? launcher.spendProvider,
+    mergeCheck: githubMergeCheck,
+    notify: digestNotifier(loopApi),
+    fixItChecks: hostFixItChecks(() => loopApi.store.readConfig(), loopApi.store.stateDir)
+  };
 }
 
 /**

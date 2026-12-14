@@ -644,7 +644,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
     );
   return (
     <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-      <StatusGlyph status={card.kind === "failed" ? "failed" : "attention"} size="md" />
+      <StatusGlyph status={card.kind === "failed" || card.kind === "fix-it" ? "failed" : "attention"} size="md" />
       <span className="sr-only">Card: </span>
       <span className="companion-item-text stack">
         <span className="companion-item-line">
