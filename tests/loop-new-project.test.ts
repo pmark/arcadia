@@ -71,6 +71,18 @@ describe("new project: browsing folders", () => {
 });
 
 describe("new project: making it", () => {
+  it("leaves a folder's own Constitution alone and says how to update it", async () => {
+    const { loop, root } = setup();
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    writeFileSync(path.join(folder, "CONSTITUTION.md"), "# Our own rules\n");
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
+    expect(report.did).toContain("Left its own CONSTITUTION.md alone. If `arcadia way` shows it stale, `arcadia way propagate` brings it current in a pull request.");
+    expect(readFileSync(path.join(folder, "CONSTITUTION.md"), "utf8")).toBe("# Our own rules\n");
+    expect(existsSync(path.join(folder, "AGENTS.md"))).toBe(false);
+    expect(loop.wayStatus().projects[0]).toMatchObject({ projectId: "kite-club", status: "stale" });
+  });
+
   it("starts git, saves the theme, registers it, starts its memory and puts it on a new board", async () => {
     const { loop, root } = setup();
     const folder = path.join(root, "kite-club");

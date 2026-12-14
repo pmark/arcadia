@@ -94,15 +94,15 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
 
   const identifier = options.projectIdentifier?.trim().toLowerCase();
   const listed = options.projects
-    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath }))
-    : listMonitoredProjects(options.db);
+    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath, slug: ref.slug ?? null, aliases: ref.aliases ?? [] }))
+    : listMonitoredProjects(options.db).map((project) => ({ ...project, slug: undefined as string | null | undefined, aliases: [] as string[] }));
   const projects = listed.filter(
-    (project) => !identifier || project.id.toLowerCase() === identifier || project.name.toLowerCase() === identifier
+    (project) => !identifier || [project.id, project.name, ...project.aliases].some((name) => name.toLowerCase() === identifier)
   );
 
   const results = projects.map((project) => {
-    // An engine Project's slug; a loop project's id is already its slug.
-    const slug = getProject(options.db, project.id)?.slug ?? (options.projects && /^[a-z0-9][a-z0-9-]*$/.test(project.id) ? project.id : null);
+    // The list's own slug (an engine Project's wins over the loop's), else the engine's lookup.
+    const slug = project.slug ?? getProject(options.db, project.id)?.slug ?? null;
     return propagateOneProject(
       { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug },
       { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot }

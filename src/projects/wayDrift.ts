@@ -1,6 +1,7 @@
 import { guidanceResourcesForTarget, inspectGuidanceDelivery } from "./agentGuidance.js";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import type Database from "better-sqlite3";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
 import { sharesRepository } from "../git/worktrees.js";
@@ -42,6 +43,12 @@ export interface WayProjectRef {
   projectId: string;
   projectName: string;
   repoPath: string | null;
+  /** The slug adoption writes into the continuation protocol. An engine Project's slug wins over the loop's. */
+  slug?: string | null;
+  /** Which registry listed it. */
+  registry?: "loop" | "engine";
+  /** Other ids and names the same repository goes by in the other registry, so `--project <either>` finds it. */
+  aliases?: string[];
 }
 
 /** The one answer `arcadia way` prints and the Operator app shows. */
@@ -73,7 +80,9 @@ export function engineWayProjects(db: Database.Database): WayProjectRef[] {
     .map((project) => ({
       projectId: project.id,
       projectName: project.name,
-      repoPath: getProjectMetadata(db, project.id)?.repo_path?.trim() || null
+      repoPath: getProjectMetadata(db, project.id)?.repo_path?.trim() || null,
+      slug: project.slug ?? null,
+      registry: "engine" as const
     }));
 }
 
@@ -84,15 +93,24 @@ export function engineWayProjects(db: Database.Database): WayProjectRef[] {
  * is kept as it is, so it still shows as unknown.
  */
 export function mergeWayProjects(...lists: WayProjectRef[][]): WayProjectRef[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, WayProjectRef>();
   const out: WayProjectRef[] = [];
   for (const ref of lists.flat()) {
     if (ref.repoPath) {
       const key = canonicalPath(ref.repoPath);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const first = seen.get(key);
+      if (first) {
+        // Keep the other registry's id and name findable, and its slug when it is the engine's.
+        first.aliases = [...new Set([...(first.aliases ?? []), ...(ref.aliases ?? []), ref.projectId, ref.projectName])];
+        if (ref.registry === "engine" && ref.slug) first.slug = ref.slug;
+        continue;
+      }
+      const copy = { ...ref };
+      seen.set(key, copy);
+      out.push(copy);
+      continue;
     }
-    out.push(ref);
+    out.push({ ...ref });
   }
   return out;
 }
@@ -204,9 +222,17 @@ function readUpgradePolicy(repoPath: string): string | null {
   }
 }
 
-function isArcadiaSource(repoPath: string, arcadiaRoot: string): boolean {
-  if (canonicalPath(repoPath) === arcadiaRoot) return true;
-  try { return sharesRepository(repoPath, arcadiaRoot); } catch { return false; }
+/** Arcadia's own checkout, or a worktree of it, at its top: a folder inside it is not the source. */
+export function isArcadiaSource(repoPath: string, arcadiaRoot: string): boolean {
+  const here = canonicalPath(repoPath);
+  if (here === arcadiaRoot) return true;
+  try {
+    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (canonicalPath(top) !== here) return false;
+    return sharesRepository(repoPath, arcadiaRoot);
+  } catch {
+    return false;
+  }
 }
 
 function canonicalPath(repoPath: string): string {

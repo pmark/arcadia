@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { reportWay, reportWayDrift } from "../src/projects/wayDrift.js";
+import { mergeWayProjects, reportWay, reportWayDrift } from "../src/projects/wayDrift.js";
 import { arcadiaRepoRoot } from "../src/projects/contextSetup.js";
 import { LoopApi } from "../src/loop/api.js";
 import { wayReport } from "../src/loop/way.js";
@@ -240,5 +240,18 @@ describe("one Way report for the CLI and the Operator app", () => {
   it("calls Arcadia's own repository current: it is the source the others copy", () => {
     const [report] = reportWay([{ projectId: "arcadia", projectName: "Arcadia", repoPath: arcadiaRepoRoot() }]);
     expect(report).toMatchObject({ status: "current", arcadiaSource: true });
+  });
+
+  it("does not call a folder inside Arcadia the source", () => {
+    const [report] = reportWay([{ projectId: "web", projectName: "Web", repoPath: path.join(arcadiaRepoRoot(), "apps", "web") }]);
+    expect(report.arcadiaSource).toBe(false);
+  });
+
+  it("keeps the other registry's id, name and engine slug on a shared repository", () => {
+    const merged = mergeWayProjects(
+      [{ projectId: "ppn", projectName: "PPN", repoPath: "/tmp", slug: "ppn", registry: "loop" }],
+      [{ projectId: "prj_1", projectName: "Private Practice Now", repoPath: "/tmp/", slug: "private-practice-now", registry: "engine" }]
+    );
+    expect(merged).toEqual([expect.objectContaining({ projectId: "ppn", projectName: "PPN", slug: "private-practice-now", aliases: ["prj_1", "Private Practice Now"] })]);
   });
 });

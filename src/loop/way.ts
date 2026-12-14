@@ -23,7 +23,7 @@ export function loopWayProjects(stateDir: string): WayProjectRef[] {
   for (const slug of store.listProjectSlugs()) {
     try {
       const project = store.readProject(slug);
-      if (project) refs.push({ projectId: project.slug, projectName: project.title, repoPath: project.repoPath?.trim() || null });
+      if (project) refs.push({ projectId: project.slug, projectName: project.title, repoPath: project.repoPath?.trim() || null, slug: project.slug, registry: "loop" });
     } catch {
       // A project file the loop can't read is the loop's problem to report, not this one's.
     }
@@ -34,9 +34,17 @@ export function loopWayProjects(stateDir: string): WayProjectRef[] {
 /** The engine database's active projects, or none when the workspace has no database yet. */
 export function engineWayProjectsAt(workspace: string | null): WayProjectRef[] {
   if (!workspace || !existsSync(getWorkspacePaths(workspace).databaseFile)) return [];
-  const db = openReadOnlyDatabase(workspace);
+  let db: ReturnType<typeof openReadOnlyDatabase>;
+  try {
+    db = openReadOnlyDatabase(workspace);
+  } catch {
+    // A database that can't be opened (locked, native addon missing) still leaves the loop's list to report.
+    return [];
+  }
   try {
     return engineWayProjects(db);
+  } catch {
+    return [];
   } finally {
     db.close();
   }
