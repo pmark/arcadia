@@ -183,6 +183,7 @@ const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/p/ppn/settings" },
   { hash: "#/p/ppn/settings/caps/starts" },
   { hash: "#/p/ppn/settings/push" },
+  { hash: "#/p/ppn/settings/look" },
   { hash: "#/p/ppn/task/talk-email", dialog: "task details" },
   { hash: "#/p/ppn/task/talk-email/session", dialog: "task session" },
   { hash: "#/p/ppn/plan/intake-v2", dialog: "plan details" },

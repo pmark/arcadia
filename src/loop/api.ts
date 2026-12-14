@@ -77,7 +77,7 @@ import type {
   WorkerLauncher
 } from "./types.js";
 import { INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem } from "./types.js";
-import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
+import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
@@ -311,6 +311,17 @@ export class LoopApi {
       if (memoryIndex !== undefined) project.memoryIndex = memoryIndex;
       return { repoPath: project.repoPath, memoryIndex: project.memoryIndex, before };
     });
+  }
+
+  /**
+   * Sets a Project's look (DESIGN.md §4): its accent colour and mark, written
+   * to its folder's docs/design/theme.json, the theme's one home, which every
+   * room view reads. The Settings view's Look row saves through this.
+   */
+  setTheme(slug: string, look: ProjectLook): { accent: string; mark: string; before: ProjectLook | null } {
+    const project = this.store.requireProject(slug);
+    const { before, after } = writeProjectLook(project.repoPath, look, project.title);
+    return { ...after, before };
   }
 
   /** Creates the project's memory index (docs/INDEX.md) if it does not exist. Returns its path. */

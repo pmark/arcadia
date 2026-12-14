@@ -14,6 +14,12 @@ import { createFixtureSource } from "../fixtures/source.ts";
 import type { OperatorSource } from "../contract/operator.ts";
 import { fieldDomId, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref } from "../design/settingsRows.ts";
 import { ROW_LABEL } from "../views/Settings.tsx";
+import { deriveBrand, STATUS_HUES } from "../design/brand.ts";
+import { BRAND_SWATCHES } from "../contract/newProject.ts";
+import { BRANDS } from "../fixtures/data.ts";
+
+const PLUM = BRAND_SWATCHES.find((s) => s.name === "Plum")!.hex;
+const OCEAN = BRANDS.ppn.accent;
 
 let root: Root | null = null;
 afterEach(() => {
@@ -98,7 +104,7 @@ describe("a project's Settings view", () => {
     expect(views).toContain(settingsHref(SLUG));
     await draw(source, settingsHref(SLUG));
     const project = await source.project(SLUG);
-    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps"]);
+    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look"]);
     for (const id of ROOM_ROWS) {
       expect(line(id).getAttribute("aria-expanded")).toBe("false");
       expect(line(id).textContent).toContain(ROW_LABEL[id]);
@@ -109,6 +115,7 @@ describe("a project's Settings view", () => {
     expect(line("review").textContent).toContain("Automatic");
     expect(line("push").textContent).toContain("Follows the portfolio");
     expect(line("caps").textContent).toContain(`${project.settings.maxStartsPerDay} a day`);
+    expect(line("look").textContent).toContain("🌿 Ocean accent");
     // The accessible name carries the whole line and where the value comes from.
     expect(line("name").textContent).toBe(`Name, ${project.title}, set for this project.`);
     expect(line("push").textContent).toMatch(/follows the portfolio or the default\.$/);
@@ -238,5 +245,49 @@ describe("a project's Settings view", () => {
     expect(move).toHaveBeenLastCalledWith(SLUG, { memoryIndex: "docs/MEMORY.md" });
     expect(writes()).toEqual(["moveProject"]);
     expect(line("repository").textContent).toContain("docs/MEMORY.md");
+  });
+
+  it("saves Look through setTheme, after a read-back, and the room wears the new theme at once", async () => {
+    const { source, writes, raw } = watched();
+    const setTheme = vi.spyOn(raw, "setTheme");
+    await draw(source, settingsHref(SLUG, "look"));
+    expect(document.activeElement?.id).toBe(fieldDomId("look", "colour"));
+    click(row("look").querySelector<HTMLInputElement>(`input[name=look-accent][value="${PLUM}"]`)!);
+    click(row("look").querySelector<HTMLInputElement>('input[name=look-mark][value="🚀"]')!);
+    await tick();
+    // The preview is the room's header in the chosen theme.
+    const preview = row("look").querySelector<HTMLElement>(".look-preview")!;
+    expect(preview.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM }).light["--scope-accent"]);
+    expect(await saveRow("look")).toEqual(["Colour: Ocean → Plum", "Mark: leaf → rocket"]);
+    expect(setTheme).toHaveBeenLastCalledWith(SLUG, { accent: PLUM, mark: "🚀" });
+    expect(writes()).toEqual(["setTheme"]);
+    expect(line("look").textContent).toContain("🚀 Plum accent");
+    // The room's frame (header and main) and its mark now carry the new theme.
+    const frame = document.querySelector<HTMLElement>(".main[data-scope=project]")!;
+    expect(frame.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM }).light["--scope-accent"]);
+    expect(frame.style.getPropertyValue("--scope-accent-dark")).toBe(deriveBrand({ accent: PLUM }).dark["--scope-accent"]);
+    expect(document.querySelector(".chrome a.place[aria-current=page] .mark")?.textContent).toBe("🚀");
+    // Undo puts the old look back.
+    click([...row("look").querySelectorAll("button")].find((b) => b.textContent === "Undo")!);
+    await settle();
+    expect(setTheme).toHaveBeenLastCalledWith(SLUG, { accent: OCEAN, mark: "🌿" });
+    expect((await source.project(SLUG)).brand).toMatchObject({ accent: OCEAN, mark: { kind: "emoji", value: "🌿" } });
+  });
+
+  it("warns when a picked colour sits near a status colour, and refuses a mark that isn't one emoji", async () => {
+    const { source, writes } = watched();
+    await draw(source, settingsHref(SLUG, "look", "mark"));
+    expect(document.activeElement?.id).toBe(fieldDomId("look", "mark"));
+    const well = row("look").querySelector<HTMLInputElement>("input[type=color]")!;
+    type(well, STATUS_HUES.done);
+    await tick();
+    expect(row("look").textContent).toContain('close to the "done" status colour');
+    type(row("look").querySelector<HTMLInputElement>(".mark-own")!, "ab");
+    await tick();
+    expect(row("look").querySelector("#look-mark-help")?.textContent).toBe("Just one emoji, please.");
+    click([...row("look").querySelectorAll<HTMLButtonElement>("button[type=submit]")].find((b) => b.textContent === "Save")!);
+    await tick();
+    expect(row("look").querySelector("[data-confirm]")).toBeNull();
+    expect(writes()).toEqual([]);
   });
 });

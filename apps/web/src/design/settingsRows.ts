@@ -9,7 +9,7 @@
  *   #/p/:slug/settings/:row           that row open
  *   #/p/:slug/settings/:row/:field    that row open, focus on one field
  */
-export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps"] as const;
+export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps", "look"] as const;
 export type RoomRow = (typeof ROOM_ROWS)[number];
 
 export const CAPS_FIELDS = ["at-once", "starts", "tries", "quiet", "longest", "auto", "pause", "day"] as const;
@@ -21,7 +21,8 @@ export const ROW_FIELDS: { readonly [R in RoomRow]: readonly string[] } = {
   repository: ["folder", "index"],
   review: ["choice", "skill"],
   push: ["choice", "ntfy", "pushover", "discord"],
-  caps: CAPS_FIELDS
+  caps: CAPS_FIELDS,
+  look: ["colour", "mark"]
 };
 
 export type RowField<R extends RoomRow> = (typeof ROW_FIELDS)[R][number];

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
 import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
+import { writeProjectLook } from "../../../src/loop/newProject.ts";
 import type { DecisionCard, LoopProject } from "../src/contract/operator.ts";
 
 /** A LoopApi stand-in with the loop's error style (plain Error messages). */
@@ -69,7 +70,9 @@ function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards:
       if (input.repoPath) p.repoPath = input.repoPath;
       if (input.memoryIndex) p.memoryIndex = input.memoryIndex;
       return { repoPath: p.repoPath, memoryIndex: p.memoryIndex };
-    }
+    },
+    // The loop's own writer (src/loop/api.ts setTheme), so the test proves the file the rooms read.
+    setTheme: (slug, input) => writeProjectLook(get(slug).repoPath, input, get(slug).title).after
   };
 }
 
@@ -142,6 +145,14 @@ describe("loop source", () => {
       }
       const running = loop.projects.find((p) => p.tasks.some((t) => t.status === "running"));
       if (running) await expect(app.moveProject!(running.slug, { repoPath: "/elsewhere" })).rejects.toMatchObject({ code: "conflict" });
+      // Look writes the room's theme.json; the room (project and portfolio reads) wears it at once.
+      const brand = await app.setTheme!("ppn", { accent: "#a43fa0", mark: "🚀" });
+      expect(brand).toMatchObject({ accent: "#a43fa0", mark: { kind: "emoji", value: "🚀" } });
+      expect((await app.project("ppn")).brand).toMatchObject({ accent: "#a43fa0", mark: { kind: "emoji", value: "🚀" } });
+      expect((await app.portfolio()).projects.find((p) => p.slug === "ppn")?.brand?.accent).toBe("#a43fa0");
+      for (const bad of [{ accent: "purple", mark: "" }, { accent: "#a43fa0" }, { accent: "#a43fa0", mark: "ab" }]) {
+        await expect(app.setTheme!("ppn", bad as never)).rejects.toMatchObject({ code: "invalid" });
+      }
     } finally {
       server.close();
     }

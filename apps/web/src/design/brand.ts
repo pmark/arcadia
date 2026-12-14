@@ -93,8 +93,14 @@ export function deriveBrand(brand: Pick<Brand, "accent" | "tintAlpha">): BrandVa
   const tint = Math.min(TINT_ALPHA_MAX, Math.max(0, brand.tintAlpha ?? 0));
   const ink = (fill: RGB) => (contrast(WHITE, fill) >= contrast(INK_DARK, fill) ? WHITE : INK_DARK);
 
-  const lightAccent = walkTo(accent, PANEL_LIGHT, 3, "darker");
-  const darkAccent = walkTo(accent, PANEL_DARK, 3, "lighter");
+  // A mid-tone fill can sit where neither white nor near-black text reaches
+  // 4.5:1 on it (#008774: 4.45). Walk it further the same way (darker in
+  // light, lighter in dark), which keeps its contrast with the panel, until
+  // its ink passes.
+  const filled = (fill: RGB, direction: "darker" | "lighter"): RGB =>
+    contrast(ink(fill), fill) >= 4.5 ? fill : direction === "darker" ? walkTo(fill, WHITE, 4.5, "darker") : walkTo(fill, INK_DARK, 4.5, "lighter");
+  const lightAccent = filled(walkTo(accent, PANEL_LIGHT, 3, "darker"), "darker");
+  const darkAccent = filled(walkTo(accent, PANEL_DARK, 3, "lighter"), "lighter");
   const rgba = (c: RGB, a: number) => `rgb(${c.map((x) => Math.round(x * 255)).join(" ")} / ${a})`;
   const set = (a: RGB, text: RGB) => ({
     "--scope-accent": rgbToHex(a),
@@ -119,7 +125,7 @@ export function brandStyle(brand: Brand | null): Record<string, string> | undefi
 }
 
 /** Status hues (light scheme) the build warns about when an accent sits near one. */
-const STATUS_HUES: Record<string, string> = {
+export const STATUS_HUES: Record<string, string> = {
   done: "#1f9d5a",
   working: "#2f7fd8",
   attention: "#b5750a",

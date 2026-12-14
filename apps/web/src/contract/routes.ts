@@ -295,6 +295,18 @@ export const ROUTES = {
       return s.moveProject(p(pr, "slug"), input);
     }
   },
+  setTheme: {
+    method: "POST",
+    path: "/projects/:slug/theme",
+    call: (s, pr, _q, b) => {
+      if (!s.setTheme) throw new OperatorError("unavailable", SETTINGS_OFF);
+      const body = (b ?? {}) as Record<string, unknown>;
+      const { accent, mark } = body;
+      if (typeof accent !== "string" || !/^#[0-9a-f]{6}$/i.test(accent)) throw new OperatorError("invalid", "accent must be a #rrggbb colour");
+      if (typeof mark !== "string" || mark.length > 32) throw new OperatorError("invalid", "mark must be one emoji or empty");
+      return s.setTheme(p(pr, "slug"), { accent, mark });
+    }
+  },
   folders: {
     method: "GET",
     path: "/folders",

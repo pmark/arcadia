@@ -556,6 +556,18 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (input.memoryIndex) p.memoryIndex = input.memoryIndex.trim();
       return wait({ repoPath: p.repoPath, memoryIndex: p.memoryIndex });
     },
+    setTheme: (slug, input) => {
+      const p = get(slug);
+      const accent = input.accent.trim().toLowerCase();
+      const mark = input.mark.trim();
+      if (!/^#[0-9a-f]{6}$/.test(accent)) return Promise.reject(new OperatorError("invalid", "Pick a colour, written #rrggbb."));
+      if (markIssue(mark)) return Promise.reject(new OperatorError("invalid", "A mark is one emoji."));
+      const was = brands.get(slug);
+      // As the host does: the tint the theme had stays; an empty mark is the name's first letter.
+      const next: Brand = { name: p.title, accent, tintAlpha: was?.tintAlpha ?? 0.06, mark: { kind: "emoji", value: mark || p.title.charAt(0).toUpperCase() } };
+      brands.set(slug, next);
+      return wait(next);
+    },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
     brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
