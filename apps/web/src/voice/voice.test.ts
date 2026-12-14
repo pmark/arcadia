@@ -50,6 +50,33 @@ describe("grammar", () => {
     expect(parse(said, projects)).toEqual(want);
   });
 
+  it.each([
+    ["show it on the big screen", "stage"],
+    ["Show on big screen", "stage"],
+    ["put this on the TV", "stage"],
+    ["on the laptop", "stage"],
+    ["big screen", "stage"],
+    ["send it back to the big screen", "stage"],
+    ["bring it to my phone", "phone"],
+    ["Bring to phone", "phone"],
+    ["on my phone", "phone"],
+    ["show it here", "here"],
+    ["bring it back here", "here"],
+    ["show here", "here"],
+    ["put it on the other screen", "other"],
+    ["switch screens", "other"]
+  ])("moves the view: %s", (said, to) => {
+    expect(parse(said, projects)).toEqual({ kind: "move-view", to });
+  });
+
+  it.each([
+    ["show me midi opener", { kind: "go", target: { kind: "project", slug: "midi-opener" } }],
+    ["take me to ppn", { kind: "go", target: { kind: "project", slug: "ppn" } }],
+    ["open the remote", { kind: "go", target: { kind: "remote" } }]
+  ])("still goes places: %s", (said, want) => {
+    expect(parse(said, projects)).toEqual(want);
+  });
+
   it("keeps the operator's casing for a new task", () => {
     expect(parse("Add a task: Export invoices as PDF", projects)).toEqual({ kind: "add-task", text: "Export invoices as PDF", slug: null });
   });

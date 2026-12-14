@@ -113,6 +113,12 @@ describe("shared session", () => {
     });
   });
 
+  it("carries held only when it is exactly true (Bring to phone)", () => {
+    const focus = { hash: "#/p/ppn", cardId: null, label: "PPN" };
+    expect(checkSessionInput({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: true })).toEqual({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: true });
+    expect(checkSessionInput({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: "yes" })).toEqual({ kind: "focus", device: "x", role: "remote", focus, follow: true });
+  });
+
   it("rejects bad input", async () => {
     expect(checkSessionInput({ kind: "focus", device: "x", role: "stage", focus: { hash: "javascript:alert(1)", cardId: null, label: "" } })).toMatch(/app route/);
     expect(checkSessionInput({ kind: "caption", device: "../etc", role: "stage", who: "said", text: "hi" })).toMatch(/device/);

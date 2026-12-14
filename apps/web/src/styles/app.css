@@ -1853,6 +1853,18 @@ main[data-labs] {
   gap: var(--space-gap-tight);
 }
 
+/* "Show on big screen" and "Bring to phone" (docs/design/two-screen/README.md §3.2, §4.4). */
+.handoff-bar {
+  margin-block-end: var(--space-gap-tight);
+  padding-block: var(--space-gap-tight);
+}
+.held {
+  align-items: center;
+  justify-content: center;
+  min-height: 50vh;
+  text-align: center;
+}
+
 /* ---------- PR flow: the floating merge button and its sheet ---------- */
 /* Modelled on Mission Control's floating "What's possible" pill; see MergeDock.tsx. */
 /* Under its open sheet the button stays mounted (focus returns to it) but is not drawn. */

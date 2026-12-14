@@ -26,6 +26,7 @@ import { openCompanion } from "../client/talk.tsx";
 import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
+import { useHandoff } from "../client/handoff.ts";
 import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
 import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { startRefusal } from "../design/plans.ts";
@@ -113,6 +114,8 @@ function Voice({ children }: { children: ReactNode }) {
   const place = usePlace();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const session = useSession();
+  // "Show it on the big screen" and "bring it to my phone": the same verbs as the buttons.
+  const handoff = useHandoff();
 
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState("");
@@ -452,6 +455,10 @@ function Voice({ children }: { children: ReactNode }) {
           window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "map" }));
         }
         return say(t.tab === "talk" ? "Conversation." : t.tab === "map" ? "Plans." : t.tab === "docs" ? "Docs." : "Crew.");
+      }
+      case "move-view": {
+        const said = handoff.move(cmd.to);
+        return say(said, said.startsWith("Pair") || said.startsWith("It's already") || said.startsWith("The shared") ? "refused" : undefined);
       }
       case "ask-about": {
         // An open step or task sheet answers by opening its ask box (InlineAsk); otherwise the companion opens.

@@ -136,10 +136,16 @@ function Enter({ code }: { code: string | null }) {
     acceptPairing(digits)
       .then((pair) => {
         setState({ kind: "paired", pair });
-        setTimeout(() => go({ name: "remote" }), 1200);
       })
       .catch((e: Error) => setState({ kind: "failed", message: e.message }));
   };
+  // Paired: this phone becomes the remote (two-screen §4.2), unless the operator has moved on meanwhile.
+  const paired = state.kind === "paired";
+  useEffect(() => {
+    if (!paired) return;
+    const t = setTimeout(() => go({ name: "remote" }), 1200);
+    return () => clearTimeout(t);
+  }, [paired]);
   useEffect(() => {
     if (code && !tried.current) {
       tried.current = true;

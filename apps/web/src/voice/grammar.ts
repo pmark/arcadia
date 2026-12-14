@@ -35,6 +35,8 @@ export type Command =
   | { kind: "start-plan"; name: string | null; slug: string | null }
   | { kind: "tell"; text: string }
   | { kind: "go"; target: Target }
+  /** "Show it on the big screen", "bring it to my phone", "show it here" (client/handoff.ts): move the current view between paired screens. */
+  | { kind: "move-view"; to: "stage" | "phone" | "here" | "other" }
   /** Open or fold the floating companion (components/Companion.tsx). */
   | { kind: "companion"; open: boolean }
   /** "Ask about this": the open step or task's ask box, else the companion. */
@@ -220,6 +222,9 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     return { kind: "start-plan", name, slug };
   }
 
+  const moved = moveView(t);
+  if (moved) return moved;
+
   if (/^(?:new|start|make|create|add)(?: a)?(?: new)? project$/.test(t)) return { kind: "go", target: { kind: "new-project" } };
 
   if (/^(?:ask|question) (?:about )?(?:this|that|this step|this task|this card)$/.test(t)) return { kind: "ask-about" };
@@ -234,6 +239,19 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (target) return { kind: "go", target };
 
   return { kind: "unknown", text: raw };
+}
+
+const STAGE_WORDS = "(?:big screen|large screen|tv|television|telly|laptop|computer|mac|desktop|monitor|stage)";
+const MOVE_VERB = "(?:show|put|move|send|throw|cast|bring|take|open)";
+const WHAT = "(?: (?:it|this|that|the view|this view|the screen|everything))?";
+
+/** "Show it on the big screen", "on the TV", "bring it to my phone", "bring it here", "show here", "the other screen". */
+function moveView(t: string): Command | null {
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto|up on)(?: the| my)? |(?:on|to)(?: the| my)? )?${STAGE_WORDS}$`).test(t)) return { kind: "move-view", to: "stage" };
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto)(?: the| my)? |(?:on|to)(?: the| my)? )?phone$`).test(t)) return { kind: "move-view", to: "phone" };
+  if (new RegExp(`^${MOVE_VERB}${WHAT}(?: back)? (?:here|to me|over here)$`).test(t)) return { kind: "move-view", to: "here" };
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto)(?: the)? )?other screen$|^(?:switch|swap) screens$`).test(t)) return { kind: "move-view", to: "other" };
+  return null;
 }
 
 function place(phrase: string, projects: ProjectName[]): Target | null {
@@ -263,4 +281,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what needs me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what needs me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

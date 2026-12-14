@@ -2,7 +2,8 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useRead } from "./client/data.tsx";
-import { href, usePlace, type Place } from "./client/router.ts";
+import { href, usePlace } from "./client/router.ts";
+import { placeLabel, setHeld, useFollowStage, useHandoff, useHeld } from "./client/handoff.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
 import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
 import { ActivityTicker, useCardAnnouncements } from "./components/Activity.tsx";
@@ -80,6 +81,11 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
   useMessageAnnouncements(portfolio.data ?? null);
+  // "Show on big screen" and "Bring to phone" (client/handoff.ts): a held big screen shows where the view went.
+  const handoff = useHandoff();
+  const heldView = useHeld();
+  const holding = handoff.side === "stage" && heldView ? heldView : null;
+  const asRemote = handoff.side === "remote";
 
   return (
     <>
@@ -91,7 +97,10 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
-            {calm ? (
+            {asRemote && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
+            {holding ? (
+              <Held label={holding.label} />
+            ) : calm ? (
               <Zen />
             ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} />
@@ -123,7 +132,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           </aside>
         )}
         {(labs || paired) && <CaptionDock />}
-        {(labs || paired) && <StageSync portfolio={portfolio.data ?? null} />}
+        {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
+        {asRemote && <FollowStage />}
       </Scope>
     </>
   );
@@ -237,6 +247,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}
+      <BringToPhoneButton phone={phone} />
       <PairChip phone={phone} />
       {phone ? <MoreMenu labs={labs} update={update} /> : <SchemeSwitch />}
     </div>
@@ -495,21 +506,6 @@ function SchemeChoice() {
   );
 }
 
-/** Where a device is, in words, for the other devices in the session. */
-function placeLabel(place: Place, portfolio: PortfolioT | null): string {
-  if (place.name === "portfolio") return "the portfolio";
-  if (place.name === "new") return "a new project";
-  if (place.name === "remote") return "the remote";
-  if (place.name === "pair") return "pairing";
-  if (place.name === "learned") return "what Arcadia has learned";
-  if (place.name === "lab") return "the Lab";
-  if (place.name === "velocity") return "the portfolio's velocity";
-  if (place.name === "board") return "the Focus Board";
-  const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
-  if (place.sheet) return `${title}, a ${place.sheet.kind}`;
-  return place.tab === "map" ? title : `${title}, ${place.tab}`;
-}
-
 /**
  * The stage's half of the shared session (UX-VISION.md §7): tell the other
  * devices what this screen shows, and go where the phone asks ("Show on the
@@ -523,15 +519,25 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
   const hash = href(place);
   const label = placeLabel(place, portfolio);
   const focusCard = voice?.focusCardId ?? null;
+  const held = useHeld();
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
 
+  // The stage's own navigation while it holds takes the view back here.
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  useEffect(() => {
+    if (heldRef.current && heldRef.current.hash !== hash) setHeld(null);
+  }, [hash]);
+
   useEffect(() => {
     if (!live || place.name === "remote") return;
-    sessionRef.current?.publishFocus({ hash, cardId: focusCard, label }, false);
-  }, [live, hash, focusCard, label, place.name]);
+    // While it holds, the phone has the view: say which, so "Show on big screen" from the remote brings it back.
+    if (held) sessionRef.current?.publishFocus(held, false, true);
+    else sessionRef.current?.publishFocus({ hash, cardId: focusCard, label }, false);
+  }, [live, hash, focusCard, label, place.name, held]);
 
   const isRemote = place.name === "remote";
   useEffect(() => {
@@ -542,9 +548,81 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
       const me = sessionRef.current?.me ?? "";
       const mine = rememberedPairs().filter((p) => p.stage.device === me);
       if (mine.length > 0 && !mine.some((p) => p.remote.device === ev.device)) return;
+      // "Bring to phone" from a paired phone: the view is on the phone now, and this screen holds (two-screen §4.4).
+      if (ev.held) {
+        if (mine.length > 0) setHeld(ev.focus);
+        return;
+      }
+      setHeld(null);
       if (ev.focus.cardId) voiceRef.current?.setFocusCardId(ev.focus.cardId);
       if (window.location.hash !== ev.focus.hash) window.location.hash = ev.focus.hash.slice(1);
     });
   }, [live, isRemote]);
   return null;
+}
+
+/** The phone follows its big screen's moves of the view (client/handoff.ts). */
+function FollowStage() {
+  useFollowStage();
+  return null;
+}
+
+/** On a paired phone, over a place it shows on its own: the one way to send it to the big screen. */
+function ShowOnBigScreenBar() {
+  const handoff = useHandoff();
+  const voice = useVoice();
+  return (
+    <div className="handoff-bar panel row" role="group" aria-label="Big screen">
+      <span className="t-small grow">{handoff.other ? `On this phone. ${handoff.other.name} is your big screen.` : "On this phone."}</span>
+      <button type="button" className="btn" onClick={() => {
+        const said = handoff.move("stage");
+        voice?.say(said);
+      }}>
+        Show on big screen <span aria-hidden="true">↑</span>
+      </button>
+    </div>
+  );
+}
+
+/** The big screen while the phone has the view (two-screen §4.4): calm, one sentence, and the way back. */
+function Held({ label }: { label: string }) {
+  const handoff = useHandoff();
+  const voice = useVoice();
+  const phone = handoff.other?.name ?? "your phone";
+  return (
+    <section className="held stack" aria-labelledby="held-title">
+      <p id="held-title" className="t-heading row">
+        <StatusGlyph status="waiting" size="lg" />
+        <span>
+          Now on {phone}: {label}.
+        </span>
+      </p>
+      <p className="t-small">Say “show it on the big screen” or press Show here.</p>
+      <div>
+        <button type="button" className="btn" onClick={() => {
+        const said = handoff.move("stage");
+        voice?.say(said);
+      }}>
+          Show here
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** On a paired big screen: hand the view to the phone (two-screen §3.2). */
+function BringToPhoneButton({ phone }: { phone: boolean }) {
+  const handoff = useHandoff();
+  const voice = useVoice();
+  if (handoff.side !== "stage" || handoff.viewOn !== "stage") return null;
+  const name = `Bring to ${handoff.other?.name ?? "phone"}`;
+  return (
+    <button type="button" className="btn btn-quiet" aria-label={name} title={name} onClick={() => {
+        const said = handoff.move("phone");
+        voice?.say(said);
+      }}>
+      <span aria-hidden="true">↓</span>
+      {!phone && <span>Bring to phone</span>}
+    </button>
+  );
 }
