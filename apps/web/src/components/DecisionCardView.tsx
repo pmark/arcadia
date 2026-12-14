@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DecisionCard, Persona, PlainAsk, ProjectSummary } from "../contract/operator.ts";
+import type { DecisionCard, FixIt, Persona, PlainAsk, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
@@ -10,6 +10,8 @@ import { CardEvidence } from "./CardEvidence.tsx";
 import { openCompanion } from "../client/talk.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "./Markdown.tsx";
+import { CopyBlock } from "./CopyBlock.tsx";
+import { settingsHref } from "../design/settingsRows.ts";
 
 /** Longer than about one sentence, a card's body is a record: folded behind "Read the full record". */
 const SHORT_BODY = 160;
@@ -61,6 +63,17 @@ export function DecisionCardView({
   // DESIGN.md §6.4: up to four options. If the loop sends more, keep the
   // recommended one in view; the rest stay reachable behind "More".
   const [more, setMore] = useState(false);
+  // A broken setup: no options and no Answer; Arcadia closes it when its check passes.
+  if (card.kind === "fix-it" && card.fixIt) {
+    const view = <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
+    return project ? (
+      <Scope kind="project" brand={project.brand}>
+        {view}
+      </Scope>
+    ) : (
+      view
+    );
+  }
   const recommended = card.options.find((o) => o.id === card.recommended);
   const firstFour = card.options.slice(0, 4);
   const shown = more ? card.options : recommended && !firstFour.includes(recommended) ? [...card.options.slice(0, 3), recommended] : firstFour;
@@ -303,6 +316,90 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * A fix-it card (docs/design/fix-it-cards/README.md): a crimson ✕ and what
+ * broke, chips for what it blocks, exactly one action (a copyable step, a link
+ * to its Settings row, or an outside link) and a footer naming the check that
+ * will close it. Sealed by Arcadia, it shows the green circle and "Fixed: …".
+ */
+export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
+  const qid = `card-q-${card.id}`;
+  const sealed = !!card.answer;
+  const action = fixIt.action;
+  const checked = new Date(fixIt.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const sentence = `Fix-it. ${card.title}. Blocks ${fixIt.blocks.join(", ")}. ${
+    action.kind === "copy" ? `${action.lead} run: ${action.text}.` : `${action.label}.`
+  } Closes itself when ${fixIt.closesWhen}.`;
+  return (
+    <article
+      className="panel card stack fix-it"
+      data-kind="fix-it"
+      data-check={fixIt.check}
+      data-sealed={sealed ? "" : undefined}
+      role="region"
+      aria-labelledby={qid}
+      aria-description={sealed ? undefined : sentence}
+    >
+      <div className="row">
+        <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
+        {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
+        <h3 id={qid} className="t-heading grow">
+          {sealed ? card.answer?.note ?? card.title : card.title}
+        </h3>
+        <span className="t-label">Fix-it · setup</span>
+      </div>
+      {!sealed && (
+        <>
+          <div className="row-tight fix-it-blocks">
+            <span className="t-label">Blocks</span>
+            <ul className="row-tight" aria-label="What it blocks">
+              {fixIt.blocks.map((b) => (
+                <li key={b} className="fix-it-chip t-small">
+                  <span aria-hidden="true">■ </span>
+                  {b}
+                  <span className="sr-only"> (blocked)</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {action.kind === "copy" ? (
+            <div className="stack fix-it-action">
+              <p className="t-small">{action.lead}</p>
+              <CopyBlock text={action.text} />
+            </div>
+          ) : action.kind === "settings" ? (
+            <a className="btn btn-answer fix-it-action" href={settingsHref(card.project, action.row, action.field)}>
+              {action.label} ›
+            </a>
+          ) : (
+            <a className="btn btn-answer fix-it-action" href={action.url} target="_blank" rel="noreferrer">
+              {action.label} ›
+            </a>
+          )}
+        </>
+      )}
+      <p className="t-small fix-it-footer">
+        {sealed ? (
+          <>Closed by Arcadia: its check passed · <time dateTime={card.answer!.answeredAt}>{new Date(card.answer!.answeredAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time></>
+        ) : (
+          <>
+            Closes itself when {fixIt.closesWhen} · checked <time dateTime={fixIt.checkedAt}>{checked}</time>
+          </>
+        )}
+      </p>
+      <details className="record">
+        <summary className="t-small">Details</summary>
+        <p className="t-small">
+          Check: <code>{fixIt.command}</code>
+        </p>
+        {fixIt.output && <pre className="t-small">{fixIt.output}</pre>}
+        <p className="t-small">First seen <time dateTime={fixIt.firstSeenAt}>{new Date(fixIt.firstSeenAt).toLocaleString()}</time></p>
+        {action.kind === "copy" && <p className="t-small">This is a step for you, not a button: Arcadia never sees your password or opens your Mac to the network itself.</p>}
+      </details>
+    </article>
   );
 }
 

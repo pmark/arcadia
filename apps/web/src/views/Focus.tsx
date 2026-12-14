@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
 import { useRead, useSource, useWrite } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
@@ -670,7 +671,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
           const to = href({ name: "board", step: null, focus: { kind: "card", id: c.id } });
           return (
             <li key={c.id} className="step-row compact">
-              <StatusGlyph status={c.kind === "failed" ? "failed" : "attention"} size="md" />
+              <StatusGlyph status={c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention"} size="md" />
               <a className="step-main" href={to} aria-label={`Answer: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
@@ -988,7 +989,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
       {action}
       {error && (
         <p className="t-small step-error" role="alert">
-          <StatusGlyph status="failed" size="sm" /> {error.message}
+          <StatusGlyph status="failed" size="sm" /> {error.message} <SettingsFix slug={step.project} message={error.message} />
         </p>
       )}
     </div>

@@ -12,6 +12,7 @@
 import { causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
+import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
@@ -39,6 +40,12 @@ export interface TickDeps {
    * pending: dependents never start on an unmerged change.
    */
   mergeCheck?: MergeCheck;
+  /**
+   * The host's setup checks (fixIt.ts hostFixItChecks). Each tick a failing
+   * check raises or updates one fix-it card and a passing one closes it.
+   * Absent: no setup is checked.
+   */
+  fixItChecks?: () => Promise<FixItResult[]>;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -71,6 +78,8 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   if (gate.state === "disabled") return { gate: "disabled", reason: gate.reason, projects: [], batch: null };
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
   const reports: ProjectTickReport[] = [];
+  // The checks run commands (seconds each), so they run before the lock; their results are applied under it.
+  const setup = await setupChecks(deps);
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
@@ -93,6 +102,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
+    applySetupChecks(deps, setup, now());
     batch = takeDigest(deps, now);
   } finally {
     release();
@@ -871,6 +881,24 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   return reports;
 }
 
+async function setupChecks(deps: TickDeps): Promise<FixItResult[]> {
+  if (!deps.fixItChecks) return [];
+  try {
+    return await deps.fixItChecks();
+  } catch (error) {
+    // A check that couldn't run opens and closes nothing; the tick goes on.
+    process.stderr.write(`Setup checks failed: ${(error as Error).message}\n`);
+    return [];
+  }
+}
+
+/** Fix-it cards follow the checks. A new one is filed under the first project: setup is the whole host's. */
+function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date): void {
+  const home = deps.store.listProjectSlugs()[0];
+  if (!results.length || !home) return;
+  deps.store.updateCards((file) => syncFixIts(file, home, results, at));
+}
+
 /**
  * Batches pending cards into a digest, at most one per the config's window.
  * A new question for the operator (an unanswered needs-you card) doesn't wait
@@ -881,7 +909,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
   return deps.store.updateCards((file) => {
     const last = file.batches.at(-1);
-    const asks = file.cards.some((card) => card.batchId === null && card.kind === "needs-you" && card.answer === null);
+    // A broken setup pings like a question: at once, not at the window.
+    const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it") && card.answer === null);
     if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
     return batchPending(file, now());
   });

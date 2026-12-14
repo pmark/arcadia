@@ -97,7 +97,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
     const titleOf = (s: string) => portfolio.data?.projects.find((p) => p.slug === s)?.title ?? s;
     for (const c of cards.data ?? []) {
       if (!needsYouNow(c)) continue;
-      out.push({ id: `card-${c.id}`, label: c.title, where: `${titleOf(c.project)} · card`, status: c.kind === "failed" ? "failed" : "attention", place: { name: "project", slug: c.project, tab: "map", sheet: null }, cardId: c.id });
+      out.push({ id: `card-${c.id}`, label: c.title, where: `${titleOf(c.project)} · card`, status: c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention", place: { name: "project", slug: c.project, tab: "map", sheet: null }, cardId: c.id });
     }
     for (const p of portfolio.data?.projects ?? []) {
       out.push({ id: `p-${p.slug}`, label: p.title, where: "Project", status: p.health, place: { name: "project", slug: p.slug, tab: "map", sheet: null } });

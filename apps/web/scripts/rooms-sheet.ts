@@ -1,0 +1,119 @@
+/**
+ * From design/rooms.ts, writes each room's theme file and mark
+ * (docs/design/themes/<slug>.theme.json, marks/<slug>.svg) and
+ * docs/design/prototypes/rooms.html: every room's colour, mark and sky, in
+ * light and dark, with each pair's worst contrast over the room's own sky.
+ * Regenerate after changing a room:
+ *   cd apps/web && node --import tsx scripts/rooms-sheet.ts
+ */
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { skyAt, type RGB as Rgb255 } from "../src/sky/sol-phase.ts";
+import { TINT_ALPHA_MAX, contrast, deriveBrand, hexToRgb } from "../src/design/brand.ts";
+import { ROOM_SKIES, ROOM_THEMES, roomSkyTable } from "../src/design/rooms.ts";
+
+type RGB = [number, number, number];
+const here = dirname(fileURLToPath(import.meta.url));
+const docs = join(here, "../../../docs/design");
+const tok = (f: string) => JSON.parse(readFileSync(join(docs, "tokens", f), "utf8")).color;
+const L = tok("base.tokens.json");
+const D = { ...L, ...tok("base.dark.tokens.json") };
+const get = (scheme: "light" | "dark", g: string, r: string) => {
+  const v = ((scheme === "dark" ? D : L)[g] ?? L[g])[r].$value;
+  return { hex: v.hex as string, alpha: (v.alpha ?? 1) as number };
+};
+const hex = (c: Rgb255) => `#${c.map((x) => Math.round(x).toString(16).padStart(2, "0")).join("")}`;
+const over = (top: RGB, a: number, under: RGB): RGB => top.map((c, i) => c * a + under[i] * (1 - a)) as RGB;
+
+function worst(slug: string, scheme: "light" | "dark", fg: RGB): number {
+  const room = ROOM_THEMES[slug];
+  const accent = hexToRgb(deriveBrand(room)[scheme]["--scope-accent"]);
+  const tint = Math.min(TINT_ALPHA_MAX, room.tintAlpha ?? 0);
+  let min = Infinity;
+  for (let i = 0; i <= 200; i += 1) {
+    for (const c of skyAt(i / 200, scheme === "dark", roomSkyTable(room.sky))) {
+      for (const s of ["panel", "raised"]) {
+        const { hex: h, alpha } = get(scheme, "surface", s);
+        min = Math.min(min, contrast(fg, over(accent, tint, over(hexToRgb(h), alpha, c.map((x) => x / 255) as RGB))));
+      }
+    }
+  }
+  return min;
+}
+
+function card(slug: string, scheme: "light" | "dark"): string {
+  const room = ROOM_THEMES[slug];
+  const v = deriveBrand(room)[scheme];
+  const dark = scheme === "dark";
+  const table = roomSkyTable(room.sky);
+  const [z, m, h] = skyAt(0.5, dark, table).map(hex);
+  const band = Array.from({ length: 25 }, (_, i) => `${hex(skyAt(i / 24, dark, table)[1])} ${((i / 24) * 100).toFixed(1)}%`).join(", ");
+  const panel = get(scheme, "surface", "panel");
+  const ink = get(scheme, "ink", "primary").hex;
+  const muted = get(scheme, "ink", "muted").hex;
+  const d = room.mark.kind === "path" ? room.mark.d : "";
+  const r = (fg: string) => worst(slug, scheme, hexToRgb(fg)).toFixed(2);
+  const button = contrast(hexToRgb(v["--scope-accent-ink"]), hexToRgb(v["--scope-accent"])).toFixed(2);
+  return `
+  <figure class="room" style="background: linear-gradient(${z}, ${m} 55%, ${h})">
+    <div class="panel" style="background: ${panel.hex}${Math.round(panel.alpha * 255).toString(16)}; color: ${ink}; box-shadow: inset 0 -3px 0 ${v["--scope-accent"]}">
+      <div class="head">
+        <svg viewBox="0 0 24 24" width="48" height="48" role="img" aria-label="${room.name}" style="color: ${v["--scope-accent-text"]}"><path fill="currentColor" fill-rule="evenodd" d="${d}"/></svg>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" style="color: ${v["--scope-accent-text"]}"><path fill="currentColor" fill-rule="evenodd" d="${d}"/></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="color: ${v["--scope-accent-text"]}"><path fill="currentColor" fill-rule="evenodd" d="${d}"/></svg>
+        <div><b>${room.name}</b> <span style="color: ${v["--scope-accent-text"]}">room</span><br><small style="color: ${muted}">${scheme} · sky: ${ROOM_SKIES[room.sky].name}</small></div>
+      </div>
+      <button style="background: ${v["--scope-accent"]}; color: ${v["--scope-accent-ink"]}">Start the plan</button>
+      <table>
+        <tr><td>accent ${v["--scope-accent"]}</td><td>edge ${r(v["--scope-accent"])}:1</td></tr>
+        <tr><td>accent-text ${v["--scope-accent-text"]}</td><td>${r(v["--scope-accent-text"])}:1</td></tr>
+        <tr><td>button ink ${v["--scope-accent-ink"]}</td><td>${button}:1</td></tr>
+        <tr><td>ink muted ${muted}</td><td>${r(muted)}:1</td></tr>
+      </table>
+    </div>
+    <div class="sol" style="background: linear-gradient(90deg, ${band})" title="One sol, midnight to midnight"></div>
+  </figure>`;
+}
+
+const rows = Object.keys(ROOM_THEMES)
+  .map((slug) => `<section><h2>${ROOM_THEMES[slug].name}</h2><p>${ROOM_SKIES[ROOM_THEMES[slug].sky].says}</p><div class="pair">${card(slug, "light")}${card(slug, "dark")}</div></section>`)
+  .join("\n");
+
+const html = `<!doctype html>
+<!-- Generated by apps/web/scripts/rooms-sheet.ts from apps/web/src/design/rooms.ts. Do not edit. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rooms: each Project's colour, mark and sky</title>
+<style>
+  body { margin: 0; padding: 24px; background: #171b2e; color: #f4efe9; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 24px 0 0; } p { margin: 2px 0 8px; color: #c9c0b7; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .room { margin: 0; padding: 28px 20px 0; border-radius: 20px; overflow: hidden; }
+  .panel { border-radius: 20px; padding: 16px; }
+  .head { display: flex; align-items: center; gap: 10px; }
+  button { margin: 12px 0; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; font: 600 15px system-ui; }
+  table { font: 12px ui-monospace, monospace; border-collapse: collapse; width: 100%; }
+  td { padding: 1px 0; } td + td { text-align: right; }
+  .sol { height: 14px; margin: 20px -20px 0; }
+</style></head><body>
+<h1>Rooms: each Project's colour, mark and sky</h1>
+<p>Each card is the room at noon; the band under it is one sol, midnight to midnight. Ratios are the worst over the room's own sky all sol long, on the panel and raised surfaces with the room's tint. Design: docs/design/themes/README.md.</p>
+${rows}
+</body></html>
+`;
+writeFileSync(join(docs, "prototypes/rooms.html"), html);
+
+for (const [slug, room] of Object.entries(ROOM_THEMES)) {
+  const components = hexToRgb(room.accent).map((x) => Math.round(x * 10000) / 10000);
+  const brand: Record<string, unknown> = { accent: { $value: { colorSpace: "srgb", components, hex: room.accent } } };
+  if (room.tintAlpha) brand.tint = { $value: { colorSpace: "srgb", components, hex: room.accent, alpha: room.tintAlpha } };
+  const theme = {
+    $description: `${room.name}'s room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/${slug}.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).`,
+    $extensions: { "com.arcadia.brand": { scope: "project", mark: `marks/${slug}.svg`, name: room.name, sky: room.sky } },
+    color: { $type: "color", brand }
+  };
+  writeFileSync(join(docs, "themes", `${slug}.theme.json`), `${JSON.stringify(theme, null, 2)}\n`);
+  const d = room.mark.kind === "path" ? room.mark.d : "";
+  writeFileSync(join(docs, "themes/marks", `${slug}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="${room.name}">\n  <path fill="currentColor" fill-rule="evenodd" d="${d}"/>\n</svg>\n`);
+}
+console.log("wrote docs/design/prototypes/rooms.html and docs/design/themes");

@@ -576,6 +576,22 @@ a {
   border-left-color: var(--color-line-strong);
   background: var(--color-surface-panel);
 }
+/* A fix-it card keeps the amber edge (only the operator can fix it); what it blocks are violet chips. */
+.fix-it-blocks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+.fix-it-chip {
+  color: var(--color-status-blocked);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-gap-related);
+}
+.fix-it .fix-it-action {
+  justify-self: start;
+}
 .options {
   display: grid;
   gap: var(--space-gap-related);
@@ -1784,6 +1800,27 @@ main[data-labs] {
 }
 .remote-places {
   grid-template-columns: 1fr;
+}
+/* Where replies are read aloud: two large radio targets. */
+.remote-speak {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-group);
+}
+.remote-speak legend {
+  padding: 0;
+  margin-bottom: var(--space-gap-tight);
+  color: var(--color-ink-muted);
+}
+.remote-speak label {
+  min-height: var(--size-target-min);
+  align-items: center;
+}
+.remote-speak p {
+  flex-basis: 100%;
 }
 .remote-place {
   width: 100%;
@@ -5336,4 +5373,151 @@ button.crew-persona {
   display: inline-flex;
   align-items: center;
   gap: var(--space-gap-tight);
+}
+
+/* ---------- Settings (views/Settings.tsx): one line per row, opened in place ---------- */
+.settings-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-row {
+  padding: 0;
+}
+.settings-line {
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  gap: var(--space-gap-related);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-name {
+  flex: none;
+  font-weight: 600;
+}
+.settings-value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-ink-secondary);
+}
+.settings-mark[data-source="set"] {
+  color: var(--color-ink-secondary);
+}
+.settings-mark[data-source="follows"] {
+  color: var(--color-ink-muted);
+}
+.settings-body,
+.settings-saved,
+.settings-row > .settings-problem {
+  padding: 0 var(--space-inset-control) var(--space-inset-control);
+  margin: 0;
+}
+.settings-choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.settings-number .field {
+  width: 7em;
+}
+.settings-problem {
+  color: var(--color-status-failed);
+}
+/* Links into Settings from elsewhere (design/settings §5.4): Projects, a project's Settings foot, a refusal that names a rail. */
+.settings-home {
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  text-decoration: none;
+  color: inherit;
+}
+.settings-shared,
+.settings-fix {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+}
+.settings-fix {
+  white-space: nowrap;
+}
+
+/* ---------- Phone header and Focus line (2026-12-14) ---------- */
+/* The Focus line's link never breaks inside its words (it wrapped one letter a line). */
+.brief-link {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  /* Header: Back is the arrow alone (its name stays in aria-label), the places take what is left, and the tools never lay over them. */
+  .chrome {
+    gap: var(--space-gap-tight);
+    padding-inline: var(--space-gap-related);
+  }
+  .back-word {
+    display: none;
+  }
+  .back-button {
+    padding-inline: 0;
+    justify-content: center;
+  }
+  /* Clip what doesn't fit, but leave room for a 2px ring at a 2px offset around Back and the tabs. */
+  .places {
+    overflow: hidden;
+    padding: 4px;
+    margin: -4px;
+  }
+  .places .seg {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .places .seg .seg-item {
+    padding-inline: var(--space-gap-related);
+    min-width: 0;
+  }
+  /* Focus line: the switch on one row, the brief and the time on the next when they don't fit; a card's corners, not a pill's. */
+  .focus-header,
+  .panel.focus-header {
+    flex-wrap: wrap;
+    row-gap: 0;
+    border-radius: var(--radius-card);
+  }
+  .focus-header > .grow {
+    flex: 1 1 0;
+  }
+}
+@media (max-width: 700px) {
+  .focus-header .as-of {
+    margin-left: auto;
+  }
+}
+@media (max-width: 360px) {
+  /* The narrowest phones: Focus already goes home, so the home mark steps aside rather than crush the places. */
+  .places:has(.seg) .place-home {
+    display: none;
+  }
+  /* The mark's activity ping moves to a dot at the Focus tab's corner, so the host's work still shows. */
+  .places:has(.seg) .seg-item:first-child {
+    position: relative;
+  }
+  .places[data-busy]:has(.seg) .seg-item:first-child::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-start: 4px;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: var(--radius-round);
+    background: var(--color-mark-dot);
+    pointer-events: none;
+  }
+}
+@media (max-width: 360px) and (prefers-reduced-motion: no-preference) {
+  .places[data-busy]:has(.seg) .seg-item:first-child::before {
+    animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
+  }
 }

@@ -11,6 +11,7 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
+import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -263,6 +264,12 @@ export function registerLoopCommands(program: Command): void {
       if (!["draft", "approved", "paused", "done"].includes(status)) throw new Error(`Unknown plan status ${status}.`);
       const plan = api(options).setPlanStatus(slug, planId, status as PlanStatus);
       print(options, plan, () => [`Plan ${plan.id} is ${plan.status}.`]);
+    })());
+
+  common(loop.command("module <slug> <planId> <module>").description("Set the part of the project a plan works on (none to clear); plans on different parts run side by side"))
+    .action((slug: string, planId: string, module: string, options: Opts) => run(() => {
+      const plan = api(options).setPlanModule(slug, planId, module === "none" ? null : module);
+      print(options, plan, () => [`Plan ${plan.id} works on ${plan.moduleId ?? "no single part (it waits for other running plans)"}.`]);
     })());
 
   common(loop.command("task <slug> <planId> <title>").description("Add a task with criteria to a plan")
@@ -638,7 +645,13 @@ type WorkerOpts = { harness?: string; provider?: string; worker?: string };
 
 function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store" | "env" | "now"> {
   const launcher = workerLauncher(loopApi, options);
-  return { launcher, provider: options.provider ?? launcher.spendProvider, mergeCheck: githubMergeCheck, notify: digestNotifier(loopApi) };
+  return {
+    launcher,
+    provider: options.provider ?? launcher.spendProvider,
+    mergeCheck: githubMergeCheck,
+    notify: digestNotifier(loopApi),
+    fixItChecks: hostFixItChecks(() => loopApi.store.readConfig(), loopApi.store.stateDir)
+  };
 }
 
 /**
@@ -650,7 +663,12 @@ function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
   return async (batch, cards) => {
     const config = loopApi.store.readConfig();
     const workspace = config.discord.enabled ? discordWorkspace(process.env) : null;
-    const notify = loopDigestNotifier(config, { stateDir: loopApi.store.stateDir, workspace, log: (line) => process.stderr.write(`${line}\n`) });
+    const notify = loopDigestNotifier(config, {
+      stateDir: loopApi.store.stateDir,
+      workspace,
+      log: (line) => process.stderr.write(`${line}\n`),
+      roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
+    });
     if (notify) await notify(batch, cards);
   };
 }

@@ -8,7 +8,9 @@
  *   #/projects                 portfolio
  *   #/new                      New project: pick a folder, name it, theme it, make it
  *   #/p/:slug                  Project (conversation + map)
- *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity
+ *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity | settings
+ *   #/p/:slug/settings/:row[/:field]  one Settings row open (design/settingsRows.ts), optionally one field
+ *   #/settings[/:row[/:field]] the portfolio's Settings, shared by every project (design/settingsRows.ts)
  *   #/velocity                 the portfolio's velocity, and each Project's
  *   #/brief                    the morning brief: what needs the operator, and what happened overnight
  *   #/learned                  what Arcadia has learned, across the portfolio
@@ -26,14 +28,14 @@
  */
 import { useEffect, useState } from "react";
 
-export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity";
+export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
 export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "brief" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -49,6 +51,8 @@ export function parse(hash: string): Place {
   if (parts[0] === "lab" && parts.length === 1) return { name: "lab" };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
   if (parts[0] === "brief" && parts.length === 1) return { name: "brief" };
+  // Like a project's Settings, the row and field stay as written: the view says plainly when it has no such row.
+  if (parts[0] === "settings") return { name: "settings", row: parts[1] ?? null, field: (parts[1] && parts[2]) || null };
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
@@ -57,6 +61,8 @@ export function parse(hash: string): Place {
       const session = a === "task" && parts[4] === "session";
       return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };
     }
+    // Settings keeps the row and field as written: the view says plainly when a link names one it doesn't have.
+    if (a === "settings") return { name: "project", slug, tab: "settings", sheet: null, row: b ?? null, field: (b && parts[4]) || null };
     const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "library" || a === "history" || a === "velocity" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
@@ -82,8 +88,10 @@ export function href(place: Place): string {
   if (place.name === "lab") return "#/lab";
   if (place.name === "velocity") return "#/velocity";
   if (place.name === "brief") return "#/brief";
+  if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
+  if (place.tab === "settings" && place.row) return `${base}/settings/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;
 }
 

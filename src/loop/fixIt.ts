@@ -1,0 +1,278 @@
+/**
+ * Fix-it cards for broken setup (docs/design/fix-it-cards/README.md).
+ *
+ * Four host checks (Claude sign-in, GitHub token, ntfy, tailnet) run at each
+ * tick. A failing check raises one fix-it card, keyed `fixit:<check>`: what
+ * broke, what it blocks, and exactly one action. While that card is open a
+ * failing check only updates it, never raises a second. When the check passes,
+ * Arcadia closes the card itself; nobody answers it. A check that couldn't
+ * tell (a tool not installed, a timeout) changes nothing.
+ *
+ * Checks are words and exit codes only: no secret is read or shown, and the
+ * actions are steps the operator takes; this module never fixes anything.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { raiseCard } from "./cards.js";
+import { withFileLock, writeJsonAtomic, type CardsFile, type LoopConfig } from "./store.js";
+import type { DecisionCard, FixIt, FixItAction, FixItCheckId } from "./types.js";
+
+export const FIX_IT_KEY = "fixit:";
+
+/** What one check found. ok null: it couldn't tell, so nothing opens or closes. */
+export type FixItResult =
+  | { check: FixItCheckId; ok: true }
+  | { check: FixItCheckId; ok: false; cause: string; output: string; port?: number; bin?: string }
+  | { check: FixItCheckId; ok: null; output?: string };
+
+interface CardWords {
+  title: string;
+  blocks: string[];
+  action: FixItAction;
+  closesWhen: string;
+  command: string;
+}
+
+const IN_TERMINAL = "On your Mac, in Terminal:";
+const TAILNET_BLOCKS = ["the app on your phone", "links in pings"];
+const TAILNET_CLOSES = "Tailscale serves the app to your phone";
+const TAILNET_FIXED = "Fixed: your phone can reach the app";
+const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/** The card's words for a failing check. The tailnet's cause picks its one action. */
+export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWords {
+  switch (result.check) {
+    case "claude-signin":
+      return {
+        title: "Claude is signed out",
+        blocks: ["every worker", "the coordinator"],
+        action: { kind: "copy", lead: IN_TERMINAL, text: "claude auth login" },
+        closesWhen: "Claude says you're signed in",
+        command: "claude auth status"
+      };
+    case "github-token":
+      return {
+        title: "GitHub sign-in has expired",
+        blocks: ["new pull requests", "merges"],
+        action: { kind: "copy", lead: IN_TERMINAL, text: "gh auth login --web && gh auth setup-git" },
+        closesWhen: "GitHub accepts the sign-in",
+        command: "gh auth status"
+      };
+    case "ntfy":
+      return {
+        title: "Pings to your phone aren't arriving",
+        blocks: ["pings to your phone"],
+        action: { kind: "settings", label: "Fix ntfy", row: "push", field: "ntfy" },
+        closesWhen: "a ping goes through",
+        command: "the last ntfy send"
+      };
+    case "tailnet": {
+      const bin = result.bin ?? TAILSCALE_APP;
+      const port = result.port ?? 443;
+      const command = `${bin} status --json; ${bin} serve status --json`;
+      if (result.cause === "signed-out") {
+        // Signing in is the operator's own step: Arcadia never sees the password.
+        return { title: "Tailscale is signed out on this Mac", blocks: TAILNET_BLOCKS, action: { kind: "copy", lead: "On your Mac, in Terminal, then sign in:", text: "open -a Tailscale" }, closesWhen: TAILNET_CLOSES, command };
+      }
+      if (result.cause === "https-off") {
+        return { title: "Your tailnet has HTTPS turned off", blocks: TAILNET_BLOCKS, action: { kind: "link", label: "Turn on HTTPS", url: "https://login.tailscale.com/admin/dns" }, closesWhen: TAILNET_CLOSES, command };
+      }
+      // Opening the Mac to the tailnet stays a person's own step (the installer's rule), so it is copyable, never a button.
+      return {
+        title: "Your phone can't reach the app",
+        blocks: TAILNET_BLOCKS,
+        action: { kind: "copy", lead: IN_TERMINAL, text: `${bin} serve --bg --https=${port} http://127.0.0.1:${port}` },
+        closesWhen: TAILNET_CLOSES,
+        command
+      };
+    }
+  }
+}
+
+const FIXED: Record<FixItCheckId, string> = {
+  "claude-signin": "Fixed: Claude is signed in",
+  "github-token": "Fixed: GitHub accepts the sign-in",
+  ntfy: "Fixed: pings reach your phone",
+  tailnet: TAILNET_FIXED
+};
+
+/** The open fix-it card for a check, in any project: setup is the host's, so there is one at most. */
+export function openFixIt(file: CardsFile, check: FixItCheckId): DecisionCard | null {
+  return file.cards.find((card) => card.kind === "fix-it" && card.answer === null && card.questionKey === `${FIX_IT_KEY}${check}`) ?? null;
+}
+
+export interface FixItSync {
+  raised: string[];
+  updated: string[];
+  closed: string[];
+}
+
+/**
+ * Applies check results to the cards: a failure raises one card or updates the
+ * open one; a pass closes the open one. `home` is the project a new card is
+ * filed under (setup belongs to the whole host; a card needs a project).
+ */
+export function syncFixIts(file: CardsFile, home: string, results: readonly FixItResult[], now: Date = new Date()): FixItSync {
+  const at = now.toISOString();
+  const out: FixItSync = { raised: [], updated: [], closed: [] };
+  for (const result of results) {
+    const open = openFixIt(file, result.check);
+    if (result.ok === null) continue;
+    if (result.ok) {
+      if (!open) continue;
+      if (open.fixIt) open.fixIt.checkedAt = at;
+      open.answer = { optionId: "fixed", note: FIXED[result.check], answeredAt: at, by: "arcadia" };
+      out.closed.push(open.id);
+      continue;
+    }
+    const words = fixItWords(result);
+    const fixIt: FixIt = {
+      check: result.check,
+      cause: result.cause,
+      blocks: words.blocks,
+      action: words.action,
+      closesWhen: words.closesWhen,
+      command: words.command,
+      output: clip(result.output),
+      firstSeenAt: open?.fixIt?.firstSeenAt ?? at,
+      checkedAt: at
+    };
+    if (open) {
+      open.title = words.title;
+      open.body = body(words, fixIt);
+      open.fixIt = fixIt;
+      out.updated.push(open.id);
+      continue;
+    }
+    const raised = raiseCard(file, { project: home, taskId: null, kind: "fix-it", questionKey: `${FIX_IT_KEY}${result.check}`, title: words.title, body: body(words, fixIt), fixIt }, now);
+    out.raised.push(raised.card.id);
+  }
+  return out;
+}
+
+/** The card's whole text in one place, for surfaces that show only title and body (Discord, voice, older apps). */
+function body(words: CardWords, fixIt: FixIt): string {
+  const action = fixIt.action.kind === "copy" ? `${fixIt.action.lead} \`${fixIt.action.text}\`` : fixIt.action.kind === "link" ? `${fixIt.action.label}: ${fixIt.action.url}` : `${fixIt.action.label} in Settings › Push channels.`;
+  return `Blocks: ${words.blocks.join(", ")}. ${action} Closes itself when ${words.closesWhen}.`;
+}
+
+function clip(text: string): string {
+  const line = text.trim();
+  return line.length > 600 ? `${line.slice(0, 599)}…` : line;
+}
+
+/* ---------- the checks ---------- */
+
+export interface RunResult {
+  /** null when the program isn't installed or didn't finish in time. */
+  code: number | null;
+  output: string;
+}
+
+export type Runner = (file: string, args: string[]) => Promise<RunResult>;
+
+const CHECK_TIMEOUT_MS = 15_000;
+
+export const runCommand: Runner = (file, args) =>
+  new Promise((resolve) => {
+    execFile(file, args, { timeout: CHECK_TIMEOUT_MS, encoding: "utf8", env: process.env }, (error, stdout, stderr) => {
+      const output = `${stdout ?? ""}${stderr ? `\n${stderr}` : ""}`.trim();
+      if (!error) return resolve({ code: 0, output });
+      const code = (error as NodeJS.ErrnoException & { code?: unknown }).code;
+      if (typeof code === "number") return resolve({ code, output });
+      resolve({ code: null, output: output || error.message });
+    });
+  });
+
+export async function checkClaude(run: Runner = runCommand): Promise<FixItResult> {
+  const result = await run("claude", ["auth", "status"]);
+  if (result.code === null) return { check: "claude-signin", ok: null, output: result.output };
+  return result.code === 0 ? { check: "claude-signin", ok: true } : { check: "claude-signin", ok: false, cause: "signed-out", output: result.output };
+}
+
+export async function checkGitHub(run: Runner = runCommand): Promise<FixItResult> {
+  const result = await run("gh", ["auth", "status"]);
+  if (result.code === null) return { check: "github-token", ok: null, output: result.output };
+  return result.code === 0 ? { check: "github-token", ok: true } : { check: "github-token", ok: false, cause: "signed-out", output: result.output };
+}
+
+/** The last ntfy send, recorded by the push guard (push.ts guardedBackends). */
+export interface NtfyHealth {
+  ok: boolean;
+  at: string;
+  error: string | null;
+}
+
+export const NTFY_HEALTH_FILE = "ntfy-health.json";
+
+export function recordNtfyHealth(stateDir: string, health: NtfyHealth): void {
+  const file = path.join(stateDir, NTFY_HEALTH_FILE);
+  withFileLock(file, () => writeJsonAtomic(file, health));
+}
+
+export function readNtfyHealth(stateDir: string): NtfyHealth | null {
+  const file = path.join(stateDir, NTFY_HEALTH_FILE);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as NtfyHealth;
+    return typeof parsed.ok === "boolean" && typeof parsed.at === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** ntfy off: nothing to fix. On without a topic, or its last send failed: broken. Never sent yet: can't tell. */
+export function checkNtfy(config: Pick<LoopConfig, "push">, stateDir: string): FixItResult {
+  if (!config.push.ntfy.enabled) return { check: "ntfy", ok: true };
+  if (!config.push.ntfy.topic) return { check: "ntfy", ok: false, cause: "no-topic", output: "ntfy is on but has no topic." };
+  const health = readNtfyHealth(stateDir);
+  if (!health) return { check: "ntfy", ok: null };
+  return health.ok ? { check: "ntfy", ok: true } : { check: "ntfy", ok: false, cause: "send-failed", output: `Last try ${health.at}: ${health.error ?? "failed"}` };
+}
+
+/** The app's tailnet address and port, when appUrl is one; null otherwise (Tailscale is optional). */
+export function tailnetTarget(appUrl: string | null): { host: string; port: number } | null {
+  if (!appUrl) return null;
+  try {
+    const url = new URL(appUrl);
+    if (!url.hostname.endsWith(".ts.net")) return null;
+    return { host: url.hostname, port: url.port ? Number(url.port) : 443 };
+  } catch {
+    return null;
+  }
+}
+
+export async function checkTailnet(appUrl: string | null, run: Runner = runCommand, bin: string = existsSync(TAILSCALE_APP) ? TAILSCALE_APP : "tailscale"): Promise<FixItResult | null> {
+  const target = tailnetTarget(appUrl);
+  if (!target) return null;
+  const status = await run(bin, ["status", "--json"]);
+  if (status.code === null && /ENOENT|not found/i.test(status.output)) return { check: "tailnet", ok: null, output: status.output };
+  let parsed: { BackendState?: string; Self?: { DNSName?: string; Online?: boolean }; CertDomains?: string[] | null };
+  try {
+    parsed = status.code === 0 ? JSON.parse(status.output) : {};
+  } catch {
+    parsed = {};
+  }
+  if (parsed.BackendState !== "Running" || !parsed.Self?.DNSName) return { check: "tailnet", ok: false, cause: "signed-out", output: status.output, port: target.port, bin };
+  const serve = await run(bin, ["serve", "status", "--json"]);
+  if (serve.code === null) return { check: "tailnet", ok: null, output: serve.output };
+  let web: Record<string, unknown>;
+  try {
+    web = (JSON.parse(serve.output || "{}") as { Web?: Record<string, unknown> }).Web ?? {};
+  } catch {
+    web = {};
+  }
+  if (Object.keys(web).some((key) => key.endsWith(`:${target.port}`))) return { check: "tailnet", ok: true };
+  const https = Array.isArray(parsed.CertDomains) && parsed.CertDomains.length > 0;
+  return { check: "tailnet", ok: false, cause: https ? "not-serving" : "https-off", output: serve.output || "Tailscale serves nothing.", port: target.port, bin };
+}
+
+/** Every setup check this host applies, run together. */
+export function hostFixItChecks(readConfig: () => LoopConfig, stateDir: string, run: Runner = runCommand): () => Promise<FixItResult[]> {
+  return async () => {
+    const config = readConfig();
+    const results = await Promise.all([checkClaude(run), checkGitHub(run), Promise.resolve(checkNtfy(config, stateDir)), checkTailnet(config.appUrl, run)]);
+    return results.filter((result): result is FixItResult => result !== null);
+  };
+}

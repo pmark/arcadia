@@ -62,6 +62,13 @@ function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards:
       if (!title.trim()) throw new Error("A project's name needs at least one letter or digit.");
       get(slug).title = title.trim();
       return { slug, title: title.trim() };
+    },
+    moveProject: (slug, input) => {
+      const p = get(slug);
+      if (input.repoPath && p.tasks.some((t) => t.status === "running")) throw new Error("The folder can't move while a worker runs.");
+      if (input.repoPath) p.repoPath = input.repoPath;
+      if (input.memoryIndex) p.memoryIndex = input.memoryIndex;
+      return { repoPath: p.repoPath, memoryIndex: p.memoryIndex };
     }
   };
 }
@@ -139,6 +146,69 @@ describe("loop source", () => {
     expect(await source.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
     expect((await source.project("ppn")).title).toBe("PPN Platform");
     await expect(source.renameProject("ppn", " ")).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("writes each Settings row through the loop's verbs, over the HTTP routes, refusing what isn't a setting", async () => {
+    const loop = fakeLoop(repo);
+    const source = createLoopSource(loop, { conversationsDir: convDir });
+    const server = createServer((req, res) => void createOperatorHandler(source)(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const app = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      expect(await app.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
+      const saved = await app.updateSettings!("ppn", { instructions: "No ads.", push: ["ntfy"], reviewSkill: "code-review", maxStartsPerDay: 20, timeZone: "America/Los_Angeles" });
+      expect(saved).toMatchObject({ instructions: "No ads.", push: ["ntfy"], reviewSkill: "code-review", maxStartsPerDay: 20, timeZone: "America/Los_Angeles" });
+      expect((await app.project("ppn")).settings).toMatchObject({ instructions: "No ads.", push: ["ntfy"] });
+      expect(await app.moveProject!("ppn", { memoryIndex: "docs/MEMORY.md" })).toEqual({ repoPath: repo, memoryIndex: "docs/MEMORY.md" });
+      // Only known settings, each of its own type, reach the loop.
+      for (const bad of [{ repoPath: "/etc" }, { maxStartsPerDay: 0 }, { maxStartsPerDay: "20" }, { push: ["sms"] }, { timeZone: "Mars/Olympus" }, { paused: "yes" }, {}]) {
+        await expect(app.updateSettings!("ppn", bad as never)).rejects.toMatchObject({ code: "invalid" });
+      }
+      const running = loop.projects.find((p) => p.tasks.some((t) => t.status === "running"));
+      if (running) await expect(app.moveProject!(running.slug, { repoPath: "/elsewhere" })).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("shows and saves the shared settings over the HTTP routes, leaving Autopilot to its switch and refusing what isn't a setting", async () => {
+    const view = {
+      autopilot: { enabled: true, killed: false, flag: true },
+      digestEveryMinutes: 60,
+      appUrl: null as string | null,
+      push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
+      secretsFile: "/home/op/.config/arcadia/secrets.env",
+      keysProblem: null
+    };
+    const patches: unknown[] = [];
+    const loop: LoopApiLike = {
+      ...fakeLoop(repo),
+      portfolioSettings: () => view,
+      updatePortfolioSettings: (patch) => {
+        patches.push(patch);
+        if (patch.appUrl !== undefined) view.appUrl = patch.appUrl;
+        if (patch.digestEveryMinutes !== undefined) view.digestEveryMinutes = patch.digestEveryMinutes;
+        if (patch.pushover?.enabled) throw new Error("Pushover needs ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN.");
+        return view;
+      }
+    };
+    const server = createServer((req, res) => void createOperatorHandler(createLoopSource(loop, { conversationsDir: convDir }))(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const app = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const shown = await app.portfolioSettings!();
+      expect(shown).not.toHaveProperty("autopilot");
+      expect(shown).toMatchObject({ digestEveryMinutes: 60, push: { discord: { enabled: true } } });
+      expect(await app.updatePortfolioSettings!({ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" })).toMatchObject({ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" });
+      expect(patches).toEqual([{ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" }]);
+      await expect(app.updatePortfolioSettings!({ pushover: { enabled: true } })).rejects.toMatchObject({ code: "invalid", message: expect.stringMatching(/Pushover needs/) });
+      for (const bad of [{}, { enabled: true }, { digestEveryMinutes: -5 }, { digestEveryMinutes: "60" }, { ntfy: { token: "x" } }, { ntfy: { enabled: "yes" } }, { pushover: { user: "u" } }, { discord: [] }]) {
+        await expect(app.updatePortfolioSettings!(bad as never)).rejects.toMatchObject({ code: "invalid" });
+      }
+      expect(patches).toHaveLength(2);
+    } finally {
+      server.close();
+    }
   });
 
   it("maps personas to registered roles and one-sentence purposes", async () => {

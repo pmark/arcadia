@@ -41,7 +41,7 @@ export const FROZEN_PHASES: Record<string, number> = {
 };
 
 export type RGB = [number, number, number];
-type Row = [number, string, string, string];
+export type SkyRow = [number, string, string, string];
 
 /* Each row: phase, zenith, mid-sky, horizon. The light scheme never reaches
    night-black; the dark scheme never reaches full daylight. Neither day ever
@@ -49,7 +49,7 @@ type Row = [number, string, string, string];
    dusty amber: a mid-depth white star at typical daytime strength keeps at
    least 1.5:1 against open sky. Twinkle troughs and the sun's own glow and
    disc can dip below that for a moment; that is the twinkle, not a floor. */
-const SKY: Record<'light' | 'dark', Row[]> = {
+export const SKY: Record<'light' | 'dark', SkyRow[]> = {
 	light: [
 		[0.0, '#27304f', '#3d4a72', '#6c7496'],
 		[0.2, '#2c3a62', '#4a5f8e', '#8e8fa8'],
@@ -88,9 +88,9 @@ export const smooth = (e0: number, e1: number, x: number): number => {
 	return t * t * (3 - 2 * t);
 };
 
-/** Zenith, mid-sky and horizon colors for a phase. */
-export function skyAt(p: number, dark: boolean): [RGB, RGB, RGB] {
-	const table = SKY[dark ? 'dark' : 'light'];
+/** Zenith, mid-sky and horizon colors for a phase; a room's sky passes its own table (design/rooms.ts). */
+export function skyAt(p: number, dark: boolean, skies: Record<'light' | 'dark', SkyRow[]> = SKY): [RGB, RGB, RGB] {
+	const table = skies[dark ? 'dark' : 'light'];
 	for (let i = 0; i < table.length - 1; i++) {
 		const [p0, ...a] = table[i];
 		const [p1, ...b] = table[i + 1];

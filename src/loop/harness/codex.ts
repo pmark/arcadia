@@ -205,6 +205,8 @@ export const codexHarness: HarnessAdapter = {
   },
 
   launch(context: HarnessLaunchContext): HarnessLaunch {
+    // context.autoMode needs nothing here: Codex has no classifier, so auto mode is the loop answering the
+    // guard's routine asks without a card (tick.ts), the same for every harness.
     const node = shellQuote(context.nodePath);
     const guardScript = guardHookPath();
     let guard = false;

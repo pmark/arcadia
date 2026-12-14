@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fix-it cards sketch</title>
+<!-- Throwaway UX sketch of docs/design/fix-it-cards/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. Copy buttons copy; the "Fixed" button in the phone frame plays the self-close. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; max-width: 100%; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.laptop { width: 1280px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-gap-group); align-content: start; align-items: start; }
+.phone { width: 360px; min-height: 740px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); align-content: start; }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0; }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.heading { margin: 0; font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; }
+/* Card actions never take the brand accent (DESIGN.md §4): the app's .btn-answer fill. */
+.btn-answer { background: var(--color-intent-neutral); color: var(--color-ink-inverse); border-color: transparent; font-weight: 600; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+:is(a, button):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.g-lg { width: 22px; height: 22px; }
+.span2 { grid-column: 1 / -1; }
+
+/* The fix-it card */
+.card { position: relative; background: var(--color-surface-raised); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control) var(--space-inset-control) var(--space-gap-related) calc(var(--space-inset-control) + 4px); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); overflow: hidden; transition: opacity var(--motion-duration-settle) var(--motion-ease-standard); }
+.card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--color-status-attention); }
+.card.fixed::before { display: none; }
+.card .head { display: flex; align-items: flex-start; gap: var(--space-gap-related); }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-gap-tight); align-items: center; }
+.chips .k { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin-right: var(--space-gap-tight); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-round); background: var(--color-surface-sunken); font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.chip b { color: var(--color-ink-primary); }
+.where { margin: 0; font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.copy { display: flex; align-items: center; gap: var(--space-gap-tight); background: var(--color-surface-sunken); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); padding: 0 0 0 var(--space-inset-control); min-height: var(--size-target-min); }
+.copy code { flex: 1; min-width: 0; font: 500 14px/1.4 var(--font-mono); overflow-wrap: anywhere; padding: 8px 0; }
+.copy .btn { border-radius: 0 var(--radius-control) var(--radius-control) 0; border-width: 0 0 0 1px; align-self: stretch; }
+.foot { display: flex; align-items: center; gap: var(--space-gap-tight); font-size: var(--type-small-size); color: var(--color-ink-muted); flex-wrap: wrap; }
+.foot .grow { min-width: 120px; }
+.more { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); background: var(--color-surface-panel); }
+.more li + li { border-top: 1px solid var(--color-line-subtle); }
+.more a { display: flex; align-items: center; gap: var(--space-gap-related); min-height: 52px; padding: 0 var(--space-inset-control); color: inherit; text-decoration: none; font-size: var(--type-small-size); }
+.stagehead { display: flex; align-items: center; gap: var(--space-gap-tight); }
+.badge { min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 700 12px/22px var(--font-mono); text-align: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="failed" viewBox="0 0 16 16"><g style="stroke:var(--color-status-failed);fill:none;stroke-width:2"><circle cx="8" cy="8" r="6.2"/><path d="M5.6 5.6l4.8 4.8m0-4.8l-4.8 4.8"/></g></symbol>
+  <symbol id="blocked" viewBox="0 0 16 16"><rect style="fill:var(--color-status-blocked)" x="3.5" y="3.5" width="9" height="9" rx="1.5"/></symbol>
+  <symbol id="waiting" viewBox="0 0 16 16"><path style="stroke:var(--color-status-waiting);fill:none;stroke-width:1.8;stroke-linecap:round" d="M8 2.2a5.8 5.8 0 1 1-5.2 3.2"/></symbol>
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="attention" viewBox="0 0 16 16"><path style="fill:var(--color-status-attention)" d="M8 2.2l6.3 11.3H1.7z"/></symbol>
+</svg>
+
+<h1 class="sheet-title">Fix-it cards: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Laptop: one card per listed failure, plus the closed state -->
+  <section class="frame">
+    <p class="caption">1 · Laptop · each listed failure, with its one action</p>
+    <div class="laptop" id="laptop-cards">
+
+      <!-- Claude sign-in: copyable step -->
+      <article class="card" role="region" aria-labelledby="t1" aria-describedby="d1">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed"><use href="#failed"/></svg>
+          <div class="grow"><p class="label">Fix-it · setup</p><h2 class="heading" id="t1">Claude is signed out</h2></div></div>
+        <ul class="chips" aria-label="Blocks"><li class="k" aria-hidden="true">Blocks</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>every worker</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>the coordinator</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg><b>3</b> rooms stopped</li></ul>
+        <p class="where">On your Mac, in Terminal:</p>
+        <div class="copy"><code>claude auth login</code><button class="btn" data-copy="claude auth login" aria-label="Copy claude auth login">Copy</button></div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking"><use href="#waiting"/></svg><span class="grow">Closes itself when Claude says you're signed in · checked 9:12 AM</span><a class="btn btn-quiet" href="#">Details ›</a></div>
+        <p class="sr-only" id="d1">Fix-it. Claude is signed out. Blocks every worker, the coordinator and 3 rooms. On your Mac, in Terminal, run: claude auth login. Closes itself when Claude says you're signed in.</p>
+      </article>
+
+      <!-- GitHub token: copyable step -->
+      <article class="card" role="region" aria-labelledby="t2">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed"><use href="#failed"/></svg>
+          <div class="grow"><p class="label">Fix-it · setup</p><h2 class="heading" id="t2">GitHub sign-in has expired</h2></div></div>
+        <ul class="chips" aria-label="Blocks"><li class="k" aria-hidden="true">Blocks</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>new pull requests</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>merges</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg><b>2</b> PRs waiting</li></ul>
+        <p class="where">On your Mac, in Terminal:</p>
+        <div class="copy"><code>gh auth login --web &amp;&amp; gh auth setup-git</code><button class="btn" data-copy="gh auth login --web && gh auth setup-git" aria-label="Copy the GitHub sign-in line">Copy</button></div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking"><use href="#waiting"/></svg><span class="grow">Closes itself when GitHub accepts the sign-in · checked 9:12 AM</span><a class="btn btn-quiet" href="#">Details ›</a></div>
+      </article>
+
+      <!-- ntfy: link to the Settings row -->
+      <article class="card" role="region" aria-labelledby="t3">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed"><use href="#failed"/></svg>
+          <div class="grow"><p class="label">Fix-it · setup</p><h2 class="heading" id="t3">Pings to your phone aren't arriving</h2></div></div>
+        <ul class="chips" aria-label="Blocks"><li class="k" aria-hidden="true">Blocks</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>pings to your phone</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg><b>4</b> cards you weren't told about</li></ul>
+        <div class="row"><a class="btn btn-answer" href="#/settings/push/ntfy">Fix ntfy ›</a><span class="small muted">Settings › Push channels › ntfy</span></div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking"><use href="#waiting"/></svg><span class="grow">Closes itself when a ping goes through · last try 8:47 AM: "ntfy.sh answered 403"</span><a class="btn btn-quiet" href="#">Details ›</a></div>
+      </article>
+
+      <!-- Tailnet, not serving: copyable step -->
+      <article class="card" role="region" aria-labelledby="t4">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed"><use href="#failed"/></svg>
+          <div class="grow"><p class="label">Fix-it · setup</p><h2 class="heading" id="t4">Your phone can't reach the app</h2></div></div>
+        <ul class="chips" aria-label="Blocks"><li class="k" aria-hidden="true">Blocks</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>the app on your phone</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>links in pings</li></ul>
+        <p class="where">On your Mac, in Terminal:</p>
+        <div class="copy"><code>/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=3031 http://127.0.0.1:3031</code><button class="btn" data-copy="/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=3031 http://127.0.0.1:3031" aria-label="Copy the Tailscale serve line">Copy</button></div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking"><use href="#waiting"/></svg><span class="grow">Closes itself when the phone address answers · checked 9:12 AM</span><a class="btn btn-quiet" href="#">Details ›</a></div>
+      </article>
+
+      <!-- Tailnet, signed out: one button -->
+      <article class="card" role="region" aria-labelledby="t5">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed"><use href="#failed"/></svg>
+          <div class="grow"><p class="label">Fix-it · setup · tailnet, other cause</p><h2 class="heading" id="t5">Tailscale is signed out on this Mac</h2></div></div>
+        <ul class="chips" aria-label="Blocks"><li class="k" aria-hidden="true">Blocks</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>the app on your phone</li>
+          <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>links in pings</li></ul>
+        <div class="row"><button class="btn btn-answer">Open Tailscale</button><span class="small muted">then sign in there</span></div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking"><use href="#waiting"/></svg><span class="grow">Closes itself when Tailscale is online · checked 9:12 AM</span><a class="btn btn-quiet" href="#">Details ›</a></div>
+      </article>
+
+      <!-- Closed by its check -->
+      <article class="card fixed" role="region" aria-labelledby="t6">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Done"><use href="#done"/></svg>
+          <div class="grow"><p class="label">Fix-it · closed by Arcadia</p><h2 class="heading" id="t6">Fixed: Claude is signed in</h2></div></div>
+        <div class="foot"><span class="grow">Work resumed in 3 rooms · 9:14 AM</span></div>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- 2. Phone: Focus with two broken setups; the first in full, the rest one line each -->
+  <section class="frame">
+    <p class="caption">2 · Phone · Focus, two setups broken</p>
+    <div class="phone" id="phone-focus">
+      <div class="stagehead"><svg class="g" role="img" aria-label="Needs you"><use href="#attention"/></svg><h2 class="title grow">Focus</h2><span class="badge" aria-label="2 need you">2</span></div>
+
+      <article class="card" role="region" aria-labelledby="p1" id="p-card">
+        <div class="head"><svg class="g g-lg" role="img" aria-label="Failed" id="p-glyph"><use href="#failed"/></svg>
+          <div class="grow"><p class="label" id="p-label">Fix-it · setup</p><h2 class="heading" id="p1">Claude is signed out</h2></div></div>
+        <div id="p-open">
+          <ul class="chips" aria-label="Blocks" style="margin-bottom:var(--space-gap-related)"><li class="k" aria-hidden="true">Blocks</li>
+            <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg>every worker</li>
+            <li class="chip"><svg class="g" role="img" aria-label="Blocked:"><use href="#blocked"/></svg><b>3</b> rooms stopped</li></ul>
+          <p class="where" style="margin-bottom:var(--space-gap-tight)">On your Mac, in Terminal:</p>
+          <div class="copy"><code>claude auth login</code><button class="btn" data-copy="claude auth login" aria-label="Copy claude auth login">Copy</button></div>
+        </div>
+        <div class="foot"><svg class="g" role="img" aria-label="Checking" id="p-check"><use href="#waiting"/></svg><span class="grow" id="p-foot">Closes itself when Claude says you're signed in</span></div>
+      </article>
+
+      <ul class="more" aria-label="Other setup fixes">
+        <li><a href="#"><svg class="g" role="img" aria-label="Failed"><use href="#failed"/></svg><span class="grow">Pings to your phone aren't arriving</span><span class="muted">›</span></a></li>
+      </ul>
+
+      <button class="btn btn-quiet" id="play-fix" style="justify-self:start">▶ Sketch only: play the check passing</button>
+    </div>
+  </section>
+
+</div>
+<script>
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-copy]");
+  if (b) { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; } catch { b.textContent = "Select it"; } setTimeout(() => (b.textContent = "Copy"), 2400); }
+  if (ev.target.id === "play-fix") {
+    const card = document.getElementById("p-card");
+    card.classList.add("fixed");
+    document.querySelector("#p-glyph use").setAttribute("href", "#done");
+    document.getElementById("p-glyph").setAttribute("aria-label", "Done");
+    document.getElementById("p-label").textContent = "Fix-it · closed by Arcadia";
+    document.getElementById("p1").textContent = "Fixed: Claude is signed in";
+    document.getElementById("p-open").hidden = true;
+    document.getElementById("p-check").remove();
+    document.getElementById("p-foot").textContent = "Work resumed in 3 rooms · 9:14 AM";
+    document.querySelector(".badge").textContent = "1";
+  }
+});
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@ import { withDatabase } from "../db/connection.js";
 import { ensureOperatorPingTable, queueOperatorPing } from "../ping/operatorPing.js";
 import { anyPushOn, guardedBackends, pushBackendsReporting, sendToAll, type PushBackend, type PushMessage } from "./push.js";
 import type { LoopConfig, LoopDiscordConfig } from "./store.js";
-import type { CardBatch, DecisionCard } from "./types.js";
+import { pushAllows, type CardBatch, type DecisionCard, type RoomPush } from "./types.js";
 
 export interface DigestPing {
   message: string;
@@ -43,10 +43,12 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   // Name the question, so two decisions close together are two different pings
   // (the outbox and push guard drop an identical line inside their windows).
   const question = asking.find((card) => card.kind === "needs-you");
-  const named = question
+  // A broken setup outranks a question: while it is broken, no answer can start anything.
+  const first = asking.find((card) => card.kind === "fix-it") ?? question;
+  const named = first
     ? asking.length === 1 && cards.length === 1
-      ? `Arcadia needs you${where}: ${clip(question.title)}`
-      : `${batch.headline}${where}. First: ${clip(question.title)}`
+      ? `Arcadia needs you${where}: ${clip(first.title)}`
+      : `${batch.headline}${where}. First: ${clip(first.title)}`
     : null;
   return { message: plain ?? named ?? `${batch.headline}${where}.`, link, kind: needsYou ? "attention" : "fyi" };
 }
@@ -106,6 +108,22 @@ export interface LoopNotifierOptions {
   report?: (problem: string) => void;
   /** Hears one line per digest sent: the message and where it went (default: nowhere). */
   log?: (line: string) => void;
+  /** A project's push choice (its Settings' Push channels row); absent or undefined follows the portfolio. */
+  roomPush?: (slug: string) => RoomPush | undefined;
+}
+
+/**
+ * Splits a digest by channel: each backend carries only the cards whose
+ * project lets it ping there. A backend no card may use is left out.
+ */
+export function digestRoutes(backends: PushBackend[], cards: DecisionCard[], roomPush?: (slug: string) => RoomPush | undefined): { backend: PushBackend; cards: DecisionCard[] }[] {
+  if (!roomPush) return backends.map((backend) => ({ backend, cards }));
+  const choice = new Map<string, RoomPush | undefined>();
+  const of = (slug: string) => {
+    if (!choice.has(slug)) choice.set(slug, roomPush(slug));
+    return choice.get(slug);
+  };
+  return backends.map((backend) => ({ backend, cards: cards.filter((card) => pushAllows(of(card.project), backend.name)) })).filter((route) => route.cards.length > 0);
 }
 
 /**
@@ -130,15 +148,32 @@ export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOpti
   const backends = digestBackends(config, options);
   if (!backends.length) return undefined;
   return async (batch, cards) => {
-    const ping = digestPing(batch, cards, config.appUrl);
-    const what = `Digest ${batch.id} (${batch.cardIds.length} card${batch.cardIds.length === 1 ? "" : "s"}): "${ping.message}"`;
-    try {
-      const sent = await sendToAll(backends, ping);
-      options.log?.(`${what} sent through ${sent.join(", ") || "nothing"}`);
-    } catch (error) {
-      // A partly sent digest is still logged, naming what went and what didn't.
-      options.log?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
-      throw error;
+    const routes = digestRoutes(backends, cards, options.roomPush);
+    if (!routes.length) {
+      options.log?.(`Digest ${batch.id}: every card's project has its pings off; nothing sent`);
+      return;
     }
+    // Backends that carry the same cards send one ping together; a project's own channel choice can split the digest.
+    const groups = new Map<string, { cards: DecisionCard[]; backends: PushBackend[] }>();
+    for (const route of routes) {
+      const key = route.cards.map((card) => card.id).join("\n");
+      const group = groups.get(key) ?? { cards: route.cards, backends: [] };
+      group.backends.push(route.backend);
+      groups.set(key, group);
+    }
+    const failures: unknown[] = [];
+    for (const group of groups.values()) {
+      const ping = digestPing(batch, group.cards, config.appUrl);
+      const what = `Digest ${batch.id} (${group.cards.length} card${group.cards.length === 1 ? "" : "s"}): "${ping.message}"`;
+      try {
+        const sent = await sendToAll(group.backends, ping);
+        options.log?.(`${what} sent through ${sent.join(", ") || "nothing"}`);
+      } catch (error) {
+        // A partly sent digest is still logged, naming what went and what didn't.
+        options.log?.(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw failures[0];
   };
 }

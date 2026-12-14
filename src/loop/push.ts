@@ -22,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { recordNtfyHealth } from "./fixIt.js";
 import { withFileLock, writeJsonAtomic } from "./store.js";
 
 export const DEFAULT_NTFY_SERVER = "https://ntfy.sh";
@@ -293,8 +294,11 @@ export function guardedBackends(backends: PushBackend[], stateDir: string, now: 
           log.sent = log.sent.filter((entry) => !(entry.backend === backend.name && entry.at === at && entry.message === key));
           writeJsonAtomic(file, log);
         });
+        // The ntfy fix-it card (fixIt.ts) reads the last send: a failure opens it, a success closes it.
+        if (backend.name === "ntfy") recordNtfyHealth(stateDir, { ok: false, at, error: error instanceof Error ? error.message : String(error) });
         throw error;
       }
+      if (backend.name === "ntfy") recordNtfyHealth(stateDir, { ok: true, at, error: null });
     }
   }));
 }

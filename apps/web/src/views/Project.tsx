@@ -21,11 +21,12 @@ import { LearnedList, SparkGlyph, useLearnedCount } from "./Learned.tsx";
 import { ProjectVelocity } from "./Velocity.tsx";
 import { VELOCITY } from "../client/labs.ts";
 import { LibraryList } from "./Library.tsx";
+import { SettingsView } from "./Settings.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null };
 
 /** Views that a route opens straight into the views pane (Plans opens only when chosen). */
-const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity";
+const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings";
 
 /** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
 export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
@@ -39,7 +40,7 @@ export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narro
  * what has been learned and the whole conversation (History) open from the
  * room's views menu, beside the room on a desk and in its place on a phone.
  */
-export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: Sheet }) {
+export function Project({ slug, tab, sheet, row = null, field = null }: { slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   const { run, busy, error: pauseError } = useWrite();
@@ -141,6 +142,7 @@ export function Project({ slug, tab, sheet }: { slug: string; tab: Tab; sheet: S
           {tab === "library" && <LibraryList slug={slug} people={crew} />}
           {tab === "history" && <History project={p} people={crew} />}
           {tab === "velocity" && <ProjectVelocity slug={slug} />}
+          {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
         </aside>
       )}
 
@@ -231,16 +233,16 @@ function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
 }
 
 /** Velocity joins the views behind its switch (client/labs.ts VELOCITY); its address opens it either way. */
-export const viewsFor = (velocity: boolean): Tab[] => (velocity ? ["map", "docs", "crew", "learned", "library", "history", "velocity"] : ["map", "docs", "crew", "learned", "library", "history"]);
+export const viewsFor = (velocity: boolean): Tab[] => (velocity ? ["map", "docs", "crew", "learned", "library", "history", "settings", "velocity"] : ["map", "docs", "crew", "learned", "library", "history", "settings"]);
 const VIEWS = viewsFor(VELOCITY);
-const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity" };
+const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings" };
 
-/** The room's other views, one button away: the plans, the docs, the crew, what has been learned, what it made (Library), the whole conversation. */
+/** The room's other views, one button away: the plans, the docs, the crew, what has been learned, what it made (Library), the whole conversation, its Settings. */
 export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label={VELOCITY ? "Views: plans, docs, crew, learned, library, history and velocity" : "Views: plans, docs, crew, learned, library and history"} title="Views" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label={VELOCITY ? "Views: plans, docs, crew, learned, library, history, settings and velocity" : "Views: plans, docs, crew, learned, library, history and settings"} title="Views" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />

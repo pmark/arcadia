@@ -273,6 +273,71 @@ export interface LoopProjectSettings {
    * unclear still come to the operator. false: every ask is a card, as before.
    */
   autoMode?: boolean;
+  /**
+   * Standing instructions: what every worker in this project is told, in the
+   * operator's words (at most INSTRUCTIONS_MAX characters). Unset or empty: none.
+   */
+  instructions?: string;
+  /**
+   * Which phone and Discord pings this project's cards may send: "follow"
+   * (unset; every channel the portfolio has on), "quiet" (none; cards still
+   * wait in the app), or the named channels only (of PUSH_CHANNELS).
+   */
+  push?: RoomPush;
+}
+
+export const INSTRUCTIONS_MAX = 2_000;
+export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;
+export type PushChannel = (typeof PUSH_CHANNELS)[number];
+export type RoomPush = "follow" | "quiet" | PushChannel[];
+
+/**
+ * The settings shared by every project (docs/design/settings/README.md §4.2),
+ * as the portfolio's Settings view shows them. Never a key: each key is only
+ * "set" or not, and lives in the environment or the secrets file (push.ts).
+ */
+export interface PortfolioSettings {
+  /** Autopilot: config "enabled", the OFF file and this process's ARCADIA_LOOP=1. */
+  autopilot: { enabled: boolean; killed: boolean; flag: boolean };
+  /** New cards wait for one digest per window; 0 sends one per tick. */
+  digestEveryMinutes: number;
+  /** Where pings link to; null when unset. */
+  appUrl: string | null;
+  push: {
+    ntfy: { enabled: boolean; server: string; topic: string | null; keySet: boolean };
+    pushover: { enabled: boolean; keysSet: boolean };
+    discord: { enabled: boolean; channel: string | null };
+  };
+  /** The private file push keys are read from, so a row can say where to add one. */
+  secretsFile: string;
+  /** Why the keys couldn't be read (a secrets file others can read), else null. */
+  keysProblem: string | null;
+}
+
+/** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
+export interface PortfolioSettingsPatch {
+  digestEveryMinutes?: number;
+  appUrl?: string | null;
+  ntfy?: { enabled?: boolean; server?: string; topic?: string };
+  pushover?: { enabled?: boolean };
+  discord?: { enabled?: boolean; channel?: string | null };
+}
+
+/** The longest digest window a row offers: a day. */
+export const DIGEST_MAX_MINUTES = 1_440;
+
+/** null when a push setting is usable; otherwise why not. */
+export function roomPushProblem(value: unknown): string | null {
+  if (value === "follow" || value === "quiet") return null;
+  if (Array.isArray(value) && value.every((item) => (PUSH_CHANNELS as readonly unknown[]).includes(item)) && new Set(value).size === value.length) return null;
+  return `push must be "follow", "quiet", or a list of channels from ${PUSH_CHANNELS.join(", ")}.`;
+}
+
+/** Whether a project's push choice lets a card ping through this channel (a backend name). */
+export function pushAllows(choice: RoomPush | undefined, channel: string): boolean {
+  if (choice === undefined || choice === "follow") return true;
+  if (choice === "quiet") return false;
+  return (choice as readonly string[]).includes(channel);
 }
 
 export const REVIEW_SKILL_AUTO = "auto";
@@ -305,7 +370,41 @@ export interface LoopProject {
   updatedAt: string;
 }
 
-export type CardKind = "needs-you" | "done" | "failed";
+/**
+ * fix-it: a broken setup (docs/design/fix-it-cards/README.md). It has no
+ * options; only Arcadia closes it, and only when its check passes.
+ */
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+
+/** The setup checks that raise fix-it cards, one open card each at most. */
+export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+
+/**
+ * A fix-it card's one action. A copyable step when only the operator may do
+ * it (a sign-in, opening the Mac to the tailnet); a Settings row when the fix
+ * is a value Arcadia keeps; a link when the fix lives on another site.
+ */
+export type FixItAction =
+  | { kind: "copy"; lead: string; text: string }
+  | { kind: "settings"; label: string; row: "push"; field: "ntfy" }
+  | { kind: "link"; label: string; url: string };
+
+export interface FixIt {
+  check: FixItCheckId;
+  /** Which way it broke, when one check has several (the tailnet's signed-out, not-serving, https-off). */
+  cause: string;
+  /** What it blocks, as short chips. */
+  blocks: string[];
+  action: FixItAction;
+  /** "Closes itself when …", in plain words. */
+  closesWhen: string;
+  /** The exact check behind it, for Details. */
+  command: string;
+  /** The check's last words (gh's, ntfy's), for Details. */
+  output: string;
+  firstSeenAt: string;
+  checkedAt: string;
+}
 
 export interface CardOption {
   id: string;
@@ -358,6 +457,8 @@ export interface DecisionCard {
    * older cards and on cards the table has no row for.
    */
   plain?: PlainAsk;
+  /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
+  fixIt?: FixIt;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;

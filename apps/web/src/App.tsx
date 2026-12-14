@@ -28,6 +28,7 @@ import { NewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { BriefView } from "./views/Brief.tsx";
+import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -121,8 +122,10 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <PortfolioVelocityPage />
             ) : place.name === "brief" ? (
               <BriefView />
+            ) : place.name === "settings" ? (
+              <PortfolioSettingsView row={place.row} field={place.field} />
             ) : (
-              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
+              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} />
             )}
           </main>
         </Scope>
@@ -158,7 +161,7 @@ function Places() {
   const updating = useUpdating();
   const busy = talking || updating;
   return (
-    <nav className="places" aria-label="Places">
+    <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined}>
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">

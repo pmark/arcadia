@@ -37,7 +37,64 @@ export interface LoopSettings {
   stallMinutes?: number;
   /** A run longer than this is overdue, whatever it writes (src/loop/types.ts); absent from older hosts. */
   maxRunMinutes?: number;
+  /** IANA zone the daily cap's day starts in (src/loop/types.ts). */
+  timeZone?: string;
+  /** Standing instructions every worker in the project is told; unset or empty is none. */
+  instructions?: string;
+  /** Which channels the project's cards ping through; unset follows the portfolio. */
+  push?: RoomPush;
 }
+
+/** Mirrors src/loop/types.ts PUSH_CHANNELS. */
+export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;
+export type PushChannel = (typeof PUSH_CHANNELS)[number];
+export type RoomPush = "follow" | "quiet" | PushChannel[];
+/** Mirrors src/loop/types.ts INSTRUCTIONS_MAX. */
+export const INSTRUCTIONS_MAX = 2_000;
+
+/** What a project's Settings view may change in one save (LoopApi.updateSettings). */
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push"] as const;
+export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
+
+/** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
+export interface ProjectMove {
+  repoPath?: string;
+  memoryIndex?: string;
+}
+
+/**
+ * The settings every project shares, as the portfolio's Settings view shows
+ * them (docs/design/settings/README.md §4.2; mirrors src/loop/types.ts
+ * PortfolioSettings without Autopilot, which keeps its own switch). Keys are
+ * never sent: each is only set or not.
+ */
+export interface PortfolioSettings {
+  /** New cards wait for one digest per window; 0 sends one per tick. */
+  digestEveryMinutes: number;
+  /** Where pings link to; null when unset. */
+  appUrl: string | null;
+  push: {
+    ntfy: { enabled: boolean; server: string; topic: string | null; keySet: boolean };
+    pushover: { enabled: boolean; keysSet: boolean };
+    discord: { enabled: boolean; channel: string | null };
+  };
+  /** The private file push keys are read from. */
+  secretsFile: string;
+  /** Why the keys couldn't be read, else null. */
+  keysProblem: string | null;
+}
+
+/** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
+export interface PortfolioSettingsPatch {
+  digestEveryMinutes?: number;
+  appUrl?: string | null;
+  ntfy?: { enabled?: boolean; server?: string; topic?: string };
+  pushover?: { enabled?: boolean };
+  discord?: { enabled?: boolean; channel?: string | null };
+}
+
+/** Mirrors src/loop/types.ts DIGEST_MAX_MINUTES. */
+export const DIGEST_MAX_MINUTES = 1_440;
 
 export interface LoopModule {
   id: string;
@@ -300,7 +357,29 @@ export interface LoopProject {
   tasks: LoopTask[];
 }
 
-export type CardKind = "needs-you" | "done" | "failed";
+/** fix-it: a broken setup; no options, closed only by Arcadia when its check passes (mirror src/loop/types.ts). */
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+
+export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+
+/** A fix-it card's one action (mirror src/loop/types.ts FixItAction). */
+export type FixItAction =
+  | { kind: "copy"; lead: string; text: string }
+  | { kind: "settings"; label: string; row: "push"; field: "ntfy" }
+  | { kind: "link"; label: string; url: string };
+
+/** What broke, what it blocks, its one action and its check (mirror src/loop/types.ts FixIt). */
+export interface FixIt {
+  check: FixItCheckId;
+  cause: string;
+  blocks: string[];
+  action: FixItAction;
+  closesWhen: string;
+  command: string;
+  output: string;
+  firstSeenAt: string;
+  checkedAt: string;
+}
 
 export interface CardOption {
   id: string;
@@ -351,6 +430,8 @@ export interface DecisionCard {
   recommended: string | null;
   /** The ask in everyday words (mirror src/loop/plain.ts). Absent on older cards: show the card's own words. */
   plain?: PlainAsk;
+  /** Only on a fix-it card. */
+  fixIt?: FixIt;
   createdAt: string;
   batchId: string | null;
   answer: CardAnswer | null;
@@ -504,6 +585,8 @@ export interface Brand {
   tintAlpha?: number;
   /** A single emoji or an inline SVG path (24x24 viewBox, one colour). */
   mark: { kind: "emoji"; value: string } | { kind: "path"; d: string };
+  /** The room's sky (docs/design/themes/README.md), a name from design/rooms.ts; omit for the Mars sol. */
+  sky?: string;
 }
 
 export interface Portfolio {
@@ -921,6 +1004,18 @@ export interface OperatorSource {
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
   /** Renames a project for people (title on the loop record and the Focus Board). Its slug and folder stay. */
   renameProject(slug: string, title: string): Promise<{ slug: string; title: string }>;
+  /**
+   * The Settings view's save for one row: changes only the keys given, through
+   * the loop's own checks. Absent on hosts whose loop can't.
+   */
+  updateSettings?(slug: string, patch: SettingsPatch): Promise<LoopSettings>;
+  /** Points the project at another folder or memory index. Refused while one of its workers runs. Absent on hosts whose loop can't. */
+  moveProject?(slug: string, input: ProjectMove): Promise<{ repoPath: string; memoryIndex: string }>;
+
+  /** The settings every project shares (the portfolio's Settings view). Absent on hosts whose loop can't. */
+  portfolioSettings?(): Promise<PortfolioSettings>;
+  /** One portfolio Settings row's save, through the loop's own checks. Absent on hosts whose loop can't. */
+  updatePortfolioSettings?(patch: PortfolioSettingsPatch): Promise<PortfolioSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;
@@ -1026,9 +1121,9 @@ export function artifactPath(cardId: string, file: string): string {
   return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
-/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */
-export function isOpenCard(card: Pick<DecisionCard, "answer" | "options">): boolean {
-  return card.answer === null && card.options.length > 0;
+/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something, or a broken setup not yet fixed. */
+export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { kind?: CardKind }): boolean {
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
 }
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */

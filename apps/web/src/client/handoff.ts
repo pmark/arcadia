@@ -29,6 +29,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "lab") return "the Lab";
   if (place.name === "velocity") return "the portfolio's velocity";
   if (place.name === "brief") return "the morning brief";
+  if (place.name === "settings") return "the shared settings";
   if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;
@@ -70,6 +71,8 @@ export interface Handoff {
   other: PairSide | null;
   /** Which screen holds the view now. */
   viewOn: "stage" | "phone";
+  /** On the phone: what its paired big screen last said it shows, or null while it hasn't. */
+  stageView: Focus | null;
   /** Moves the view and returns the one sentence to say. Changes nothing when it can't move. */
   move: (to: HandoffTo) => string;
 }
@@ -131,7 +134,7 @@ export function useHandoff(): Handoff {
     return `${cap(view.label)}, on your phone.`;
   };
 
-  return { side, other, viewOn, move };
+  return { side, other, viewOn, stageView: stageFocus?.focus ?? null, move };
 }
 
 /**

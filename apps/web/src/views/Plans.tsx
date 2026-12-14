@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, PlanMove, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
@@ -377,7 +378,7 @@ export function StartButton({
       </button>
       {(note || (error && !onNote)) && (
         <span className="t-small plan-note" role="status">
-          {error ? error.message : note}
+          {error ? error.message : note} <SettingsFix slug={project.slug} message={error ? error.message : note} />
         </span>
       )}
     </span>

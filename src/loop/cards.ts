@@ -7,7 +7,7 @@
 import { newId } from "./model.js";
 import type { CardsFile } from "./store.js";
 import type { PlainAsk } from "./plain.js";
-import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard } from "./types.js";
+import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard, FixIt } from "./types.js";
 
 export function questionScope(project: string, questionKey: string): string {
   return `${project}:${questionKey.trim().toLowerCase()}`;
@@ -41,6 +41,8 @@ export interface RaiseCardInput {
   recommended?: string | null;
   /** The ask in everyday words (plain.ts); words only. */
   plain?: PlainAsk;
+  /** Only on a fix-it card (fixIt.ts raises them). */
+  fixIt?: FixIt;
 }
 
 export type RaiseResult =
@@ -71,6 +73,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     options,
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
+    ...(input.fixIt ? { fixIt: input.fixIt } : {}),
     createdAt: now.toISOString(),
     batchId: null,
     answer: null
@@ -83,6 +86,7 @@ export function answerCard(file: CardsFile, cardId: string, input: { optionId?: 
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
   if (card.answer) throw new Error(`Card ${cardId} was already answered at ${card.answer.answeredAt}.`);
+  if (card.kind === "fix-it") throw new Error(`Card ${cardId} closes itself when ${card.fixIt?.closesWhen ?? "its check passes"}; nobody answers it.`);
   const optionId = input.optionId ?? null;
   if (card.options.length > 0) {
     if (optionId === null) throw new Error(`Card ${cardId} needs an option: ${card.options.map((option) => option.id).join(", ")}.`);
@@ -96,7 +100,8 @@ export function answerCard(file: CardsFile, cardId: string, input: { optionId?: 
 export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch | null {
   const waiting = file.cards.filter((card) => card.batchId === null);
   // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
-  const closed = waiting.filter((card) => card.kind === "needs-you" && card.answer !== null);
+  // So does a fix-it card whose check passed again before anyone heard of it.
+  const closed = waiting.filter((card) => (card.kind === "needs-you" || card.kind === "fix-it") && card.answer !== null);
   const pending = waiting.filter((card) => !closed.includes(card));
   if (pending.length === 0) {
     for (const card of closed) card.batchId = "closed-before-delivery";
@@ -115,6 +120,8 @@ function headline(cards: DecisionCard[]): string {
   const needs = cards.filter((card) => card.kind === "needs-you" && card.answer === null).length;
   const done = count("done");
   const failed = count("failed");
+  const fix = cards.filter((card) => card.kind === "fix-it" && card.answer === null).length;
+  if (fix > 0) parts.push(`${fix} setup${fix === 1 ? "" : "s"} to fix`);
   if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);
   if (failed > 0) parts.push(`${failed} failed`);
   if (done > 0) parts.push(`${done} done`);

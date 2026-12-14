@@ -1,0 +1,39 @@
+{
+  "$description": "Private Practice Now's room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/ppn.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/ppn.svg",
+      "name": "Private Practice Now",
+      "sky": "morning-calm"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0627,
+            0.1412,
+            0.2627
+          ],
+          "hex": "#102443"
+        }
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0627,
+            0.1412,
+            0.2627
+          ],
+          "hex": "#102443",
+          "alpha": 0.04
+        }
+      }
+    }
+  }
+}
