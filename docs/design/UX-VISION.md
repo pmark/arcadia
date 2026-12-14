@@ -4,6 +4,8 @@
 
 **Where it comes from.** The operator's words of 2026-12-10: "Arcadia's main differentiator is UX. Full stop." The operator wants to drive the core loop by voice, wants Arcadia's accessibility for blind people to be best-in-class ("if a blind person can wield the full power of Arcadia, then any other user should be able to sit back and calmly manage their portfolio of projects mostly through voice commands"), wants Arcadia to champion accessibility for deaf people too, and wants a phone used together with a larger screen, each device’s strengths and accessibility features working at once. The multi-device chapter (§7) grows from the stage-and-remote framing the project coordinator gave the operator the same day.
 
+**Revised 2026-12-13 (the operator, 4:00 PM Pacific):** "let's back away from the full a11y for blind users vision, but I still want to have a mostly hands free voice operation mode that would allow me to, for example, clean my house while maintaining a development flow state." So the eyes-closed test below is no longer a commitment for blind operators. It now stands for **hands-free mode**: a sighted operator, away from every screen, keeps a development flow going by voice alone. The sound-off and child tests are unchanged. Sections that name blind operators read as that hands-free operator until they are rewritten. See [the money study](../strategy/studies/how-arcadia-makes-money.md).
+
 ## 1. The bet
 
 Most agent tools compete on what the agents can do. Arcadia competes on how it feels to be the person in charge of them. The target user is a solo entrepreneur calmly sustaining a portfolio: many apps, sites and channels, each with plans and agents working on them. The product is the calm.
@@ -128,7 +130,7 @@ Each stage is its own Plan and PRs under the usual gates. A stage is done only w
 | Stage | What | Done when |
 |---|---|---|
 | 0. Audit | Audit `apps/web` against this file and DESIGN.md §7 with VoiceOver, a desktop screen reader and keyboard only; list gaps as tasks | A written audit lists every verb that is missing in a modality, with a task for each |
-| 1. Web app, eyes closed | Landmarks, headings, custom actions, live regions, keyboard paths and plain summaries for every view and verb; the review gaps from the first app PR fixed | A screen-reader user completes all five moves of §4 on one Project without sighted help; an automated accessibility check runs in CI with no serious failures; every verb has a keyboard path |
+| 1. Web app, eyes closed | Landmarks, headings, custom actions, live regions, keyboard paths and plain summaries for every view and verb; the review gaps from the first app PR fixed | The operator completes all five moves of §4 on one Project hands-free, by voice with no screen (revised 2026-12-13; a screen-reader user is no longer required); an automated accessibility check runs in CI with no serious failures; every verb has a keyboard path |
 | 2. One stream | The portfolio event stream, client ids on commands, plain sentences on events, shared focus as an event | Two browser windows on the same host stay in step within the latency budget; a reconnecting window catches up without a reload; a duplicated command acts once |
 | 3. Voice on the web | Push-to-talk, the command grammar, read-back, earcons with visual twins, captions for every spoken output | The operator answers a Card, adds a task and pauses a Project by voice alone; the sound-off test passes for the same session |
 | 4. Phone as remote | The app as an installable web app on the phone, then wrapped with Capacitor for iOS, adding haptics, native speech and VoiceOver actions | The operator drives a full catch-up and decision from the couch with the phone while the stage follows; VoiceOver on the phone and a visual stage work at the same time |
@@ -136,7 +138,7 @@ Each stage is its own Plan and PRs under the usual gates. A stage is done only w
 
 ## 10. How we'll know it's best-in-class
 
-- At least one blind tester and one deaf tester use Arcadia on a real Project before stage 4 is called done, and their findings are fixed or answered before the next stage starts.
+- At least one deaf tester uses Arcadia on a real Project before stage 4 is called done (revised 2026-12-13: a blind tester is no longer required; the hands-free walkthrough in stage 1 stands in for the eyes-closed test), and their findings are fixed or answered before the next stage starts.
 - Time to answer the top Card by voice is within 1.5 times the time by tap.
 - No released view fails the eyes-closed or sound-off test for any verb in §4.
 - Every new verb lands with its spoken form, keyboard path and screen-reader action in the same PR, or it doesn't land.
