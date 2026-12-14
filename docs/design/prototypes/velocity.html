@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Velocity sketch</title>
+<!-- Throwaway UX sketch of the velocity view (docs/design/velocity/README.md). Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.phone { width: 360px; max-width: 100%; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-card); display: grid; gap: var(--space-gap-group); }
+h2 { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); letter-spacing: var(--type-title-tracking); }
+h2 .where { color: var(--color-brand-accent-text); }
+h3, .label { margin: 0; font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.summary { margin: 0; color: var(--color-ink-secondary); font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-gap-related); }
+.tile { background: var(--color-surface-sunken); border-radius: var(--radius-control); padding: var(--space-inset-control); display: grid; gap: var(--space-gap-tight); }
+.big { font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); letter-spacing: var(--type-title-tracking); }
+.big small { font: var(--type-small-weight) var(--type-small-size)/1 var(--type-small-family); color: var(--color-ink-muted); }
+.was { font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.chart svg { display: block; width: 100%; height: auto; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: var(--space-gap-tight); }
+.days button { min-height: var(--size-target-min); border: 0; border-radius: var(--radius-control); background: none; cursor: pointer; color: var(--color-ink-muted);
+  font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; }
+.days button[aria-pressed="true"] { background: var(--color-surface-sunken); color: var(--color-ink-primary); }
+:is(a, button):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+.readout { margin: var(--space-gap-related) 0 0; font-size: var(--type-small-size); color: var(--color-ink-secondary); min-height: 1.5em; }
+.key { display: flex; gap: var(--space-gap-group); font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.key span { display: inline-flex; align-items: center; gap: var(--space-gap-tight); }
+.sw { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+.sw.m { background: var(--color-status-done); }
+.sw.p { border: 1.5px solid var(--color-line-strong); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); color: inherit; text-decoration: none; font-size: var(--type-small-size); }
+.row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .chev { color: var(--color-ink-muted); }
+.diamond { width: 9px; height: 9px; border: 1.5px solid var(--color-status-unknown); transform: rotate(45deg); flex: none; }
+.mark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; background: var(--color-surface-sunken); flex: none; }
+.proj { border-top: 1px solid var(--color-line-subtle); }
+.proj .num { font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: right; font-weight: 600; }
+.proj .delta { color: var(--color-ink-secondary); min-width: 3ch; font-variant-numeric: tabular-nums; }
+.proj .uns { display: inline-flex; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-muted); min-width: 3ch; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: var(--space-gap-related); flex-wrap: wrap; }
+.btn { min-height: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); cursor: pointer; }
+.sizes { font-size: var(--type-small-size); color: var(--color-ink-muted); }
+table { width: 100%; border-collapse: collapse; font-size: var(--type-small-size); font-variant-numeric: tabular-nums; }
+caption { text-align: left; color: var(--color-ink-secondary); padding-bottom: var(--space-gap-related); }
+th, td { padding: var(--space-gap-tight) var(--space-gap-related); border-bottom: 1px solid var(--color-line-subtle); text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+tfoot th, tfoot td { font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: no-preference) { .bar { transition: opacity var(--motion-duration-quick) var(--motion-ease-standard); } }
+</style>
+</head>
+<body>
+<div class="screens">
+  <div class="phone">
+    <p class="caption">Sketch 1 · A Project · 360 px</p>
+    <section class="panel" id="project" aria-labelledby="project-h"></section>
+  </div>
+  <div class="phone">
+    <p class="caption">Sketch 2 · The portfolio · 360 px</p>
+    <section class="panel" id="portfolio" aria-labelledby="portfolio-h"></section>
+  </div>
+</div>
+<script>
+// Sample data. Days are the last 7 days in the operator's local time, today last.
+const DAYS = [["Mon", "Monday 7 Dec"], ["Tue", "Tuesday 8 Dec"], ["Wed", "Wednesday 9 Dec"], ["Thu", "Thursday 10 Dec"], ["Fri", "Friday 11 Dec"], ["Sat", "Saturday 12 Dec"], ["Today", "Today, Sunday 13 Dec"]];
+const PROJECTS = [
+  { name: "PPN", mark: "🩺", planned: [5, 0, 8, 3, 0, 6, 4], merged: [3, 2, 5, 0, 3, 8, 0], lastPlanned: 18, lastMerged: 14, unsized: 3 },
+  { name: "Arcadia", mark: "◆", planned: [4, 3, 3, 2, 2, 3, 3], merged: [3, 2, 4, 2, 0, 3, 1], lastPlanned: 21, lastMerged: 22, unsized: 4 },
+  { name: "Mission Control", mark: "🛰", planned: [2, 1, 2, 1, 0, 0, 0], merged: [0, 1, 0, 1, 0, 1, 1], lastPlanned: 8, lastMerged: 8, unsized: 0 },
+];
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const ALL = {
+  name: "Arcadia portfolio",
+  planned: DAYS.map((_, i) => sum(PROJECTS.map((p) => p.planned[i]))),
+  merged: DAYS.map((_, i) => sum(PROJECTS.map((p) => p.merged[i]))),
+  lastPlanned: sum(PROJECTS.map((p) => p.lastPlanned)),
+  lastMerged: sum(PROJECTS.map((p) => p.lastMerged)),
+  unsized: sum(PROJECTS.map((p) => p.unsized)),
+};
+
+const arrow = (now, was) => (now > was ? `↑${now - was}` : now < was ? `↓${was - now}` : "=");
+const change = (now, was) => (now > was ? `up from ${was}` : now < was ? `down from ${was}` : `the same as the 7 days before`);
+const words = (now, was) => (now > was ? `up ${now - was} from ${was}` : now < was ? `down ${was - now} from ${was}` : `the same as before, ${was}`);
+
+function sentence(d, who) {
+  const m = sum(d.merged), p = sum(d.planned), q = p - m;
+  const queue = q > 0 ? `so the queue grew by ${q}` : q < 0 ? `so the queue shrank by ${-q}` : "so the queue held steady";
+  const uns = d.unsized ? ` ${d.unsized} unsized ${d.unsized === 1 ? "task isn't" : "tasks aren't"} counted.` : "";
+  return `${who} merged ${m} points in the last 7 days, ${change(m, d.lastMerged)}. It planned ${p}, ${queue}.${uns}`;
+}
+
+function chart(d, id) {
+  const W = 320, H = 132, top = 8, base = 120, max = Math.max(...d.planned, ...d.merged, 1);
+  const ceil = Math.ceil(max / 2) * 2, col = W / 7, bw = 14, y = (v) => base - (v / ceil) * (base - top);
+  let bars = "";
+  d.merged.forEach((m, i) => {
+    const cx = i * col + col / 2, p = d.planned[i];
+    if (m) bars += `<rect class="bar" x="${cx - bw - 1}" y="${y(m)}" width="${bw}" height="${base - y(m)}" rx="2" fill="var(--color-status-done)"/>`;
+    if (p) bars += `<rect class="bar" x="${cx + 1.75}" y="${y(p) + 0.75}" width="${bw - 1.5}" height="${base - y(p) - 0.75}" rx="2" fill="none" stroke="var(--color-line-strong)" stroke-width="1.5"/>`;
+  });
+  return `<div class="chart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Planned and merged points per day, last 7 days" aria-describedby="${id}-sum">
+      <line x1="0" x2="${W}" y1="${y(ceil)}" y2="${y(ceil)}" stroke="var(--color-line-subtle)"/>
+      <text x="0" y="${y(ceil) - 2}" fill="var(--color-ink-muted)" font-family="var(--font-mono)" font-size="10">${ceil}</text>
+      ${bars}
+      <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--color-line-strong)"/>
+    </svg>
+    <div class="days" role="group" aria-label="Days">
+      ${DAYS.map(([s, l], i) => `<button type="button" aria-pressed="${i === 6}" data-i="${i}" aria-label="${l}: planned ${d.planned[i]}, merged ${d.merged[i]}">${s}</button>`).join("")}
+    </div>
+    <p class="readout" id="${id}-read" aria-live="polite"></p>
+  </div>`;
+}
+
+function tiles(d) {
+  const m = sum(d.merged), p = sum(d.planned);
+  return `<ul class="tiles">
+    <li class="tile" aria-label="Merged: ${m} points in the last 7 days, ${words(m, d.lastMerged)}"><span class="label" aria-hidden="true">Merged</span><span class="big" aria-hidden="true">${m} <small>pts</small></span><span class="was" aria-hidden="true">${arrow(m, d.lastMerged)} · last wk ${d.lastMerged}</span></li>
+    <li class="tile" aria-label="Planned: ${p} points in the last 7 days, ${words(p, d.lastPlanned)}"><span class="label" aria-hidden="true">Planned</span><span class="big" aria-hidden="true">${p} <small>pts</small></span><span class="was" aria-hidden="true">${arrow(p, d.lastPlanned)} · last wk ${d.lastPlanned}</span></li>
+  </ul>`;
+}
+
+const key = `<div class="key" aria-hidden="true"><span><i class="sw m"></i>Merged</span><span><i class="sw p"></i>Planned</span></div>`;
+const unsized = (n) => n ? `<a class="row" href="#unsized"><i class="diamond" aria-hidden="true"></i><span class="grow">${n} unsized ${n === 1 ? "task" : "tasks"} not counted</span><span class="chev" aria-hidden="true">›</span></a>` : "";
+
+function dayTable(d, title) {
+  return `<table><caption>${title} velocity, points per day</caption>
+    <thead><tr><th scope="col">Day</th><th scope="col">Planned</th><th scope="col">Merged</th></tr></thead>
+    <tbody>${DAYS.map(([, l], i) => `<tr><th scope="row">${l}</th><td>${d.planned[i]}</td><td>${d.merged[i]}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th scope="row">This week</th><td>${sum(d.planned)}</td><td>${sum(d.merged)}</td></tr>
+    <tr><th scope="row">Last week</th><td>${d.lastPlanned}</td><td>${d.lastMerged}</td></tr>
+    <tr><th scope="row">Unsized tasks (not counted)</th><td colspan="2">${d.unsized}</td></tr></tfoot></table>`;
+}
+
+function projectTable() {
+  const rows = [...PROJECTS].sort((a, b) => sum(b.merged) - sum(a.merged));
+  return `<table><caption>Portfolio velocity by Project, points</caption>
+    <thead><tr><th scope="col">Project</th><th scope="col">Merged this week</th><th scope="col">Merged last week</th><th scope="col">Planned this week</th><th scope="col">Planned last week</th><th scope="col">Unsized</th></tr></thead>
+    <tbody>${rows.map((p) => `<tr><th scope="row">${p.name}</th><td>${sum(p.merged)}</td><td>${p.lastMerged}</td><td>${sum(p.planned)}</td><td>${p.lastPlanned}</td><td>${p.unsized}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th scope="row">All</th><td>${sum(ALL.merged)}</td><td>${ALL.lastMerged}</td><td>${sum(ALL.planned)}</td><td>${ALL.lastPlanned}</td><td>${ALL.unsized}</td></tr></tfoot></table>`;
+}
+
+function mini(merged) {
+  const max = Math.max(...merged, 1);
+  return `<svg width="56" height="18" viewBox="0 0 56 18" aria-hidden="true">${merged.map((m, i) => m ? `<rect x="${i * 8}" y="${18 - (m / max) * 18}" width="6" height="${(m / max) * 18}" rx="1" fill="var(--color-status-done)"/>` : `<rect x="${i * 8}" y="17" width="6" height="1" fill="var(--color-line-strong)"/>`).join("")}</svg>`;
+}
+
+function projectRows() {
+  const rows = [...PROJECTS].sort((a, b) => sum(b.merged) - sum(a.merged));
+  return `<div><h3>By Project · merged this week</h3><ul style="list-style:none;margin:0;padding:0">${rows.map((p) => {
+    const m = sum(p.merged);
+    return `<li class="proj"><a class="row" href="#p/${p.name}" aria-label="${p.name}: merged ${m} points, ${words(m, p.lastMerged)}${p.unsized ? `, ${p.unsized} unsized` : ""}. Open its velocity.">
+      <span class="mark" aria-hidden="true">${p.mark}</span><span class="grow" aria-hidden="true">${p.name}</span>${mini(p.merged)}
+      <span class="num" aria-hidden="true">${m}</span><span class="delta" aria-hidden="true">${arrow(m, p.lastMerged)}</span>
+      <span class="uns" aria-hidden="true">${p.unsized ? `<i class="diamond"></i>${p.unsized}` : ""}</span><span class="chev" aria-hidden="true">›</span></a></li>`;
+  }).join("")}</ul></div>`;
+}
+
+function render(el, id, d, heading, who, extra, table) {
+  el.innerHTML = `<h2 id="${id}-h">${heading}</h2>
+    <p class="summary" id="${id}-sum">${sentence(d, who)}</p>
+    ${tiles(d)}
+    <div id="${id}-viz">${key}${chart(d, id)}</div>
+    <div id="${id}-table" class="sr-only">${table}</div>
+    ${unsized(d.unsized)}
+    ${extra}
+    <div class="foot"><button type="button" class="btn" aria-expanded="false" aria-controls="${id}-table">Show as table</button>
+    <span class="sizes">Sizes: XS 1 · S 2 · M 3 · L 5 · XL 8</span></div>`;
+  const read = el.querySelector(`#${id}-read`), buttons = [...el.querySelectorAll(".days button")];
+  const pick = (i) => {
+    buttons.forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
+    read.textContent = `${DAYS[i][1]}: planned ${d.planned[i]} · merged ${d.merged[i]}`;
+  };
+  buttons.forEach((b, i) => {
+    b.addEventListener("click", () => pick(i));
+    b.addEventListener("keydown", (e) => {
+      const j = e.key === "ArrowRight" ? Math.min(i + 1, 6) : e.key === "ArrowLeft" ? Math.max(i - 1, 0) : null;
+      if (j !== null) { e.preventDefault(); buttons[j].focus(); pick(j); }
+    });
+  });
+  pick(6);
+  const toggle = el.querySelector(".foot .btn"), viz = el.querySelector(`#${id}-viz`), tbl = el.querySelector(`#${id}-table`);
+  toggle.addEventListener("click", () => {
+    const open = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "Show as chart" : "Show as table";
+    viz.hidden = open;
+    tbl.className = open ? "" : "sr-only";
+  });
+}
+
+const ppn = PROJECTS[0];
+render(document.getElementById("project"), "project", ppn, `<span class="where">${ppn.mark} PPN</span> · Velocity`, "PPN", "", dayTable(ppn, "PPN"));
+render(document.getElementById("portfolio"), "portfolio", ALL, "Portfolio · Velocity", "The portfolio", projectRows(), projectTable());
+</script>
+</body>
+</html>
