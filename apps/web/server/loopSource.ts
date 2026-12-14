@@ -27,6 +27,7 @@ import {
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
+  type PlanRevision,
   type PlanMove,
   type LoopProject,
   type LoopProposal,
@@ -92,6 +93,8 @@ export interface LoopApiLike {
   pausePlan?(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
+  /** A draft plan revised in place (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  revisePlan?(slug: string, planId: string, input: PlanRevision): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   renameProject(slug: string, title: string): { slug: string; title: string };
   /** A project's folder or memory index (src/loop/api.ts). Optional, so an older loop still serves the rest. */
@@ -458,6 +461,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (typeof code === "string" && STORE_ERRORS.has(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
           throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
         }
+      }),
+
+    revisePlan: (slug, id, revision) =>
+      Promise.resolve().then(() => {
+        if (!api.revisePlan) throw new OperatorError("unavailable", "This loop can't revise plans yet; update the Arcadia checkout.");
+        const revise = api.revisePlan.bind(api);
+        if (!project(slug).plans.some((pl) => pl.id === id)) throw new OperatorError("not_found", `No plan ${id}`);
+        return guard(() => revise(slug, id, revision));
       }),
 
     startPlan: async (slug, id) => {

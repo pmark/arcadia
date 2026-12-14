@@ -184,6 +184,101 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   return plan;
 }
 
+/**
+ * The operator's revision of a draft plan, whole: its new "Done when" and its
+ * steps in their new order, each with its title and criteria. A step left out
+ * is withdrawn. Steps are named by id; no step is added here.
+ */
+export interface PlanRevisionInput {
+  acceptance: string[];
+  steps: { id: string; title: string; acceptance: string[] }[];
+}
+
+/**
+ * Revises a draft plan in place: edits, reorders and withdraws its steps and
+ * rewrites its "Done when", so a draft is corrected instead of closed and
+ * drafted again. Only a draft: a started plan's steps may already be running.
+ * A plan imported from a governed document is changed in that document.
+ * Checks everything before changing anything. A plan whose steps ran one
+ * after another still does, in the new order; otherwise each step keeps what
+ * it waits on, and the new order may not put it before one of those.
+ */
+export function revisePlan(project: LoopProject, planId: string, input: PlanRevisionInput, now: Date = new Date()): LoopPlan {
+  const plan = requirePlan(project, planId);
+  if (plan.status !== "draft") throw new Error(`"${plan.title}" is ${plan.status}; only a draft plan's steps can be revised.`);
+  if (plan.source?.kind === "governed-plan") throw new Error(`"${plan.title}" comes from ${plan.source.path}; change that document and import it again.`);
+  const isLines = (v: unknown): v is string[] => Array.isArray(v) && v.every((line) => typeof line === "string");
+  if (!isLines(input.acceptance)) throw new Error("\"Done when\" must be a list of lines.");
+  if (!Array.isArray(input.steps) || !input.steps.every((step) => step && typeof step.id === "string" && typeof step.title === "string" && isLines(step.acceptance)))
+    throw new Error("Each step needs its id, a title and a list of criteria.");
+  const long = (text: string, max: number, what: string) => {
+    if (text.length > max) throw new Error(`${what} is longer than ${max} characters; say it shorter.`);
+  };
+  const acceptance = input.acceptance.map((line) => line.trim()).filter(Boolean);
+  if (acceptance.length === 0) throw new Error("A plan needs at least one \"Done when\" check.");
+  if (acceptance.length > PLAN_LIMITS.checks) throw new Error(`A plan holds at most ${PLAN_LIMITS.checks} "Done when" checks.`);
+  acceptance.forEach((line) => long(line, PLAN_LIMITS.line, "A \"Done when\" check"));
+
+  const live = project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn).sort((a, b) => a.order - b.order);
+  if (input.steps.length === 0) throw new Error("A plan needs at least one step; to drop the whole plan, close it instead.");
+  if (input.steps.length > MAX_PLAN_STEPS) throw new Error(`A plan holds at most ${MAX_PLAN_STEPS} steps; split it into two plans.`);
+  const seen = new Set<string>();
+  const kept = input.steps.map((step, i) => {
+    const task = live.find((item) => item.id === step.id);
+    if (!task) throw new Error(`Step ${step.id} isn't in "${plan.title}" any more; look again and revise it.`);
+    if (seen.has(task.id)) throw new Error(`Step "${task.title}" is listed twice.`);
+    seen.add(task.id);
+    const title = requireText(step.title, `Step ${i + 1} title`);
+    long(title, PLAN_LIMITS.title, `Step ${i + 1}'s title`);
+    const criteria = step.acceptance.map((line) => line.trim()).filter(Boolean);
+    if (criteria.length === 0) throw new Error(`Step ${i + 1} ("${title}") needs at least one acceptance criterion.`);
+    if (criteria.length > PLAN_LIMITS.criteria) throw new Error(`Step ${i + 1} has more than ${PLAN_LIMITS.criteria} criteria; split it.`);
+    criteria.forEach((line) => long(line, PLAN_LIMITS.line, `A criterion of step ${i + 1}`));
+    const changed = title !== task.title || criteria.join("\n") !== task.acceptance.join("\n");
+    if (changed && busy(task)) throw new Error(`Step "${task.title}" is ${task.status}; change it after its worker finishes.`);
+    return { task, title, criteria, changed };
+  });
+  const dropped = live.filter((task) => !seen.has(task.id));
+  const working = dropped.find(busy);
+  if (working) throw new Error(`Step "${working.title}" is ${working.status}; it can't be withdrawn while its worker is on it.`);
+
+  // One after another: each live step waits on exactly the one before. Such a plan is re-chained in the new order.
+  const chained = live.every((task, i) => (i === 0 ? task.dependsOn.length === 0 : task.dependsOn.length === 1 && task.dependsOn[0] === live[i - 1].id));
+  const order = kept.map(({ task }) => task.id);
+  const waitsOn = new Map<string, string[]>();
+  kept.forEach(({ task }, i) => {
+    const deps = chained ? (i === 0 ? [] : [order[i - 1]]) : task.dependsOn.filter((dep) => !dropped.some((gone) => gone.id === dep));
+    if (!chained) {
+      const later = deps.find((dep) => order.indexOf(dep) > i);
+      if (later) throw new Error(`Step "${task.title}" waits on "${kept[order.indexOf(later)].title}"; put it after that step.`);
+    }
+    waitsOn.set(task.id, deps);
+  });
+
+  const stamp = now.toISOString();
+  plan.acceptance = acceptance;
+  kept.forEach(({ task, title, criteria, changed }, i) => {
+    const deps = waitsOn.get(task.id) ?? [];
+    const moved = task.order !== i + 1 || deps.join(",") !== task.dependsOn.join(",");
+    task.title = title;
+    task.acceptance = criteria;
+    task.order = i + 1;
+    task.dependsOn = deps;
+    if (changed || moved) task.updatedAt = stamp;
+  });
+  dropped.forEach((task, i) => {
+    // Withdrawn like a step a governed document dropped: it never runs, and it no longer holds anything up.
+    task.withdrawn = true;
+    if (task.status === "ready" || task.status === "failed") task.status = "skipped";
+    task.order = kept.length + i + 1;
+    task.updatedAt = stamp;
+  });
+  plan.updatedAt = stamp;
+  return plan;
+}
+
+const busy = (task: LoopTask) => task.status === "running" || task.status === "needs-you";
+
 /** Turns an exploring proposal into a draft plan. The plan still needs approval. */
 export function promoteProposal(project: LoopProject, proposalId: string, input: { outcome?: string } = {}, now: Date = new Date()): LoopPlan {
   const proposal = project.proposals.find((item) => item.id === proposalId);
