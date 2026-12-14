@@ -109,9 +109,10 @@ function MergeFab({ view, hidden, onOpen }: { view: PrFlowView; hidden: boolean;
     ? `${view.prs.length} open`
     : ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
   const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
+  // Lead with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label = quiet
-    ? `${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}, none waiting on you. Open to see where each one is.`
-    : `${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
+    ? `${words}: ${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}, none waiting on you. Open to see where each one is.`
+    : `${words}${wait ? ` ${wait}` : ""}: ${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
   return (
     <button
       type="button"
@@ -136,6 +137,7 @@ function MergeFab({ view, hidden, onOpen }: { view: PrFlowView; hidden: boolean;
       <span className="merge-fab-label" aria-hidden="true">
         {words}
       </span>
+      {!quiet && wait && " "}
       {!quiet && wait && (
         <span className="merge-fab-wait t-label" aria-hidden="true">
           {wait}
