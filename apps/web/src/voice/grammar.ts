@@ -35,6 +35,8 @@ export type Command =
   /** Start a plan by (part of) its title, in the named project (slug) or the open one; no name means the only one that can start. */
   | { kind: "start-plan"; name: string | null; slug: string | null }
   | { kind: "tell"; text: string }
+  /** "Start something: …" (Zen design §5.3): ask the planner for a draft plan; read back, then sent on "yes". */
+  | { kind: "plan"; text: string }
   | { kind: "go"; target: Target }
   /** "Show it on the big screen", "bring it to my phone", "show it here" (client/handoff.ts): move the current view between paired screens. */
   | { kind: "move-view"; to: "stage" | "phone" | "here" | "other" }
@@ -122,7 +124,7 @@ export function matchProject(phrase: string, projects: ProjectName[], exact = fa
   return top.length === 1 ? top[0].slug : null;
 }
 
-const SUMMARY = /^(whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
+const SUMMARY = /^(hows it going|how is it going|tell me|whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
 const BRIEF = /^(brief me|morning brief|(?:read|read me|play)(?: the| my)?(?: morning)? brief|todays brief|whats today|what happened overnight)$/;
 const READ = /^(read( me)?( the| this| that)? (card|question)|read it|whats the question|what is the question|read)$/;
 const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it|start it|add it)$/;
@@ -166,7 +168,7 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(seen|mark (it )?seen|got it|dismiss|clear it)$/.test(t)) return { kind: "seen" };
 
   // "how is PPN", "status of PPN", "how's this project"
-  const how = /^(?:how is|hows|how are things (?:in|with|on)|status (?:of|for)|whats happening (?:in|with|on))\s+(.+)$/.exec(t);
+  const how = /^(?:how is|hows|how are things (?:in|with|on)|status (?:of|for)|whats happening (?:in|with|on)|tell me about)\s+(.+)$/.exec(t);
   if (how) {
     const here = /^(this|this project|here|it)$/.test(how[1]);
     const slug = here ? null : matchProject(how[1], projects);
@@ -211,6 +213,12 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
       }
     }
     return { kind: "add-task", text: words, slug: null };
+  }
+
+  // "start something: let players save their progress", "plan: …", "make a plan to …"
+  if (/^(?:start something|plan|plan this|make a plan(?: to| for)?)\b/.test(t)) {
+    const words = /^\s*(?:start something|plan this|plan|make a plan(?: to| for)?)[\s,:]+(.+)$/i.exec(raw)?.[1]?.trim();
+    if (words) return { kind: "plan", text: words };
   }
 
   // "start the billing plan", "start plan export notes", "start the plan", "start the billing plan in PPN"
@@ -284,4 +292,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what needs me. Brief me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what needs me. Brief me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Start something, then what you'd like done. How's it going. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

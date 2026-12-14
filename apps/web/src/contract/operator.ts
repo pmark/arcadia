@@ -415,6 +415,8 @@ export interface CardAnswer {
   answeredAt: string;
   /** "arcadia" closes a question nobody can act on any more (a worker's question after it ended); it allows nothing. */
   by: "operator" | "arcadia";
+  /** Only on a "Start it?" answer the host couldn't carry out: why each plan stayed a draft (mirror src/loop/types.ts). */
+  refused?: string[];
 }
 
 /**
@@ -744,6 +746,8 @@ export interface ProjectSummary {
    * few in the queue (started plans with nothing running, in Autopilot's order).
    */
   plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
+  /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
+  lastDone?: { title: string; at: string } | null;
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */

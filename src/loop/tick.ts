@@ -14,7 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
-import { momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleMomentumCards } from "./momentum.js";
+import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
@@ -657,6 +657,8 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   const at = now();
   // A Project back at work closes any momentum card it raised while dry.
   if (!runDry(project)) closeStaleMomentum(deps, project, at);
+  // A "Start it?" card whose plan was approved or dropped by other means closes quietly.
+  closeStaleAsked(deps, project, at);
   const cap = projectCap(project, at);
   if (!cap.ok) {
     report.skipped = cap.reason;
@@ -684,8 +686,9 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
  */
 function askToStartDrafts(deps: TickDeps, project: LoopProject, at: Date): boolean {
   if ((deps.env ?? process.env)[MOMENTUM_ENV] === "0") return false;
-  const input = momentumCard(project);
   const result = deps.store.updateCards((file) => {
+    // A draft with its own open "Start it?" card isn't asked about twice.
+    const input = momentumCard(project, askedPlanIds(file, project.slug));
     closeStale(file, project, input?.questionKey ?? null, at);
     return input ? raiseCard(file, input, at) : null;
   });
@@ -698,6 +701,16 @@ function closeStale(file: CardsFile, project: LoopProject, keep: string | null, 
     stale.questionKey = `${stale.questionKey}:closed:${at.toISOString()}`;
     stale.answer = { optionId: null, note: "The Project or its drafted plans changed, so this question no longer applies.", answeredAt: at.toISOString(), by: "arcadia" };
   }
+}
+
+function closeStaleAsked(deps: TickDeps, project: LoopProject, at: Date): void {
+  if (staleAskedCards(deps.store.readCards(), project).length === 0) return;
+  deps.store.updateCards((file) => {
+    for (const stale of staleAskedCards(file, project)) {
+      stale.questionKey = `${stale.questionKey}:closed:${at.toISOString()}`;
+      stale.answer = { optionId: null, note: "The plan was started or changed another way, so this question no longer applies.", answeredAt: at.toISOString(), by: "arcadia" };
+    }
+  });
 }
 
 function closeStaleMomentum(deps: TickDeps, project: LoopProject, at: Date): void {

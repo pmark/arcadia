@@ -58,7 +58,7 @@ import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
 import { composeDigest, markSeen, sinceOf } from "../src/design/digest.ts";
 import { briefSince, composeBrief } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
-import { planCounts, startRefusal } from "../src/design/plans.ts";
+import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
 import { withCards } from "../src/contract/conversation.ts";
@@ -93,6 +93,8 @@ export interface LoopApiLike {
   pausePlan?(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
+  /** The "Start it?" card for a draft the operator asked for (src/loop/momentum.ts askedCard). Optional, so an older loop still serves the rest. */
+  askToStartPlan?(slug: string, planId: string): unknown;
   /** A draft plan revised in place (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   revisePlan?(slug: string, planId: string, input: PlanRevision): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
@@ -338,7 +340,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             counts: s.counts,
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
-            plans: planCounts(p)
+            plans: planCounts(p),
+            lastDone: lastFinished(p.tasks)
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -450,8 +453,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         project(slug);
         // Drafting refuses only bad input, except a twin of an open plan, which is a conflict.
         // Plain guard() would read words such as "only" in a step title as a conflict.
+        let plan: LoopPlan;
         try {
-          return api.draftPlan(slug, draft);
+          plan = api.draftPlan(slug, draft);
         } catch (error) {
           if (error instanceof OperatorError) throw error;
           const message = error instanceof Error ? error.message : String(error);
@@ -461,6 +465,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (typeof code === "string" && STORE_ERRORS.has(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
           throw new OperatorError(/^No registered /.test(message) ? "not_found" : "invalid", message);
         }
+        // Every draft comes back to the operator as one "Start it?" ask (Zen Mode §3.1): asking changes nothing.
+        // The plan is drafted either way; a card that couldn't be raised leaves Start in Plans.
+        try {
+          api.askToStartPlan?.(slug, plan.id);
+        } catch {
+          /* the draft stands */
+        }
+        return plan;
       }),
 
     revisePlan: (slug, id, revision) =>

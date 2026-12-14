@@ -24,7 +24,10 @@ import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, href, parse as parsePlace, usePlace, type Place } from "../client/router.ts";
 import { openCompanion } from "../client/talk.tsx";
 import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
-import { pref, setPref } from "../client/labs.ts";
+import { pref, setPref, ZEN } from "../client/labs.ts";
+import { lastLooked, lastProject, zenFullNow } from "../client/zen.ts";
+import { askForPlan } from "../client/zenPlan.ts";
+import { finishedLine, planReadBack, suggestProjects, tellMe, zenProjectName, zenState } from "../views/zen.ts";
 import { useSession } from "../client/session.tsx";
 import { placeLabel, useHandoff } from "../client/handoff.ts";
 import { rememberedPairs } from "../client/pairing.ts";
@@ -49,6 +52,8 @@ export type Pending =
   /** Approves the plan if it is a draft and starts its next ready step (OperatorSource.startPlan). */
   | { kind: "start-plan"; slug: string; title: string; planId: string; planTitle: string }
   | { kind: "tell"; slug: string; title: string; text: string }
+  /** "Start something": a request for a draft plan (Zen design §5.3). */
+  | { kind: "plan"; slug: string; title: string; text: string }
   /** Words for the open thread: sent about its subject, so they land in it. */
   | { kind: "reply"; slug: string; title: string; about: About; text: string };
 
@@ -355,6 +360,12 @@ function Voice({ children }: { children: ReactNode }) {
       case "summary": {
         const [p, list] = await Promise.all([source.portfolio(), openCards()]);
         if (list[0]) setFocusCardId(list[0].id);
+        // In Zen the words heard are the words shown (Zen design §3.5): the home's sentence, its line, then what finished.
+        if (ZEN && !zenFullNow()) {
+          const now = new Date();
+          const zen = zenState(p, list);
+          return say(tellMe(zen, finishedLine(p.projects, lastLooked(now), now)));
+        }
         return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
       }
       case "brief": {
@@ -421,6 +432,11 @@ function Voice({ children }: { children: ReactNode }) {
           refresh();
           return say(`Added to ${p.title}: ${p.text}.`, "done");
         }
+        if (p.kind === "plan") {
+          const how = await askForPlan(source, overHttp, p.slug, p.text);
+          refresh();
+          return say(how === "planning" ? "Sent. Arcadia is planning it. You'll hear it as a question when it's ready." : `Sent. Arcadia will plan it for ${p.title} when its planner is back.`, "done");
+        }
         if (p.kind === "start-plan") {
           const result = await source.startPlan(p.slug, p.planId);
           refresh();
@@ -442,6 +458,14 @@ function Voice({ children }: { children: ReactNode }) {
           paused ? `Paused ${title}. Running tasks finish; nothing new starts. Say undo to resume.` : `Resumed ${title}. The loop may start its tasks again. Say undo to pause.`,
           "done"
         );
+      }
+      case "plan": {
+        const p = await source.portfolio();
+        const slug = currentSlug() ?? suggestProjects(p.projects, cmd.text, lastProject())[0]?.slug ?? null;
+        if (!slug) return say("There's no project to plan for yet.", "refused");
+        const project = p.projects.find((x) => x.slug === slug) ?? null;
+        const title = zenProjectName(project, p.projects);
+        return propose({ kind: "plan", slug, title, text: cmd.text }, `${planReadBack(title, cmd.text)} Nothing starts until you say so. Say yes, or cancel.`);
       }
       case "add-task": {
         const slug = cmd.slug ?? currentSlug();

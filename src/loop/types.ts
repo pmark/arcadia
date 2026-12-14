@@ -475,6 +475,11 @@ export interface CardAnswer {
    * the worker ended, say); it never allows anything.
    */
   by: "operator" | "arcadia";
+  /**
+   * Only on a "Start it?" answer that started nothing: why each named plan
+   * couldn't be approved (src/loop/momentum.ts). The plans stay drafts.
+   */
+  refused?: string[];
 }
 
 export interface CardBatch {

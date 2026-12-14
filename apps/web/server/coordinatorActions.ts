@@ -500,7 +500,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       {
         name: "draft_plan",
         description:
-          "Write a plan for bigger work (more than one task, or work the operator wants to see before it starts): an outcome, \"Done when\" checks for the whole plan, and its steps, each with observable criteria and the persona who does it. It lands as a draft card in the room's Plans view and on Focus; nothing starts until the operator presses Start there. Use when the operator asks for a plan, or when their ask is too big for one start_task. Never draft a second plan with the same title; tell them it exists. Needs no quote.",
+          "Write a plan for bigger work (more than one task, or work the operator wants to see before it starts): an outcome, \"Done when\" checks for the whole plan, and its steps, each with observable criteria and the persona who does it. It lands as a draft in the room's Plans view and on Focus, and the operator is asked \"Start it?\" on a card; nothing starts until they answer Start or press Start in Plans. Use when the operator asks for a plan, or when their ask is too big for one start_task. Never draft a second plan with the same title; tell them it exists. Needs no quote.",
         params: {
           title: { type: "string", description: "What will be true when the plan is done, in a few plain words, e.g. \"Triage the open Issues\"." },
           outcome: { type: "string", description: "One sentence: why the plan exists and what changes for the operator." },
@@ -546,11 +546,11 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) });
             safeRecord({ ...attempt, outcome: "done", planId: plan.id });
             try {
-              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you press Start.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
+              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you answer Start on its card or press Start in Plans.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
             } catch {
               return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
             }
-            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; nothing starts until the operator presses Start. Say so in one sentence.`;
+            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; the operator is asked "Start it?" on a card, and nothing starts until they answer Start. Say so in one sentence.`;
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             safeRecord({ ...attempt, outcome: "failed", reason });

@@ -1,12 +1,12 @@
 ---
 title: Zen Mode as a complete layer
-status: design for the operator's review, 2026-12-13
+status: slices 1 to 4 built 2026-12-13; slice 5 (the walkthrough) open
 description: One plain sentence, one or two big choices. See what needs you, answer it, start a plan and hear how things are going, without leaving Zen.
 ---
 
 # Zen Mode as a complete layer
 
-**Status:** design for the operator's review, 2026-12-13. Nothing new here is built yet; §2 lists what already is. It grants no authority and changes no gate. Designed by Iris for the plan "Zen Mode as a child-simple layer", at quick depth: no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md), [UX-VISION.md](../UX-VISION.md) and the yes contract in [eyes-free-loop](../eyes-free-loop/README.md) §4, and it extends the Zen slices already merged (#3468, #3477, #3480, #3483).
+**Status:** design for the operator's review, 2026-12-13. Slices 1 to 4 of §9 are built (the "Build the missing Zen flows" task): see "Built" under §9. Slice 5, the phone-width walkthrough, is still to do. §2 is the table as it stood before them. It grants no authority and changes no gate. Designed by Iris for the plan "Zen Mode as a child-simple layer", at quick depth: no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md), [UX-VISION.md](../UX-VISION.md) and the yes contract in [eyes-free-loop](../eyes-free-loop/README.md) §4, and it extends the Zen slices already merged (#3468, #3477, #3480, #3483).
 
 **The plan's bar, word for word:** "In Zen Mode the operator can see what needs him, answer it and start a plan without leaving Zen." "Zen uses plain words only, with no ids or jargon." "Everything Zen does goes through the same rules and approvals as the full app."
 
@@ -317,6 +317,13 @@ The one loop change (slice 3) raises a card; answering it is the approval, as th
 | 3 | Loop: a needs-you "Start it?" card for a draft made at the operator's request, sharing the momentum card's answer handling | start a plan (approval side) | S |
 | 4 | Read field: last finished step per project; "Since you last looked" per device; "Tell me" and the voice phrases | hear status | S |
 | 5 | Walkthrough at phone width, light and dark, VoiceOver on: the four walks without "Full view"; findings filed | the plan's bar | — |
+
+**Built** (2026-12-13), where each slice lives:
+
+- Slice 1: `apps/web/src/views/zen.ts` (`zenWords`, `zenAskView`, `zenResult`) and `ZenAsk` in `views/Zen.tsx`. An always-ask pick other than the safe one is read back ("Yes, …") before it goes, as the full app keeps such asks deliberate. Tests: `views/zenFlows.test.ts`, and `tests/zen-plain-words.test.ts` sweeps every sentence and fact `plain.ts` writes through the guard.
+- Slice 2: `ZenStart` in `views/Zen.tsx` and `client/zenPlan.ts` (`askForPlan`: the coordinator turn when it is live, else a waiting message through `say`). The voice phrase "start something: …" reads back and waits for "yes" (`voice/grammar.ts`, `VoiceProvider.tsx`).
+- Slice 3: `askedCard` in `src/loop/momentum.ts`, `LoopApi.askToStartPlan`, raised by the host's `draftPlan` (`apps/web/server/loopSource.ts`) for every draft. Tests: `tests/loop-zen-start.test.ts`.
+- Slice 4: `ProjectSummary.lastDone` (`design/plans.ts` `lastFinished`), "Since you last looked" per device (`client/zen.ts` `lastLooked`), `finishedLine` and `tellMe`; "Tell me", "how's it going?" and "tell me about <project>".
 
 ## 10. Riskiest assumption, and its test
 

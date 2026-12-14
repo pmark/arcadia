@@ -1,30 +1,56 @@
 import { useEffect, useRef, useState } from "react";
 import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
-import { useRead } from "../client/data.tsx";
-import { setZenFull } from "../client/zen.ts";
-import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { href } from "../client/router.ts";
+import { lastLooked, lastProject, setLastProject, setZenFull } from "../client/zen.ts";
+import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
-import { markName, moreAfter, zenState } from "./zen.ts";
+import { speak, speechAvailable } from "../voice/speech.ts";
+import {
+  finishedLine,
+  markName,
+  markSaid,
+  moreAfter,
+  planReadBack,
+  suggestProjects,
+  tellMe,
+  zenAskView,
+  zenProjectName,
+  zenResult,
+  zenState,
+  type ZenChoice
+} from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
 
+type Screen = "home" | "asks" | "start";
+
 /**
- * Zen Mode's home (Zen design §4.1 to §4.3, §4.7): one sentence on a panel
- * over the sky, a mark per project that says its one-sentence state in place,
- * and, when something needs the operator, one button into the asks, one at a
- * time, each in everyday words. No lists, no counts of zero, no history.
+ * Zen Mode (docs/design/zen/README.md): every screen is one plain sentence,
+ * at most two big buttons and a quiet way back. Four walks from the home:
+ * see what needs you, answer it (one ask at a time), start something (say
+ * what you want; the draft comes back as a "Start it?" ask), and hear how
+ * things are going ("Tell me"). Zen is a view: every action is an existing
+ * call behind the same rules as the full app.
  */
 export function Zen() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  const [asking, setAsking] = useState(false);
+  const [screen, setScreen] = useState<Screen>("home");
+  const [back, setBack] = useState(false);
+  // A Start the host refused: kept here, because the answered card leaves the open list (and ZenAsk with it).
+  const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const p = portfolio.data;
   const left = cards.data ? cards.data.filter(needsYouNow).length : 0;
   // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
   useEffect(() => {
-    if (asking && cards.data && left === 0) setAsking(false);
-  }, [asking, cards.data, left]);
+    if (screen === "asks" && cards.data && left === 0) {
+      setScreen("home");
+      setBack(true);
+    }
+  }, [screen, cards.data, left]);
   // Never "All calm" before the asks are read: not knowing isn't calm.
   if (!p || !cards.data) {
     const failed = portfolio.state === "error" || cards.state === "error";
@@ -38,21 +64,73 @@ export function Zen() {
   }
   const state = zenState(p, cards.data ?? []);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
-  if (asking && state.asks.length > 0) {
-    return <ZenAsk card={state.asks[0]} left={state.asks.length - 1} project={projectOf(state.asks[0].project)} onBack={() => setAsking(false)} />;
+  const home = () => {
+    setScreen("home");
+    setBack(true);
+  };
+  if (refused) {
+    return <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={p.projects} onDone={() => setRefused(null)} />;
   }
-  return <ZenHome sentence={state.sentence} line={state.line} asks={state.asks} projects={p.projects} onShow={() => setAsking(true)} backFromAsks={asking} />;
+  if (screen === "asks" && state.asks.length > 0) {
+    return (
+      <ZenAsk
+        card={state.asks[0]}
+        left={state.asks.length - 1}
+        project={projectOf(state.asks[0].project)}
+        projects={p.projects}
+        onBack={home}
+        onRefused={(card, choice) => setRefused({ card, choice })}
+      />
+    );
+  }
+  if (screen === "start") return <ZenStart projects={p.projects} onDone={home} />;
+  return (
+    <ZenHome
+      sentence={state.sentence}
+      line={state.line}
+      asks={state.asks}
+      projects={p.projects}
+      onShow={() => setScreen("asks")}
+      onStart={() => setScreen("start")}
+      backHome={back}
+    />
+  );
 }
 
-function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sentence: string; line: string; asks: DecisionCard[]; projects: ProjectSummary[]; onShow: () => void; backFromAsks: boolean }) {
+function ZenHome({
+  sentence,
+  line,
+  asks,
+  projects,
+  onShow,
+  onStart,
+  backHome
+}: {
+  sentence: string;
+  line: string;
+  asks: DecisionCard[];
+  projects: ProjectSummary[];
+  onShow: () => void;
+  onStart: () => void;
+  backHome: boolean;
+}) {
   const [open, setOpen] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  // Back from the last ask: focus the calm sentence, so a screen reader hears where it landed.
+  // Back from an ask or from Start something: focus the sentence, so a screen reader hears where it landed.
   useEffect(() => {
-    if (backFromAsks) heading.current?.focus();
-  }, [backFromAsks]);
+    if (backHome) heading.current?.focus();
+  }, [backHome]);
+  const now = new Date();
+  const finished = finishedLine(projects, lastLooked(now), now);
   const asking = new Set(asks.map((card) => card.project));
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
+  const canSpeak = speechAvailable();
+  const tell = () => {
+    const words = tellMe({ sentence, line }, finished);
+    setSaid(words);
+    void speak(words);
+  };
   return (
     <section className="zen" aria-labelledby="zen-sentence">
       <div className="panel zen-panel stack">
@@ -65,13 +143,26 @@ function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sen
           {sentence}
         </h1>
         {line && <p className="zen-line">{line}</p>}
-        {asks.length > 0 && (
-          <div>
+        {finished && <p className="zen-line zen-finished">{finished}</p>}
+        <div className="stack zen-choices">
+          {asks.length > 0 && (
             <button type="button" className="btn btn-primary btn-large zen-show" onClick={onShow}>
               Show me
             </button>
-          </div>
-        )}
+          )}
+          <button type="button" className={`btn btn-large zen-start${asks.length > 0 ? "" : " btn-primary"}`} onClick={onStart}>
+            Start something
+          </button>
+          {/* Never more than two big buttons: with "Show me" present, "Tell me" is a quiet link. */}
+          {canSpeak && (
+            <button type="button" className={asks.length > 0 ? "btn btn-quiet zen-tell" : "btn btn-large zen-tell"} onClick={tell}>
+              Tell me
+            </button>
+          )}
+        </div>
+        <p className="sr-only" aria-live="polite">
+          {said}
+        </p>
       </div>
       {projects.length > 0 && (
         <div className="panel zen-panel">
@@ -84,13 +175,13 @@ function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sen
                     <button
                       type="button"
                       className="zen-mark"
-                      aria-label={markName(project, needs)}
+                      aria-label={markName(project, needs, projects)}
                       aria-expanded={open === project.slug}
                       aria-controls="zen-said"
                       data-needs={needs ? "" : undefined}
                       onClick={() => setOpen(open === project.slug ? null : project.slug)}
                     >
-                      <Mark brand={project.brand} size="lg" fallback={project.title} decorative />
+                      <Mark brand={project.brand} size="lg" fallback={zenProjectName(project, projects)} decorative />
                       <span className="zen-mark-glyph" aria-hidden="true">
                         {needs ? <span className="zen-amber">▲</span> : <StatusGlyph status={project.paused ? "idle" : project.health} size="sm" />}
                       </span>
@@ -101,7 +192,7 @@ function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sen
             })}
           </ul>
           <p id="zen-said" className="zen-said" aria-live="polite">
-            {shown ? (shown.summary.trim() ? `${shown.title}: ${shown.summary.trim().replace(/[.]*$/, ".")}` : `${shown.title}.`) : ""}
+            {shown ? markSaid(shown, projects) : ""}
           </p>
         </div>
       )}
@@ -110,31 +201,414 @@ function ZenHome({ sentence, line, asks, projects, onShow, backFromAsks }: { sen
   );
 }
 
-function ZenAsk({ card, left, project, onBack }: { card: DecisionCard; left: number; project: ProjectSummary | null; onBack: () => void }) {
+/**
+ * A Start the host refused (src/loop/momentum.ts applyMomentumAnswer leaves
+ * the plan a draft): said in plain words, and held until the operator taps OK,
+ * so nobody waits for work that never begins.
+ */
+function ZenRefused({ card, choice, project, projects, onDone }: { card: DecisionCard; choice: ZenChoice; project: ProjectSummary | null; projects: ProjectSummary[]; onDone: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  // Each new ask takes focus, so the operator always hears which one is in front of them.
   useEffect(() => {
     heading.current?.focus();
   }, [card.id]);
-  const more = moreAfter(left);
+  const where = project ? zenProjectName(project, projects) : "a project";
   return (
-    <section className="zen zen-ask" aria-labelledby="zen-ask-where">
+    <section className="zen zen-ask" aria-labelledby="zen-refused-sentence">
       <Scope kind="project" brand={project?.brand ?? null}>
         <div className="panel zen-panel stack">
-          <div className="row">
-            <button type="button" className="btn btn-quiet" onClick={onBack} aria-label="Back to calm">
-              ‹ Back
-            </button>
-            <span className="grow" />
-            {more && <span className="t-small zen-more">{more}</span>}
-          </div>
-          <h1 id="zen-ask-where" className="t-heading row" ref={heading} tabIndex={-1}>
-            {project && <Mark brand={project.brand} size="md" fallback={project.title} decorative />}
-            <span>{project?.title ?? card.project}</span>
+          <p className="t-heading row zen-where">
+            {project && <Mark brand={project.brand} size="md" fallback={where} decorative />}
+            <span>{where}</span>
+          </p>
+          <h1 id="zen-refused-sentence" className="t-title row" tabIndex={-1} ref={heading}>
+            <StatusGlyph status="waiting" size="lg" />
+            <span role="status">{zenResult(card, choice, project, projects)}</span>
           </h1>
-          <DecisionCardView key={card.id} card={card} project={project} />
+          <button type="button" className="btn btn-primary btn-large" onClick={onDone}>
+            OK
+          </button>
         </div>
       </Scope>
+    </section>
+  );
+}
+
+/**
+ * One ask (Zen design §4.3): the sentence, the four facts in small type, at
+ * most two big buttons with the rest behind "Other choices", and the exact
+ * words behind a closed "Exact words". An answer waits a few seconds with
+ * Undo, exactly as in the full app (client/answerSoon.ts), then goes through
+ * the same answerCard call.
+ */
+function ZenAsk({
+  card,
+  left,
+  project,
+  projects,
+  onBack,
+  onRefused
+}: {
+  card: DecisionCard;
+  left: number;
+  project: ProjectSummary | null;
+  projects: ProjectSummary[];
+  onBack: () => void;
+  /** A Start the host refused (answer.refused): Zen holds it on its own screen until the operator has heard it. */
+  onRefused: (answered: DecisionCard, choice: ZenChoice) => void;
+}) {
+  const source = useSource();
+  const bump = useBump();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const soon = usePendingAnswer(card.id);
+  const [others, setOthers] = useState(false);
+  const [asking, setAsking] = useState<ZenChoice | null>(null);
+  const [chosen, setChosen] = useState<ZenChoice | null>(null);
+  const view = zenAskView(card, projects);
+  useEffect(() => {
+    setOthers(false);
+    setAsking(null);
+    setChosen(null);
+  }, [card.id]);
+  // Each new ask, read-back and result takes focus, so the operator always hears what is in front of them.
+  const confirming = asking !== null;
+  const answered = chosen !== null;
+  useEffect(() => {
+    heading.current?.focus();
+  }, [card.id, confirming, answered]);
+  const more = moreAfter(left);
+  const where = project ? zenProjectName(project, projects) : "a project";
+  const send = (choice: ZenChoice) => {
+    setAsking(null);
+    setChosen(choice);
+    if (choice.optionId === null) {
+      answerSoon({ cardId: card.id, optionId: "", label: choice.label, consequence: "" }, async () => {
+        await source.answerCard(card.id, { optionId: null });
+        bump();
+        notifyWrote();
+      });
+      return;
+    }
+    const optionId = choice.optionId;
+    answerSoon({ cardId: card.id, optionId, label: choice.label, consequence: choice.consequence }, async () => {
+      const answered = await source.answerCard(card.id, { optionId, note: "Answered in Zen" });
+      // Raised before the refetch, so the refusal is on screen before the card leaves the open list.
+      if ((answered.answer?.refused?.length ?? 0) > 0) onRefused(answered, choice);
+      bump();
+      notifyWrote();
+    });
+  };
+  const tap = (choice: ZenChoice) => {
+    const safe = card.plain?.safe.optionId === choice.optionId;
+    // An ask the full app keeps deliberate is read back before anything but its safe pick goes.
+    if (view.confirm && !safe) setAsking(choice);
+    else send(choice);
+  };
+  const lookCloser = () => {
+    window.location.hash = href({ name: "board", step: null, focus: { kind: "card", id: card.id } });
+  };
+  const top = (
+    <div className="row">
+      <button type="button" className="btn btn-quiet" onClick={onBack} aria-label="Back to calm">
+        ‹ Back
+      </button>
+      <span className="grow" />
+      {more && <span className="t-small zen-more">{more}</span>}
+    </div>
+  );
+  const whereRow = (
+    <p className="t-heading row zen-where">
+      {project && <Mark brand={project.brand} size="md" fallback={where} decorative />}
+      <span>{where}</span>
+    </p>
+  );
+
+  // The result stays until the next ask arrives: while the answer waits with Undo, while it sends, and once it is sent.
+  if (chosen) {
+    const result = zenResult(card, chosen, project, projects);
+    return (
+      <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
+        <Scope kind="project" brand={project?.brand ?? null}>
+          <div className="panel zen-panel stack">
+            {whereRow}
+            <h1 id="zen-ask-sentence" className="t-title row" tabIndex={-1} ref={heading}>
+              <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
+              <span role="status">{soon?.kind === "failed" ? "That didn't go through." : result}</span>
+            </h1>
+            {soon?.kind === "waiting" && (
+              <button type="button" className="btn btn-large" onClick={() => undoAnswer(card.id) && setChosen(null)}>
+                Undo
+              </button>
+            )}
+            {soon?.kind === "failed" && (
+              <>
+                <button type="button" className="btn btn-primary btn-large" onClick={() => void sendNow(card.id)}>
+                  Try again
+                </button>
+                <button type="button" className="btn btn-large" onClick={() => undoAnswer(card.id) && setChosen(null)}>
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
+        </Scope>
+      </section>
+    );
+  }
+
+  if (asking) {
+    return (
+      <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
+        <Scope kind="project" brand={project?.brand ?? null}>
+          <div className="panel zen-panel stack">
+            {whereRow}
+            <h1 id="zen-ask-sentence" className="t-title" tabIndex={-1} ref={heading}>
+              {asking.label}: {view.sentence.replace(/[.?!]*$/, "")}?
+            </h1>
+            <button type="button" className="btn btn-primary btn-large" onClick={() => send(asking)}>
+              Yes, {asking.label.charAt(0).toLowerCase() + asking.label.slice(1)}
+            </button>
+            <button type="button" className="btn btn-large" onClick={() => setAsking(null)}>
+              Cancel
+            </button>
+          </div>
+        </Scope>
+      </section>
+    );
+  }
+
+  const list = others ? view.other : view.big;
+  return (
+    <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
+      <Scope kind="project" brand={project?.brand ?? null}>
+        <div className="panel zen-panel stack">
+          {top}
+          {whereRow}
+          <h1 id="zen-ask-sentence" className="t-title" ref={heading} tabIndex={-1}>
+            {view.sentence}
+          </h1>
+          {view.line && <p className="zen-line">{view.line}</p>}
+          {view.facts.length > 0 && (
+            <dl className="plain-facts t-small">
+              {view.facts.map((fact) => (
+                <div key={fact.term} className="plain-fact">
+                  <dt>{fact.term}</dt>
+                  <dd>{fact.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          <div className="stack zen-choices">
+            {list.map((choice, i) => (
+              <button
+                key={choice.optionId ?? "ok"}
+                type="button"
+                className={`btn btn-large${i === 0 && !others ? " btn-primary" : ""}`}
+                onClick={() => tap(choice)}
+              >
+                {choice.label}
+                {choice.suggested && <span className="zen-suggests"> · Arcadia suggests this</span>}
+              </button>
+            ))}
+            {view.lookCloser && (
+              <button type="button" className={`btn btn-large${view.big.length === 0 ? " btn-primary" : ""}`} onClick={lookCloser}>
+                Look closer
+              </button>
+            )}
+            {view.lookCloser && view.big.length === 0 && (
+              <button type="button" className="btn btn-large" onClick={onBack}>
+                Not now
+              </button>
+            )}
+          </div>
+          {view.other.length > 0 && (
+            <button type="button" className="btn btn-quiet zen-others" aria-expanded={others} onClick={() => setOthers(!others)}>
+              {others ? "‹ The suggested choices" : "Other choices"}
+            </button>
+          )}
+          {view.exact && (
+            <details className="record zen-exact">
+              <summary className="t-small">Exact words</summary>
+              <code className="plain-command t-small" tabIndex={0}>
+                {view.exact}
+              </code>
+            </details>
+          )}
+        </div>
+      </Scope>
+    </section>
+  );
+}
+
+type StartStep = { kind: "what" } | { kind: "where" } | { kind: "check" } | { kind: "sending" } | { kind: "sent"; waiting: boolean } | { kind: "failed"; reason: string };
+
+/**
+ * Start something (Zen design §4.4 to §4.7): what would you like done, which
+ * project (only with two or more), a read-back, then sent. The words go to
+ * the project's planner as a request for a draft; nothing starts until the
+ * operator answers the draft's "Start it?" ask.
+ */
+function ZenStart({ projects, onDone }: { projects: ProjectSummary[]; onDone: () => void }) {
+  const source = useSource();
+  const overHttp = useOverHttp();
+  const [step, setStep] = useState<StartStep>({ kind: "what" });
+  const [words, setWords] = useState("");
+  const [slug, setSlug] = useState<string | null>(projects.length === 1 ? projects[0].slug : null);
+  const [rest, setRest] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [step.kind]);
+  const ordered = suggestProjects(projects, words, lastProject());
+  const project = projects.find((p) => p.slug === slug) ?? null;
+  const name = zenProjectName(project, projects);
+  const next = () => {
+    if (!words.trim()) return;
+    setStep(projects.length > 1 ? { kind: "where" } : { kind: "check" });
+  };
+  const send = async () => {
+    if (!slug) return;
+    setStep({ kind: "sending" });
+    try {
+      const how = await askForPlan(source, overHttp, slug, words);
+      setLastProject(slug);
+      notifyWrote();
+      setStep({ kind: "sent", waiting: how === "waiting" });
+    } catch (error) {
+      setStep({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const back = (
+    <div className="row">
+      <button
+        type="button"
+        className="btn btn-quiet"
+        aria-label="Back"
+        onClick={() => (step.kind === "what" ? onDone() : step.kind === "where" ? setStep({ kind: "what" }) : setStep(projects.length > 1 ? { kind: "where" } : { kind: "what" }))}
+      >
+        ‹ Back
+      </button>
+    </div>
+  );
+
+  if (projects.length === 0) {
+    return (
+      <section className="zen" aria-labelledby="zen-start">
+        <div className="panel zen-panel stack">
+          <h1 id="zen-start" className="t-title" ref={heading} tabIndex={-1}>
+            There's no project to plan for yet.
+          </h1>
+          <p className="zen-line">Make one in the full view first.</p>
+          <button type="button" className="btn btn-primary btn-large" onClick={onDone}>
+            Back home
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="zen zen-start-flow" aria-labelledby="zen-start">
+      <div className="panel zen-panel stack">
+        {step.kind === "what" && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              next();
+            }}
+          >
+            {back}
+            <h1 id="zen-start" className="t-title" ref={heading} tabIndex={-1}>
+              <label htmlFor="zen-what">What would you like done?</label>
+            </h1>
+            <textarea id="zen-what" className="zen-what" rows={3} value={words} onChange={(e) => setWords(e.target.value)} maxLength={500} />
+            <button type="submit" className="btn btn-primary btn-large" disabled={!words.trim()}>
+              Next
+            </button>
+          </form>
+        )}
+        {step.kind === "where" && (
+          <>
+            {back}
+            <h1 id="zen-start" className="t-title" ref={heading} tabIndex={-1}>
+              Which project is it for?
+            </h1>
+            <div className="stack zen-choices">
+              {(rest ? ordered.slice(2) : ordered.slice(0, 2)).map((p, i) => (
+                <Scope key={p.slug} kind="project" brand={p.brand}>
+                  <button
+                    type="button"
+                    className={`btn btn-large${i === 0 && !rest ? " btn-primary" : ""}`}
+                    onClick={() => {
+                      setSlug(p.slug);
+                      setStep({ kind: "check" });
+                    }}
+                  >
+                    <Mark brand={p.brand} size="md" fallback={zenProjectName(p, projects)} decorative /> {zenProjectName(p, projects)}
+                    {i === 0 && !rest && <span className="zen-suggests"> · suggested</span>}
+                  </button>
+                </Scope>
+              ))}
+            </div>
+            {ordered.length > 2 && (
+              <button type="button" className="btn btn-quiet" aria-expanded={rest} onClick={() => setRest(!rest)}>
+                {rest ? "‹ The suggested projects" : "Another project"}
+              </button>
+            )}
+          </>
+        )}
+        {step.kind === "check" && (
+          <>
+            {back}
+            <h1 id="zen-start" className="t-title" ref={heading} tabIndex={-1}>
+              {planReadBack(name, words)}
+            </h1>
+            <p className="zen-line">Nothing starts until you say so.</p>
+            <button type="button" className="btn btn-primary btn-large" onClick={() => void send()}>
+              Yes, plan it
+            </button>
+            <button type="button" className="btn btn-large" onClick={onDone}>
+              Cancel
+            </button>
+          </>
+        )}
+        {step.kind === "sending" && (
+          <h1 id="zen-start" className="t-title" ref={heading} tabIndex={-1} aria-busy="true">
+            Sending.
+          </h1>
+        )}
+        {step.kind === "sent" && (
+          <>
+            <h1 id="zen-start" className="t-title row" ref={heading} tabIndex={-1}>
+              <StatusGlyph status="done" size="lg" />
+              <span>Sent.</span>
+            </h1>
+            <p className="zen-line">
+              {step.waiting
+                ? `Arcadia will plan it for ${name} when its planner is back. You'll see it here when it's ready.`
+                : "Arcadia is planning it. You'll see it here when it's ready."}
+            </p>
+            <button type="button" className="btn btn-primary btn-large" onClick={onDone}>
+              Back home
+            </button>
+          </>
+        )}
+        {step.kind === "failed" && (
+          <>
+            <h1 id="zen-start" className="t-title row" ref={heading} tabIndex={-1}>
+              <StatusGlyph status="failed" size="lg" />
+              <span>That didn't go through.</span>
+            </h1>
+            <p className="zen-line">Nothing was sent. Try again in a moment.</p>
+            <button type="button" className="btn btn-primary btn-large" onClick={() => void send()}>
+              Try again
+            </button>
+            <button type="button" className="btn btn-large" onClick={onDone}>
+              Back home
+            </button>
+          </>
+        )}
+      </div>
     </section>
   );
 }
