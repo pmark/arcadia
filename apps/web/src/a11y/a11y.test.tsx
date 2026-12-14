@@ -370,6 +370,17 @@ describe("axe checks pass", () => {
     none(r.errored);
   });
 
+  it("once the pull requests button has arrived, it passes", async () => {
+    await open("#/p/ppn");
+    // The button arrives on a 1.2 s timer; audit it shown, not inert, every time.
+    await act(() => new Promise((done) => setTimeout(done, 1300)));
+    const fab = document.querySelector("button.merge-fab")!;
+    expect(hidden(fab), "the button has arrived").toBe(false);
+    const r = await audit();
+    none(r.failed);
+    none(r.errored);
+  });
+
   it("with Go to and the pull requests sheet open, it passes", async () => {
     await open("#/p/ppn");
     await press(document.querySelector("button.merge-fab")!);

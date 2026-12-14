@@ -80,7 +80,13 @@ export interface NewExperimentRequest {
   title: string;
   /** The operator's idea, in their words. Empty makes only the starter page. */
   idea: string;
+  /** What it starts from: a plain page (the default) or the game starter (templates/lab-starters/game). */
+  starter?: LabStarter;
 }
+
+/** The starters a new experiment can begin from, beside the plain page. */
+export const LAB_STARTERS = ["page", "game"] as const;
+export type LabStarter = (typeof LAB_STARTERS)[number];
 
 export interface GraduateRequest {
   name: string;
@@ -150,7 +156,9 @@ export function checkNewExperiment(input: unknown): NewExperimentRequest | strin
     const title = text(body, "title", 80, true);
     const name = text(body, "name", 63, false) || experimentName(title);
     if (!EXPERIMENT_NAME.test(name) || name === "_lab") return "A short name is small letters, numbers and dashes.";
-    return { name, title, idea: text(body, "idea", 4000, false) };
+    const starter = text(body, "starter", 20, false) || "page";
+    if (!(LAB_STARTERS as readonly string[]).includes(starter)) return "A starter is a page or a game.";
+    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}) };
   } catch (error) {
     return (error as Error).message;
   }

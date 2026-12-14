@@ -1,0 +1,108 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: ui-rounded, system-ui, sans-serif;
+  color: #fff;
+  background: #000;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Three layers on top of each other: background, game, buttons. */
+#stage {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  touch-action: none;
+  background: linear-gradient(var(--sky-top, #1b1446), var(--sky-bottom, #3a7bd5));
+}
+#background,
+#game,
+#overlay {
+  position: absolute;
+  inset: 0;
+}
+#background canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* Taps go through the overlay to the game, except on its buttons and panels. */
+#overlay {
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.tap {
+  pointer-events: auto;
+}
+
+.hud {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.grow {
+  flex: 1;
+}
+.pill {
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  background: rgb(0 0 0 / 0.35);
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 14px;
+}
+button.pill {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.panel {
+  box-sizing: border-box;
+  text-align: center;
+  background: rgb(0 0 0 / 0.45);
+  border-radius: 28px;
+  padding: 24px 32px;
+  max-width: min(420px, 86vw);
+}
+.panel h1 {
+  margin: 4px 0;
+  font-size: 40px;
+}
+.panel p {
+  font-size: 20px;
+  margin: 8px 0;
+}
+.big {
+  font-size: 80px;
+}
+.score {
+  font-size: 36px !important;
+  font-weight: 800;
+}
+.go {
+  font: inherit;
+  font-size: 28px;
+  font-weight: 800;
+  color: #222;
+  border: 0;
+  border-radius: 999px;
+  padding: 16px 36px;
+  margin-top: 8px;
+  min-height: 64px;
+  cursor: pointer;
+}
+.go:active {
+  transform: scale(0.96);
+}
