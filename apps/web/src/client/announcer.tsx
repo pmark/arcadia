@@ -67,7 +67,7 @@ export class Announcer {
    */
   claim(keys: string | string[]): boolean {
     const all = typeof keys === "string" ? [keys] : keys;
-    if (all.length === 0 || this.claimed.has(all[0]!)) return false;
+    if (all.length === 0 || this.claimed.has(all[0])) return false;
     for (const k of all) {
       if (this.claimed.has(k)) continue;
       this.claimed.add(k);
