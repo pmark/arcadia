@@ -23,7 +23,7 @@ description: Amber only when the operator is needed now; a plain "Nothing needs 
 
 ## 2. What exists today, and where amber leaks
 
-Audit of `apps/web` and `src/loop` at `aece6238f`. A leak is amber on something that does not need the operator now.
+Audit of `apps/web` and `src/loop` at `aece6238f`. A leak is amber on something that does not need the operator now. Slice 1 is built: the full, test-kept list of every amber use, with what each became, is [amber-audit.md](amber-audit.md).
 
 | # | Where | What it does today | Leak? | Fix (§3.1) |
 |---|---|---|---|---|

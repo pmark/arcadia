@@ -32,6 +32,7 @@ import { Zen } from "./views/Zen.tsx";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
+import { needsYouCount } from "./design/attention.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -118,7 +119,7 @@ function Places() {
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
-  const waiting = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
+  const waiting = needsYouCount(cards.data ?? []);
   const zenFull = useZenFull();
   const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).

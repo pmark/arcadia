@@ -693,7 +693,7 @@ function Made({ report }: { report: NewProjectReport }) {
         <ul className="did-list">
           {report.did.map((line) => (
             <li key={line} className="row-tight">
-              <StatusGlyph status={line.startsWith("Couldn't") ? "attention" : "done"} size="sm" label={line.startsWith("Couldn't") ? "Not done" : "Done"} />
+              <StatusGlyph status={line.startsWith("Couldn't") ? "failed" : "done"} size="sm" label={line.startsWith("Couldn't") ? "Not done" : "Done"} />
               <span>{line}</span>
             </li>
           ))}
