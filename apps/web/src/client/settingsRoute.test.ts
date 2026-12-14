@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { href, parse } from "./router.ts";
-import { MOVED, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, settingsHref } from "../design/settingsRows.ts";
+import { MOVED, PORTFOLIO_FIELDS, PORTFOLIO_MOVED, PORTFOLIO_ROWS, portfolioSettingsHref, resolveField, resolvePortfolioRow, resolveRow, ROOM_ROWS, ROW_FIELDS, settingsFixFor, settingsHref } from "../design/settingsRows.ts";
 
 describe("Settings links", () => {
   it("the view, every row and every field round-trip through the router", () => {
@@ -41,5 +41,44 @@ describe("Settings links", () => {
     expect(resolveField("caps", "starts")).toBe("starts");
     expect(resolveField("caps", "nope")).toBeNull();
     expect(parse("#/p/ppn/settings/colour")).toMatchObject({ tab: "settings", row: "colour" });
+  });
+});
+
+describe("the portfolio's Settings links", () => {
+  it("the view, every row and every field round-trip through the router", () => {
+    expect(parse("#/settings")).toEqual({ name: "settings", row: null, field: null });
+    expect(href(parse(portfolioSettingsHref()))).toBe("#/settings");
+    for (const row of PORTFOLIO_ROWS) {
+      const link = portfolioSettingsHref(row);
+      expect(link).toBe(`#/settings/${row}`);
+      expect(parse(link)).toEqual({ name: "settings", row, field: null });
+      expect(href(parse(link))).toBe(link);
+      for (const field of PORTFOLIO_FIELDS[row]) {
+        const deep = portfolioSettingsHref(row, field as never);
+        expect(parse(deep)).toEqual({ name: "settings", row, field });
+        expect(href(parse(deep))).toBe(deep);
+      }
+    }
+    expect(portfolioSettingsHref("push", "ntfy")).toBe("#/settings/push/ntfy");
+  });
+
+  it("row ids are fixed, and an unknown one resolves to nothing", () => {
+    expect(PORTFOLIO_ROWS).toEqual(["autopilot", "push", "digest", "app-link"]);
+    for (const [from, to] of Object.entries(PORTFOLIO_MOVED)) {
+      expect(PORTFOLIO_ROWS).toContain(to);
+      expect(PORTFOLIO_ROWS).not.toContain(from);
+    }
+    expect(resolvePortfolioRow("colour")).toBeNull();
+    expect(resolvePortfolioRow("digest")).toBe("digest");
+  });
+
+  it("a loop refusal naming a rail links to the row that changes it", () => {
+    expect(settingsFixFor("ppn", "daily cap reached (12 of 12 starts)")?.href).toBe("#/p/ppn/settings/caps/starts");
+    expect(settingsFixFor("ppn", "the daily cap of 6 starts is reached.")?.href).toBe("#/p/ppn/settings/caps/starts");
+    expect(settingsFixFor("ppn", "2 of 2 workers running")?.href).toBe("#/p/ppn/settings/caps/at-once");
+    expect(settingsFixFor("ppn", "project is paused")?.href).toBe("#/p/ppn/settings/caps/pause");
+    expect(settingsFixFor("ppn", "The loop's OFF switch is set.")?.href).toBe("#/settings/autopilot");
+    expect(settingsFixFor("ppn", "No such task")).toBeNull();
+    expect(settingsFixFor("ppn", null)).toBeNull();
   });
 });

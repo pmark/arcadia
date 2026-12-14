@@ -8,6 +8,8 @@
  *   #/p/:slug/settings                the project's Settings, every row closed
  *   #/p/:slug/settings/:row           that row open
  *   #/p/:slug/settings/:row/:field    that row open, focus on one field
+ *   #/settings                        the portfolio's Settings (shared by every project)
+ *   #/settings/:row[/:field]          one of its rows open, optionally one field
  */
 export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps", "look"] as const;
 export type RoomRow = (typeof ROOM_ROWS)[number];
@@ -55,3 +57,60 @@ export function settingsHref<R extends RoomRow>(slug: string, row?: R, field?: R
 /** The DOM id of a row and of a field, so a link can scroll to and focus it. */
 export const rowDomId = (row: string) => `settings-row-${row}`;
 export const fieldDomId = (row: string, field: string) => `settings-${row}-${field}`;
+
+/**
+ * The portfolio's rows (design §4.2): the settings every project shares, all
+ * stored on the host. The design's caps for new projects, time zone, morning
+ * brief and this-device rows are not built yet.
+ */
+export const PORTFOLIO_ROWS = ["autopilot", "push", "digest", "app-link"] as const;
+export type PortfolioRow = (typeof PORTFOLIO_ROWS)[number];
+
+export const PORTFOLIO_FIELDS: { readonly [R in PortfolioRow]: readonly string[] } = {
+  autopilot: ["switch"],
+  push: ["ntfy", "pushover", "discord"],
+  digest: ["window"],
+  "app-link": ["url"]
+};
+
+export type PortfolioField<R extends PortfolioRow> = (typeof PORTFOLIO_FIELDS)[R][number];
+
+/** A removed or renamed portfolio row id → where it lives now. */
+export const PORTFOLIO_MOVED: Readonly<Record<string, PortfolioRow>> = {};
+
+export const isPortfolioRow = (id: string | null | undefined): id is PortfolioRow => !!id && (PORTFOLIO_ROWS as readonly string[]).includes(id);
+
+export function resolvePortfolioRow(id: string | null | undefined): PortfolioRow | null {
+  if (!id) return null;
+  if (isPortfolioRow(id)) return id;
+  return PORTFOLIO_MOVED[id] ?? null;
+}
+
+export function resolvePortfolioField(row: PortfolioRow, field: string | null | undefined): string | null {
+  return field && PORTFOLIO_FIELDS[row].includes(field) ? field : null;
+}
+
+/** The link to the portfolio's Settings, one row, or one field of it. */
+export function portfolioSettingsHref<R extends PortfolioRow>(row?: R, field?: PortfolioField<R>): string {
+  let out = "#/settings";
+  if (row) out += `/${row}`;
+  if (row && field) out += `/${field}`;
+  return out;
+}
+
+/** A project row that follows the portfolio → the portfolio row it follows. */
+export const FOLLOWS: Partial<Record<RoomRow, PortfolioRow>> = { push: "push" };
+
+/**
+ * The Settings row that changes what a loop refusal names (design §5.4): a
+ * rail's words from src/loop/rails.ts and tick.ts → the link and its label.
+ * Null when the words name no setting.
+ */
+export function settingsFixFor(slug: string, message: string | null | undefined): { href: string; label: string } | null {
+  if (!message) return null;
+  if (/daily cap/i.test(message)) return { href: settingsHref(slug, "caps", "starts"), label: "Change the daily cap" };
+  if (/\bworkers running\b/i.test(message)) return { href: settingsHref(slug, "caps", "at-once"), label: "Change how many run at once" };
+  if (/\bproject is paused\b/i.test(message)) return { href: settingsHref(slug, "caps", "pause"), label: "Unpause this project" };
+  if (/OFF switch|not enabled in its config|ARCADIA_LOOP/.test(message)) return { href: portfolioSettingsHref("autopilot"), label: "Autopilot setting" };
+  return null;
+}

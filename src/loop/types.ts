@@ -291,6 +291,41 @@ export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;
 export type PushChannel = (typeof PUSH_CHANNELS)[number];
 export type RoomPush = "follow" | "quiet" | PushChannel[];
 
+/**
+ * The settings shared by every project (docs/design/settings/README.md §4.2),
+ * as the portfolio's Settings view shows them. Never a key: each key is only
+ * "set" or not, and lives in the environment or the secrets file (push.ts).
+ */
+export interface PortfolioSettings {
+  /** Autopilot: config "enabled", the OFF file and this process's ARCADIA_LOOP=1. */
+  autopilot: { enabled: boolean; killed: boolean; flag: boolean };
+  /** New cards wait for one digest per window; 0 sends one per tick. */
+  digestEveryMinutes: number;
+  /** Where pings link to; null when unset. */
+  appUrl: string | null;
+  push: {
+    ntfy: { enabled: boolean; server: string; topic: string | null; keySet: boolean };
+    pushover: { enabled: boolean; keysSet: boolean };
+    discord: { enabled: boolean; channel: string | null };
+  };
+  /** The private file push keys are read from, so a row can say where to add one. */
+  secretsFile: string;
+  /** Why the keys couldn't be read (a secrets file others can read), else null. */
+  keysProblem: string | null;
+}
+
+/** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
+export interface PortfolioSettingsPatch {
+  digestEveryMinutes?: number;
+  appUrl?: string | null;
+  ntfy?: { enabled?: boolean; server?: string; topic?: string };
+  pushover?: { enabled?: boolean };
+  discord?: { enabled?: boolean; channel?: string | null };
+}
+
+/** The longest digest window a row offers: a day. */
+export const DIGEST_MAX_MINUTES = 1_440;
+
 /** null when a push setting is usable; otherwise why not. */
 export function roomPushProblem(value: unknown): string | null {
   if (value === "follow" || value === "quiet") return null;

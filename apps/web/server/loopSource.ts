@@ -9,7 +9,7 @@
  */
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   OperatorError,
   artifactPath,
@@ -32,6 +32,8 @@ import {
   type LoopProposal,
   type LoopSettings,
   type LoopSwitch,
+  type PortfolioSettings,
+  type PortfolioSettingsPatch,
   loopSwitchLine,
   type LoopTask,
   type OperatorSource,
@@ -105,6 +107,9 @@ export interface LoopApiLike {
   reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
+  updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   switches?(): { enabled: boolean; killed: boolean; flag: boolean };
   setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
@@ -498,6 +503,17 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         // Read back as every room reads it, so the answer is what the rooms will show.
         return brandFor(api.getProject(slug));
       }),
+    // The portfolio's Settings: Autopilot keeps its own switch, so its copy here is left out.
+    portfolioSettings: () =>
+      Promise.resolve().then(() => {
+        if (!api.portfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OLD);
+        return portfolioView(guard(() => api.portfolioSettings!()));
+      }),
+    updatePortfolioSettings: (patch) =>
+      Promise.resolve().then(() => {
+        if (!api.updatePortfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OLD);
+        return portfolioView(guard(() => api.updatePortfolioSettings!(patch)));
+      }),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
@@ -732,6 +748,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 /** Maps LoopApi's plain Errors onto the API's codes. */
 const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia checkout.";
 
+const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
+
+function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
+  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem } = settings;
+  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem };
+}
+
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {
   const state = { enabled: s.enabled, killed: s.killed, flag: s.flag };
   return { ...state, on: s.enabled && !s.killed, line: loopSwitchLine(state) };
@@ -858,25 +881,45 @@ function normalizeRel(p: string): string {
 }
 
 
+/**
+ * A theme's mark file (docs/design/themes/README.md): a 24x24 SVG holding one
+ * path, read only from inside the theme's own folder. Anything else is refused.
+ */
+function readMarkPath(dir: string, rel: string): string | null {
+  const file = resolve(dir, rel);
+  if (!file.startsWith(dir + sep) || !existsSync(file)) return null;
+  const svg = readFileSync(file, "utf8");
+  if (svg.length > 8_000 || !/viewBox="0 0 24 24"/.test(svg)) return null;
+  const paths = [...svg.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)];
+  if (paths.length !== 1 || !/^[MLHVACZmlhvacz0-9.\s,-]+$/.test(paths[0][1])) return null;
+  return paths[0][1];
+}
+
 /** Reads a Project's DTCG theme (docs/design/theme.json), DESIGN.md §4. */
 export function readTheme(repoPath: string): Brand | null {
   const file = join(repoPath, "docs", "design", "theme.json");
   if (!existsSync(file)) return null;
   try {
     const theme = JSON.parse(readFileSync(file, "utf8")) as {
-      $extensions?: { "com.arcadia.brand"?: { mark?: string; name?: string } };
+      $extensions?: { "com.arcadia.brand"?: { mark?: string; name?: string; sky?: string } };
       color?: { brand?: { accent?: { $value?: { hex?: string } }; tint?: { $value?: { alpha?: number } } } };
     };
     const accent = theme.color?.brand?.accent?.$value?.hex;
     if (!accent || !/^#[0-9a-f]{6}$/i.test(accent)) return null;
     const ext = theme.$extensions?.["com.arcadia.brand"];
     const mark = ext?.mark ?? "";
+    const path = mark.endsWith(".svg") ? readMarkPath(join(repoPath, "docs", "design"), mark) : null;
     return {
       name: ext?.name ?? "",
       accent,
       tintAlpha: theme.color?.brand?.tint?.$value?.alpha,
-      // An SVG file path isn't inlined yet; a short non-path string is an emoji.
-      mark: mark && !mark.includes(".") && isOneEmoji(mark) ? { kind: "emoji", value: mark } : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) }
+      // A one-path SVG beside the theme is inlined; a short non-path string is an emoji; else the name's initial.
+      mark: path
+        ? { kind: "path", d: path }
+        : mark && !mark.includes(".") && isOneEmoji(mark)
+          ? { kind: "emoji", value: mark }
+          : { kind: "emoji", value: (ext?.name ?? "?").slice(0, 1) },
+      ...(ext?.sky && /^[a-z][a-z-]{0,31}$/.test(ext.sky) ? { sky: ext.sky } : {})
     };
   } catch {
     return null;

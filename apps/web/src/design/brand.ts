@@ -3,20 +3,23 @@
  * tint alpha, a mark and a name. Everything else is derived here so text on
  * and in the accent passes AA in both schemes:
  *   accent-ink   text on an accent fill (white or near-black, whichever passes)
- *   accent-text  accent-coloured text on a panel (lightness walked in OKLCH)
- *   dark accent  lightened until it reads as a glyph on the dark panel
+ *   accent-text  accent-coloured text on a panel over the sky (lightness walked in OKLCH)
+ *   accent       walked (darker in light, lighter in dark) until it reads as a glyph there
  * The result is a map of CSS custom properties for a `data-scope` element;
  * styles/app.css picks the light or dark set.
  */
 import type { Brand } from "../contract/operator.ts";
+import { SKY } from "../sky/sol-phase.ts";
 
 type RGB = [number, number, number];
 
 export const TINT_ALPHA_MAX = 0.08;
 
-// Panel colours composited over canvas, from the base tokens (light, dark).
-const PANEL_LIGHT: RGB = hexToRgb("#fbf9f6");
-const PANEL_DARK: RGB = hexToRgb("#282731"); // the raised surface, the lighter of panel and raised
+// The translucent surfaces brand colour sits on, from the base tokens: [hex, alpha] for panel and raised.
+const SURFACES: Record<"light" | "dark", [string, number][]> = {
+  light: [["#fbf9f6", 0.8], ["#fcfbf9", 0.94]],
+  dark: [["#1f1e27", 0.86], ["#282731", 0.92]]
+};
 const INK_DARK: RGB = hexToRgb("#1a0a04");
 const WHITE: RGB = [1, 1, 1];
 
@@ -67,14 +70,32 @@ export function fromOklch([L, C, H]: [number, number, number]): RGB {
   ].map((x) => Math.min(1, Math.max(0, x))) as RGB;
 }
 
-/** Walk OKLCH lightness (keeping hue, easing chroma) until `min` contrast on `bg`. */
-export function walkTo(color: RGB, bg: RGB, min: number, direction: "darker" | "lighter"): RGB {
+const over = (top: RGB, alpha: number, under: RGB): RGB => top.map((c, i) => c * alpha + under[i] * (1 - alpha)) as RGB;
+
+/**
+ * Every backdrop brand colour can land on in a scheme: each surface over each
+ * colour of the sol sky (the sky shows through the panels, DESIGN.md §3), and
+ * over the plain surface. Rooms re-hue the day but keep its lightness
+ * (design/rooms.ts), and rooms.test.ts samples each room's own sky all sol long.
+ */
+export function backdrops(scheme: "light" | "dark"): RGB[] {
+  const skies = SKY[scheme].flatMap(([, ...cols]) => cols.map(hexToRgb));
+  return SURFACES[scheme].flatMap(([hex, alpha]) => [hexToRgb(hex), ...skies.map((sky) => over(hexToRgb(hex), alpha, sky))]);
+}
+const BACKDROPS = { light: backdrops("light"), dark: backdrops("dark") };
+
+/** The lowest contrast of `color` on any of `bgs`. */
+export const worstContrast = (color: RGB, bgs: RGB[]): number => Math.min(...bgs.map((bg) => contrast(color, bg)));
+
+/** Walk OKLCH lightness (keeping hue, easing chroma) until `min` contrast on `bg` (every one, when a list). */
+export function walkTo(color: RGB, bg: RGB | RGB[], min: number, direction: "darker" | "lighter"): RGB {
+  const bgs = (Array.isArray(bg[0]) ? bg : [bg]) as RGB[];
   const [, , H] = toOklch(color);
   let [L, C] = toOklch(color);
   // Check the colour as it will be written (rounded to #rrggbb), so a value
   // that passes only before rounding never ships.
   let out = hexToRgb(rgbToHex(color));
-  for (let i = 0; i < 100 && contrast(out, bg) < min; i += 1) {
+  for (let i = 0; i < 100 && worstContrast(out, bgs) < min; i += 1) {
     L = direction === "darker" ? L - 0.01 : L + 0.01;
     if (L <= 0 || L >= 1) break;
     C *= 0.99;
@@ -93,14 +114,16 @@ export function deriveBrand(brand: Pick<Brand, "accent" | "tintAlpha">): BrandVa
   const tint = Math.min(TINT_ALPHA_MAX, Math.max(0, brand.tintAlpha ?? 0));
   const ink = (fill: RGB) => (contrast(WHITE, fill) >= contrast(INK_DARK, fill) ? WHITE : INK_DARK);
 
-  // A mid-tone fill can sit where neither white nor near-black text reaches
-  // 4.5:1 on it (#008774: 4.45). Walk it further the same way (darker in
-  // light, lighter in dark), which keeps its contrast with the panel, until
-  // its ink passes.
-  const filled = (fill: RGB, direction: "darker" | "lighter"): RGB =>
-    contrast(ink(fill), fill) >= 4.5 ? fill : direction === "darker" ? walkTo(fill, WHITE, 4.5, "darker") : walkTo(fill, INK_DARK, 4.5, "lighter");
-  const lightAccent = filled(walkTo(accent, PANEL_LIGHT, 3, "darker"), "darker");
-  const darkAccent = filled(walkTo(accent, PANEL_DARK, 3, "lighter"), "lighter");
+  // The tint sits between the surface and the colour, so it is part of the backdrop too. It is the
+  // derived accent's own cast, so take its worst case: toward ink in light, toward white in dark.
+  const tinted = (scheme: "light" | "dark") => [...BACKDROPS[scheme], ...BACKDROPS[scheme].map((bg) => over(scheme === "light" ? INK_DARK : WHITE, tint, bg))];
+  const [LIGHT, DARK] = [tinted("light"), tinted("dark")];
+  // A fill must also carry its ink (white or near-black) at 4.5:1. A mid-tone passes neither, so
+  // keep walking the same way until the ink on that side does.
+  const fill = (c: RGB, dir: "darker" | "lighter"): RGB =>
+    Math.max(contrast(WHITE, c), contrast(INK_DARK, c)) >= 4.5 ? c : walkTo(c, dir === "darker" ? WHITE : INK_DARK, 4.5, dir);
+  const lightAccent = fill(walkTo(accent, LIGHT, 3, "darker"), "darker");
+  const darkAccent = fill(walkTo(accent, DARK, 3, "lighter"), "lighter");
   const rgba = (c: RGB, a: number) => `rgb(${c.map((x) => Math.round(x * 255)).join(" ")} / ${a})`;
   const set = (a: RGB, text: RGB) => ({
     "--scope-accent": rgbToHex(a),
@@ -109,8 +132,8 @@ export function deriveBrand(brand: Pick<Brand, "accent" | "tintAlpha">): BrandVa
     "--scope-tint": tint ? rgba(a, tint) : "transparent"
   });
   return {
-    light: set(lightAccent, walkTo(lightAccent, PANEL_LIGHT, 4.5, "darker")),
-    dark: set(darkAccent, walkTo(darkAccent, PANEL_DARK, 4.5, "lighter"))
+    light: set(lightAccent, walkTo(lightAccent, LIGHT, 4.5, "darker")),
+    dark: set(darkAccent, walkTo(darkAccent, DARK, 4.5, "lighter"))
   };
 }
 

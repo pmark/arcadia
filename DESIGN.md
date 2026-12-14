@@ -123,7 +123,7 @@ Each step pairs a z-index with, above the View, a shadow and a scrim. View panel
 
 ## 4. Theming: portfolio and Project
 
-Theming exists so the operator knows *where they are* without reading. The sky is shared by every Project and is never themed: it belongs to Arcadia and carries system weather. It is resolved in three layers, each overriding only the brand group:
+Theming exists so the operator knows *where they are* without reading. The sky's clock, night, stars and weather are shared by every Project and never themed: they belong to Arcadia and carry system weather. A Project may name its own *daylight*, one sky from a closed set that re-hues only the day and twilight rows and keeps their lightness, so every surface's contrast is proved over every sky that can exist ([themes](docs/design/themes/README.md) §4). It is resolved in three layers, each overriding only the brand group:
 
 ```
 base (Arcadia)  →  portfolio  →  Project
@@ -137,6 +137,7 @@ A theme file sets at most these. The two colours are tokens (`color.brand.*`); t
 | mark | An SVG glyph or a single emoji | Shown at 16, 24 and 48 px; must read in one colour |
 | `color.brand.tint` | A low-alpha cast over `surface.panel` | Alpha capped at 0.08, so panels stay neutral, the sky still carries the colour, and contrast holds. The base theme has none |
 | name | Short display name | Used in the accessible name of the mark |
+| sky | A name from `ROOM_SKIES` (`apps/web/src/design/rooms.ts`), metadata like the mark | Day and twilight hue only; night, stars and weather stay shared. Omit for the Mars sol |
 
 Where brand appears: the Project's mark and name, a thin accent edge on the frame, selection, the primary button and the Project's routes in the portfolio view. Where it never appears: status, warnings, focus and Cards' answer buttons.
 
@@ -230,4 +231,4 @@ The site is a marketing page that measures demand; the app is a control surface.
 
 - The lowercase **arcadia** wordmark and the final Arcadia mark.
 - Whether `waiting` and `idle` need different colours, not just different shapes.
-- Dark-scheme values for a Project accent are derived; the derivation rule (likely lighten in OKLCH until 4.5:1 on the dark panel) needs a test.
+- Light-scheme `done`, `working`, `waiting` and `attention` fall under 3:1 on the panel over the light night sky ([themes](docs/design/themes/README.md) §5); the base tokens or that sky need a fix.

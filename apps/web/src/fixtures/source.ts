@@ -19,6 +19,8 @@ import {
   type LoopPlan,
   type LoopProject,
   type LoopSwitch,
+  type PortfolioSettings,
+  DIGEST_MAX_MINUTES,
   type OperatorSource,
   type LoopTask,
   type ProjectSummary,
@@ -85,6 +87,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // The fixtures' loop is off, with no ticking host: the honest default.
   const loop = { enabled: false, killed: false, flag: false };
   let visits: VisitMarks = opts.visits ?? { lastSeenAt: null, digestSince: null };
+  // The fixtures' shared settings: Discord on, no phone push, the default hour window.
+  let shared: PortfolioSettings = {
+    digestEveryMinutes: 60,
+    appUrl: null,
+    push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
+    secretsFile: "~/.config/arcadia/secrets.env",
+    keysProblem: null
+  };
   const switchView = (): LoopSwitch => ({ ...loop, on: loop.enabled && !loop.killed, line: loopSwitchLine(loop) });
   const wait = async <T>(value: T): Promise<T> => {
     if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));
@@ -571,6 +581,36 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
     brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
+    portfolioSettings: () => wait(shared),
+    updatePortfolioSettings: (patch) => {
+      const next: PortfolioSettings = clone(shared);
+      if (patch.digestEveryMinutes !== undefined) {
+        if (!Number.isInteger(patch.digestEveryMinutes) || patch.digestEveryMinutes < 0 || patch.digestEveryMinutes > DIGEST_MAX_MINUTES) return Promise.reject(new OperatorError("invalid", `The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES}.`));
+        next.digestEveryMinutes = patch.digestEveryMinutes;
+      }
+      if (patch.appUrl !== undefined) {
+        const url = patch.appUrl?.trim() ?? "";
+        if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));
+        next.appUrl = url ? url.replace(/\/+$/, "") : null;
+      }
+      if (patch.ntfy) {
+        if (patch.ntfy.topic !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(patch.ntfy.topic.trim())) return Promise.reject(new OperatorError("invalid", "An ntfy topic is 1 to 64 letters, digits, - or _."));
+        if (patch.ntfy.server !== undefined) next.push.ntfy.server = patch.ntfy.server.trim();
+        if (patch.ntfy.topic !== undefined) next.push.ntfy.topic = patch.ntfy.topic.trim();
+        if (patch.ntfy.enabled !== undefined) next.push.ntfy.enabled = patch.ntfy.enabled;
+        if (next.push.ntfy.enabled && !next.push.ntfy.topic) next.push.ntfy.topic = "arcadia-fixture-topic";
+      }
+      if (patch.pushover?.enabled !== undefined) {
+        if (patch.pushover.enabled && !next.push.pushover.keysSet) return Promise.reject(new OperatorError("invalid", `Pushover needs ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in ${next.secretsFile} (owner-only, chmod 600) or in the environment.`));
+        next.push.pushover.enabled = patch.pushover.enabled;
+      }
+      if (patch.discord) {
+        if (patch.discord.enabled !== undefined) next.push.discord.enabled = patch.discord.enabled;
+        if (patch.discord.channel !== undefined) next.push.discord.channel = patch.discord.channel?.trim().toLowerCase() || null;
+      }
+      shared = next;
+      return wait(shared);
+    },
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;

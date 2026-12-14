@@ -18,7 +18,7 @@ import { statusHueClash } from "../design/brand.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { useSource, useWrite } from "../client/data.tsx";
-import { fieldDomId, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
+import { fieldDomId, portfolioSettingsHref, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
 import type { FullProject } from "./Project.tsx";
 
 /** How long Undo stays on a row after a save (DESIGN.md §6.7). */
@@ -203,6 +203,9 @@ export function SettingsView({ project, row, field }: { project: FullProject; ro
           );
         })}
       </ul>
+      <a className="ref t-small settings-shared" href={portfolioSettingsHref()}>
+        Shared by every project: Autopilot, push channels, how often pings go out, the app address <span aria-hidden="true">›</span>
+      </a>
     </section>
   );
 }
@@ -227,13 +230,13 @@ function RowEditor({ row, project, onSaved }: { row: RoomRow; project: FullProje
   }
 }
 
-type Saved = (words: string, undo: (() => Promise<unknown>) | null) => void;
+export type Saved = (words: string, undo: (() => Promise<unknown>) | null) => void;
 
 /**
  * The save path every row shares: Save reads the change back, Yes writes it
  * through `write`, and the row closes with Undo (`write` with the old value).
  */
-function useRowSave<D>(before: D, onSaved: Saved) {
+export function useRowSave<D>(before: D, onSaved: Saved) {
   const { run, busy, error } = useWrite();
   const source = useSource();
   const [asking, setAsking] = useState<{ draft: D; lines: string[] } | null>(null);
@@ -268,7 +271,7 @@ interface SaveView {
   cancel: () => void;
 }
 
-function Confirm({ save, label, children }: { save: SaveView; label: string; children?: ReactNode }) {
+export function Confirm({ save, label, children }: { save: SaveView; label: string; children?: ReactNode }) {
   return (
     <>
       {save.nothing && <p className="t-small" role="status">Nothing changed.</p>}
@@ -306,7 +309,7 @@ function Confirm({ save, label, children }: { save: SaveView; label: string; chi
 }
 
 /** A row's form: the first submit proposes (read-back), the second (Yes) writes. */
-function RowForm({ save, onPropose, onConfirm, children }: { save: { asking: unknown; cancel: () => void }; onPropose: () => void; onConfirm: () => void; children: ReactNode }) {
+export function RowForm({ save, onPropose, onConfirm, children }: { save: { asking: unknown; cancel: () => void }; onPropose: () => void; onConfirm: () => void; children: ReactNode }) {
   return (
     <form
       className="stack"
@@ -472,7 +475,12 @@ function PushEditor({ project, onSaved }: { project: FullProject; onSaved: Saved
             ))}
           </fieldset>
         )}
-        <p className="t-small">The channels themselves (servers, topics, keys) are set up for every project on the host, never here.</p>
+        <p className="t-small">
+          The channels themselves (servers, topics, keys) are set up once for every project.{" "}
+          <a className="ref" href={portfolioSettingsHref("push")}>
+            Set up channels <span aria-hidden="true">›</span>
+          </a>
+        </p>
         <Unsupported project={project} verb="updateSettings">
           <Confirm save={save} label="Save" />
         </Unsupported>
@@ -699,7 +707,7 @@ function Unsupported({ verb, children }: { project: FullProject; verb: "updateSe
   return <>{children}</>;
 }
 
-function SourceMark({ source }: { source: RowSource }) {
+export function SourceMark({ source }: { source: RowSource }) {
   return (
     <svg className="glyph sz-sm settings-mark" viewBox="0 0 16 16" aria-hidden="true" data-source={source}>
       {source === "set" ? <circle cx="8" cy="8" r="4" fill="currentColor" /> : <circle cx="8" cy="8" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.4" />}
@@ -707,7 +715,7 @@ function SourceMark({ source }: { source: RowSource }) {
   );
 }
 
-function Chevron({ open }: { open: boolean }) {
+export function Chevron({ open }: { open: boolean }) {
   return (
     <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
       <path d={open ? "M4 6 L8 10 L12 6" : "M6 4 L10 8 L6 12"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />

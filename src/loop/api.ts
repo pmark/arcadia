@@ -61,6 +61,7 @@ import {
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
+import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, taskActiveAt, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
@@ -76,7 +77,8 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
-import { INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem } from "./types.js";
+import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
+import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFilePath, withPushSecrets } from "./push.js";
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
@@ -125,6 +127,9 @@ export interface CoordinatorCardInput {
   recommended?: number | null;
   links?: string[];
 }
+
+/** A Discord channel alias or id, as `arcadia loop discord --channel` takes it (src/ping/operatorPing.ts OPERATOR_PING_CHANNEL_PATTERN). */
+const DISCORD_CHANNEL = /^[a-z0-9][a-z0-9_-]{0,31}$|^\d{17,20}$/;
 
 /** A conversation task's start: the launch, or the reason its worker didn't start (the task then waits on its card). */
 export interface ConversationLaunch {
@@ -616,6 +621,78 @@ export class LoopApi {
     return this.switches();
   }
 
+  // ---- the portfolio's settings ----
+
+  /**
+   * The settings every project shares (the portfolio's Settings view,
+   * docs/design/settings/README.md §4.2): Autopilot, the digest window, the
+   * app address and the push channels. Keys are reported only as set or not.
+   */
+  portfolioSettings(): PortfolioSettings {
+    const config = this.store.readConfig();
+    let keysProblem: string | null = null;
+    let keys = config.push;
+    try {
+      keys = withPushSecrets(config.push, pushSecrets(this.env));
+    } catch (error) {
+      keysProblem = (error as Error).message;
+    }
+    return {
+      autopilot: this.switches(),
+      digestEveryMinutes: config.digestEveryMinutes,
+      appUrl: config.appUrl,
+      push: {
+        ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
+        pushover: { enabled: config.push.pushover.enabled, keysSet: Boolean(keys.pushover.user && keys.pushover.token) },
+        discord: { enabled: config.discord.enabled, channel: config.discord.channel ?? null }
+      },
+      secretsFile: secretsFilePath(this.env),
+      keysProblem
+    };
+  }
+
+  /**
+   * One portfolio Settings row's save, with the same checks as `arcadia loop
+   * discord` and `loop notify`: a plain http(s) app address and ntfy server,
+   * an ntfy topic of letters, digits, - or _ (a private random one when ntfy
+   * turns on with none), a Discord channel alias, and Pushover only on when
+   * its keys are already in the environment or the secrets file. Keys never
+   * pass through here. Autopilot keeps its own switch (setLoopOn).
+   */
+  updatePortfolioSettings(patch: PortfolioSettingsPatch): PortfolioSettings {
+    const config = this.store.readConfig();
+    const next = { ...config, discord: { ...config.discord }, push: { ntfy: { ...config.push.ntfy }, pushover: { ...config.push.pushover } } };
+    if (patch.digestEveryMinutes !== undefined) {
+      const minutes = patch.digestEveryMinutes;
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > DIGEST_MAX_MINUTES) throw new Error(`The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES.toLocaleString("en-US")}.`);
+      next.digestEveryMinutes = minutes;
+    }
+    if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
+    if (patch.ntfy) {
+      if (patch.ntfy.server !== undefined) next.push.ntfy.server = assertHttpUrl(String(patch.ntfy.server).trim(), "The ntfy server");
+      if (patch.ntfy.topic !== undefined) next.push.ntfy.topic = assertNtfyTopic(String(patch.ntfy.topic).trim());
+      if (patch.ntfy.enabled !== undefined) next.push.ntfy.enabled = patch.ntfy.enabled === true;
+      if (next.push.ntfy.enabled && !next.push.ntfy.topic) next.push.ntfy.topic = newNtfyTopic();
+    }
+    if (patch.pushover?.enabled !== undefined) {
+      if (patch.pushover.enabled === true) {
+        const keys = withPushSecrets(config.push, pushSecrets(this.env)).pushover;
+        if (!keys.user || !keys.token) throw new Error(`Pushover needs ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN in ${secretsFilePath(this.env)} (owner-only, chmod 600) or in the environment.`);
+      }
+      next.push.pushover.enabled = patch.pushover.enabled === true;
+    }
+    if (patch.discord) {
+      if (patch.discord.channel !== undefined) {
+        const channel = patch.discord.channel === null ? "" : String(patch.discord.channel).trim().toLowerCase();
+        if (channel && !DISCORD_CHANNEL.test(channel)) throw new Error("The Discord channel is an alias (letters, digits, - or _) or a channel id.");
+        next.discord.channel = channel || null;
+      }
+      if (patch.discord.enabled !== undefined) next.discord.enabled = patch.discord.enabled === true;
+    }
+    this.store.writeConfig(next);
+    return this.portfolioSettings();
+  }
+
   /** The OFF switch. Running workers finish; nothing new starts. */
   turnOff(reason: string): LoopStatus {
     this.store.kill(reason, this.clock());
@@ -663,9 +740,25 @@ export class LoopApi {
     return taskProgress(task, opts);
   }
 
-  /** When a running task's worker last wrote to its transcript, or null when unknown. Read-only. */
+  /**
+   * When a running task's worker last did something, or null when unknown:
+   * the same activity the stall check reads (transcripts, subagents, log, a
+   * waiting question, a busy build), so the app never calls stuck a worker the
+   * loop counts as working. Read-only, apart from the busy check's CPU sample.
+   */
   taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    return taskActiveAt(task, opts);
+    let latest = Date.parse(taskActiveAt(task, opts) ?? "");
+    const attempt = task.attempts.at(-1);
+    if (task.status === "running" && attempt?.workerId && attempt.endedAt === null && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
+      try {
+        const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
+        const seen = launcher.lastActivity({ id: attempt.workerId })?.getTime() ?? Number.NaN;
+        if (!Number.isNaN(seen) && (Number.isNaN(latest) || seen > latest)) latest = seen;
+      } catch {
+        // The run folder can't be read here: the transcript alone decides.
+      }
+    }
+    return Number.isNaN(latest) ? null : new Date(latest).toISOString();
   }
 
   /**

@@ -1,0 +1,332 @@
+/**
+ * The portfolio's Settings (docs/design/settings/README.md §4.2): the settings
+ * every project shares, one line per row, each opening in place, each with
+ * its own link (#/settings/:row[/:field], design/settingsRows.ts). Opening or
+ * closing a row replaces the address, so Back leaves Settings.
+ *
+ * Rows: Autopilot (its own switch), Push channels, how often pings go out and
+ * the app address. Every save goes through the host's loop
+ * (updatePortfolioSettings) and its checks, reads the change back first and
+ * offers Undo after. Keys are never shown or typed here: a row says only
+ * whether a key is set, and where to put it.
+ */
+import { useEffect, useState } from "react";
+import { DIGEST_MAX_MINUTES, type OperatorSource, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
+import { useRead, useWrite } from "../client/data.tsx";
+import { LoopSwitch } from "../components/LoopSwitch.tsx";
+import { Failed, Reading, Stale } from "../components/Reading.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
+import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
+
+export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
+  autopilot: "Autopilot",
+  push: "Push channels",
+  digest: "Ping at most",
+  "app-link": "App address"
+};
+
+/** The digest windows a row offers, in minutes. */
+export const DIGEST_CHOICES = [0, 15, 60, 240] as const;
+
+export function digestWords(minutes: number): string {
+  if (minutes === 0) return "every card, as it comes";
+  if (minutes === 60) return "once an hour";
+  if (minutes % 60 === 0) return `once every ${minutes / 60} hours`;
+  return `once every ${minutes} minutes`;
+}
+
+/** Whether the push row is usable as set: a channel that is on but can't send is a failure (crimson ✕), never a question. */
+export function pushProblem(s: PortfolioSettings): string | null {
+  if (s.keysProblem) return s.keysProblem;
+  if (s.push.pushover.enabled && !s.push.pushover.keysSet) return `Pushover is on but its keys are missing from ${s.secretsFile}.`;
+  if (s.push.ntfy.enabled && !s.push.ntfy.topic) return "ntfy is on but has no topic.";
+  return null;
+}
+
+export function pushLine(s: PortfolioSettings): string {
+  const on = (b: boolean) => (b ? "on" : "off");
+  return `ntfy ${on(s.push.ntfy.enabled)} · Discord ${on(s.push.discord.enabled)} · Pushover ${on(s.push.pushover.enabled)}`;
+}
+
+/** A row's closed line: its value in plain words, and a problem when it can't be used as set. */
+export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: PortfolioSettings): { value: string; problem: string | null } {
+  switch (row) {
+    case "push": {
+      const problem = pushProblem(s);
+      return { value: problem ?? pushLine(s), problem };
+    }
+    case "digest":
+      return { value: digestWords(s.digestEveryMinutes), problem: null };
+    case "app-link":
+      return s.appUrl ? { value: s.appUrl, problem: null } : { value: "Not set: pings carry no link", problem: null };
+  }
+}
+
+export function PortfolioSettingsView({ row, field }: { row: string | null; field: string | null }) {
+  const settings = useRead("settings:portfolio", (s) => (s.portfolioSettings ? s.portfolioSettings() : Promise.reject(new Error("This host's loop can't show shared settings yet; update the Arcadia checkout."))));
+  const sw = useRead("loop", (s) => s.loopSwitch());
+  const linked = resolvePortfolioRow(row);
+  const [open, setOpen] = useState<PortfolioRow | null>(linked);
+  const [saved, setSaved] = useState<{ row: PortfolioRow; words: string; undo: (() => Promise<unknown>) | null } | null>(null);
+  const [undone, setUndone] = useState<PortfolioRow | null>(null);
+  const { run, busy, error } = useWrite();
+  const ready = settings.data !== undefined;
+
+  // A link opens its row, scrolls to it and focuses its field, once the values are in.
+  useEffect(() => {
+    setOpen(linked);
+    if (!linked || !ready) return;
+    const target = resolvePortfolioField(linked, field) ?? PORTFOLIO_FIELDS[linked][0];
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(rowDomId(linked))?.scrollIntoView?.({ block: "nearest" });
+      document.getElementById(fieldDomId(linked, target))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [linked, field, ready]);
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [saved]);
+
+  const toggle = (r: PortfolioRow) => {
+    const next = open === r ? null : r;
+    setOpen(next);
+    window.history.replaceState(null, "", next ? portfolioSettingsHref(next) : portfolioSettingsHref());
+  };
+  const done = (r: PortfolioRow, words: string, undo: (() => Promise<unknown>) | null) => {
+    setSaved({ row: r, words, undo });
+    setOpen(null);
+    window.history.replaceState(null, "", portfolioSettingsHref());
+  };
+
+  if (!settings.data) return settings.state === "error" ? <Failed error={settings.error} /> : <Reading what="the shared settings" />;
+  const s = settings.data;
+
+  return (
+    <section className="stack settings" aria-labelledby="portfolio-settings-title">
+      <h1 id="portfolio-settings-title" className="t-heading">
+        Settings shared by every project
+      </h1>
+      <Stale read={settings} />
+      {row && !linked && (
+        <p className="t-small settings-gone" role="status">
+          That setting isn't here any more.
+        </p>
+      )}
+      <ul className="settings-rows stack" role="list">
+        {PORTFOLIO_ROWS.map((r) => {
+          const isOpen = open === r;
+          const line =
+            r === "autopilot"
+              ? { value: sw.data ? (sw.data.on ? "On" : sw.data.killed ? "Off, OFF switch set" : "Off") : "…", problem: null }
+              : portfolioLine(r, s);
+          return (
+            <li key={r} id={rowDomId(r)} className="settings-row panel" data-open={isOpen || undefined}>
+              <button type="button" className="settings-line row" aria-expanded={isOpen} aria-controls={`${rowDomId(r)}-body`} onClick={() => toggle(r)}>
+                {line.problem ? <StatusGlyph status="failed" size="sm" /> : <SourceMark source="set" />}
+                <span className="settings-name">{PORTFOLIO_LABEL[r]}</span>
+                <span className="sr-only">, </span>
+                <span className="settings-value grow">{line.value}</span>
+                <span className="sr-only">, {line.problem ? "can't be used as set" : "shared by every project"}.</span>
+                <Chevron open={isOpen} />
+              </button>
+              {saved?.row === r && !isOpen && (
+                <p className="t-small row settings-saved" role="status">
+                  <span className="grow">Saved. {saved.words}</span>
+                  {saved.undo && (
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      disabled={busy}
+                      onClick={() => {
+                        const undo = saved.undo!;
+                        setSaved(null);
+                        setUndone(r);
+                        void run(() => undo());
+                      }}
+                    >
+                      Undo
+                    </button>
+                  )}
+                </p>
+              )}
+              {undone === r && error && (
+                <p className="t-small settings-problem" role="alert">
+                  Undo didn't go through: {error.message}
+                </p>
+              )}
+              {isOpen && (
+                <div id={`${rowDomId(r)}-body`} className="settings-body stack">
+                  {r === "autopilot" && <AutopilotRow flag={sw.data?.flag ?? null} />}
+                  {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "app-link" && <AppLinkRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
+                  <a className="ref t-small settings-link" href={portfolioSettingsHref(r)}>
+                    Link to this setting
+                  </a>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="t-small">Each project's own settings (name, standing instructions, caps) are in its Views › Settings.</p>
+    </section>
+  );
+}
+
+const save = (patch: PortfolioSettingsPatch) => (src: OperatorSource) => src.updatePortfolioSettings!(patch);
+
+function AutopilotRow({ flag }: { flag: boolean | null }) {
+  return (
+    <>
+      <div id={fieldDomId("autopilot", "switch")} tabIndex={-1}>
+        <LoopSwitch />
+      </div>
+      <p className="t-small">On: Arcadia starts the next steps of approved plans by itself, within each project's caps. Off: nothing new starts unless you press Start.</p>
+      {flag !== null && (
+        <p className="t-small">
+          {flag
+            ? "Host flag ARCADIA_LOOP: set ✓"
+            : "Host flag ARCADIA_LOOP: not set in this app's process. Autopilot's ticks run where it is set to 1 (the loop timer); the app never sets it by itself."}
+        </p>
+      )}
+    </>
+  );
+}
+
+type PushDraft = { ntfyOn: boolean; server: string; topic: string; pushoverOn: boolean; discordOn: boolean; channel: string };
+
+function pushDraft(s: PortfolioSettings): PushDraft {
+  return { ntfyOn: s.push.ntfy.enabled, server: s.push.ntfy.server, topic: s.push.ntfy.topic ?? "", pushoverOn: s.push.pushover.enabled, discordOn: s.push.discord.enabled, channel: s.push.discord.channel ?? "" };
+}
+
+/** The patch that turns `from` into `to`: only what changed. */
+function pushPatch(to: PushDraft, from: PushDraft): PortfolioSettingsPatch {
+  const patch: PortfolioSettingsPatch = {};
+  const ntfy: NonNullable<PortfolioSettingsPatch["ntfy"]> = {};
+  if (to.server.trim() !== from.server.trim()) ntfy.server = to.server.trim();
+  if (to.topic.trim() !== from.topic.trim() && to.topic.trim()) ntfy.topic = to.topic.trim();
+  if (to.ntfyOn !== from.ntfyOn) ntfy.enabled = to.ntfyOn;
+  if (Object.keys(ntfy).length) patch.ntfy = ntfy;
+  if (to.pushoverOn !== from.pushoverOn) patch.pushover = { enabled: to.pushoverOn };
+  const discord: NonNullable<PortfolioSettingsPatch["discord"]> = {};
+  if (to.discordOn !== from.discordOn) discord.enabled = to.discordOn;
+  if (to.channel.trim() !== from.channel.trim()) discord.channel = to.channel.trim() || null;
+  if (Object.keys(discord).length) patch.discord = discord;
+  return patch;
+}
+
+function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: Saved }) {
+  const before = pushDraft(settings);
+  const [draft, setDraft] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const set = (patch: Partial<PushDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const on = (b: boolean) => (b ? "on" : "off");
+  const write = (src: OperatorSource, value: PushDraft, from: PushDraft) => save(pushPatch(value, from))(src);
+  const propose = () =>
+    row.propose(
+      draft,
+      readBack([
+        { label: "ntfy", before: on(before.ntfyOn), after: on(draft.ntfyOn) },
+        { label: "ntfy server", before: before.server, after: draft.server.trim() },
+        { label: "ntfy topic", before: before.topic, after: draft.topic.trim() || before.topic },
+        { label: "Pushover", before: on(before.pushoverOn), after: on(draft.pushoverOn) },
+        { label: "Discord", before: on(before.discordOn), after: on(draft.discordOn) },
+        { label: "Discord channel", before: before.channel || "the bot's default", after: draft.channel.trim() || "the bot's default" }
+      ])
+    );
+  const key = (set: boolean, names: string) =>
+    set ? "Key set ✓" : `Key missing ✕. Add ${names} to ${settings.secretsFile} (owner-only, chmod 600) on the host.`;
+  return (
+    <RowForm save={row} onPropose={propose} onConfirm={() => void row.confirm(write)}>
+      <fieldset className="stack settings-choices">
+        <legend className="t-label">ntfy (the ntfy app on the phone)</legend>
+        <label className="row">
+          <input id={fieldDomId("push", "ntfy")} type="checkbox" checked={draft.ntfyOn} onChange={(e) => set({ ntfyOn: e.target.checked })} /> Send pings to ntfy
+        </label>
+        <label className="stack">
+          <span className="t-label">Server</span>
+          <input className="field" value={draft.server} spellCheck={false} autoCapitalize="off" onChange={(e) => set({ server: e.target.value })} />
+        </label>
+        <label className="stack">
+          <span className="t-label">Topic (keep it private: anyone who knows it can read these pings)</span>
+          <input className="field" value={draft.topic} spellCheck={false} autoCapitalize="off" placeholder="A private random one is picked when ntfy turns on" onChange={(e) => set({ topic: e.target.value })} />
+        </label>
+        <p className="t-small">{settings.push.ntfy.keySet ? "Access token set ✓" : "No access token (only a protected topic or private server needs one: ARCADIA_NTFY_TOKEN)."}</p>
+      </fieldset>
+      <fieldset className="stack settings-choices">
+        <legend className="t-label">Pushover</legend>
+        <label className="row">
+          <input id={fieldDomId("push", "pushover")} type="checkbox" checked={draft.pushoverOn} onChange={(e) => set({ pushoverOn: e.target.checked })} /> Send pings to Pushover
+        </label>
+        <p className="t-small">{key(settings.push.pushover.keysSet, "ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN")}</p>
+      </fieldset>
+      <fieldset className="stack settings-choices">
+        <legend className="t-label">Discord</legend>
+        <label className="row">
+          <input id={fieldDomId("push", "discord")} type="checkbox" checked={draft.discordOn} onChange={(e) => set({ discordOn: e.target.checked })} /> Send each digest as one Discord ping
+        </label>
+        <label className="stack">
+          <span className="t-label">Channel alias (blank: the bot's default channel)</span>
+          <input className="field" value={draft.channel} spellCheck={false} autoCapitalize="off" onChange={(e) => set({ channel: e.target.value })} />
+        </label>
+      </fieldset>
+      {settings.keysProblem && (
+        <p className="t-small settings-problem" role="alert">
+          {settings.keysProblem}
+        </p>
+      )}
+      <p className="t-small">A project can follow these, keep quiet, or pick some of them, in its own Settings.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+function DigestRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: Saved }) {
+  const before = settings.digestEveryMinutes;
+  const [minutes, setMinutes] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const write = (src: OperatorSource, value: number) => save({ digestEveryMinutes: value })(src);
+  const choices: number[] = DIGEST_CHOICES.includes(before as (typeof DIGEST_CHOICES)[number]) ? [...DIGEST_CHOICES] : [...DIGEST_CHOICES, before].sort((a, b) => a - b);
+  return (
+    <RowForm save={row} onPropose={() => row.propose(minutes, readBack([{ label: "Ping at most", before: digestWords(before), after: digestWords(minutes) }]))} onConfirm={() => void row.confirm(write)}>
+      <fieldset id={fieldDomId("digest", "window")} className="stack settings-choices" tabIndex={-1}>
+        <legend className="t-label">New cards wait for one ping per window</legend>
+        {choices
+          .filter((m) => m <= DIGEST_MAX_MINUTES)
+          .map((m) => (
+            <label key={m} className="row">
+              <input type="radio" name="digest" checked={minutes === m} onChange={() => setMinutes(m)} /> {digestWords(m)}
+            </label>
+          ))}
+      </fieldset>
+      <p className="t-small">Cards still wait in the app at once; this limits only how often your phone is pinged.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+function AppLinkRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: Saved }) {
+  const before = settings.appUrl ?? "";
+  const [url, setUrl] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const write = (src: OperatorSource, value: string) => save({ appUrl: value.trim() || null })(src);
+  return (
+    <RowForm save={row} onPropose={() => row.propose(url.trim(), readBack([{ label: "App address", before, after: url.trim() }]))} onConfirm={() => void row.confirm(write)}>
+      <label className="stack">
+        <span className="t-label">The address pings link to</span>
+        <input id={fieldDomId("app-link", "url")} className="field" value={url} type="url" spellCheck={false} autoCapitalize="off" placeholder="http://arcadia.local:5173" onChange={(e) => setUrl(e.target.value)} />
+      </label>
+      {settings.appUrl && (
+        <a className="ref t-small" href={settings.appUrl} target="_blank" rel="noreferrer">
+          Open it to check it loads <span aria-hidden="true">›</span>
+        </a>
+      )}
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
