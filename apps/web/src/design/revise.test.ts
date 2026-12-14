@@ -3,8 +3,8 @@ import type { LoopPlan, LoopTask } from "../contract/operator.ts";
 import { canRevise, changed, changeStep, editOf, editProblem, moveStep, revisionOf } from "./revise.ts";
 
 const plan = { id: "p", title: "P", outcome: "o", status: "draft", acceptance: ["Works", "Fast"], moduleId: null, proposalId: null, priority: 1, approvedAt: null } as unknown as LoopPlan;
-const task = (id: string, order: number, extra: Partial<LoopTask> = {}) =>
-  ({ id, planId: "p", title: id.toUpperCase(), acceptance: [`${id}1`], persona: "ellis", status: "ready", dependsOn: [], order, attempts: [], openCardId: null, ...extra }) as LoopTask;
+const task = (id: string, order: number, extra: Partial<LoopTask> = {}): LoopTask =>
+  ({ id, planId: "p", title: id.toUpperCase(), acceptance: [`${id}1`], persona: "ellis", status: "ready", dependsOn: [], order, attempts: [], openCardId: null, ...extra });
 const tasks = [task("b", 2), task("a", 1), task("gone", 3, { withdrawn: true }), task("c", 4)];
 
 describe("the Revise editor", () => {
