@@ -53,7 +53,8 @@ export interface Listening {
 export function listenOnce(handlers: {
   onText: (text: string, final: boolean) => void;
   onEnd: () => void;
-  onError: (message: string) => void;
+  /** `code` is the browser's error name ("no-speech", "not-allowed", …), when it gave one. */
+  onError: (message: string, code?: string) => void;
   held?: boolean;
 }): Listening | null {
   const Ctor = recognitionCtor();
@@ -86,7 +87,7 @@ export function listenOnce(handlers: {
       "audio-capture": "No microphone was found.",
       network: "Speech recognition needs a network connection in this browser."
     };
-    if (e.error !== "aborted") handlers.onError(why[e.error] ?? `Listening failed: ${e.error}.`);
+    if (e.error !== "aborted") handlers.onError(why[e.error] ?? `Listening failed: ${e.error}.`, e.error);
   };
   rec.onend = () => handlers.onEnd();
   try {
