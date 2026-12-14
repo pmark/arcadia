@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -18,6 +18,7 @@ import { StepSheet } from "./StepSheet.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Clamp } from "../components/Clamp.tsx";
+import { useVoice } from "../voice/VoiceProvider.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -34,6 +35,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
+  const calmSaid = useRef(false);
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
@@ -47,7 +49,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
-  const stage = stageFor(chosen, b, allOpen, pick);
+  // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
+  const cardsKnown = cards.state === "ready" && portfolio.state !== "error";
+  const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -79,7 +83,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
       ) : (
-        <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
+        <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} calmSaid={calmSaid} />
       )}
 
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
@@ -116,10 +120,15 @@ type StageState =
   | { kind: "step"; step: BoardStep; card?: DecisionCard }
   | { kind: "card"; card: DecisionCard }
   | { kind: "gone"; what: string }
+  /** Nothing needs the operator (docs/design/calm/README.md §4.1): the default stage then. */
+  | { kind: "calm" }
   | { kind: "empty" };
 
-/** What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping. */
-export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null): StageState {
+/**
+ * What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping.
+ * With no choice, nothing needing the operator and the cards read (`cardsKnown`), the stage is calm.
+ */
+export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null, cardsKnown = true): StageState {
   const withCard = (step: BoardStep): StageState => {
     const card = step.task?.openCardId ? cards.find((c) => c.id === step.task?.openCardId) : undefined;
     return card ? { kind: "step", step, card } : { kind: "step", step };
@@ -132,7 +141,30 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
     const card = cards.find((c) => c.id === focus.id);
     return card ? { kind: "card", card } : { kind: "gone", what: "That card is answered." };
   }
+  if (cardsKnown && !cards.some(needsYouNow)) return { kind: "calm" };
   return pick ? withCard(pick) : { kind: "empty" };
+}
+
+/**
+ * The calm stage's words (docs/design/calm/README.md §4.2): the one plain
+ * sentence, and one line on what is moving. Pure, so the same words are
+ * tested, shown and spoken.
+ */
+export function calmWords(board: Board, pick: BoardStep | null): { sentence: string; line: string } {
+  const live = board.steps.filter((s) => !isStepDone(s));
+  const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
+  const running = live.filter((s) => s.task?.status === "running");
+  const stuck = live.filter((s) => s.task?.status === "failed");
+  const parts: string[] = [];
+  if (running.length > 0) {
+    const projects = new Set(running.map((s) => s.project)).size;
+    parts.push(`${running.length} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
+  } else {
+    parts.push(board.killed ? "Nothing is running. The loop is off." : "Nothing is running.");
+  }
+  if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
+  if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
 /** The order "n" walks: cards waiting, then each open step the operator can act on, board order. */
@@ -171,6 +203,53 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
     return () => window.removeEventListener("keydown", on);
   }, [board, cards, stage, chosen]);
   return null;
+}
+
+/**
+ * Nothing needs the operator: one plain sentence with the green check, one
+ * quiet line on what is moving, and no amber. With voice on, the sentence is
+ * said once per visit to Focus, the first time it is calm; Arcadia speaks only in answer to the
+ * operator (VoiceProvider), and opening Focus is the operator's ask.
+ */
+function CalmStage({
+  board,
+  pick,
+  heading,
+  said,
+  nextButton,
+  foot
+}: {
+  board: Board;
+  pick: BoardStep | null;
+  heading: RefObject<HTMLHeadingElement | null>;
+  said: RefObject<boolean>;
+  nextButton: ReactNode;
+  foot: ReactNode;
+}) {
+  const { sentence, line } = calmWords(board, pick);
+  const voice = useVoice();
+  useEffect(() => {
+    if (said.current || !voice) return;
+    said.current = true;
+    voice.say(`${sentence} ${line}`);
+  }, [voice, sentence, line]);
+  return (
+    <section className="panel next-up stack calm-stage" aria-labelledby="stage-title">
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <StatusGlyph status="done" size="lg" />
+        <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
+          <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-title">
+            {sentence}
+          </h2>
+          <p className="t-small" style={{ margin: 0 }}>
+            {line}
+          </p>
+        </div>
+      </div>
+      {nextButton && <div className="row" style={{ justifyContent: "flex-end" }}>{nextButton}</div>}
+      {foot}
+    </section>
+  );
 }
 
 /** The off-switch and launching-off notices, folded to one line; the commands wait behind it. */
@@ -215,7 +294,8 @@ function Stage({
   brandOf,
   people,
   portfolio,
-  pick
+  pick,
+  calmSaid
 }: {
   stage: StageState;
   chosen: BoardFocus | null;
@@ -224,6 +304,8 @@ function Stage({
   people: Persona[];
   portfolio: PortfolioT | null;
   pick: BoardStep | null;
+  /** Whether this visit has already said the calm sentence: a card that comes and goes mustn't make Arcadia speak unasked. */
+  calmSaid: RefObject<boolean>;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
@@ -253,6 +335,8 @@ function Stage({
       )}
     </div>
   );
+
+  if (stage.kind === "calm") return <CalmStage board={board} pick={pick} heading={heading} said={calmSaid} nextButton={nextButton} foot={foot} />;
 
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (

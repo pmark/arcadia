@@ -8,7 +8,7 @@
  * the operator's merge (docs/design/calm/amber-audit.md, "Kept by exception").
  */
 import "./dom.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App.tsx";
@@ -26,7 +26,7 @@ afterEach(() => {
 
 const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 
-async function draw(source: OperatorSource, hash: string) {
+async function draw(source: OperatorSource, hash: string, labs = true) {
   act(() => root?.unmount());
   document.body.innerHTML = '<div id="root"></div>';
   window.location.hash = hash;
@@ -34,7 +34,7 @@ async function draw(source: OperatorSource, hash: string) {
   await act(async () => {
     root!.render(
       <SourceProvider source={source} pollMs={0}>
-        <App labs />
+        <App labs={labs} />
       </SourceProvider>
     );
   });
@@ -79,5 +79,41 @@ describe("amber only for what needs the operator", () => {
     const badge = document.querySelector(".nav-badge");
     expect(badge?.textContent).toMatch(/^\d+$/);
     expect(document.querySelectorAll('[data-status="attention"]').length).toBeGreaterThan(0);
+  });
+});
+
+describe("the calm default state", () => {
+  const spoken: string[] = [];
+  function fakeSpeech() {
+    spoken.length = 0;
+    vi.stubGlobal("SpeechSynthesisUtterance", class { constructor(public text: string) {} });
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: { cancel() {}, speak: (u: { text: string }) => spoken.push(u.text) } });
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (window as { speechSynthesis?: unknown }).speechSynthesis;
+    localStorage.clear();
+  });
+
+  it("says Nothing needs you plainly on Focus when no card needs the operator, and speaks it when voice is on", async () => {
+    fakeSpeech();
+    await draw(await calmSource(), "#/");
+    const stage = document.querySelector(".calm-stage");
+    expect(stage?.querySelector("h2")?.textContent).toBe("Nothing needs you.");
+    expect(stage?.querySelector('[data-status="done"]')).not.toBeNull();
+    expect(amberIn()).toEqual([]);
+    expect(spoken.filter((t) => t.startsWith("Nothing needs you."))).toHaveLength(1);
+    // The words spoken are the words shown.
+    expect(spoken[0]).toBe(`Nothing needs you. ${stage?.querySelector("p")?.textContent}`);
+  });
+
+  it("stays silent with voice off, and is not calm while a card needs the operator", async () => {
+    fakeSpeech();
+    await draw(await calmSource(), "#/", false);
+    expect(document.querySelector(".calm-stage h2")?.textContent).toBe("Nothing needs you.");
+    expect(spoken).toEqual([]);
+    await draw(createFixtureSource(), "#/");
+    expect(document.querySelector(".calm-stage")).toBeNull();
+    expect(spoken.filter((t) => t.startsWith("Nothing needs you."))).toEqual([]);
   });
 });
