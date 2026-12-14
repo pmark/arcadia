@@ -14,6 +14,8 @@
 
 - [Zen Mode as a complete layer](zen/README.md): Iris's design for Zen as a child-simple layer: every screen is one plain sentence, at most two big buttons and a quiet way back. It covers four walks, all without leaving Zen: see what needs you, answer it, start a plan ("Start something", then the draft comes back as a "Start it?" ask) and hear status ("Tell me"). It adds a plain-words guard with fallbacks, a table showing every Zen action uses an existing call and gate, and build slices (design, 2026-12-13; the calm home and one-at-a-time asks are built).
 
+- [Calm by design, the digest and the morning brief](calm/README.md): Iris's design for amber only when the operator is needed now (one predicate, one count on every surface, the six places amber leaks today), the plain "Nothing needs you." stage and its variants, the "Since <time>: N merged, N stuck, N need you" line with one row each, the 7:30 AM morning brief as a phone ping, a Brief view and speech, and one operator time zone setting for every time shown or spoken, with a throwaway [sketch](prototypes/calm.html) (design, 2026-12-14; nothing built).
+
 - [Arcadia Design skill](../../.agents/skills/arcadia-design/SKILL.md) — the method for design help and large module designs, with its [record format](../../.agents/skills/arcadia-design/references/record-format.md). Sustained designs live here as `docs/design/<slug>/`. [Revision 8](agent-naming-and-design-help/arcadia-design-revision-8.md) records how it was filled in.
 
 - [Agent insignia and generation prompts](arcadia-agent-insignia-prompts.md) — Astra’s proposed visual language for identities, roles, skills and Behaviors, with reusable prompts and validation limits.
