@@ -61,6 +61,7 @@ import {
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
+import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, taskActiveAt, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
@@ -652,9 +653,25 @@ export class LoopApi {
     return taskProgress(task, opts);
   }
 
-  /** When a running task's worker last wrote to its transcript, or null when unknown. Read-only. */
+  /**
+   * When a running task's worker last did something, or null when unknown:
+   * the same activity the stall check reads (transcripts, subagents, log, a
+   * waiting question, a busy build), so the app never calls stuck a worker the
+   * loop counts as working. Read-only, apart from the busy check's CPU sample.
+   */
   taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    return taskActiveAt(task, opts);
+    let latest = Date.parse(taskActiveAt(task, opts) ?? "");
+    const attempt = task.attempts.at(-1);
+    if (task.status === "running" && attempt?.workerId && attempt.endedAt === null && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
+      try {
+        const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
+        const seen = launcher.lastActivity({ id: attempt.workerId })?.getTime() ?? Number.NaN;
+        if (!Number.isNaN(seen) && (Number.isNaN(latest) || seen > latest)) latest = seen;
+      } catch {
+        // The run folder can't be read here: the transcript alone decides.
+      }
+    }
+    return Number.isNaN(latest) ? null : new Date(latest).toISOString();
   }
 
   /**

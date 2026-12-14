@@ -401,11 +401,36 @@ export function taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}):
   if (!attempt?.sessionId || attempt.endedAt !== null) return null;
   const file = findTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
   if (!file) return null;
-  try {
-    return new Date(statSync(file).mtimeMs).toISOString();
-  } catch {
-    return null;
+  let latest = 0;
+  // A subagent doing the work (a long build, say) writes its own transcript while the main one is silent.
+  for (const each of [file, ...subagentFiles(attempt.sessionId, file)]) {
+    try {
+      latest = Math.max(latest, statSync(each).mtimeMs);
+    } catch {
+      // Gone meanwhile.
+    }
   }
+  return latest > 0 ? new Date(latest).toISOString() : null;
+}
+
+/** The transcripts of a Claude Code session's subagents, kept under <session id>/ beside its own transcript. */
+export function subagentFiles(sessionId: string, transcript: string): string[] {
+  return listFiles(path.join(path.dirname(transcript), sessionId), 3);
+}
+
+function listFiles(dir: string, depth: number): string[] {
+  if (depth < 0 || !existsSync(dir)) return [];
+  const out: string[] = [];
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...listFiles(full, depth - 1));
+      else if (entry.isFile()) out.push(full);
+    }
+  } catch {
+    // Gone meanwhile.
+  }
+  return out;
 }
 
 /** The latest attempt of a task that carries a session (or the named one). */
