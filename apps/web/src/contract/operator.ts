@@ -202,6 +202,16 @@ export interface PlanDraft {
   inOrder?: boolean;
 }
 
+/**
+ * The operator's revision of a draft plan (LoopApi.revisePlan): its new "Done
+ * when" and its steps in their new order, each named by id with its title and
+ * criteria. A step left out is withdrawn.
+ */
+export interface PlanRevision {
+  acceptance: string[];
+  steps: { id: string; title: string; acceptance: string[] }[];
+}
+
 /** Where a design stands: Iris exploring, choices waiting for the operator, chosen, built. */
 export type DesignState = "exploring" | "choosing" | "chosen" | "built";
 
@@ -973,6 +983,8 @@ export interface OperatorSource {
   pausePlan(slug: string, planId: string): Promise<LoopPlan>;
   /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */
   draftPlan?(slug: string, draft: PlanDraft): Promise<LoopPlan>;
+  /** Revises a draft plan in place: its Done when, and its steps' words, order and withdrawals. Starts nothing. Absent where the loop can't. */
+  revisePlan?(slug: string, planId: string, revision: PlanRevision): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
   /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;

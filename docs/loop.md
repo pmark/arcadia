@@ -20,6 +20,8 @@ Each tick, for every registered project:
 
 **Governed plans come in by import.** `arcadia loop import <slug> docs/plans/<plan>.md` brings a governed plan's agent Actions in as a draft loop plan, with their criteria, roles and dependencies. Actions the operator owns, and Actions that depend on them, are left out and listed. Re-importing refreshes tasks that haven't started. Approval stays the operator's act.
 
+**A draft is revised in place.** On a draft plan's sheet, Revise edits its "Done when" checks and its steps' titles, criteria and order, and withdraws steps, then saves the whole revision at once (`LoopApi.revisePlan`, route `POST /projects/:slug/plans/:id/revise`). The plan and its step ids stay; a withdrawn step is marked `withdrawn` and skipped, so it never runs and holds nothing up. A plan whose steps ran one after another is re-chained in the new order; otherwise each step keeps what it waits on, and an order that puts it first is refused. Only drafts: a started plan is paused or closed instead, and a plan imported from a governed document is changed in that document. A step whose worker is on it can't be changed or withdrawn. Revise adds no steps.
+
 Cards are raised only for **needs you**, **done** and **failed**. An answer is stored by its question key, so a worker that asks the same question later gets the stored answer in its brief instead of a new card.
 
 ## Rails

@@ -29,6 +29,8 @@ import {
   taskSize,
   type NewProjectInput,
   type PlanDraftInput,
+  type PlanRevisionInput,
+  revisePlan,
   type NewTaskInput
 } from "./model.js";
 import { applyMomentumAnswer, isMomentumCard } from "./momentum.js";
@@ -364,6 +366,14 @@ export class LoopApi {
   /** A whole draft plan with its steps (the coordinator's draft_plan). Nothing starts until the operator presses Start. */
   draftPlan(slug: string, input: PlanDraftInput): LoopPlan {
     return this.mutate(slug, (project) => draftPlan(project, input, this.clock()));
+  }
+
+  /**
+   * The operator revises a draft plan in place (model.ts revisePlan): its
+   * "Done when", and its steps' words, order and withdrawals. Starts nothing.
+   */
+  revisePlan(slug: string, planId: string, input: PlanRevisionInput): LoopPlan {
+    return this.mutate(slug, (project) => revisePlan(project, planId, input, this.clock()));
   }
 
   /**

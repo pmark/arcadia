@@ -254,6 +254,29 @@ export const ROUTES = {
       return s.draftPlan(p(pr, "slug"), { title: str(b, "title", L.title), outcome: str(b, "outcome", L.outcome), acceptance: lines(body.acceptance, "acceptance", L.checks), steps: parsed, inOrder: body.inOrder as boolean | undefined });
     }
   },
+  revisePlan: {
+    method: "POST",
+    path: "/projects/:slug/plans/:id/revise",
+    call: (s, pr, _q, b) => {
+      if (!s.revisePlan) throw new OperatorError("unavailable", "This loop can't revise plans yet; update the Arcadia checkout.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      const L = PLAN_DRAFT_LIMITS;
+      // Blank lines are the editor's leftovers, not a refusal: the loop drops them. Its own checks (counts, lengths) still run.
+      const lines = (v: unknown, what: string): string[] => {
+        if (!Array.isArray(v) || v.length > 50 || !v.every((x) => typeof x === "string" && x.length <= L.line)) throw new OperatorError("invalid", `${what} must be a list of lines of ${L.line} characters or fewer`);
+        return v as string[];
+      };
+      const steps = body.steps;
+      if (!Array.isArray(steps) || steps.length === 0 || steps.length > L.steps) throw new OperatorError("invalid", `steps must be 1 to ${L.steps} { id, title, acceptance }`);
+      const parsed = steps.map((raw: unknown) => {
+        const step = (raw ?? {}) as Record<string, unknown>;
+        if (typeof step.id !== "string" || !step.id || step.id.length > 200) throw new OperatorError("invalid", "each step needs its id");
+        if (typeof step.title !== "string" || step.title.length > L.title) throw new OperatorError("invalid", `a step's title must be text of ${L.title} characters or fewer`);
+        return { id: step.id, title: step.title, acceptance: lines(step.acceptance, "a step's acceptance") };
+      });
+      return s.revisePlan(p(pr, "slug"), p(pr, "id"), { acceptance: lines(body.acceptance, "acceptance"), steps: parsed });
+    }
+  },
   designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },
   velocity: {
     method: "GET",
