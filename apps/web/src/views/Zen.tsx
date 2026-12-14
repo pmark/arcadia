@@ -40,6 +40,8 @@ export function Zen() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const [screen, setScreen] = useState<Screen>("home");
   const [back, setBack] = useState(false);
+  // A Start the host refused: kept here, because the answered card leaves the open list (and ZenAsk with it).
+  const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const p = portfolio.data;
   const left = cards.data ? cards.data.filter(needsYouNow).length : 0;
   // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
@@ -66,8 +68,20 @@ export function Zen() {
     setScreen("home");
     setBack(true);
   };
+  if (refused) {
+    return <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={p.projects} onDone={() => setRefused(null)} />;
+  }
   if (screen === "asks" && state.asks.length > 0) {
-    return <ZenAsk card={state.asks[0]} left={state.asks.length - 1} project={projectOf(state.asks[0].project)} projects={p.projects} onBack={home} />;
+    return (
+      <ZenAsk
+        card={state.asks[0]}
+        left={state.asks.length - 1}
+        project={projectOf(state.asks[0].project)}
+        projects={p.projects}
+        onBack={home}
+        onRefused={(card, choice) => setRefused({ card, choice })}
+      />
+    );
   }
   if (screen === "start") return <ZenStart projects={p.projects} onDone={home} />;
   return (
@@ -188,13 +202,60 @@ function ZenHome({
 }
 
 /**
+ * A Start the host refused (src/loop/momentum.ts applyMomentumAnswer leaves
+ * the plan a draft): said in plain words, and held until the operator taps OK,
+ * so nobody waits for work that never begins.
+ */
+function ZenRefused({ card, choice, project, projects, onDone }: { card: DecisionCard; choice: ZenChoice; project: ProjectSummary | null; projects: ProjectSummary[]; onDone: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [card.id]);
+  const where = project ? zenProjectName(project, projects) : "a project";
+  return (
+    <section className="zen zen-ask" aria-labelledby="zen-refused-sentence">
+      <Scope kind="project" brand={project?.brand ?? null}>
+        <div className="panel zen-panel stack">
+          <p className="t-heading row zen-where">
+            {project && <Mark brand={project.brand} size="md" fallback={where} decorative />}
+            <span>{where}</span>
+          </p>
+          <h1 id="zen-refused-sentence" className="t-title row" tabIndex={-1} ref={heading}>
+            <StatusGlyph status="waiting" size="lg" />
+            <span role="status">{zenResult(card, choice, project, projects)}</span>
+          </h1>
+          <button type="button" className="btn btn-primary btn-large" onClick={onDone}>
+            OK
+          </button>
+        </div>
+      </Scope>
+    </section>
+  );
+}
+
+/**
  * One ask (Zen design §4.3): the sentence, the four facts in small type, at
  * most two big buttons with the rest behind "Other choices", and the exact
  * words behind a closed "Exact words". An answer waits a few seconds with
  * Undo, exactly as in the full app (client/answerSoon.ts), then goes through
  * the same answerCard call.
  */
-function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard; left: number; project: ProjectSummary | null; projects: ProjectSummary[]; onBack: () => void }) {
+function ZenAsk({
+  card,
+  left,
+  project,
+  projects,
+  onBack,
+  onRefused
+}: {
+  card: DecisionCard;
+  left: number;
+  project: ProjectSummary | null;
+  projects: ProjectSummary[];
+  onBack: () => void;
+  /** A Start the host refused (answer.refused): Zen holds it on its own screen until the operator has heard it. */
+  onRefused: (answered: DecisionCard, choice: ZenChoice) => void;
+}) {
   const source = useSource();
   const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -202,14 +263,11 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
   const [others, setOthers] = useState(false);
   const [asking, setAsking] = useState<ZenChoice | null>(null);
   const [chosen, setChosen] = useState<ZenChoice | null>(null);
-  // The answered card the host sent back: what actually happened, such as a Start it refused.
-  const [sent, setSent] = useState<DecisionCard | null>(null);
   const view = zenAskView(card, projects);
   useEffect(() => {
     setOthers(false);
     setAsking(null);
     setChosen(null);
-    setSent(null);
   }, [card.id]);
   // Each new ask, read-back and result takes focus, so the operator always hears what is in front of them.
   const confirming = asking !== null;
@@ -232,7 +290,9 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
     }
     const optionId = choice.optionId;
     answerSoon({ cardId: card.id, optionId, label: choice.label, consequence: choice.consequence }, async () => {
-      setSent(await source.answerCard(card.id, { optionId, note: "Answered in Zen" }));
+      const answered = await source.answerCard(card.id, { optionId, note: "Answered in Zen" });
+      // Raised before the refetch, so the refusal is on screen before the card leaves the open list.
+      if ((answered.answer?.refused?.length ?? 0) > 0) onRefused(answered, choice);
       bump();
       notifyWrote();
     });
@@ -264,16 +324,14 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
 
   // The result stays until the next ask arrives: while the answer waits with Undo, while it sends, and once it is sent.
   if (chosen) {
-    const outcome = sent?.id === card.id ? sent : card;
-    const result = zenResult(outcome, chosen, project, projects);
-    const refused = (outcome.answer?.refused?.length ?? 0) > 0;
+    const result = zenResult(card, chosen, project, projects);
     return (
       <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
         <Scope kind="project" brand={project?.brand ?? null}>
           <div className="panel zen-panel stack">
             {whereRow}
             <h1 id="zen-ask-sentence" className="t-title row" tabIndex={-1} ref={heading}>
-              <StatusGlyph status={soon?.kind === "failed" ? "failed" : refused ? "waiting" : "done"} size="lg" />
+              <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
               <span role="status">{soon?.kind === "failed" ? "That didn't go through." : result}</span>
             </h1>
             {soon?.kind === "waiting" && (

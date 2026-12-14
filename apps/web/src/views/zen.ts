@@ -259,9 +259,9 @@ export function zenResult(card: DecisionCard, choice: Pick<ZenChoice, "optionId"
     if (choice.optionId === "later") return "Not now. It waits until you start it.";
     const refused = card.answer?.refused?.length ?? 0;
     if (refused > 0) {
-      return refused === 1
-        ? "It didn't start: Arcadia couldn't approve the plan. It waits as a draft in Plans."
-        : `Not everything started: Arcadia couldn't approve ${refused} plans. They wait as drafts in Plans.`;
+      // A Start it? card for one requested draft names one plan; the dry-project card can name several, and some may have started.
+      if (card.questionKey.startsWith("momentum:asked:")) return "It didn't start: Arcadia couldn't approve the plan. It waits as a draft in Plans.";
+      return `Not everything started: Arcadia couldn't approve ${refused === 1 ? "one plan. It waits as a draft" : `${refused} plans. They wait as drafts`} in Plans.`;
     }
     if (!card.answer) return "Starting it.";
     if (project?.paused) return `It's ready, but ${zenProjectName(project, projects)} is paused, so nothing starts yet.`;

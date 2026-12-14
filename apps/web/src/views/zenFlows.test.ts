@@ -288,7 +288,10 @@ describe("start a plan (§4.4 to §4.8, §5.3)", () => {
     const refused = { ...ask, answer: { optionId: "start-all", note: null, answeredAt: "2026-12-14T03:00:00Z", by: "operator" as const, refused: ['Task "Save" has no acceptance criteria; every task needs at least one before approval.'] } };
     const start = { optionId: "start-all", consequence: "It is approved." };
     expect(zenResult(refused, start, null)).toBe("It didn't start: Arcadia couldn't approve the plan. It waits as a draft in Plans.");
-    expect(zenResult({ ...refused, answer: { ...refused.answer, refused: ["a", "b"] } }, start, null)).toBe("Not everything started: Arcadia couldn't approve 2 plans. They wait as drafts in Plans.");
+    // The dry-project card names several drafts; one refused among them doesn't mean none started.
+    const several = { ...refused, questionKey: "momentum:drafts:plan-1,plan-9" };
+    expect(zenResult(several, start, null)).toBe("Not everything started: Arcadia couldn't approve one plan. It waits as a draft in Plans.");
+    expect(zenResult({ ...several, answer: { ...refused.answer, refused: ["a", "b"] } }, start, null)).toBe("Not everything started: Arcadia couldn't approve 2 plans. They wait as drafts in Plans.");
     // A refusal outranks a paused project's "It's ready".
     expect(zenResult(refused, start, { slug: "nt", title: "Number Trek", paused: true })).not.toMatch(/ready|Started/);
   });
