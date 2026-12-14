@@ -14,12 +14,15 @@ describe("where it runs: a link's facts", () => {
     expect(guessKind("https://pr-12.numbertrek.pages.dev")).toBe("preview");
     expect(guessKind("https://github.com/pmark/arcadia")).toBe("tool");
     expect(guessKind("https://dash.cloudflare.com/abc")).toBe("tool");
+    expect(guessKind("https://play.google.com/console/u/0/developers")).toBe("tool");
+    expect(guessKind("https://play.google.com/store/apps/details?id=x")).toBe("live");
   });
 
   it("adds a scheme to a bare host: https, or http for this machine", () => {
     expect(withScheme("numbertrek.com")).toBe("https://numbertrek.com");
     expect(withScheme("localhost:5173/app")).toBe("http://localhost:5173/app");
     expect(withScheme("127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
+    expect(withScheme("[::1]:5173")).toBe("http://[::1]:5173");
     expect(withScheme("http://example.com")).toBe("http://example.com");
   });
 

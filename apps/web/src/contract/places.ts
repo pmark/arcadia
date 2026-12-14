@@ -53,7 +53,7 @@ export function hostOf(url: string): string {
   }
 }
 
-const TOOL_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|dash\.cloudflare\.com|appstoreconnect\.apple\.com|play\.google\.com\/console|console\.firebase\.google\.com|analytics\.google\.com|vercel\.com|app\.netlify\.com|dashboard\.stripe\.com|sentry\.io)$/;
+const TOOL_HOSTS = /(^|\.)(github\.com|gitlab\.com|bitbucket\.org|dash\.cloudflare\.com|appstoreconnect\.apple\.com|console\.firebase\.google\.com|analytics\.google\.com|vercel\.com|app\.netlify\.com|dashboard\.stripe\.com|sentry\.io)$/;
 
 /** The kind a new address most likely is; the operator can change it. */
 export function guessKind(url: string): PlaceKind {
@@ -66,7 +66,7 @@ export function guessKind(url: string): PlaceKind {
   const host = u.hostname.toLowerCase();
   if (isLoopbackHost(host) || /\.local$/.test(host)) return "dev";
   if (host === "testflight.apple.com" || /(^|[.-])(preview|staging|stage|pr-\d+)([.-]|$)/.test(host) || /\.pages\.dev$/.test(host) && host.split(".").length > 3) return "preview";
-  if (TOOL_HOSTS.test(host)) return "tool";
+  if (TOOL_HOSTS.test(host) || (host === "play.google.com" && u.pathname.startsWith("/console"))) return "tool";
   return "live";
 }
 
@@ -74,7 +74,8 @@ export function guessKind(url: string): PlaceKind {
 export function withScheme(text: string): string {
   const t = text.trim();
   if (!t || /^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t;
-  const host = t.split(/[/:?#]/)[0];
+  // A bracketed IPv6 host keeps its brackets ([::1]:5173); any other host ends at the first / : ? or #.
+  const host = t.startsWith("[") && t.includes("]") ? t.slice(0, t.indexOf("]") + 1) : t.split(/[/:?#]/)[0];
   return `${isLoopbackHost(host) ? "http" : "https"}://${t}`;
 }
 

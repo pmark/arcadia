@@ -258,13 +258,15 @@ export function useRowSave<D>(before: D, onSaved: Saved) {
       setNothing(lines.length === 0);
       setAsking(lines.length ? { draft, lines } : null);
     },
-    confirm: async (write: (s: OperatorSource, value: D, from: D) => Promise<unknown>) => {
-      if (!asking) return;
+    /** Writes the read-back change; true once it is saved, false when nothing was asked or the write was refused. */
+    confirm: async (write: (s: OperatorSource, value: D, from: D) => Promise<unknown>): Promise<boolean> => {
+      if (!asking) return false;
       const { draft, lines } = asking;
       const ok = await run((s) => write(s, draft, before).then(() => true));
-      if (!ok) return;
+      if (!ok) return false;
       setAsking(null);
       onSaved(lines.join("; "), () => write(source, before, draft));
+      return true;
     }
   };
 }

@@ -22,16 +22,28 @@ describe("links Arcadia finds for a project", () => {
 
   it("finds the GitHub repository and a Lab's share address, and nothing in a plain folder", () => {
     const plain = folder();
-    expect(foundLinks(plain, "Plain")).toEqual([]);
+    expect(foundLinks(plain, "Plain", 60000)).toEqual([]);
     const repo = folder();
     mkdirSync(join(repo, ".git"));
     writeFileSync(join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/pmark/math-game.git\n');
-    expect(foundLinks(repo, "Number Trek")).toEqual([{ kind: "tool", name: "GitHub repository", url: "https://github.com/pmark/math-game", found: true }]);
+    expect(foundLinks(repo, "Number Trek", 120000)).toEqual([{ kind: "tool", name: "GitHub repository", url: "https://github.com/pmark/math-game", found: true }]);
     writeFileSync(join(repo, "lab.json"), JSON.stringify({ kind: "arcadia-lab", url: "https://lab.example.workers.dev" }));
-    expect(foundLinks(repo, "Lab")[1]).toEqual({ kind: "live", name: "Lab share address", url: "https://lab.example.workers.dev/", found: true });
+    expect(foundLinks(repo, "Lab", 180000)[1]).toEqual({ kind: "live", name: "Lab share address", url: "https://lab.example.workers.dev/", found: true });
     writeFileSync(join(repo, "lab.json"), JSON.stringify({ kind: "something-else", url: "https://x.example" }));
-    expect(foundLinks(repo, "Lab")).toHaveLength(1);
+    expect(foundLinks(repo, "Lab", 240000)).toHaveLength(1);
+    writeFileSync(join(repo, "lab.json"), JSON.stringify({ kind: "arcadia-lab", url: "https://lab.example.workers.dev/app?x=1" }));
+    expect(foundLinks(repo, "Lab", 900_000)[1].url).toBe("https://lab.example.workers.dev/app/?x=1");
     writeFileSync(join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://gitlab.com/a/b.git\n');
-    expect(foundLinks(repo, "Lab")).toEqual([]);
+    expect(foundLinks(repo, "Lab", 1_000_000).map((l) => l.kind)).toEqual(["live"]);
+  });
+
+  it("keeps what it found for 30 seconds per folder", () => {
+    const repo = folder();
+    mkdirSync(join(repo, ".git"));
+    writeFileSync(join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/a/b\n');
+    expect(foundLinks(repo, "Cached", 1_000)).toHaveLength(1);
+    writeFileSync(join(repo, ".git", "config"), "[core]\n");
+    expect(foundLinks(repo, "Cached", 20_000)).toHaveLength(1);
+    expect(foundLinks(repo, "Cached", 40_000)).toEqual([]);
   });
 });
