@@ -8,7 +8,8 @@
  *   #/projects                 portfolio
  *   #/new                      New project: pick a folder, name it, theme it, make it
  *   #/p/:slug                  Project (conversation + map)
- *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation)
+ *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity
+ *   #/velocity                 the portfolio's velocity, and each Project's
  *   #/learned                  what Arcadia has learned, across the portfolio
  *   #/lab                      the Lab: quick experiments, each a page to try at once
  *   #/p/:slug/task/:id         task sheet over the Project
@@ -22,14 +23,14 @@
  */
 import { useEffect, useState } from "react";
 
-export type Tab = "map" | "docs" | "crew" | "learned" | "history";
+export type Tab = "map" | "docs" | "crew" | "learned" | "history" | "velocity";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
 export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "lab" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -41,6 +42,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "remote" && parts.length === 1) return { name: "remote" };
   if (parts[0] === "learned" && parts.length === 1) return { name: "learned" };
   if (parts[0] === "lab" && parts.length === 1) return { name: "lab" };
+  if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
   if (parts[0] === "p" && parts[1]) {
     const slug = parts[1];
     const [a, b] = [parts[2], parts[3]];
@@ -49,7 +51,7 @@ export function parse(hash: string): Place {
       const session = a === "task" && parts[4] === "session";
       return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };
     }
-    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "history" ? a : "map";
+    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "history" || a === "velocity" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };
@@ -71,6 +73,7 @@ export function href(place: Place): string {
   if (place.name === "remote") return "#/remote";
   if (place.name === "learned") return "#/learned";
   if (place.name === "lab") return "#/lab";
+  if (place.name === "velocity") return "#/velocity";
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;

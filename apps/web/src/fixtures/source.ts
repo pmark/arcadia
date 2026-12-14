@@ -44,9 +44,13 @@ import {
   fixtureProjects
 } from "./data.ts";
 import { fixtureBoard } from "./board.ts";
+import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
 import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
+
+/** The calendar day (YYYY-MM-DD) in the operator's time zone, as the loop's velocity counts days. */
+const pacificDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 
 /** A fixture worker finishes this long after its launch, so the board can be seen moving. */
 const FIXTURE_WORK_MS = 8_000;
@@ -539,6 +543,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       get(slug);
       return wait(fixtureDesigns(slug));
     },
+    velocity: (slug) => wait(fixtureVelocity(slug, get(slug).title, pacificDay(now()))),
+    portfolioVelocity: () => wait(fixturePortfolioVelocity(pacificDay(now()))),
     doc: (slug, path) => {
       get(slug);
       const body = fixtureDoc(slug, path);

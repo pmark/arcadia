@@ -1,6 +1,6 @@
 # Velocity: how fast work is planned and merged
 
-**Status:** design, 2026-12-13. Nothing is built. It grants no authority and changes no gate. Designed by Iris for the plan "Show production velocity per project and across the portfolio" (design help, quick depth: no design brief kept). It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md). Throwaway sketch: [prototypes/velocity.html](../prototypes/velocity.html). It uses the app's real `tokens.css`, so open it from a checkout.
+**Status:** design, 2026-12-13. Built: the numbers (`src/loop/velocity.ts`, PR #3530) and the views (`apps/web/src/views/Velocity.tsx`, behind `?velocity=1`; `#/velocity` and `#/p/<slug>/velocity` open from a link either way). Not built yet: sizing from the unsized list, the voice answers, and the portfolio rows beside the chart on a big screen. It grants no authority and changes no gate. Designed by Iris for the plan "Show production velocity per project and across the portfolio" (design help, quick depth: no design brief kept). It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md). Throwaway sketch: [prototypes/velocity.html](../prototypes/velocity.html). It uses the app's real `tokens.css`, so open it from a checkout.
 
 **The plan's outcome:** "You can see, for each Project and for the whole portfolio, how fast work is planned and merged, as current and recent velocity plus a 7-day chart, using rough T-shirt sizes."
 

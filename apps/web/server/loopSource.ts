@@ -46,6 +46,8 @@ import {
   type TaskProgress,
   type TaskSession,
   type TaskStatus,
+  type PortfolioVelocity,
+  type VelocityView,
   type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
@@ -107,6 +109,9 @@ export interface LoopApiLike {
   taskProgress?(task: LoopTask): TaskProgress | null;
   /** When a running task's worker last wrote to its transcript (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskActiveAt?(task: LoopTask): string | null;
+  /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
+  projectVelocity?(slug: string): VelocityView;
+  portfolioVelocity?(): PortfolioVelocity;
 }
 
 /** Approves a plan and launches its next ready step (LoopApi.startPlan with the host's launcher, or none). */
@@ -658,6 +663,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }),
 
     designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath, slug)),
+
+    // Read-only counts from the loop's own files. A loop without them leaves both absent; the route says why.
+    ...(api.projectVelocity && api.portfolioVelocity
+      ? {
+          velocity: (slug: string) => Promise.resolve().then(() => guard(() => api.projectVelocity!(slug))),
+          portfolioVelocity: () => Promise.resolve().then(() => guard(() => api.portfolioVelocity!()))
+        }
+      : {}),
 
     doc: (slug, path) =>
       Promise.resolve().then(() => {

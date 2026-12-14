@@ -8,6 +8,8 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
+import { VELOCITY } from "../client/labs.ts";
+import { VelocityHomeRow } from "./Velocity.tsx";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
 
@@ -47,6 +49,7 @@ export function Portfolio() {
           </a>
         </div>
       </section>
+      {VELOCITY && <VelocityHomeRow />}
     </div>
   );
 }
