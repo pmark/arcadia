@@ -15,6 +15,7 @@ export type OptionRef = { index: number } | { label: string } | { recommended: t
 
 export type Command =
   | { kind: "summary" }
+  | { kind: "brief" }
   | { kind: "project-summary"; slug: string | null }
   | { kind: "read-card" }
   | { kind: "next-card" }
@@ -122,6 +123,7 @@ export function matchProject(phrase: string, projects: ProjectName[], exact = fa
 }
 
 const SUMMARY = /^(whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
+const BRIEF = /^(brief me|morning brief|(?:read|read me|play)(?: the| my)?(?: morning)? brief|todays brief|whats today|what happened overnight)$/;
 const READ = /^(read( me)?( the| this| that)? (card|question)|read it|whats the question|what is the question|read)$/;
 const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it|start it|add it)$/;
 const CANCEL = /^(cancel|no|nope|never mind|nevermind|forget it|dont)$/;
@@ -140,6 +142,7 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(help|what can i say|commands|what can you do)$/.test(t)) return { kind: "help" };
   if (/^(repeat|repeat that|say that again|again|what did you say)$/.test(t)) return { kind: "repeat" };
   if (SUMMARY.test(t)) return { kind: "summary" };
+  if (BRIEF.test(t)) return { kind: "brief" };
   if (/^(?:read|read me|read out)(?: the| this)? thread$/.test(t)) return { kind: "read-thread" };
   if (/^(?:earlier|before that|go back further|(?:show |read )?(?:the )?earlier(?: ones| messages)?|older(?: messages)?)$/.test(t)) return { kind: "earlier" };
   if (/^(?:(?:go )?back to(?: the)? room|close(?: the)? thread|leave(?: the)? thread)$/.test(t)) return { kind: "back-to-room" };
@@ -281,4 +284,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what needs me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what needs me. Brief me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

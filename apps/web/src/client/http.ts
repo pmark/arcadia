@@ -4,6 +4,15 @@ import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
 
+/** This device's IANA time zone, or none when the runtime can't say. */
+function deviceTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createHttpSource(base = ""): OperatorSource {
   async function call<T>(name: RouteName, params: Record<string, string> = {}, query: Query = {}, body?: unknown): Promise<T> {
     const def = ROUTES[name];
@@ -65,6 +74,8 @@ export function createHttpSource(base = ""): OperatorSource {
     docs: (slug) => call("docs", { slug }),
     doc: (slug, path) => call("doc", { slug }, { path }),
     digest: () => call("digest"),
+    // The device's own zone goes with the request: the host may keep another clock.
+    brief: (opts) => call("brief", {}, { tz: opts?.timeZone ?? deviceTimeZone() }),
     seen: (input) => call("seen", {}, {}, input ?? {}),
     board: () => call("board"),
     refreshBoard: () => call("refreshBoard"),

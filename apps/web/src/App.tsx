@@ -27,6 +27,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { BriefView } from "./views/Brief.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -118,6 +119,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <Lab />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "brief" ? (
+              <BriefView />
             ) : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
             )}
