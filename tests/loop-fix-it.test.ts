@@ -1,0 +1,168 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { checkClaude, checkGitHub, checkNtfy, checkTailnet, FIX_IT_KEY, readNtfyHealth, type FixItResult, type Runner } from "../src/loop/fixIt.js";
+import { DEFAULT_PUSH_CONFIG, guardedBackends, type PushBackend } from "../src/loop/push.js";
+import type { CardBatch, DecisionCard, FixItCheckId, WorkerHandle, WorkerLauncher, WorkerOutcome } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-fixit-"));
+  temporary.push(dir);
+  return dir;
+}
+
+class IdleLauncher implements WorkerLauncher {
+  readonly name = "idle";
+  async start(): Promise<WorkerHandle> {
+    return { id: "w" };
+  }
+  async poll(): Promise<WorkerOutcome | null> {
+    return null;
+  }
+}
+
+const fail = (check: FixItCheckId, cause = "signed-out", extra: Partial<Extract<FixItResult, { ok: false }>> = {}): FixItResult => ({ check, ok: false, cause, output: `${check} is broken`, ...extra });
+const pass = (check: FixItCheckId): FixItResult => ({ check, ok: true });
+
+function setup() {
+  let clock = new Date("2026-12-14T17:00:00Z");
+  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1" }, () => clock);
+  api.registerProject({ slug: "arc", title: "Arcadia", repoPath: tempDir() });
+  api.registerProject({ slug: "zed", title: "Zed", repoPath: tempDir() });
+  api.setEnabled(true);
+  let results: FixItResult[] = [];
+  const pinged: { batch: CardBatch; cards: DecisionCard[] }[] = [];
+  const tick = async (next: FixItResult[]) => {
+    results = next;
+    clock = new Date(clock.getTime() + 60_000);
+    return api.tick({ launcher: new IdleLauncher(), provider: "claude", spendCheck: () => ({ ok: true as const }), fixItChecks: async () => results, notify: (batch, cards) => void pinged.push({ batch, cards }) });
+  };
+  const fixIts = () => api.listCards().filter((card) => card.kind === "fix-it");
+  return { api, tick, fixIts, pinged };
+}
+
+describe("fix-it cards", () => {
+  it("raises one card per listed failure, each with what broke, what it blocks and one action", async () => {
+    const { api, tick, fixIts } = setup();
+    await tick([fail("claude-signin"), fail("github-token"), fail("ntfy", "send-failed"), fail("tailnet", "not-serving", { port: 3031, bin: "tailscale" })]);
+    const cards = fixIts();
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["claude-signin", "github-token", "ntfy", "tailnet"].map((id) => `${FIX_IT_KEY}${id}`));
+    // Setup is the host's: every card goes under one project, and has no options to answer.
+    expect(new Set(cards.map((card) => card.project))).toEqual(new Set(["arc"]));
+    for (const card of cards) {
+      expect(card.options).toEqual([]);
+      expect(card.fixIt!.blocks.length).toBeGreaterThan(0);
+      expect(card.fixIt!.closesWhen).toBeTruthy();
+    }
+    const by = (id: FixItCheckId) => cards.find((card) => card.fixIt?.check === id)!;
+    expect(by("claude-signin")).toMatchObject({ title: "Claude is signed out", fixIt: { action: { kind: "copy", text: "claude auth login" }, blocks: ["every worker", "the coordinator"] } });
+    expect(by("github-token")).toMatchObject({ title: "GitHub sign-in has expired", fixIt: { action: { kind: "copy", text: "gh auth login --web && gh auth setup-git" } } });
+    // ntfy has a Settings row: its one action is the link to it.
+    expect(by("ntfy")).toMatchObject({ title: "Pings to your phone aren't arriving", fixIt: { action: { kind: "settings", row: "push", field: "ntfy" } } });
+    expect(by("tailnet")).toMatchObject({ title: "Your phone can't reach the app", fixIt: { action: { kind: "copy", text: "tailscale serve --bg --https=3031 http://127.0.0.1:3031" } } });
+    // They need the operator now: counted as open, like any ask.
+    expect(api.listCards({ open: true })).toHaveLength(4);
+    expect(api.status().openCards).toBe(4);
+  });
+
+  it("never raises a second card while one is open: a failing check updates it, and its cause picks the one action", async () => {
+    const { tick, fixIts } = setup();
+    await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);
+    const [first] = fixIts();
+    expect(first).toMatchObject({ title: "Tailscale is signed out on this Mac", fixIt: { action: { kind: "copy", text: "open -a Tailscale" } } });
+    await tick([fail("tailnet", "https-off", { port: 443, bin: "tailscale" })]);
+    await tick([fail("tailnet", "https-off", { port: 443, bin: "tailscale" })]);
+    const cards = fixIts();
+    expect(cards).toHaveLength(1);
+    expect(cards[0].id).toBe(first.id);
+    expect(cards[0]).toMatchObject({ title: "Your tailnet has HTTPS turned off", fixIt: { cause: "https-off", action: { kind: "link", url: "https://login.tailscale.com/admin/dns" }, firstSeenAt: first.fixIt!.firstSeenAt } });
+    expect(cards[0].fixIt!.checkedAt > first.fixIt!.checkedAt).toBe(true);
+  });
+
+  it("closes itself when its check passes, and a later failure raises a new card", async () => {
+    const { api, tick, fixIts } = setup();
+    await tick([fail("claude-signin"), fail("github-token")]);
+    // A check that couldn't tell changes nothing.
+    await tick([{ check: "claude-signin", ok: null }, fail("github-token")]);
+    expect(api.listCards({ open: true })).toHaveLength(2);
+    await tick([pass("claude-signin"), fail("github-token")]);
+    const claude = fixIts().find((card) => card.fixIt?.check === "claude-signin")!;
+    expect(claude.answer).toMatchObject({ by: "arcadia", optionId: "fixed", note: "Fixed: Claude is signed in" });
+    expect(api.listCards({ open: true }).map((card) => card.questionKey)).toEqual([`${FIX_IT_KEY}github-token`]);
+    await tick([pass("claude-signin"), pass("github-token")]);
+    expect(api.listCards({ open: true })).toEqual([]);
+    await tick([fail("claude-signin")]);
+    const again = fixIts().filter((card) => card.fixIt?.check === "claude-signin");
+    expect(again).toHaveLength(2);
+    expect(again.filter((card) => card.answer === null)).toHaveLength(1);
+  });
+
+  it("only Arcadia closes it: the operator can't answer it away", async () => {
+    const { api, tick, fixIts } = setup();
+    await tick([fail("ntfy", "no-topic")]);
+    const [card] = fixIts();
+    expect(() => api.answerCard(card.id, {})).toThrow(/closes itself when a ping goes through/);
+  });
+
+  it("pings at once, naming what broke", async () => {
+    const { tick, pinged } = setup();
+    await tick([fail("github-token")]);
+    expect(pinged).toHaveLength(1);
+    expect(pinged[0].batch.headline).toBe("Arcadia: 1 setup to fix");
+    expect(pinged[0].cards[0].title).toBe("GitHub sign-in has expired");
+  });
+});
+
+describe("the setup checks", () => {
+  const runner = (answers: Record<string, { code: number | null; output: string }>): Runner => async (file, args) => answers[`${file} ${args.join(" ")}`] ?? { code: null, output: "ENOENT" };
+
+  it("reads Claude and GitHub sign-in from their own status commands", async () => {
+    expect(await checkClaude(runner({ "claude auth status": { code: 0, output: "Logged in" } }))).toEqual({ check: "claude-signin", ok: true });
+    expect(await checkClaude(runner({ "claude auth status": { code: 1, output: "Not logged in" } }))).toMatchObject({ ok: false, output: "Not logged in" });
+    expect(await checkClaude(runner({}))).toMatchObject({ ok: null });
+    expect(await checkGitHub(runner({ "gh auth status": { code: 1, output: "Bad credentials" } }))).toMatchObject({ check: "github-token", ok: false });
+    expect(await checkGitHub(runner({ "gh auth status": { code: 0, output: "" } }))).toEqual({ check: "github-token", ok: true });
+  });
+
+  it("reads ntfy from its config and the last send the push guard recorded", async () => {
+    const dir = tempDir();
+    const on = { push: { ...DEFAULT_PUSH_CONFIG, ntfy: { ...DEFAULT_PUSH_CONFIG.ntfy, enabled: true, topic: "arcadia-test" } } };
+    expect(checkNtfy({ push: DEFAULT_PUSH_CONFIG }, dir)).toEqual({ check: "ntfy", ok: true });
+    expect(checkNtfy({ push: { ...on.push, ntfy: { ...on.push.ntfy, topic: null } } }, dir)).toMatchObject({ ok: false, cause: "no-topic" });
+    expect(checkNtfy(on, dir)).toMatchObject({ ok: null });
+
+    let broken = true;
+    const ntfy: PushBackend = {
+      name: "ntfy",
+      async send() {
+        if (broken) throw new Error("ntfy answered 403");
+      }
+    };
+    const [guarded] = guardedBackends([ntfy], dir);
+    await expect(guarded.send({ message: "one", link: null, kind: "fyi" })).rejects.toThrow(/403/);
+    expect(readNtfyHealth(dir)).toMatchObject({ ok: false, error: "ntfy answered 403" });
+    expect(checkNtfy(on, dir)).toMatchObject({ ok: false, cause: "send-failed" });
+    broken = false;
+    await guarded.send({ message: "two", link: null, kind: "fyi" });
+    expect(checkNtfy(on, dir)).toEqual({ check: "ntfy", ok: true });
+  });
+
+  it("checks the tailnet only when the app's address is on it, and names which way it broke", async () => {
+    const url = "https://mac.tail1.ts.net:3031";
+    const running = (certs: string[] | null) => ({ code: 0, output: JSON.stringify({ BackendState: "Running", Self: { DNSName: "mac.tail1.ts.net." }, CertDomains: certs }) });
+    expect(await checkTailnet("http://127.0.0.1:3031", runner({}), "ts")).toBeNull();
+    expect(await checkTailnet(null, runner({}), "ts")).toBeNull();
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 1, output: "Tailscale is stopped." } }), "ts")).toMatchObject({ ok: false, cause: "signed-out", port: 3031 });
+    expect(await checkTailnet(url, runner({ "ts status --json": running(null), "ts serve status --json": { code: 0, output: "{}" } }), "ts")).toMatchObject({ ok: false, cause: "https-off" });
+    expect(await checkTailnet(url, runner({ "ts status --json": running(["mac.tail1.ts.net"]), "ts serve status --json": { code: 0, output: "{}" } }), "ts")).toMatchObject({ ok: false, cause: "not-serving", bin: "ts" });
+    const serving = { code: 0, output: JSON.stringify({ Web: { "mac.tail1.ts.net:3031": { Handlers: { "/": { Proxy: "http://127.0.0.1:3031" } } } } }) };
+    expect(await checkTailnet(url, runner({ "ts status --json": running(["mac.tail1.ts.net"]), "ts serve status --json": serving }), "ts")).toEqual({ check: "tailnet", ok: true });
+  });
+});
