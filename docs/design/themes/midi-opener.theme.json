@@ -1,0 +1,39 @@
+{
+  "$description": "MIDI Opener's room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/midi-opener.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/midi-opener.svg",
+      "name": "MIDI Opener",
+      "sky": "encore"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6353,
+            0.2314,
+            0.5176
+          ],
+          "hex": "#a23b84"
+        }
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6353,
+            0.2314,
+            0.5176
+          ],
+          "hex": "#a23b84",
+          "alpha": 0.05
+        }
+      }
+    }
+  }
+}

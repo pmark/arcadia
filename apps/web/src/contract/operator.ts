@@ -62,6 +62,40 @@ export interface ProjectMove {
   memoryIndex?: string;
 }
 
+/**
+ * The settings every project shares, as the portfolio's Settings view shows
+ * them (docs/design/settings/README.md §4.2; mirrors src/loop/types.ts
+ * PortfolioSettings without Autopilot, which keeps its own switch). Keys are
+ * never sent: each is only set or not.
+ */
+export interface PortfolioSettings {
+  /** New cards wait for one digest per window; 0 sends one per tick. */
+  digestEveryMinutes: number;
+  /** Where pings link to; null when unset. */
+  appUrl: string | null;
+  push: {
+    ntfy: { enabled: boolean; server: string; topic: string | null; keySet: boolean };
+    pushover: { enabled: boolean; keysSet: boolean };
+    discord: { enabled: boolean; channel: string | null };
+  };
+  /** The private file push keys are read from. */
+  secretsFile: string;
+  /** Why the keys couldn't be read, else null. */
+  keysProblem: string | null;
+}
+
+/** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
+export interface PortfolioSettingsPatch {
+  digestEveryMinutes?: number;
+  appUrl?: string | null;
+  ntfy?: { enabled?: boolean; server?: string; topic?: string };
+  pushover?: { enabled?: boolean };
+  discord?: { enabled?: boolean; channel?: string | null };
+}
+
+/** Mirrors src/loop/types.ts DIGEST_MAX_MINUTES. */
+export const DIGEST_MAX_MINUTES = 1_440;
+
 export interface LoopModule {
   id: string;
   title: string;
@@ -551,6 +585,8 @@ export interface Brand {
   tintAlpha?: number;
   /** A single emoji or an inline SVG path (24x24 viewBox, one colour). */
   mark: { kind: "emoji"; value: string } | { kind: "path"; d: string };
+  /** The room's sky (docs/design/themes/README.md), a name from design/rooms.ts; omit for the Mars sol. */
+  sky?: string;
 }
 
 export interface Portfolio {
@@ -973,6 +1009,11 @@ export interface OperatorSource {
   updateSettings?(slug: string, patch: SettingsPatch): Promise<LoopSettings>;
   /** Points the project at another folder or memory index. Refused while one of its workers runs. Absent on hosts whose loop can't. */
   moveProject?(slug: string, input: ProjectMove): Promise<{ repoPath: string; memoryIndex: string }>;
+
+  /** The settings every project shares (the portfolio's Settings view). Absent on hosts whose loop can't. */
+  portfolioSettings?(): Promise<PortfolioSettings>;
+  /** One portfolio Settings row's save, through the loop's own checks. Absent on hosts whose loop can't. */
+  updatePortfolioSettings?(patch: PortfolioSettingsPatch): Promise<PortfolioSettings>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

@@ -6,11 +6,11 @@
  * session id, and the transcript under ~/.claude for the stall check.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
-import { claudeConfigDir, findTranscript } from "../session.js";
+import { claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 
@@ -72,21 +72,6 @@ export function claudeKnowsAutoMode(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** Files under dir, at most depth folders down; empty when it isn't there. */
-function listFiles(dir: string, depth: number): string[] {
-  if (depth < 0 || !existsSync(dir)) return [];
-  const out: string[] = [];
-  try {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...listFiles(full, depth - 1));
-      else if (entry.isFile()) out.push(full);
-    }
-  } catch {
-    // Gone meanwhile.
-  }
-  return out;
-}
-
 export const claudeHarness: HarnessAdapter = {
   id: "claude",
   label: "Claude Code",
@@ -138,7 +123,7 @@ export const claudeHarness: HarnessAdapter = {
 
   activityFiles(sessionId: string, transcript: string): string[] {
     // A subagent the worker started writes its own transcript under <session id>/ beside the main one.
-    return listFiles(path.join(path.dirname(transcript), sessionId), 3);
+    return subagentFiles(sessionId, transcript);
   }
 };
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
 import { useRead, useSource, useWrite } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
@@ -988,7 +989,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
       {action}
       {error && (
         <p className="t-small step-error" role="alert">
-          <StatusGlyph status="failed" size="sm" /> {error.message}
+          <StatusGlyph status="failed" size="sm" /> {error.message} <SettingsFix slug={step.project} message={error.message} />
         </p>
       )}
     </div>

@@ -1,0 +1,27 @@
+{
+  "$description": "Arcadia's own room (docs/design/themes/README.md). The base theme's rust, with Arcadia's mark and the Mars sol sky.",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "themes/marks/arcadia.svg",
+      "name": "Arcadia",
+      "sky": "mars-sol"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.7686,
+            0.2471,
+            0.0863
+          ],
+          "hex": "#c43f16"
+        }
+      }
+    }
+  }
+}
