@@ -54,7 +54,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
   };
   const flag = (value: unknown, what: string) => {
     if (value !== undefined && typeof value !== "boolean") throw new OperatorError("invalid", `${what} must be true or false`);
-    return value as boolean | undefined;
+    return value;
   };
   const text = (value: unknown, what: string, nullable = false) => {
     if (value === undefined || (nullable && value === null)) return value as string | null | undefined;
