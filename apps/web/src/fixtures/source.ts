@@ -536,6 +536,26 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (entry) entry.title = name;
       return wait({ slug, title: name });
     },
+    updateSettings: (slug, patch) => {
+      const p = get(slug);
+      for (const key of ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes"] as const) {
+        const v = patch[key];
+        if (v !== undefined && (!Number.isInteger(v) || v < 1)) return Promise.reject(new OperatorError("invalid", `${key} must be a whole number of at least 1.`));
+      }
+      const next = { ...patch };
+      if (next.instructions !== undefined) next.instructions = next.instructions.trim();
+      if (next.reviewSkill !== undefined) next.reviewSkill = next.reviewSkill.trim();
+      p.settings = { ...p.settings, ...next };
+      return wait(p.settings);
+    },
+    moveProject: (slug, input) => {
+      const p = get(slug);
+      if (p.tasks.some((t) => t.status === "running") && input.repoPath && input.repoPath !== p.repoPath)
+        return Promise.reject(new OperatorError("conflict", "The folder can't move while a worker runs."));
+      if (input.repoPath) p.repoPath = input.repoPath.trim();
+      if (input.memoryIndex) p.memoryIndex = input.memoryIndex.trim();
+      return wait({ repoPath: p.repoPath, memoryIndex: p.memoryIndex });
+    },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
     brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),

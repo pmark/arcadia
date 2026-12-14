@@ -273,6 +273,36 @@ export interface LoopProjectSettings {
    * unclear still come to the operator. false: every ask is a card, as before.
    */
   autoMode?: boolean;
+  /**
+   * Standing instructions: what every worker in this project is told, in the
+   * operator's words (at most INSTRUCTIONS_MAX characters). Unset or empty: none.
+   */
+  instructions?: string;
+  /**
+   * Which phone and Discord pings this project's cards may send: "follow"
+   * (unset; every channel the portfolio has on), "quiet" (none; cards still
+   * wait in the app), or the named channels only (of PUSH_CHANNELS).
+   */
+  push?: RoomPush;
+}
+
+export const INSTRUCTIONS_MAX = 2_000;
+export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;
+export type PushChannel = (typeof PUSH_CHANNELS)[number];
+export type RoomPush = "follow" | "quiet" | PushChannel[];
+
+/** null when a push setting is usable; otherwise why not. */
+export function roomPushProblem(value: unknown): string | null {
+  if (value === "follow" || value === "quiet") return null;
+  if (Array.isArray(value) && value.every((item) => (PUSH_CHANNELS as readonly unknown[]).includes(item)) && new Set(value).size === value.length) return null;
+  return `push must be "follow", "quiet", or a list of channels from ${PUSH_CHANNELS.join(", ")}.`;
+}
+
+/** Whether a project's push choice lets a card ping through this channel (a backend name). */
+export function pushAllows(choice: RoomPush | undefined, channel: string): boolean {
+  if (choice === undefined || choice === "follow") return true;
+  if (choice === "quiet") return false;
+  return (choice as readonly string[]).includes(channel);
 }
 
 export const REVIEW_SKILL_AUTO = "auto";

@@ -37,6 +37,14 @@ Cards are raised only for **needs you**, **done** and **failed**. An answer is s
 
 Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
 
+### A project's Settings
+
+The operator app's Settings view (`#/p/<slug>/settings`, one link per row: `name`, `instructions`, `repository`, `review`, `push`, `caps`; ids in `apps/web/src/design/settingsRows.ts`, design in [design/settings](design/settings/README.md)) changes a project only through `LoopApi`: `renameProject` for Name; `updateSettings` for the caps above, `reviewSkill`, `instructions` and `push`; and `moveProject` for the folder and memory index.
+
+- **`instructions`** (at most 2,000 characters): standing instructions every worker in the project gets in its brief, quoted under "Standing instructions for this project".
+- **`push`**: `"follow"` (unset; every channel the portfolio has on), `"quiet"` (no pings; cards still wait in the app) or a list of `ntfy`, `pushover`, `discord`. The digest gives each channel only the cards whose project allows it.
+- **`moveProject`** points the project at another folder (New project's checks: a real folder inside the projects root, and no other project's) or memory index. It moves no files, and refuses a folder change while one of the project's workers runs.
+
 ### Safe to repeat
 
 The Mac can sleep, and the app or the timer can stop at any moment. Every step is written so the next poll picks up where things stood:

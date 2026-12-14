@@ -37,6 +37,29 @@ export interface LoopSettings {
   stallMinutes?: number;
   /** A run longer than this is overdue, whatever it writes (src/loop/types.ts); absent from older hosts. */
   maxRunMinutes?: number;
+  /** IANA zone the daily cap's day starts in (src/loop/types.ts). */
+  timeZone?: string;
+  /** Standing instructions every worker in the project is told; unset or empty is none. */
+  instructions?: string;
+  /** Which channels the project's cards ping through; unset follows the portfolio. */
+  push?: RoomPush;
+}
+
+/** Mirrors src/loop/types.ts PUSH_CHANNELS. */
+export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;
+export type PushChannel = (typeof PUSH_CHANNELS)[number];
+export type RoomPush = "follow" | "quiet" | PushChannel[];
+/** Mirrors src/loop/types.ts INSTRUCTIONS_MAX. */
+export const INSTRUCTIONS_MAX = 2_000;
+
+/** What a project's Settings view may change in one save (LoopApi.updateSettings). */
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push"] as const;
+export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
+
+/** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
+export interface ProjectMove {
+  repoPath?: string;
+  memoryIndex?: string;
 }
 
 export interface LoopModule {
@@ -919,6 +942,13 @@ export interface OperatorSource {
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
   /** Renames a project for people (title on the loop record and the Focus Board). Its slug and folder stay. */
   renameProject(slug: string, title: string): Promise<{ slug: string; title: string }>;
+  /**
+   * The Settings view's save for one row: changes only the keys given, through
+   * the loop's own checks. Absent on hosts whose loop can't.
+   */
+  updateSettings?(slug: string, patch: SettingsPatch): Promise<LoopSettings>;
+  /** Points the project at another folder or memory index. Refused while one of its workers runs. Absent on hosts whose loop can't. */
+  moveProject?(slug: string, input: ProjectMove): Promise<{ repoPath: string; memoryIndex: string }>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

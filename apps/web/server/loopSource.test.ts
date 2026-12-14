@@ -62,6 +62,13 @@ function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards:
       if (!title.trim()) throw new Error("A project's name needs at least one letter or digit.");
       get(slug).title = title.trim();
       return { slug, title: title.trim() };
+    },
+    moveProject: (slug, input) => {
+      const p = get(slug);
+      if (input.repoPath && p.tasks.some((t) => t.status === "running")) throw new Error("The folder can't move while a worker runs.");
+      if (input.repoPath) p.repoPath = input.repoPath;
+      if (input.memoryIndex) p.memoryIndex = input.memoryIndex;
+      return { repoPath: p.repoPath, memoryIndex: p.memoryIndex };
     }
   };
 }
@@ -115,6 +122,29 @@ describe("loop source", () => {
     expect(await source.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
     expect((await source.project("ppn")).title).toBe("PPN Platform");
     await expect(source.renameProject("ppn", " ")).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("writes each Settings row through the loop's verbs, over the HTTP routes, refusing what isn't a setting", async () => {
+    const loop = fakeLoop(repo);
+    const source = createLoopSource(loop, { conversationsDir: convDir });
+    const server = createServer((req, res) => void createOperatorHandler(source)(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const app = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      expect(await app.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
+      const saved = await app.updateSettings!("ppn", { instructions: "No ads.", push: ["ntfy"], reviewSkill: "code-review", maxStartsPerDay: 20, timeZone: "America/Los_Angeles" });
+      expect(saved).toMatchObject({ instructions: "No ads.", push: ["ntfy"], reviewSkill: "code-review", maxStartsPerDay: 20, timeZone: "America/Los_Angeles" });
+      expect((await app.project("ppn")).settings).toMatchObject({ instructions: "No ads.", push: ["ntfy"] });
+      expect(await app.moveProject!("ppn", { memoryIndex: "docs/MEMORY.md" })).toEqual({ repoPath: repo, memoryIndex: "docs/MEMORY.md" });
+      // Only known settings, each of its own type, reach the loop.
+      for (const bad of [{ repoPath: "/etc" }, { maxStartsPerDay: 0 }, { maxStartsPerDay: "20" }, { push: ["sms"] }, { timeZone: "Mars/Olympus" }, { paused: "yes" }, {}]) {
+        await expect(app.updateSettings!("ppn", bad as never)).rejects.toMatchObject({ code: "invalid" });
+      }
+      const running = loop.projects.find((p) => p.tasks.some((t) => t.status === "running"));
+      if (running) await expect(app.moveProject!(running.slug, { repoPath: "/elsewhere" })).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      server.close();
+    }
   });
 
   it("maps personas to registered roles and one-sentence purposes", async () => {

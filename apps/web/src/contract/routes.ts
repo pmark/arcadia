@@ -4,9 +4,51 @@
  * metadata, so the two can't drift.
  */
 import { checkThreadInput } from "./threads.ts";
-import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove } from "./operator.ts";
+import { INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type SettingsPatch } from "./operator.ts";
 
 type Params = Record<string, string>;
+
+const SETTINGS_OFF = "This host's loop can't change settings from the app yet; update the Arcadia checkout.";
+const WHOLE_KEYS = new Set(["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes"]);
+
+/** One Settings row's save: known keys only, each of its own type. The loop's own checks (ranges, review skill) still run. */
+export function checkSettingsPatch(body: unknown): SettingsPatch {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new OperatorError("invalid", "settings must be an object");
+  const raw = body as Record<string, unknown>;
+  const unknown = Object.keys(raw).filter((key) => !(SETTINGS_KEYS as readonly string[]).includes(key));
+  if (unknown.length) throw new OperatorError("invalid", `Not a setting: ${unknown.join(", ")}`);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (WHOLE_KEYS.has(key)) {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100_000) throw new OperatorError("invalid", `${key} must be a whole number of at least 1`);
+    } else if (key === "paused" || key === "autoMode") {
+      if (typeof value !== "boolean") throw new OperatorError("invalid", `${key} must be true or false`);
+    } else if (key === "timeZone") {
+      if (typeof value !== "string" || !validZone(value)) throw new OperatorError("invalid", "timeZone must be an IANA time zone, like America/Los_Angeles");
+    } else if (key === "reviewSkill") {
+      if (typeof value !== "string" || value.length > 200) throw new OperatorError("invalid", "reviewSkill must be text");
+    } else if (key === "instructions") {
+      if (typeof value !== "string" || value.trim().length > INSTRUCTIONS_MAX) throw new OperatorError("invalid", `Standing instructions are at most ${INSTRUCTIONS_MAX} characters`);
+    } else if (key === "push") {
+      const ok = value === "follow" || value === "quiet" || (Array.isArray(value) && value.every((c) => (PUSH_CHANNELS as readonly unknown[]).includes(c)) && new Set(value).size === value.length);
+      if (!ok) throw new OperatorError("invalid", `push must be "follow", "quiet" or channels from ${PUSH_CHANNELS.join(", ")}`);
+    }
+    out[key] = value;
+  }
+  if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
+  return out;
+}
+
+function validZone(zone: string): boolean {
+  if (!zone || zone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const DIGEST_OFF = "This host can't keep the since-you-were-away digest yet; update the Arcadia checkout.";
 const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arcadia checkout.";
@@ -226,6 +268,31 @@ export const ROUTES = {
       const title = (b as Record<string, unknown> | null)?.title;
       if (typeof title !== "string" || !title.trim()) throw new OperatorError("invalid", "title must be a name");
       return s.renameProject(p(pr, "slug"), title);
+    }
+  },
+  updateSettings: {
+    method: "POST",
+    path: "/projects/:slug/settings",
+    call: (s, pr, _q, b) => {
+      if (!s.updateSettings) throw new OperatorError("unavailable", SETTINGS_OFF);
+      return s.updateSettings(p(pr, "slug"), checkSettingsPatch(b));
+    }
+  },
+  moveProject: {
+    method: "POST",
+    path: "/projects/:slug/folder",
+    call: (s, pr, _q, b) => {
+      if (!s.moveProject) throw new OperatorError("unavailable", SETTINGS_OFF);
+      const body = (b ?? {}) as Record<string, unknown>;
+      const input: { repoPath?: string; memoryIndex?: string } = {};
+      for (const key of ["repoPath", "memoryIndex"] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (typeof value !== "string" || !value.trim() || value.length > 1000) throw new OperatorError("invalid", `${key} must be a path`);
+        input[key] = value;
+      }
+      if (!input.repoPath && !input.memoryIndex) throw new OperatorError("invalid", "Give repoPath or memoryIndex");
+      return s.moveProject(p(pr, "slug"), input);
     }
   },
   folders: {
