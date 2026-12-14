@@ -21,8 +21,8 @@ const files = (dir: string): string[] =>
 const css = readFileSync(join(src, "styles", "app.css"), "utf8");
 const displayed = new Set<string>();
 for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-  if (!/(^|;|\s)display\s*:\s*(?!none)/.test(body!)) continue;
-  for (const [, name] of selectors!.matchAll(/\.([A-Za-z][\w-]*)(?=[\s,{:>+~]|$)/g)) displayed.add(name!);
+  if (!/(^|;|\s)display\s*:\s*(?!none)/.test(body)) continue;
+  for (const [, name] of selectors.matchAll(/\.([A-Za-z][\w-]*)(?=[\s,{:>+~]|$)/g)) displayed.add(name);
 }
 
 describe("no hidden attribute on a class that sets display", () => {
