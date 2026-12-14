@@ -5,14 +5,17 @@
  * uses, so a spoken answer is the same record as a tap.
  *
  * Rules it keeps:
- * - Anything that seals a record (answer a Card, add a task, send words to
- *   the coordinator) is read back first and waits for "yes" (§3.9).
+ * - Anything that seals a record (answer a Card, add a task, start a plan,
+ *   send words to the coordinator) is read back first and waits for "yes"
+ *   (§3.9). "No", "cancel" or silence drops it and nothing changes: silence
+ *   is a turn that hears no words, or YES_WINDOW.ms after the read-back ends
+ *   with no answer (docs/design/eyes-free-loop/README.md §4).
  * - Pausing is reversible, so it happens at once and offers "undo".
  * - Arcadia speaks only in answer to the operator; arrivals get an earcon and
  *   a caption, never unprompted speech (§3.7).
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { About, DecisionCard } from "../contract/operator.ts";
+import type { About, DecisionCard, LoopProject } from "../contract/operator.ts";
 import { parseThreadKey, type ThreadSummary } from "../contract/threads.ts";
 import { readThreads } from "../client/threads.ts";
 import { EARLIER_EVENT, matchThread, threadOfCard } from "../design/thread.ts";
@@ -23,8 +26,9 @@ import { openCompanion } from "../client/talk.tsx";
 import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
-import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts";
-import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
+import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
+import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
+import { startRefusal } from "../design/plans.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
 import { receiptHerald } from "../design/receipt.ts";
@@ -40,6 +44,8 @@ export interface Caption {
 export type Pending =
   | { kind: "answer"; card: DecisionCard; optionIndex: number }
   | { kind: "add-task"; slug: string; title: string; text: string }
+  /** Approves the plan if it is a draft and starts its next ready step (OperatorSource.startPlan). */
+  | { kind: "start-plan"; slug: string; title: string; planId: string; planTitle: string }
   | { kind: "tell"; slug: string; title: string; text: string }
   /** Words for the open thread: sent about its subject, so they land in it. */
   | { kind: "reply"; slug: string; title: string; about: About; text: string };
@@ -79,6 +85,18 @@ export function useVoice(): VoiceCtx | null {
 
 const asking = needsYouNow;
 
+/** How long a read-back waits for "yes" once it has been said; then it lapses and nothing changes. Tests shorten it. */
+export const YES_WINDOW = { ms: 30_000 };
+
+/**
+ * A task's words as the quick-task line reads them (src/loop/model.ts
+ * parseQuickTask): a dictated colon would name a plan, " -- " would start
+ * criteria and "@" would pick a persona, so the voice path keeps them out.
+ */
+export function taskWords(text: string): string {
+  return text.replace(/\s*:\s*/g, " ").replace(/-{2,}/g, " ").replace(/@/g, " at ").replace(/\s+/g, " ").trim();
+}
+
 export function VoiceProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   if (!enabled) return <>{children}</>;
   return <Voice>{children}</Voice>;
@@ -109,6 +127,7 @@ function Voice({ children }: { children: ReactNode }) {
   const [focusCardId, setFocusCardIdState] = useState<string | null>(null);
 
   const listener = useRef<Listening | null>(null);
+  const yesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSpoken = useRef("");
   const undo = useRef<{ label: string; run: () => Promise<unknown> } | null>(null);
   const captionId = useRef(0);
@@ -123,6 +142,8 @@ function Voice({ children }: { children: ReactNode }) {
   soundsRef.current = sounds;
 
   const setPending = (p: Pending | null) => {
+    if (yesTimer.current) clearTimeout(yesTimer.current);
+    yesTimer.current = null;
     pendingRef.current = p;
     setPendingState(p);
   };
@@ -135,18 +156,41 @@ function Voice({ children }: { children: ReactNode }) {
     setCaptions((cs) => [...cs.slice(-5), { id: ++captionId.current, who, text }]);
   }, []);
 
-  const say = useCallback(
-    (text: string, tone?: Earcon) => {
+  /** Says a sentence; resolves when Arcadia's own voice has finished it (at once when the screen reader speaks). */
+  const sayOut = useCallback(
+    (text: string, tone?: Earcon): Promise<void> => {
       lastSpoken.current = text;
       addCaption("arcadia", text);
       // When Arcadia speaks itself, the live region stays quiet, so nothing is said twice.
       if (!readBackRef.current) announcer.say(text);
       session?.publishCaption("said", text);
       if (tone) earcon(tone, soundsRef.current);
-      if (readBackRef.current) void speak(text, setSpeaking);
+      return readBackRef.current ? speak(text, setSpeaking) : Promise.resolve();
     },
     [addCaption, session, announcer]
   );
+  const say = useCallback((text: string, tone?: Earcon) => void sayOut(text, tone), [sayOut]);
+
+  /**
+   * The read-back: holds the change as the one pending action and says what it
+   * will do. Nothing acts until "yes"; once the sentence ends, YES_WINDOW.ms of
+   * silence drops it.
+   */
+  const propose = (p: Pending, text: string) => {
+    setPending(p);
+    void sayOut(text).then(() => armYes(p));
+  };
+  /** Starts (or restarts) the window in which "yes" may answer `p`. */
+  const armYes = (p: Pending) => {
+    if (pendingRef.current !== p) return;
+    if (yesTimer.current) clearTimeout(yesTimer.current);
+    yesTimer.current = setTimeout(() => {
+      yesTimer.current = null;
+      if (pendingRef.current !== p) return;
+      setPending(null);
+      say("No answer, so nothing changed.", "refused");
+    }, YES_WINDOW.ms);
+  };
 
   // Captions from the other devices in the session: the sound-off test holds across devices.
   useEffect(() => {
@@ -242,7 +286,7 @@ function Voice({ children }: { children: ReactNode }) {
         stopSpeaking();
         if (pendingRef.current) {
           setPending(null);
-          return say("Cancelled.");
+          return say("Cancelled. Nothing changed.");
         }
         return say("Nothing to cancel.");
       case "undo": {
@@ -295,8 +339,7 @@ function Voice({ children }: { children: ReactNode }) {
         }
         setFocusCardId(card.id);
         const optionIndex = card.options.indexOf(option);
-        setPending({ kind: "answer", card, optionIndex });
-        return say(confirmSentence(card, optionIndex));
+        return propose({ kind: "answer", card, optionIndex }, confirmSentence(card, optionIndex));
       }
       case "seen": {
         const all = (await source.cards({ open: false })).filter((c) => !c.answer && c.options.length === 0);
@@ -323,6 +366,11 @@ function Voice({ children }: { children: ReactNode }) {
           refresh();
           return say(`Added to ${p.title}: ${p.text}.`, "done");
         }
+        if (p.kind === "start-plan") {
+          const result = await source.startPlan(p.slug, p.planId);
+          refresh();
+          return say(planStartResult(result, (await source.project(p.slug)).tasks), result.taskId ? "done" : "refused");
+        }
         if (p.kind === "reply") return sendToCoordinator(p.slug, p.text, p.about);
         return sendToCoordinator(p.slug, p.text);
       }
@@ -340,15 +388,47 @@ function Voice({ children }: { children: ReactNode }) {
           "done"
         );
       }
-      case "add-task":
+      case "add-task": {
+        const slug = cmd.slug ?? currentSlug();
+        if (!slug) return say("Which project? Say add a task to, then the project's name and the task.", "refused");
+        const title = titleOf(slug);
+        const text = taskWords(cmd.text);
+        if (!text) return say("What's the task? Say add a task, then its words.", "refused");
+        return propose({ kind: "add-task", slug, title, text }, `Add a task to ${title}: ${text}. Say yes to add it, or cancel.`);
+      }
+      case "start-plan": {
+        const slug = cmd.slug ?? currentSlug();
+        if (!slug && !cmd.name) return say("Which plan? Say start, then the plan's name, then plan.", "refused");
+        const slugs = slug ? [slug] : projects().map((p) => p.slug);
+        const rooms: LoopProject[] = await Promise.all(slugs.map((s) => source.project(s)));
+        // Plans Start can take: not done, not work started one step at a time.
+        const plans = rooms.flatMap((room) => room.plans.filter((plan) => !startRefusal(plan)).map((plan) => ({ room, plan, key: `${room.slug}/${plan.id}` })));
+        let pick: (typeof plans)[number] | undefined;
+        if (cmd.name) {
+          const key = matchProject(cmd.name, plans.map((x) => ({ slug: x.key, title: x.plan.title })));
+          pick = plans.find((x) => x.key === key);
+          if (!pick) {
+            const some = plans.slice(0, 3).map((x) => x.plan.title);
+            return say(`I couldn't tell which plan you mean by ${cmd.name}.${some.length ? ` Plans you can start: ${some.join(", ")}.` : ""} Say start, then more of its name.`, "refused");
+          }
+        } else {
+          const drafts = plans.filter((x) => x.plan.status === "draft");
+          pick = drafts.length === 1 ? drafts[0] : plans.length === 1 ? plans[0] : undefined;
+          if (!pick) {
+            const some = (drafts.length ? drafts : plans).slice(0, 3).map((x) => x.plan.title);
+            return say(some.length ? `Which plan? Say start, then its name: ${some.join(", ")}.` : "There's no plan to start here.", "refused");
+          }
+        }
+        const { room, plan } = pick;
+        if (!room.tasks.some((t) => t.planId === plan.id)) return say(`${plan.title} has no steps yet, so it can't start. Add a task to it first.`, "refused");
+        const title = titleOf(room.slug);
+        return propose({ kind: "start-plan", slug: room.slug, title, planId: plan.id, planTitle: plan.title }, planStartSentence(plan, room.tasks, title));
+      }
       case "tell": {
         const slug = currentSlug();
-        if (!slug) return say(`Open a project first, then say ${cmd.kind === "tell" ? "tell Rowan" : "add task"}.`, "refused");
+        if (!slug) return say("Open a project first, then say tell Rowan.", "refused");
         const title = titleOf(slug);
-        setPending({ kind: cmd.kind, slug, title, text: cmd.text });
-        return say(
-          cmd.kind === "add-task" ? `Add a task to ${title}: ${cmd.text}. Say yes to add it, or cancel.` : `Send to the coordinator in ${title}: ${cmd.text}. Say yes to send, or cancel.`
-        );
+        return propose({ kind: "tell", slug, title, text: cmd.text }, `Send to the coordinator in ${title}: ${cmd.text}. Say yes to send, or cancel.`);
       }
       case "go": {
         const t = cmd.target;
@@ -420,8 +500,7 @@ function Voice({ children }: { children: ReactNode }) {
         const about = open ? parseThreadKey(open.key) : null;
         if (!open || !about) return say("Open a thread first, then say reply and your words. To write to the room, say tell Rowan.", "refused");
         const title = open.thread?.title ?? "this thread";
-        setPending({ kind: "reply", slug: open.slug, title, about, text: cmd.text });
-        return say(`Reply in ${title}: ${cmd.text}. Say yes to send, or cancel.`);
+        return propose({ kind: "reply", slug: open.slug, title, about, text: cmd.text }, `Reply in ${title}: ${cmd.text}. Say yes to send, or cancel.`);
       }
       case "where-message":
       case "move-message":
@@ -466,8 +545,8 @@ function Voice({ children }: { children: ReactNode }) {
         const slug = currentSlug();
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");
         const title = titleOf(slug);
-        setPending({ kind: "tell", slug, title, text: cmd.text });
-        return say(`That isn't a command. Send it to the coordinator in ${title}? Say yes, or cancel.`, "refused");
+        earcon("refused", soundsRef.current);
+        return propose({ kind: "tell", slug, title, text: cmd.text }, `That isn't a command. Send it to the coordinator in ${title}? Say yes, or cancel.`);
       }
     }
   };
@@ -499,9 +578,15 @@ function Voice({ children }: { children: ReactNode }) {
     }
     stopSpeaking();
     setInterim("");
+    // A turn that hears no words while a read-back waits is silence: it drops the change.
+    let heardWords = false;
+    // The window doesn't lapse while the operator is answering; it starts again after a turn that didn't settle it.
+    if (yesTimer.current) clearTimeout(yesTimer.current);
+    yesTimer.current = null;
     const handle = listenOnce({
       onText: (t, final) => {
         if (final) {
+          heardWords = true;
           setInterim("");
           void run(t, true);
         } else setInterim(t);
@@ -510,8 +595,16 @@ function Voice({ children }: { children: ReactNode }) {
         listener.current = null;
         setListening(false);
         setInterim("");
+        if (!heardWords && pendingRef.current) {
+          setPending(null);
+          say("Nothing heard, so nothing changed.", "refused");
+        } else if (pendingRef.current && !yesTimer.current) armYes(pendingRef.current);
       },
-      onError: (message) => say(message, "refused")
+      onError: (message, code) => {
+        // onEnd follows and says the one sentence for silence.
+        if (code === "no-speech" && pendingRef.current) return;
+        say(message, "refused");
+      }
     });
     if (!handle) {
       say("Voice input isn't available in this browser. Type a command instead.", "refused");
@@ -541,7 +634,13 @@ function Voice({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  useEffect(() => () => stopSpeaking(), []);
+  useEffect(
+    () => () => {
+      stopSpeaking();
+      if (yesTimer.current) clearTimeout(yesTimer.current);
+    },
+    []
+  );
 
   const value: VoiceCtx = {
     canListen: recognitionAvailable(),
