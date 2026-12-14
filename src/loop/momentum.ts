@@ -26,7 +26,12 @@ export const MOMENTUM_ENV = "ARCADIA_MOMENTUM";
 
 /** Drafted plans with a step that could start once approved, in queue order. */
 export function waitingDrafts(project: LoopProject): LoopPlan[] {
-  return planQueue(project).filter((plan) => plan.status === "draft" && nextReadyTaskIn(project, plan.id) !== null);
+  return planQueue(project).filter((plan) => plan.status === "draft" && nextReadyTaskIn(project, plan.id) !== null && approvable(project, plan.id));
+}
+
+/** Approval refuses a plan with a task lacking criteria; such a draft is never offered, so Start never silently does nothing. */
+function approvable(project: LoopProject, planId: string): boolean {
+  return project.tasks.filter((task) => task.planId === planId).every((task) => task.acceptance.length > 0);
 }
 
 /** True when the Project has nothing running and nothing it may start. */
@@ -82,7 +87,7 @@ export function staleMomentumCards(file: CardsFile, project: LoopProject, curren
 }
 
 export function isMomentumCard(card: DecisionCard): boolean {
-  return card.questionKey.startsWith(MOMENTUM_KEY);
+  return card.questionKey.startsWith(MOMENTUM_KEY) && !card.questionKey.includes(":closed:");
 }
 
 export interface MomentumApplied {
