@@ -13,13 +13,14 @@ import { causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
+import { momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleMomentumCards } from "./momentum.js";
 import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
-import type { LoopStore } from "./store.js";
+import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export interface TickDeps {
@@ -644,6 +645,8 @@ function failuresSinceLastRetry(store: LoopStore, slug: string, task: LoopTask):
 async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickReport, spendCheck: SpendCheck, now: () => Date): Promise<void> {
   const project = deps.store.requireProject(slug);
   const at = now();
+  // A Project back at work closes any momentum card it raised while dry.
+  if (!runDry(project)) closeStaleMomentum(deps, project, at);
   const cap = projectCap(project, at);
   if (!cap.ok) {
     report.skipped = cap.reason;
@@ -652,6 +655,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   const next = nextReadyTask(project);
   if (!next) {
     report.skipped = heldReason(project) ?? "no ready task in an approved plan";
+    if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
   const spend = spendCheck(deps.provider, deps.model);
@@ -660,6 +664,35 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
     return;
   }
   report.started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report);
+}
+
+/**
+ * The momentum keeper: a Project that has run dry while drafted plans wait
+ * asks the operator, once per set of drafts, to start them (momentum.ts).
+ * Asking changes nothing; only the answer approves. A card whose drafts went
+ * stale is closed quietly so it never misleads.
+ */
+function askToStartDrafts(deps: TickDeps, project: LoopProject, at: Date): boolean {
+  if ((deps.env ?? process.env)[MOMENTUM_ENV] === "0") return false;
+  const input = momentumCard(project);
+  const result = deps.store.updateCards((file) => {
+    closeStale(file, project, input?.questionKey ?? null, at);
+    return input ? raiseCard(file, input, at) : null;
+  });
+  return result?.kind === "raised";
+}
+
+function closeStale(file: CardsFile, project: LoopProject, keep: string | null, at: Date): void {
+  for (const stale of staleMomentumCards(file, project, keep)) {
+    // Retire the key too: a quiet close is no answer, so the same drafts are asked again the next time the Project runs dry.
+    stale.questionKey = `${stale.questionKey}:closed:${at.toISOString()}`;
+    stale.answer = { optionId: null, note: "The drafted plans changed or work resumed, so this question no longer applies.", answeredAt: at.toISOString(), by: "arcadia" };
+  }
+}
+
+function closeStaleMomentum(deps: TickDeps, project: LoopProject, at: Date): void {
+  if (!deps.store.readCards().cards.some((card) => card.project === project.slug && card.answer === null && card.questionKey.startsWith(MOMENTUM_KEY))) return;
+  deps.store.updateCards((file) => closeStale(file, project, null, at));
 }
 
 /**
