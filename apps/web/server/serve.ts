@@ -23,6 +23,7 @@ import { createLab, labOn } from "./lab.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { selfProject } from "./learned.ts";
 import { createPictureStore } from "./pictures.ts";
+import { createOutputLedger } from "./library.ts";
 import { createTaskReporter } from "./taskReports.ts";
 import { frontDoorFromEnv } from "./messaging.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
@@ -215,7 +216,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const pictures = opts.assetsDir ? createPictureStore({ assetsDir: opts.assetsDir }) : undefined;
   // What Arcadia has learned: one store for Rowan's turns, its verbs and the Learned views.
   const learned = learnedFromEnv(webState, env);
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned });
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: opts.assetsDir ? createOutputLedger(opts.assetsDir) : undefined });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
