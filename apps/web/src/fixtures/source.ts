@@ -495,6 +495,29 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       });
       return wait(plan);
     },
+    revisePlan: (slug, planId, revision) => {
+      // Like the loop (src/loop/model.ts revisePlan), kept short: draft only, every step named, the left-out ones withdrawn.
+      const p = get(slug);
+      const plan = p.plans.find((x) => x.id === planId);
+      if (!plan) throw new OperatorError("not_found", "No such plan");
+      if (plan.status !== "draft") throw new OperatorError("conflict", `"${plan.title}" is ${plan.status}; only a draft plan's steps can be revised.`);
+      const acceptance = revision.acceptance.map((l) => l.trim()).filter(Boolean);
+      if (acceptance.length === 0) throw new OperatorError("invalid", 'A plan needs at least one "Done when" check.');
+      const live = p.tasks.filter((t) => t.planId === planId && !t.withdrawn).sort((a, b) => a.order - b.order);
+      const kept = revision.steps.map((step, i) => {
+        const task = live.find((t) => t.id === step.id);
+        if (!task) throw new OperatorError("conflict", `Step ${step.id} isn't in "${plan.title}" any more; look again and revise it.`);
+        const criteria = step.acceptance.map((l) => l.trim()).filter(Boolean);
+        if (!step.title.trim() || criteria.length === 0) throw new OperatorError("invalid", `Step ${i + 1} needs a title and at least one acceptance criterion.`);
+        return { task, title: step.title.trim(), criteria };
+      });
+      const stamp = now();
+      plan.acceptance = acceptance;
+      plan.updatedAt = stamp;
+      kept.forEach(({ task, title, criteria }, i) => Object.assign(task, { title, acceptance: criteria, order: i + 1, dependsOn: i === 0 ? [] : [kept[i - 1].task.id], updatedAt: stamp }));
+      for (const t of live) if (!kept.some((k) => k.task.id === t.id)) Object.assign(t, { withdrawn: true, status: t.status === "ready" ? "skipped" : t.status, updatedAt: stamp });
+      return wait(plan);
+    },
     movePlan: (slug, planId, to, past) => {
       const p = get(slug);
       const plan = p.plans.find((x) => x.id === planId);

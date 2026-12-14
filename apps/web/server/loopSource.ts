@@ -27,6 +27,7 @@ import {
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
+  type PlanRevision,
   type PlanMove,
   type LoopProject,
   type LoopProposal,
@@ -94,6 +95,8 @@ export interface LoopApiLike {
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   /** The "Start it?" card for a draft the operator asked for (src/loop/momentum.ts askedCard). Optional, so an older loop still serves the rest. */
   askToStartPlan?(slug: string, planId: string): unknown;
+  /** A draft plan revised in place (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  revisePlan?(slug: string, planId: string, input: PlanRevision): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   renameProject(slug: string, title: string): { slug: string; title: string };
   /** A project's folder or memory index (src/loop/api.ts). Optional, so an older loop still serves the rest. */
@@ -470,6 +473,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           /* the draft stands */
         }
         return plan;
+      }),
+
+    revisePlan: (slug, id, revision) =>
+      Promise.resolve().then(() => {
+        if (!api.revisePlan) throw new OperatorError("unavailable", "This loop can't revise plans yet; update the Arcadia checkout.");
+        const revise = api.revisePlan.bind(api);
+        if (!project(slug).plans.some((pl) => pl.id === id)) throw new OperatorError("not_found", `No plan ${id}`);
+        return guard(() => revise(slug, id, revision));
       }),
 
     startPlan: async (slug, id) => {

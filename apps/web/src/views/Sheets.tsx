@@ -20,6 +20,8 @@ import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { aboutLabel } from "../client/ask.ts";
 import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts";
 import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
+import { PlanRevise } from "./PlanRevise.tsx";
+import { canRevise } from "../design/revise.ts";
 
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
@@ -184,9 +186,14 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
   const plan = project.plans.find((p) => p.id === id);
   // Start's answer stays after the button goes (a started plan has no Start).
   const [note, setNote] = useState<string | null>(null);
+  // Revise swaps the Done when and steps for their editor until Save or Cancel.
+  const [revising, setRevising] = useState(false);
   if (!plan) return <Missing what="plan" />;
   const tasks = project.tasks.filter((t) => t.planId === plan.id && !t.withdrawn).sort((a, b) => a.order - b.order);
   const state = planState(plan, project.tasks);
+  // A draft with no steps yet (an idea just promoted) gets its steps from Rowan's draft, not from Revise.
+  const revisable = canRevise(plan) && tasks.length > 0;
+  const editing = revising && revisable;
   const proposal = project.proposals.find((p) => p.id === plan.proposalId);
   const module = project.modules.find((m) => m.id === plan.moduleId);
   const from = plan.source?.kind === "governed-plan" ? plan.source.path : null;
@@ -201,7 +208,16 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       {from && <span className="t-small muted">{from}</span>}
       {/* A done plan shows how it went; one running again (a step resumed) shows its Done when as before. */}
       {plan.status === "done" && plan.closeout && <Closeout slug={project.slug} closeout={plan.closeout} proposals={project.proposals} />}
-      {!(plan.status === "done" && plan.closeout) && plan.acceptance && plan.acceptance.length > 0 && (
+      {editing && <PlanRevise slug={project.slug} plan={plan} tasks={project.tasks} onDone={() => setRevising(false)} />}
+      {!editing && revisable && (
+        <div className="row">
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => setRevising(true)}>
+            Revise
+          </button>
+          <span className="t-small muted grow">Edit, reorder or withdraw its steps and Done when checks.</span>
+        </div>
+      )}
+      {!editing && !(plan.status === "done" && plan.closeout) && plan.acceptance && plan.acceptance.length > 0 && (
         <section className="stack" aria-label="Done when">
           <h3 className="t-label" style={{ margin: 0 }}>
             Done when
@@ -214,27 +230,30 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
           </ul>
         </section>
       )}
-      {tasks.length > 0 && (
+      {!editing && tasks.length > 0 && (
         <h3 className="t-label" style={{ margin: 0 }}>
           Steps
         </h3>
       )}
-      <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />
-      <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
-        {tasks.map((t) => (
-          <li key={t.id}>
-            <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
-              <StatusGlyph status={taskStatus(t.status)} size="md" />
-              <span className="grow">{t.title}</span>
-              <span className="t-label" title={t.acceptance.join("\n")}>
-                {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
-                <span aria-hidden="true">✓</span>
-              </span>
-              <Insignia persona={t.persona} size="md" people={people} />
-            </a>
-          </li>
-        ))}
-      </ol>
+      {!editing && <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />}
+      {/* Conditional, not [hidden]: .stack sets display:flex, which beats the hidden attribute. */}
+      {!editing && (
+        <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
+          {tasks.map((t) => (
+            <li key={t.id}>
+              <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
+                <StatusGlyph status={taskStatus(t.status)} size="md" />
+                <span className="grow">{t.title}</span>
+                <span className="t-label" title={t.acceptance.join("\n")}>
+                  {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
+                  <span aria-hidden="true">✓</span>
+                </span>
+                <Insignia persona={t.persona} size="md" people={people} />
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
       {canStart(plan, state, project.tasks) && (
         <div className="stack">
           <StartButton project={project} plan={plan} onNote={setNote} />

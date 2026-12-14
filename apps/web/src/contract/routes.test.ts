@@ -118,3 +118,36 @@ describe("plan queue routes", () => {
     await expect(Promise.resolve().then(() => ROUTES.movePlan.call(s, { slug: "ppn", id: "talk" }, params, { to: "up" }))).rejects.toThrow(/one step at a time/);
   });
 });
+
+describe("revisePlan route", () => {
+  const params = new URLSearchParams();
+  const draft = { title: "Revise me", outcome: "Why.", acceptance: ["Done"], steps: [{ title: "One", acceptance: ["1"] }, { title: "Two", acceptance: ["2"] }, { title: "Three", acceptance: ["3"] }] };
+  const setup = async () => {
+    const s = createFixtureSource();
+    const plan = (await ROUTES.draftPlan.call(s, { slug: "ppn" }, params, draft)) as { id: string };
+    const steps = (await s.project("ppn")).tasks.filter((t) => t.planId === plan.id);
+    return { s, plan, steps };
+  };
+  const call = (s: OperatorSource, id: string, body: unknown) => Promise.resolve().then(() => ROUTES.revisePlan.call(s, { slug: "ppn", id }, params, body));
+
+  it("edits, reorders and withdraws a draft's steps and Done when, in place", async () => {
+    const { s, plan, steps } = await setup();
+    const [one, two, three] = steps;
+    await expect(
+      call(s, plan.id, { acceptance: ["Done, better"], steps: [{ id: three.id, title: "Three first", acceptance: ["3", "3b"] }, { id: one.id, title: "One", acceptance: ["1"] }] })
+    ).resolves.toMatchObject({ id: plan.id, status: "draft", acceptance: ["Done, better"] });
+    const after = (await s.project("ppn")).tasks.filter((t) => t.planId === plan.id);
+    const live = after.filter((t) => !t.withdrawn).sort((a, b) => a.order - b.order);
+    expect(live.map((t) => [t.title, t.acceptance])).toEqual([["Three first", ["3", "3b"]], ["One", ["1"]]]);
+    expect(after.find((t) => t.id === two.id)).toMatchObject({ withdrawn: true, status: "skipped" });
+  });
+
+  it("refuses bad bodies and plans that aren't drafts", async () => {
+    const { s, plan, steps } = await setup();
+    const ok = { acceptance: ["Done"], steps: [{ id: steps[0].id, title: "One", acceptance: ["1"] }] };
+    await expect(call(s, plan.id, { ...ok, steps: [] })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call(s, plan.id, { ...ok, steps: [{ title: "No id", acceptance: ["x"] }] })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call(s, plan.id, { ...ok, acceptance: "Done" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(call(s, "sms-reminders", ok)).rejects.toMatchObject({ code: "conflict" });
+  });
+});
