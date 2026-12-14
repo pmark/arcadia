@@ -7,11 +7,14 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Persona } from "../contract/operator.ts";
-import { OUTPUT_KIND_WORD, type LibraryItem } from "../contract/outputs.ts";
+import { OUTPUT_KIND_WORD, markdownAsset, type LibraryItem } from "../contract/outputs.ts";
+import { Markdown } from "../components/Markdown.tsx";
 import { useLibrary } from "../client/library.ts";
 import { Insignia } from "../components/Insignia.tsx";
 import { OutputGlyph, outputHref, outputLabel } from "../components/Outputs.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
+import { PlacesSection } from "../components/Places.tsx";
+import type { FullProject } from "./Project.tsx";
 
 const dayKey = (d: Date) => d.toDateString();
 
@@ -45,13 +48,24 @@ const clock = (at: string) => {
 
 const whoName = (people: Persona[], id: string) => people.find((p) => p.id === id)?.name ?? id[0].toUpperCase() + id.slice(1);
 
-export function LibraryList({ slug, people }: { slug: string; people: Persona[] }) {
+export function LibraryList({ slug, people, project }: { slug: string; people: Persona[]; project?: FullProject }) {
   const { view, state } = useLibrary(slug);
   const [open, setOpen] = useState<number | null>(null);
-  if (state === "reading") return <Reading what="the library" />;
-  if (state === "error") return <Failed error={new Error("The Library couldn't be read. Try again in a moment.")} />;
-  if (state === "off" || !view) return <p className="t-small library-empty">The Library is off on this host: it has no workspace asset store.</p>;
-  return <LibraryBody slug={slug} people={people} items={view.items} open={open} onOpen={setOpen} />;
+  // Where it runs (docs/design/library/where-it-runs.md) comes from the project's settings, so it shows whatever the Library store says.
+  const places = project ? <PlacesSection project={project} /> : null;
+  let body;
+  if (state === "reading") body = <Reading what="the library" />;
+  else if (state === "error") body = <Failed error={new Error("The Library couldn't be read. Try again in a moment.")} />;
+  else if (state === "off" || !view) body = <p className="t-small library-empty">The Library is off on this host: it has no workspace asset store.</p>;
+  else body = <LibraryBody slug={slug} people={people} items={view.items} open={open} onOpen={setOpen} />;
+  return places ? (
+    <div className="stack">
+      {places}
+      {body}
+    </div>
+  ) : (
+    body
+  );
 }
 
 /** The list and, when a row is open, its preview. Pure of reads so it can be drawn from any list. */
@@ -197,6 +211,7 @@ export function OutputSheet({ slug, people, items, index, onMove, onClose, now =
 function Preview({ item, to }: { item: LibraryItem; to: string | null }) {
   if (item.asset && !to) return <p className="t-small output-preview-none">This file isn't shown in the app yet. It is kept in the workspace asset store.</p>;
   if (item.kind === "picture" && to) return <PicturePreview src={to} title={item.title} />;
+  if (markdownAsset(item.asset) && to) return <MarkdownPreview src={to} />;
   if (item.kind === "recording" && to)
     return /\.(mp3|m4a|wav|flac|ogg)$/i.test(item.asset ?? "") ? (
       <audio className="output-preview" src={to} controls preload="metadata" aria-label={item.title} />
@@ -206,6 +221,37 @@ function Preview({ item, to }: { item: LibraryItem; to: string | null }) {
   if (item.kind === "pr") return <p className="output-preview-none">A pull request{item.task ? ` from task ${item.task}` : ""}. It opens on GitHub.</p>;
   return <p className="t-small output-preview-none">{to ? "It opens in a new tab." : "It has no link to open."}</p>;
 }
+
+/** A report or design: its Markdown, read as text and drawn by the app's own renderer (never as HTML). */
+export function MarkdownPreview({ src }: { src: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const [state, setState] = useState<"reading" | "gone" | "ready">("reading");
+  useEffect(() => {
+    let live = true;
+    setState("reading");
+    fetch(src)
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(String(res.status)))))
+      .then((body) => {
+        if (!live) return;
+        setText(body.length > MARKDOWN_PREVIEW_MAX ? `${body.slice(0, MARKDOWN_PREVIEW_MAX)}\n\n…` : body);
+        setState("ready");
+      })
+      .catch(() => live && setState("gone"));
+    return () => {
+      live = false;
+    };
+  }, [src]);
+  if (state === "gone") return <p className="t-small output-preview-none">The file is no longer in the workspace.</p>;
+  if (state === "reading" || text === null) return <p className="t-small output-preview-none">Reading…</p>;
+  return (
+    <div className="output-preview output-markdown">
+      <Markdown text={text} />
+    </div>
+  );
+}
+
+/** A preview shows this many characters of a long report; "Open" shows all of it. */
+export const MARKDOWN_PREVIEW_MAX = 40_000;
 
 function PicturePreview({ src, title }: { src: string; title: string }) {
   const [gone, setGone] = useState(false);

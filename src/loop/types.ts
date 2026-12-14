@@ -284,7 +284,26 @@ export interface LoopProjectSettings {
    * wait in the app), or the named channels only (of PUSH_CHANNELS).
    */
   push?: RoomPush;
+  /**
+   * Where the project runs (docs/design/library/where-it-runs.md): the
+   * operator's links to its live site or app, previews, dev servers and
+   * tools, at most LINKS_MAX, each address once. Unset: none.
+   */
+  links?: PlaceLink[];
 }
+
+export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
+export type PlaceKind = (typeof PLACE_KINDS)[number];
+export interface PlaceLink {
+  kind: PlaceKind;
+  /** The operator's name for it, like "Number Trek site". */
+  name: string;
+  /** An http(s) address. */
+  url: string;
+}
+export const LINKS_MAX = 30;
+export const PLACE_NAME_MAX = 80;
+export const PLACE_URL_MAX = 500;
 
 export const INSTRUCTIONS_MAX = 2_000;
 export const PUSH_CHANNELS = ["ntfy", "pushover", "discord"] as const;

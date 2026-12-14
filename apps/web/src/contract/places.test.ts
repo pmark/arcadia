@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { allLinks, checkPlaceLinks, guessKind, hostOf, macOnly, placeLabel, withScheme, type FoundLink, type PlaceLink } from "./places.ts";
+import { checkSettingsPatch } from "./routes.ts";
+import { OperatorError } from "./operator.ts";
+
+describe("where it runs: a link's facts", () => {
+  it("guesses the kind from the address", () => {
+    expect(guessKind("numbertrek.com")).toBe("live");
+    expect(guessKind("http://localhost:5173")).toBe("dev");
+    expect(guessKind("http://[::1]:5173")).toBe("dev");
+    expect(guessKind("mac.local:3000")).toBe("dev");
+    expect(guessKind("https://testflight.apple.com/join/abc")).toBe("preview");
+    expect(guessKind("https://staging.numbertrek.com")).toBe("preview");
+    expect(guessKind("https://pr-12.numbertrek.pages.dev")).toBe("preview");
+    expect(guessKind("https://github.com/pmark/arcadia")).toBe("tool");
+    expect(guessKind("https://dash.cloudflare.com/abc")).toBe("tool");
+  });
+
+  it("adds a scheme to a bare host: https, or http for this machine", () => {
+    expect(withScheme("numbertrek.com")).toBe("https://numbertrek.com");
+    expect(withScheme("localhost:5173/app")).toBe("http://localhost:5173/app");
+    expect(withScheme("127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
+    expect(withScheme("http://example.com")).toBe("http://example.com");
+  });
+
+  it("shows the host, and a GitHub repo's path", () => {
+    expect(hostOf("https://www.numbertrek.com/play")).toBe("numbertrek.com");
+    expect(hostOf("http://localhost:5173/")).toBe("localhost:5173");
+    expect(hostOf("https://github.com/pmark/arcadia/")).toBe("github.com/pmark/arcadia");
+  });
+
+  it("says where a loopback link opens", () => {
+    const dev: PlaceLink = { kind: "dev", name: "Vite", url: "http://[::1]:5173/" };
+    expect(macOnly(dev.url)).toBe(true);
+    expect(placeLabel(dev, true)).toBe("Vite, dev server, [::1]:5173, opens only on the Mac.");
+    expect(placeLabel(dev, false)).toBe("Vite, dev server, [::1]:5173, opens in a new tab.");
+    expect(placeLabel({ kind: "live", name: "Site", url: "https://numbertrek.com/" }, true)).toBe("Site, live, numbertrek.com, opens in a new tab.");
+  });
+
+  it("groups by kind, found links first, and an operator link replaces a found one at the same address", () => {
+    const found: FoundLink[] = [{ kind: "tool", name: "GitHub repository", url: "https://github.com/a/b", found: true }];
+    const own: PlaceLink[] = [
+      { kind: "tool", name: "Cloudflare", url: "https://dash.cloudflare.com/x" },
+      { kind: "live", name: "Site", url: "https://numbertrek.com/" }
+    ];
+    expect(allLinks(own, found).map((l) => l.name)).toEqual(["Site", "GitHub repository", "Cloudflare"]);
+    expect(allLinks([{ kind: "tool", name: "Repo", url: "https://github.com/a/b" }], found).map((l) => l.name)).toEqual(["Repo"]);
+    expect(allLinks(undefined, undefined)).toEqual([]);
+  });
+
+  it("checks a list as the loop does", () => {
+    expect(checkPlaceLinks([{ kind: "live", name: " Site ", url: "https://numbertrek.com" }])).toEqual([{ kind: "live", name: "Site", url: "https://numbertrek.com/" }]);
+    expect(() => checkPlaceLinks([{ kind: "live", name: "Site", url: "data:text/html,hi" }])).toThrow(/https:\/\/ or http:\/\//);
+  });
+
+  it("lets a Settings save carry links, and refuses a bad one as invalid", () => {
+    expect(checkSettingsPatch({ links: [{ kind: "dev", name: "Vite", url: "http://localhost:5173" }] })).toEqual({ links: [{ kind: "dev", name: "Vite", url: "http://localhost:5173/" }] });
+    expect(() => checkSettingsPatch({ links: [{ kind: "dev", name: "Vite", url: "javascript:x" }] })).toThrow(OperatorError);
+    expect(() => checkSettingsPatch({ links: "https://numbertrek.com" })).toThrow(/links must be a list/);
+  });
+});

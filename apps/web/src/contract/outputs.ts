@@ -58,11 +58,14 @@ export function plainAssetKey(key: string): string | null {
   return segments.length > 0 && segments.length <= 8 && segments.every((s) => SEGMENT.test(s) && !s.includes("..")) ? key : null;
 }
 
-/** Whether the app's asset route serves this key (server/workspaceAssets.ts ASSET_TYPES): Markdown snapshots aren't served yet. */
+/** Whether the app's asset route serves this key (server/workspaceAssets.ts ASSET_TYPES). */
 export function servedAsset(key: string): boolean {
   const e = ext(key);
-  return PICTURE.has(e) || RECORDING.has(e) || e === "pdf";
+  return PICTURE.has(e) || RECORDING.has(e) || e === "pdf" || e === "md";
 }
+
+/** Whether an asset previews as Markdown in the Library (reports and designs). */
+export const markdownAsset = (key: string | undefined): boolean => !!key && ext(key) === "md";
 
 /** What kind an asset is, from its extension and folder. */
 export function assetKind(key: string): OutputKind {

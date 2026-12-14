@@ -1,0 +1,286 @@
+/**
+ * Where it runs (docs/design/library/where-it-runs.md): a project's links to
+ * its live site or app, previews, dev servers and tools, at the top of its
+ * Library and as a row of its Settings. One link looks the same in both: a
+ * kind glyph, the operator's name for it and its host. Tapping opens it in a
+ * new tab; a loopback address says "Opens on the Mac" when the app is open on
+ * another device, instead of opening a page that can't load.
+ *
+ * The operator's links are saved in the project's settings (`links`) through
+ * updateSettings, with the same read-back and Yes as every Settings row.
+ * Links Arcadia found itself (`found`) are shown, never stored, and can't be removed.
+ */
+import { useState } from "react";
+import type { OperatorSource } from "../contract/operator.ts";
+import {
+  LINKS_MAX,
+  PLACE_KIND_WORD,
+  PLACE_KINDS,
+  PLACE_NAME_MAX,
+  allLinks,
+  guessKind,
+  hostOf,
+  isLoopbackHost,
+  macOnly,
+  placeLabel,
+  placeUrl,
+  withScheme,
+  type FoundLink,
+  type PlaceKind,
+  type PlaceLink
+} from "../contract/places.ts";
+import { safeHref } from "../design/links.ts";
+import { useSource } from "../client/data.tsx";
+import { Confirm, RowForm, useRowSave, type Saved } from "../views/Settings.tsx";
+import { fieldDomId, settingsHref } from "../design/settingsRows.ts";
+import type { FullProject } from "../views/Project.tsx";
+
+/** A list longer than this folds to its first rows and "Show all". */
+export const PLACES_SHOWN = 4;
+
+/** Whether the app is open on another device than the Mac that runs it (a loopback link can't load there). */
+export function openedAway(): boolean {
+  return typeof window === "undefined" ? false : !isLoopbackHost(window.location.hostname);
+}
+
+const isFound = (link: PlaceLink | FoundLink): link is FoundLink => (link as FoundLink).found === true;
+
+/** The section at the top of a project's Library. */
+export function PlacesSection({ project }: { project: FullProject }) {
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const links = allLinks(project.settings.links, project.found);
+  const shown = all ? links : links.slice(0, PLACES_SHOWN);
+  const away = openedAway();
+  return (
+    <section className="places stack-group" aria-labelledby="places-title">
+      <div className="spread">
+        <h2 id="places-title" className="t-heading library-title">
+          Where it runs
+        </h2>
+        <button type="button" className="btn btn-quiet" aria-expanded={editing} onClick={() => setEditing((e) => !e)}>
+          {editing ? "Done" : links.length ? "Edit" : "Add a link"}
+        </button>
+      </div>
+      {saved && !editing && (
+        <p className="t-small" role="status">
+          Saved. {saved}
+        </p>
+      )}
+      {editing ? (
+        <PlacesEditor
+          project={project}
+          onSaved={(words) => {
+            setSaved(words);
+          }}
+        />
+      ) : links.length === 0 ? (
+        <p className="t-small library-empty">No addresses yet. Tell Rowan where this project runs, or add a link.</p>
+      ) : (
+        <>
+          <ul className="library-list" aria-label="Links">
+            {shown.map((link) => (
+              <li key={link.url}>
+                <PlaceRow link={link} away={away} />
+              </li>
+            ))}
+          </ul>
+          {links.length > PLACES_SHOWN && (
+            <button type="button" className="btn btn-quiet places-more" aria-expanded={all} onClick={() => setAll((a) => !a)}>
+              {all ? "Show fewer" : `Show all ${links.length}`}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** One link: glyph, name and host. A loopback link opened from another device says where it opens instead. */
+export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: boolean }) {
+  const mac = macOnly(link.url);
+  const to = safeHref(link.url);
+  const body = (
+    <>
+      <span className="output-tile" aria-hidden="true">
+        <PlaceGlyph kind={link.kind} />
+      </span>
+      <span className="library-row-text" aria-hidden="true">
+        <span className="output-name">{link.name}</span>
+        <span className="t-small library-who">
+          {PLACE_KIND_WORD[link.kind]} · {hostOf(link.url)}
+          {mac && away ? " · Opens on the Mac" : ""}
+          {isFound(link) ? " · found by Arcadia" : ""}
+        </span>
+      </span>
+    </>
+  );
+  if (!to || (mac && away))
+    return (
+      <span className="library-row place-row" role="group" aria-label={placeLabel(link, away)} data-place={link.kind}>
+        {body}
+      </span>
+    );
+  return (
+    <a className="library-row place-row" href={to} target="_blank" rel="noreferrer" aria-label={placeLabel(link, away)} data-place={link.kind}>
+      {body}
+    </a>
+  );
+}
+
+/**
+ * The list with Remove on each of the operator's links, and the Add form.
+ * Each change reads back ("Add: Live · Number Trek site, numbertrek.com") and
+ * waits for Yes; Undo puts the old list back. Used by the Library and Settings.
+ */
+export function PlacesEditor({ project, onSaved }: { project: FullProject; onSaved: Saved }) {
+  const source = useSource();
+  const before = project.settings.links ?? [];
+  const save = useRowSave<PlaceLink[]>(before, onSaved);
+  const [url, setUrl] = useState("");
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<PlaceKind | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const guessed = url.trim() ? guessKind(withScheme(url)) : "live";
+  const chosen = kind ?? guessed;
+  const write = (s: OperatorSource, value: PlaceLink[]) => s.updateSettings!(project.slug, { links: value });
+  const words = (l: PlaceLink) => `${PLACE_KIND_WORD[l.kind]} · ${l.name}, ${hostOf(l.url)}`;
+
+  const proposeAdd = () => {
+    setProblem(null);
+    let address: string;
+    try {
+      address = placeUrl(withScheme(url));
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const tidy = name.replace(/\s+/g, " ").trim();
+    if (!tidy) return setProblem("Give the link a name, like “Number Trek site”.");
+    if (tidy.length > PLACE_NAME_MAX) return setProblem(`A link's name is at most ${PLACE_NAME_MAX} characters.`);
+    const link: PlaceLink = { kind: chosen, name: tidy, url: address };
+    const had = before.find((l) => l.url === address);
+    if (!had && before.length >= LINKS_MAX) return setProblem(`A project keeps at most ${LINKS_MAX} links. Remove one first.`);
+    const next = had ? before.map((l) => (l.url === address ? link : l)) : [...before, link];
+    save.propose(next, [had ? `Change: ${words(had)} → ${words(link)}` : `Add: ${words(link)}`]);
+  };
+  const proposeRemove = (link: PlaceLink) => {
+    setProblem(null);
+    save.propose(
+      before.filter((l) => l.url !== link.url),
+      [`Remove: ${words(link)}`]
+    );
+  };
+
+  if (typeof source.updateSettings !== "function") return <p className="t-small settings-problem">This host's loop can't save links yet; update the Arcadia checkout.</p>;
+  const found = (project.found ?? []).filter((f) => !before.some((l) => l.url === f.url));
+  return (
+    <RowForm
+      save={save}
+      onPropose={proposeAdd}
+      onConfirm={() =>
+        void save.confirm(write).then(() => {
+          setUrl("");
+          setName("");
+          setKind(null);
+        })
+      }
+    >
+      {(before.length > 0 || found.length > 0) && (
+        <ul className="library-list" aria-label="Links">
+          {found.map((link) => (
+            <li key={link.url} className="row place-edit">
+              <span className="grow">
+                <PlaceRow link={link} away={openedAway()} />
+              </span>
+            </li>
+          ))}
+          {before.map((link) => (
+            <li key={link.url} className="row place-edit">
+              <span className="grow">
+                <PlaceRow link={link} away={openedAway()} />
+              </span>
+              <button type="button" className="btn btn-quiet" disabled={save.busy} onClick={() => proposeRemove(link)} aria-label={`Remove ${link.name}`}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <fieldset className="stack places-add">
+        <legend className="t-label">Add a link</legend>
+        <label className="stack">
+          <span className="t-small">Address</span>
+          <input id={fieldDomId("links", "address")} className="field" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="numbertrek.com or http://localhost:5173" value={url} onChange={(e) => setUrl(e.target.value)} />
+        </label>
+        <label className="stack">
+          <span className="t-small">Name</span>
+          <input className="field" maxLength={PLACE_NAME_MAX} placeholder="Number Trek site" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="stack" role="radiogroup" aria-label="Kind">
+          <span className="t-small" aria-hidden="true">
+            Kind
+          </span>
+          <div className="row places-kinds">
+            {PLACE_KINDS.map((k) => (
+              <label key={k} className="row-tight places-kind">
+                <input type="radio" name={`place-kind-${project.slug}`} checked={chosen === k} onChange={() => setKind(k)} />
+                <PlaceGlyph kind={k} />
+                {PLACE_KIND_WORD[k]}
+              </label>
+            ))}
+          </div>
+        </div>
+      </fieldset>
+      {problem && (
+        <p className="t-small settings-problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <Confirm save={save} label="Add the link" />
+    </RowForm>
+  );
+}
+
+/** The Settings row's closed line: how many links, or none. */
+export function placesWords(project: FullProject): string {
+  const own = project.settings.links ?? [];
+  const found = (project.found ?? []).filter((f) => !own.some((l) => l.url === f.url)).length;
+  const total = own.length + found;
+  if (!total) return "No links yet";
+  const names = allLinks(own, project.found)
+    .slice(0, 2)
+    .map((l) => l.name);
+  return `${total} ${total === 1 ? "link" : "links"}: ${names.join(", ")}${total > 2 ? ", …" : ""}`;
+}
+
+export const placesSettingsHref = (slug: string) => settingsHref(slug, "links");
+
+/** The four kind glyphs on the 16-unit grid, in ink: a globe (live), an eye (preview), a prompt (dev), a wrench (tool). */
+export function PlaceGlyph({ kind }: { kind: PlaceKind }) {
+  const line = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true" data-kind={kind}>
+      {kind === "live" && (
+        <>
+          <circle cx="8" cy="8" r="6.25" {...line} />
+          <path d="M1.75 8 H14.25 M8 1.75 Q4.5 8 8 14.25 M8 1.75 Q11.5 8 8 14.25" {...line} />
+        </>
+      )}
+      {kind === "preview" && (
+        <>
+          <path d="M1.5 8 Q8 1.5 14.5 8 Q8 14.5 1.5 8 Z" {...line} />
+          <circle cx="8" cy="8" r="2" {...line} />
+        </>
+      )}
+      {kind === "dev" && (
+        <>
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" {...line} />
+          <path d="M4.5 6.5 L6.5 8 L4.5 9.5 M8 10 H11" {...line} />
+        </>
+      )}
+      {kind === "tool" && <path d="M10.5 2 A3.25 3.25 0 0 0 9.5 7 L2.75 13.25 L4 14.5 L10.25 7.75 A3.25 3.25 0 0 0 14.5 5.5 L12.25 7 L10.25 5.75 L10.5 3.25 Z" {...line} />}
+    </svg>
+  );
+}

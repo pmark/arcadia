@@ -139,7 +139,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
           {tab === "docs" && <DocsList slug={slug} />}
           {tab === "crew" && <Crew project={p} people={crew} />}
           {tab === "learned" && <LearnedList slug={slug} />}
-          {tab === "library" && <LibraryList slug={slug} people={crew} />}
+          {tab === "library" && <LibraryList slug={slug} people={crew} project={p} />}
           {tab === "history" && <History project={p} people={crew} />}
           {tab === "velocity" && <ProjectVelocity slug={slug} />}
           {tab === "settings" && <SettingsView project={p} row={row} field={field} />}

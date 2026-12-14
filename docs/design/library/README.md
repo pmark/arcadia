@@ -177,7 +177,6 @@ Like every other new piece of the app, it ships behind an off-by-default switch.
 
 ## 8. Deferred, each with what would bring it back
 
-
 - **A grid view for Pictures.** Revive it when a Project has more than about 40 pictures and the operator scrolls for them.
 - **A portfolio-wide Library.** Revive it when the operator asks "what did we make this week?" across Projects.
 - **Importing existing `design/…` assets into the ledger.** Revive it if the operator wants the history from before this ships.

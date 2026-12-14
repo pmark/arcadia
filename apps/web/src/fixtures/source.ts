@@ -3,6 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
+import { checkPlaceLinks } from "../contract/places.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
@@ -610,6 +611,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const next = { ...patch };
       if (next.instructions !== undefined) next.instructions = next.instructions.trim();
       if (next.reviewSkill !== undefined) next.reviewSkill = next.reviewSkill.trim();
+      if (next.links !== undefined) {
+        try {
+          next.links = checkPlaceLinks(next.links);
+        } catch (error) {
+          return Promise.reject(new OperatorError("invalid", error instanceof Error ? error.message : String(error)));
+        }
+      }
       p.settings = { ...p.settings, ...next };
       return wait(p.settings);
     },

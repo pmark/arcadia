@@ -28,7 +28,10 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   ".wav": "audio/wav",
   ".flac": "audio/flac",
   ".ogg": "audio/ogg",
-  ".pdf": "application/pdf"
+  ".pdf": "application/pdf",
+  // Reports and designs, previewed as Markdown in the Library (docs/design/library/where-it-runs.md R17).
+  // Served as plain text under the sandbox CSP and nosniff, so a browser shows it and never runs it; the Library renders it itself.
+  ".md": "text/plain; charset=utf-8"
 };
 
 export interface AssetFile {

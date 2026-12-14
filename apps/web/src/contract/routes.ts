@@ -5,6 +5,7 @@
  */
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
+import { checkPlaceLinks } from "./places.ts";
 import { DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch } from "./operator.ts";
 
 type Params = Record<string, string>;
@@ -34,6 +35,13 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
     } else if (key === "push") {
       const ok = value === "follow" || value === "quiet" || (Array.isArray(value) && value.every((c) => (PUSH_CHANNELS as readonly unknown[]).includes(c)) && new Set(value).size === value.length);
       if (!ok) throw new OperatorError("invalid", `push must be "follow", "quiet" or channels from ${PUSH_CHANNELS.join(", ")}`);
+    } else if (key === "links") {
+      try {
+        out[key] = checkPlaceLinks(value);
+      } catch (error) {
+        throw new OperatorError("invalid", error instanceof Error ? error.message : String(error));
+      }
+      continue;
     }
     out[key] = value;
   }

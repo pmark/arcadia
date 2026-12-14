@@ -181,8 +181,8 @@ describe("outputs show under the message", () => {
     expect(html).toMatch(new RegExp(`<a class="output-row" href="${PR}" target="_blank" rel="noreferrer" aria-label="PR 12, pull request by Ellis, today [^"]+\\. Opens in a new tab\\.">`));
     expect(html).toContain('href="/api/v1/assets/ppn/qa/velocity-on-a-phone.png"');
     expect(html).toContain('<img src="/api/v1/assets/ppn/qa/velocity-on-a-phone.png" alt="" loading="lazy"/>');
-    // A report's Markdown isn't served by the asset route yet: its row names it without a dead link.
-    expect(html).toMatch(/<span class="output-row" aria-label="qa walk, report by Ellis, today [^"]+" role="group">/);
+    // A report's Markdown is served as text by the asset route, so its row opens it.
+    expect(html).toMatch(/<a class="output-row" href="\/api\/v1\/assets\/ppn\/reports\/qa-walk.md" target="_blank" rel="noreferrer" aria-label="qa walk, report by Ellis, today [^"]+\. Opens in a new tab\.">/);
     expect(html).toContain('data-kind="report"');
   });
 
