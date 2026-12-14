@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { isHandLaunched, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
+import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
   PLAN_DRAFT_LIMITS,
@@ -221,7 +221,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       counts,
       paused: p.settings.paused,
       lastActivityAt: times.sort().at(-1) ?? null,
-      plans: planCounts(p)
+      plans: planCounts(p),
+      lastDone: lastFinished(p.tasks)
     };
   }
 
@@ -306,6 +307,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const optionId = card.options.length ? input.optionId : null;
       if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
       card.answer = { optionId, note: input.note ?? null, answeredAt: now(), by: "operator" };
+      // A "Start it?" card for one draft (src/loop/momentum.ts): Start approves the plan.
+      if (card.questionKey.startsWith("momentum:asked:") && optionId === "start-all") {
+        const plan = projects.get(card.project)?.plans.find((x) => x.id === card.questionKey.slice("momentum:asked:".length));
+        if (plan && plan.status === "draft") {
+          plan.status = "approved";
+          plan.approvedAt = now();
+        }
+      }
       const task = card.taskId ? projects.get(card.project)?.tasks.find((t) => t.id === card.taskId) : undefined;
       if (task && task.openCardId === card.id) {
         task.openCardId = null;
@@ -443,6 +452,26 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         const id = `${plan.id}-t${i + 1}`;
         p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
         previous = id;
+      });
+      // Like the host (server/loopSource.ts draftPlan): the draft comes back as one "Start it?" card (src/loop/momentum.ts askedCard).
+      const first = steps[0];
+      cards.push({
+        id: id("card"),
+        project: slug,
+        taskId: null,
+        kind: "needs-you",
+        questionKey: `momentum:asked:${plan.id}`,
+        title: `Start "${plan.title}"?`,
+        body: `${steps.length} ${steps.length === 1 ? "step" : "steps"}. The first: ${first.title.replace(/[.]+$/, "")}.`,
+        links: [],
+        options: [
+          { id: "start-all", label: "Start it", consequence: `"${plan.title}" is approved and its first step starts on the next tick.` },
+          { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }
+        ],
+        recommended: "start-all",
+        createdAt: now(),
+        batchId: null,
+        answer: null
       });
       return wait(plan);
     },

@@ -3,7 +3,7 @@
  * portfolio, a smaller line under it, and the asks in the order Zen shows
  * them. Pure, so the same words are tested, shown and spoken.
  */
-import type { DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
+import type { CardOption, DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 
 const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -45,19 +45,268 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): Z
     return { sentence: "All calm.", line, asks };
   }
   const sentence = `${cap(count(asks.length))} ${asks.length === 1 ? "thing needs" : "things need"} you.`;
-  const where = portfolio.projects.find((project) => project.slug === asks[0].project)?.title;
-  const line = `${where ? `${where}: ` : ""}${askWords(asks[0])}`;
+  const where = portfolio.projects.find((project) => project.slug === asks[0].project);
+  // Plain words only (§6): the ask's own words, or Arcadia's when they would leak.
+  const words = zenWords(askWords(asks[0]), portfolio.projects) ?? ZEN_UNEXPLAINED;
+  const line = `${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`;
   return { sentence, line, asks };
 }
 
 /** A project's mark, named for a screen reader: "Number Trek, working: building the new level map". */
-export function markName(project: ProjectSummary, asking: boolean): string {
+export function markName(project: ProjectSummary, asking: boolean, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string {
   const state = asking ? "needs you" : project.paused ? "paused" : STATUS_WORD[project.health].toLowerCase();
-  const summary = project.summary.trim().replace(/[.]+$/, "");
-  return `${project.title}, ${state}${summary ? `: ${summary}` : ""}`;
+  const summary = (zenWords(project.summary, projects) ?? "").replace(/[.]+$/, "");
+  return `${zenProjectName(project, projects)}, ${state}${summary ? `: ${summary}` : ""}`;
+}
+
+/** What a tapped mark says in place: "Number Trek: building the new level map." */
+export function markSaid(project: ProjectSummary, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string {
+  const name = zenProjectName(project, projects);
+  const summary = zenWords(project.summary, projects);
+  return summary ? `${name}: ${summary.replace(/[.]*$/, ".")}` : `${cap(name)}.`;
 }
 
 /** "2 more after this", or nothing on the last one. */
 export function moreAfter(left: number): string {
   return left > 0 ? `${cap(count(left))} more after this.` : "";
+}
+
+/* ---------- Plain words, enforced (Zen design §6) ---------- */
+
+/** The people behind Arcadia's work have names in the full app; Zen says what they do instead (§3.4). */
+const PERSONA_NAMES = ["Rowan", "Ellis", "Sage", "Mira", "Iris", "Nadia", "Clara", "Quinn", "Vida", "Flynn", "Signal", "Relay", "Claudia"];
+
+/** What Zen never shows or speaks: ids, hashes, links, paths, branches, pull request numbers, commands, persona names and the loop's jargon. */
+const LEAKS: readonly RegExp[] = [
+  // Record ids: task_…, att_…, card-…, plan-3, msg-…, wrk_…
+  /\b(?:task|att|card|plan|msg|wrk|agentask|proposal|module|batch)[_-][a-z0-9]/i,
+  // Commit hashes: seven or more hex characters with a digit and a letter.
+  /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/,
+  /https?:\/\/|\bwww\./i,
+  // Pull requests and Issues: #3536, PR 12.
+  /#\d+|\bPR\s*#?\d+/,
+  // Files and paths: src/app.ts, /Users/…, ~/notes, a/b/c, loop/task_… branches.
+  /[\w.-]+\/[\w.-]*\.[a-z]{1,5}\b/i,
+  /(?:^|[\s("“])(?:~|\.{1,2})?\/[\w.-]/,
+  /\b[\w.-]+\/[\w.-]+\/[\w./-]*/,
+  /\b(?:loop|feat|fix|chore|codex|claude|main)\/[\w.-]+/,
+  // Commands: code marks, flags, shell prompts and the tools Arcadia's builders run.
+  /`/,
+  /(?:^|\s)--?[a-z][\w-]*/,
+  /\$\s|\b(?:pnpm|npm|npx|git|gh|node|bash|sudo|curl|rm|arcadia)\s+[a-z-]/,
+  new RegExp(`\\b(?:${PERSONA_NAMES.join("|")})\\b`),
+  /\b(?:tick|ticks|rail|rails|gate|gates|worker|workers|attempt|attempts|criteria|criterion|slug|slugs|worktree|repo)\b/i,
+  /\b(?:Action|Actions|Decision|Decisions|Milestone|Milestones)\b/
+];
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Zen's plain-words guard: the text, trimmed, when it is safe to show or
+ * speak in Zen; null when it carries an id, a link, a path, a command, a
+ * persona name or loop jargon, or one of the given project slugs. The caller
+ * uses its fallback on null. A slug that is just its title in lower case
+ * ("garden" for Garden) is an everyday word and passes.
+ */
+export function zenWords(text: string | null | undefined, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string | null {
+  const t = (text ?? "").trim();
+  if (!t) return null;
+  if (LEAKS.some((re) => re.test(t))) return null;
+  for (const p of projects) {
+    if (p.slug === p.title.toLowerCase()) continue;
+    if (new RegExp(`(?<![\\w-])${escapeRe(p.slug)}(?![\\w-])`).test(t)) return null;
+  }
+  return t;
+}
+
+/** A project's name in Zen: its title, or "a project" when the title would leak (§6 fallbacks). */
+export function zenProjectName(project: Pick<ProjectSummary, "slug" | "title"> | null | undefined, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string {
+  return (project && zenWords(project.title, projects)) || "a project";
+}
+
+/* ---------- An ask in Zen (§3.2, §3.3, §4.3) ---------- */
+
+export interface ZenChoice {
+  /** The card option it answers; null for "Got it" on a notice. */
+  optionId: string | null;
+  label: string;
+  consequence: string;
+  /** Marked in words: "Arcadia suggests this". */
+  suggested: boolean;
+}
+
+export interface ZenAskView {
+  sentence: string;
+  /** One smaller line, or "". */
+  line: string;
+  /** The four facts, each in plain words; facts that would leak are left out. */
+  facts: { term: string; value: string }[];
+  /** One or two big buttons. */
+  big: ZenChoice[];
+  /** The rest, behind the quiet "Other choices". */
+  other: ZenChoice[];
+  /** "Look closer" opens this one card in the full app: Zen couldn't explain it, so it never offers one tap on it. */
+  lookCloser: boolean;
+  /** Zen asks "Yes?" before sending any pick but the safe one (an ask the full app always keeps deliberate). */
+  confirm: boolean;
+  /** The worker's exact request, behind the quiet "Exact words" (closed in Zen). Never guarded: it is exactly what will run. */
+  exact: string | null;
+}
+
+/** Arcadia's own sentence when an ask can't be put plainly (§6). */
+export const ZEN_UNEXPLAINED = "Arcadia needs a decision.";
+
+const UNKNOWN_PLAIN = /something technical I can't explain simply/i;
+
+/**
+ * How Zen puts one ask (Zen design §3.2, §3.3): the sentence, a smaller line,
+ * the four facts, at most two big buttons and the rest behind "Other
+ * choices". An ask Zen can't explain (no plain words a permission ask needs,
+ * words that would leak, or a never-routine tier) offers only its safe pick,
+ * when it has one, and "Look closer". Changes no option and no answer: the
+ * choices are the card's own.
+ */
+export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): ZenAskView {
+  const plain = card.plain?.request ? card.plain : undefined;
+  const permit = card.questionKey.startsWith("permit:");
+  const exact = plain?.request ?? (permit ? card.body.trim() || null : null);
+  const choice = (o: CardOption, suggested: boolean): ZenChoice => ({ optionId: o.id, label: o.label, consequence: o.consequence, suggested });
+  const facts = plain
+    ? [
+        { term: "Happens", value: plain.happens },
+        { term: "Undo", value: plain.undo },
+        { term: "Costs", value: plain.cost },
+        { term: "Seen by", value: plain.seenBy }
+      ].flatMap((f) => {
+        const value = zenWords(f.value, projects);
+        return value ? [{ term: f.term, value }] : [];
+      })
+    : [];
+  const words = zenWords(plain ? plain.sentence : card.title, projects);
+  const safeId = plain?.safe.optionId ?? null;
+  const safe = card.options.find((o) => o.id === safeId) ?? null;
+  const labelsPlain = card.options.every((o) => zenWords(o.label, projects) !== null);
+  const unexplained = !words || !labelsPlain || (permit && !plain) || (plain ? plain.tier === "never-routine" || UNKNOWN_PLAIN.test(plain.sentence) : false);
+  if (unexplained) {
+    return {
+      sentence: words ? words.replace(/[.?!]*$/, ".") : ZEN_UNEXPLAINED,
+      line: words ? "" : "Look closer?",
+      facts: words ? facts : [],
+      big: safe && zenWords(safe.label, projects) ? [choice(safe, false)] : [],
+      other: [],
+      lookCloser: true,
+      confirm: false,
+      exact
+    };
+  }
+  const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");
+  if (card.options.length === 0) {
+    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big: [{ optionId: null, label: "Got it", consequence: "", suggested: false }], other: [], lookCloser: false, confirm: false, exact };
+  }
+  const suggestedId = card.recommended ?? safeId;
+  const first = card.options.find((o) => o.id === suggestedId) ?? card.options[0];
+  const second = (safe && safe !== first ? safe : null) ?? card.options.find((o) => o !== first);
+  const big = [choice(first, first.id === suggestedId), ...(second ? [choice(second, false)] : [])];
+  const other = card.options.filter((o) => o !== first && o !== second).map((o) => choice(o, false));
+  return {
+    sentence: words.replace(/[.?!]*$/, words.endsWith("?") ? "?" : "."),
+    line,
+    facts,
+    big,
+    other,
+    lookCloser: false,
+    confirm: plain?.tier === "always-ask",
+    exact
+  };
+}
+
+/** The body's first line, when it is short enough to stand under the sentence; else "". */
+function firstLine(body: string): string {
+  const line = body.trim().split(/\n/)[0]?.trim() ?? "";
+  return line.length > 0 && line.length <= 160 ? line : "";
+}
+
+/** A "Start it?" card for drafted plans (src/loop/momentum.ts), whose answer approves them. */
+export function isStartCard(card: Pick<DecisionCard, "questionKey">): boolean {
+  return card.questionKey.startsWith("momentum:");
+}
+
+/**
+ * What Zen says once an ask is answered (§4.3, §5.3): the result in plain
+ * words. A Start says what happens next, or the plain reason nothing starts
+ * yet (a paused project).
+ */
+export function zenResult(card: DecisionCard, choice: Pick<ZenChoice, "optionId" | "consequence">, project: Pick<ProjectSummary, "slug" | "title" | "paused"> | null, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string {
+  if (choice.optionId === null) return "Got it.";
+  if (isStartCard(card)) {
+    if (choice.optionId === "later") return "Not now. It waits until you start it.";
+    if (project?.paused) return `It's ready, but ${zenProjectName(project, projects)} is paused, so nothing starts yet.`;
+    return "Started. The builder takes the first step next.";
+  }
+  const said = zenWords(choice.consequence, projects);
+  return said ? `Done. ${said.replace(/[.?!]*$/, ".")}` : "Done.";
+}
+
+/* ---------- Start something (§4.4 to §4.7, §5.3) ---------- */
+
+/**
+ * The projects to offer for "Which project is it for?", suggested first: a
+ * project whose name the words mention, then the last one touched, then the
+ * rest by latest activity.
+ */
+export function suggestProjects<P extends Pick<ProjectSummary, "slug" | "title" | "lastActivityAt">>(projects: readonly P[], words: string, lastSlug: string | null = null): P[] {
+  const said = words.toLowerCase();
+  const named = (p: P) => (p.title.trim() && said.includes(p.title.trim().toLowerCase()) ? 1 : 0);
+  return [...projects].sort(
+    (a, b) => named(b) - named(a) || (b.slug === lastSlug ? 1 : 0) - (a.slug === lastSlug ? 1 : 0) || (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "")
+  );
+}
+
+/** The read-back before anything is sent (§4.6). */
+export function planReadBack(projectName: string, words: string): string {
+  return `Ask Arcadia to plan this for ${projectName}: “${words.trim().replace(/[.]+$/, "")}”.`;
+}
+
+/**
+ * The message Zen sends to the project's planner: a request for a draft plan.
+ * Drafting starts nothing; the draft comes back as a "Start it?" ask.
+ */
+export function planRequest(words: string): string {
+  return `Please draft a plan for this, for me to start when it's ready: ${words.trim()}`;
+}
+
+/* ---------- Hear status (§4.1, §5.4) ---------- */
+
+/** "this morning", "earlier today", "yesterday", or null for longer ago, in the device's own time. */
+export function sinceWords(since: Date, now: Date): string | null {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (day(since) === day(now)) return since.getHours() < 12 ? "this morning" : "earlier today";
+  if (day(now) - day(since) <= 26 * 3600 * 1000 && day(now) !== day(since)) return "yesterday";
+  return null;
+}
+
+/**
+ * What finished since the operator last looked (§5.4): at most two, then
+ * "and three more". Empty when nothing did. Step titles that would leak are
+ * said as "a step".
+ */
+export function finishedLine(projects: readonly ProjectSummary[], since: Date, now: Date): string {
+  const done = projects
+    .filter((p) => p.lastDone && Date.parse(p.lastDone.at) > since.getTime())
+    .sort((a, b) => (b.lastDone!.at ?? "").localeCompare(a.lastDone!.at ?? ""));
+  if (done.length === 0) return "";
+  const said = done.slice(0, 2).map((p) => {
+    const step = zenWords(p.lastDone!.title, projects);
+    return `${zenProjectName(p, projects)} finished ${step ? `“${step.replace(/[.]+$/, "")}”` : "a step"}`;
+  });
+  const rest = done.length - said.length;
+  const when = sinceWords(since, now);
+  return `${when ? `Since ${when}` : "Since you last looked"}: ${said.join(", and ")}${rest > 0 ? `, and ${count(rest)} more` : ""}.`;
+}
+
+/** What "Tell me" says (§3.5 B): the home's own sentence and line, then what finished. The words heard are the words shown. */
+export function tellMe(state: Pick<ZenState, "sentence" | "line">, finished: string): string {
+  return [state.sentence, state.line, finished].filter(Boolean).join(" ");
 }

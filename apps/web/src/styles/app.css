@@ -4243,6 +4243,31 @@ button.crew-persona {
   display: flex;
   justify-content: center;
 }
+/* One or two big choices, full width so each is an easy target on a phone. */
+.zen-choices > .btn-large,
+.zen-choices > [data-scope] > .btn-large {
+  width: 100%;
+  justify-content: center;
+}
+.zen-choices > .btn-quiet {
+  align-self: center;
+}
+.zen-suggests {
+  font-weight: normal;
+  opacity: 0.85;
+}
+.zen-where {
+  margin: 0;
+}
+.zen-what {
+  width: 100%;
+  min-height: calc(var(--size-target-min) * 2);
+  padding: var(--space-inset-control);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  resize: vertical;
+}
 
 /* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */
 .plan-moves {

@@ -31,6 +31,8 @@ export type Command =
   | { kind: "resume"; slug: string | null }
   | { kind: "add-task"; text: string }
   | { kind: "tell"; text: string }
+  /** "Start something: …" (Zen design §5.3): ask the planner for a draft plan; read back, then sent on "yes". */
+  | { kind: "plan"; text: string }
   | { kind: "go"; target: Target }
   /** Open or fold the floating companion (components/Companion.tsx). */
   | { kind: "companion"; open: boolean }
@@ -107,7 +109,7 @@ export function matchProject(phrase: string, projects: ProjectName[]): string | 
   return top.length === 1 ? top[0].slug : null;
 }
 
-const SUMMARY = /^(whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
+const SUMMARY = /^(hows it going|how is it going|tell me|whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
 const READ = /^(read( me)?( the| this| that)? (card|question)|read it|whats the question|what is the question|read)$/;
 const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it)$/;
 const CANCEL = /^(cancel|no|nope|never mind|nevermind|forget it|dont)$/;
@@ -146,7 +148,7 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(seen|mark (it )?seen|got it|dismiss|clear it)$/.test(t)) return { kind: "seen" };
 
   // "how is PPN", "status of PPN", "how's this project"
-  const how = /^(?:how is|hows|how are things (?:in|with|on)|status (?:of|for)|whats happening (?:in|with|on))\s+(.+)$/.exec(t);
+  const how = /^(?:how is|hows|how are things (?:in|with|on)|status (?:of|for)|whats happening (?:in|with|on)|tell me about)\s+(.+)$/.exec(t);
   if (how) {
     const here = /^(this|this project|here|it)$/.test(how[1]);
     const slug = here ? null : matchProject(how[1], projects);
@@ -176,6 +178,12 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     // Keep the operator's own casing for the stored words.
     const m = /task\s*(?:called|named|to|:)?\s+(.+)$/i.exec(raw);
     return { kind: "add-task", text: (m?.[1] ?? task[1]).trim() };
+  }
+
+  // "start something: let players save their progress", "plan: …", "make a plan to …"
+  if (/^(?:start something|plan|plan this|make a plan(?: to| for)?)\b/.test(t)) {
+    const words = /^\s*(?:start something|plan this|plan|make a plan(?: to| for)?)[\s,:]+(.+)$/i.exec(raw)?.[1]?.trim();
+    if (words) return { kind: "plan", text: words };
   }
 
   if (/^(?:new|start|make|create|add)(?: a)?(?: new)? project$/.test(t)) return { kind: "go", target: { kind: "new-project" } };
@@ -221,4 +229,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Start something, then what you'd like done. How's it going. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

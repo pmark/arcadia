@@ -639,6 +639,8 @@ export interface ProjectSummary {
    * few in the queue (started plans with nothing running, in Autopilot's order).
    */
   plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
+  /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
+  lastDone?: { title: string; at: string } | null;
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */

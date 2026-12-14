@@ -31,7 +31,7 @@ import {
   type PlanDraftInput,
   type NewTaskInput
 } from "./model.js";
-import { applyMomentumAnswer, isMomentumCard } from "./momentum.js";
+import { applyMomentumAnswer, askedCard, isMomentumCard } from "./momentum.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
@@ -428,6 +428,18 @@ export class LoopApi {
       });
     }
     return card;
+  }
+
+  /**
+   * Asks the operator "Start it?" for one draft they asked for (Zen Mode
+   * §5.3). Asking changes nothing; answering Start approves the plan through
+   * the momentum keeper's answer. Null when the plan isn't a startable draft.
+   */
+  askToStartPlan(slug: string, planId: string): RaiseResult | null {
+    const input = askedCard(this.store.requireProject(slug), planId);
+    if (!input) return null;
+    const at = this.clock();
+    return this.store.updateCards((file) => raiseCardInFile(file, input, at));
   }
 
   /**

@@ -219,3 +219,19 @@ export function queueLine(plans: readonly { paused: boolean }[]): string {
   const ready = plans.length - paused;
   return [ready > 0 ? `${ready} up next` : "", paused > 0 ? `${paused} paused` : ""].filter(Boolean).join(", ");
 }
+
+/**
+ * The project's last finished step (Zen Mode §5.4, "what finished"): its
+ * title and when it finished, or null when nothing has. Finished means done;
+ * the time is when its work merged, else its last attempt's end, else its
+ * last update.
+ */
+export function lastFinished(tasks: readonly LoopTask[]): { title: string; at: string } | null {
+  let best: { title: string; at: string } | null = null;
+  for (const task of tasks) {
+    if (task.status !== "done" || task.withdrawn) continue;
+    const at = task.mergedAt ?? task.attempts.map((a) => a.endedAt ?? "").filter(Boolean).sort().at(-1) ?? task.updatedAt ?? "";
+    if (at && (!best || at > best.at)) best = { title: task.title, at };
+  }
+  return best;
+}

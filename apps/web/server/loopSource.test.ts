@@ -109,6 +109,30 @@ describe("loop source", () => {
     await expect(source.promoteProposal("ppn", "p-intake-v2")).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("brings every draft back as one Start it? ask (Zen §3.1), and a draft stands when the ask can't be raised", async () => {
+    const loop = fakeLoop(repo);
+    const asked: string[] = [];
+    const plan = { ...loop.projects[0].plans[0], id: "plan-new", title: "Save your progress", status: "draft" as const };
+    loop.draftPlan = () => plan;
+    loop.askToStartPlan = (_slug, planId) => void asked.push(planId);
+    const source = createLoopSource(loop, { conversationsDir: convDir });
+    const draft = { title: "Save your progress", outcome: "x", acceptance: ["y"], steps: [{ title: "z", acceptance: ["w"] }] };
+    expect((await source.draftPlan!("ppn", draft)).id).toBe("plan-new");
+    expect(asked).toEqual(["plan-new"]);
+    loop.askToStartPlan = () => {
+      throw new Error("cards file locked");
+    };
+    expect((await source.draftPlan!("ppn", draft)).id).toBe("plan-new");
+  });
+
+  it("reads each project's last finished step for Zen's what-finished line", async () => {
+    const loop = fakeLoop(repo);
+    const ppn = loop.projects.find((p) => p.slug === "ppn")!;
+    ppn.tasks.push({ ...ppn.tasks[0], id: "t-done-late", title: "Ship the intake form", status: "done", mergedAt: "2026-12-13T20:00:00Z", attempts: [] });
+    const p = await createLoopSource(loop, { conversationsDir: convDir }).portfolio();
+    expect(p.projects.find((x) => x.slug === "ppn")?.lastDone).toEqual({ title: "Ship the intake form", at: "2026-12-13T20:00:00Z" });
+  });
+
   it("renames a project and refuses an empty name as invalid", async () => {
     const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
     expect(await source.renameProject("ppn", "PPN Platform")).toEqual({ slug: "ppn", title: "PPN Platform" });
