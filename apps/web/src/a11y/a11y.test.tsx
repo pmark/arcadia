@@ -173,6 +173,7 @@ const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/lab" },
   { hash: "#/velocity" },
   { hash: "#/remote" },
+  { hash: "#/pair" },
   { hash: "#/p/ppn" },
   { hash: "#/p/ppn/docs" },
   { hash: "#/p/ppn/crew" },

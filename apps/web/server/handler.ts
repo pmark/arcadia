@@ -9,7 +9,22 @@ import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource 
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
-import { SESSION_EVENTS_PATH, SESSION_STATUS_PATH, SESSION_STREAM_PATH, checkSessionInput, type SessionStatus } from "../src/contract/session.ts";
+import {
+  PAIR_ACCEPT_PATH,
+  PAIR_OFFER_PATH,
+  PAIR_PATH,
+  PAIR_RESTORE_PATH,
+  SESSION_EVENTS_PATH,
+  SESSION_STATUS_PATH,
+  SESSION_STREAM_PATH,
+  checkPairAccept,
+  checkPairForget,
+  checkPairOffer,
+  checkPairRestore,
+  checkSessionInput,
+  type PairList,
+  type SessionStatus
+} from "../src/contract/session.ts";
 import type { SessionHub } from "./session.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
@@ -118,6 +133,36 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           return send(res, 200, opts.session.publish(input));
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+      }
+      if (path === PAIR_PATH || path.startsWith(PAIR_PATH + "/")) {
+        // Pairing (docs/design/two-screen/README.md §7): routing between the operator's own devices, never a credential.
+        if (!opts.session) return send(res, 503, { error: "unavailable", message: "Pairing needs the shared session, which is off on this host" });
+        const hub = opts.session;
+        {
+          if (req.method === "GET" && path === PAIR_PATH) return send(res, 200, { pairs: hub.pairs() } satisfies PairList);
+          if (req.method === "POST" && path === PAIR_OFFER_PATH) {
+            const input = checkPairOffer(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, hub.offer(input));
+          }
+          if (req.method === "POST" && path === PAIR_ACCEPT_PATH) {
+            const input = checkPairAccept(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, { pair: hub.accept(input.code, { device: input.device, name: input.name }) });
+          }
+          if (req.method === "POST" && path === PAIR_RESTORE_PATH) {
+            const input = checkPairRestore(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, { pair: hub.restore(input) });
+          }
+          const one = /^\/pair\/([A-Za-z0-9_-]{1,64})$/.exec(path);
+          if (req.method === "DELETE" && one) {
+            const input = checkPairForget(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, { pairs: hub.forget(one[1], input.device) } satisfies PairList);
+          }
+          return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        }
       }
       if (path === APP_UPDATE_PATH && (req.method === "GET" || req.method === "POST")) {
         if (!opts.appUpdate) return send(res, 200, APP_UPDATE_OFF);

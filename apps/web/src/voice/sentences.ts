@@ -4,11 +4,11 @@
  * the screen reader's summary are the same words. Lead with what needs the
  * operator, then what is moving, then the rest. Never describe pixels.
  */
-import type { ConversationMessage, DecisionCard, LoopPlan, LoopProject, LoopTask, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
+import type { ConversationMessage, DecisionCard, LoopPlan, LoopProject, LoopTask, PlanStart, Portfolio, ProjectSummary, Status } from "../contract/operator.ts";
 import { plainText } from "../components/Markdown.tsx";
 import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
-import { planState, STATE_WORD } from "../design/plans.ts";
+import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
 import { needsYouNow } from "../design/attention.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
@@ -89,6 +89,29 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
 export function confirmSentence(card: DecisionCard, optionIndex: number): string {
   const o = card.options[optionIndex];
   return `Option ${optionIndex + 1}, ${o.label}. ${o.consequence.replace(/\.?$/, ".")} Say yes to answer, or cancel.`;
+}
+
+/**
+ * What "start the <plan> plan" will do, before "yes": the plan and Project,
+ * whether it approves a draft, the step that starts now and who works it, and
+ * how many steps it has.
+ */
+export function planStartSentence(plan: LoopPlan, tasks: LoopTask[], projectTitle: string): string {
+  const steps = tasks.filter((t) => t.planId === plan.id && t.status !== "skipped" && !t.withdrawn);
+  const next = nextStep(plan.id, tasks);
+  const first = !steps.some((t) => t.status !== "ready");
+  const approves = plan.status === "draft" ? "This approves it" : "";
+  const starts = next ? `starts its ${first ? "first" : "next"} step, ${next.title}, now. ${PERSONA_NAME(next.persona)} will work on it.` : "";
+  const what = approves && starts ? `${approves} and ${starts}` : approves ? `${approves}. No step is ready to start yet, so nothing starts now.` : starts ? `This ${starts}` : "No step is ready to start yet, so nothing starts now.";
+  return `Start ${plan.title} in ${projectTitle}. ${what} ${cap(plural(steps.length, "step"))}. Say yes to start it, or cancel.`;
+}
+
+/** What starting a plan did: who is on which step, or the loop's reason nothing started. */
+export function planStartResult(result: PlanStart, tasks: LoopTask[]): string {
+  const task = result.taskId ? tasks.find((t) => t.id === result.taskId) : undefined;
+  if (task) return `Started ${result.plan.title}. ${PERSONA_NAME(task.persona)} is on ${task.title}.`;
+  const why = result.note ? ` ${dot(result.note)}` : "";
+  return `${result.plan.title} is ${result.plan.status === "approved" ? "approved" : result.plan.status}, but nothing started.${why}`;
 }
 
 function dot(text: string): string {

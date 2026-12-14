@@ -29,7 +29,10 @@ export type Command =
   | { kind: "help" }
   | { kind: "pause"; slug: string | null }
   | { kind: "resume"; slug: string | null }
-  | { kind: "add-task"; text: string }
+  /** A one-line task for a project: the named one (slug), else the one open on screen. */
+  | { kind: "add-task"; text: string; slug: string | null }
+  /** Start a plan by (part of) its title, in the named project (slug) or the open one; no name means the only one that can start. */
+  | { kind: "start-plan"; name: string | null; slug: string | null }
   | { kind: "tell"; text: string }
   /** "Start something: …" (Zen design §5.3): ask the planner for a draft plan; read back, then sent on "yes". */
   | { kind: "plan"; text: string }
@@ -79,12 +82,20 @@ export function numberWord(word: string): number | null {
   return NUMBER_WORDS[word] ?? null;
 }
 
+// Options by letter ("answer A"): A is the first. Recognisers hear "bee", "see" and "sea".
+const LETTER_WORDS: Record<string, number> = { a: 1, b: 2, bee: 2, be: 2, c: 3, see: 3, sea: 3, d: 4, dee: 4, e: 5, f: 6 };
+
+/** An option said as a number or a letter: "two", "2nd", "B". */
+export function optionWord(word: string): number | null {
+  return numberWord(word) ?? LETTER_WORDS[word] ?? null;
+}
+
 /**
  * Finds the project a phrase names: its slug, its title, a prefix of its
  * title, or its initials ("ppn" for Private Practice Now). Null when none, or
  * when two match equally (the caller asks which).
  */
-export function matchProject(phrase: string, projects: ProjectName[]): string | null {
+export function matchProject(phrase: string, projects: ProjectName[], exact = false): string | null {
   const p = normalize(phrase).replace(/^the /, "").replace(/ (project|room)$/, "");
   if (!p) return null;
   const scored = projects.map((proj) => {
@@ -104,14 +115,15 @@ export function matchProject(phrase: string, projects: ProjectName[]): string | 
     return { slug: proj.slug, score };
   });
   const best = Math.max(0, ...scored.map((s) => s.score));
-  if (best === 0) return null;
+  // Exact: the whole name, slug or initials, so a task's own words are never taken for a project.
+  if (best === 0 || (exact && best < 3)) return null;
   const top = scored.filter((s) => s.score === best);
   return top.length === 1 ? top[0].slug : null;
 }
 
 const SUMMARY = /^(hows it going|how is it going|tell me|whats new|what is new|anything new|what needs me|what needs my attention|whats up|status|catch me up|summary|how are things|hows everything|how is everything|whats happening|what is happening)$/;
 const READ = /^(read( me)?( the| this| that)? (card|question)|read it|whats the question|what is the question|read)$/;
-const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it)$/;
+const CONFIRM = /^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|ok|okay|sure|send it|answer it|start it|add it)$/;
 const CANCEL = /^(cancel|no|nope|never mind|nevermind|forget it|dont)$/;
 const STOP = /^(stop|quiet|be quiet|shush|hush|silence|stop talking|enough)$/;
 const NAV = /^(?:go to|go|open|show|show me|switch to|take me to|jump to|bring up)\s+(.+)$/;
@@ -157,9 +169,9 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
 
   // "option two", "choose option 2", "pick the second", "approve ship it", "the recommended one"
   if (/^(?:choose |pick |take |go with |answer )?(?:the )?recommend(?:ed|ation)(?: one| option)?$/.test(t)) return { kind: "choose", option: { recommended: true } };
-  const opt = /^(?:(?:choose|pick|select|take|answer|go with)\s+)?(?:option|number|choice)\s+(\S+)$/.exec(t) ?? /^(?:choose|pick|select|take|go with)\s+(?:the\s+)?(\S+)(?: one| option)?$/.exec(t);
+  const opt = /^(?:(?:choose|pick|select|take|answer|go with)\s+)?(?:option|number|choice)\s+(\S+)$/.exec(t) ?? /^(?:choose|pick|select|take|answer|go with)\s+(?:the\s+)?(\S+)(?: one| option)?$/.exec(t);
   if (opt) {
-    const n = numberWord(opt[1]);
+    const n = optionWord(opt[1]);
     if (n) return { kind: "choose", option: { index: n } };
   }
   const labelled = /^(?:choose|pick|select|go with|approve|answer)\s+(.+)$/.exec(t);
@@ -173,17 +185,47 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     if (here || slug) return { kind: pause[1] === "pause" ? "pause" : "resume", slug };
   }
 
-  const task = /^(?:add|new|create)(?: a)? task(?: to do)?\s*(?:called|named|to|:)?\s+(.+)$/.exec(t);
+  const task = /^(?:add|new|create)(?: a)?(?: new)? task(?: to do)?\s*(?:called|named|to|:)?\s+(.+)$/.exec(t);
   if (task) {
     // Keep the operator's own casing for the stored words.
-    const m = /task\s*(?:called|named|to|:)?\s+(.+)$/i.exec(raw);
-    return { kind: "add-task", text: (m?.[1] ?? task[1]).trim() };
+    const words = (/task\s*(?:called|named|to|:)?\s+(.+)$/i.exec(raw)?.[1] ?? task[1]).trim();
+    // "add a task to PPN: PDF export", "add a task in Private Practice Now send receipts": the project, then the task.
+    const named = /^(?:add|new|create)(?: a)?(?: new)? task (?:to|in|for|on)(?: the)? (.+)$/.exec(t);
+    if (named) {
+      const rest = named[1].split(" ");
+      const rawRest = /task\s+(?:to|in|for|on)\s+(?:the\s+)?(.+)$/i.exec(raw)?.[1] ?? named[1];
+      // Words that are only punctuation ("PPN : PDF") aren't words, so the two lists line up.
+      const rawWords = rawRest.split(/\s+/).filter((w) => normalize(w));
+      // Longest leading phrase that is exactly a project's name; the rest are the task's words.
+      for (let n = Math.min(rest.length - 1, 6); n >= 1; n -= 1) {
+        const slug = matchProject(rest.slice(0, n).join(" "), projects, true);
+        if (!slug) continue;
+        const text = rawWords.slice(n).join(" ").replace(/^[\s:,.\-–—]+/, "").trim();
+        if (text) return { kind: "add-task", text, slug };
+      }
+    }
+    return { kind: "add-task", text: words, slug: null };
   }
 
   // "start something: let players save their progress", "plan: …", "make a plan to …"
   if (/^(?:start something|plan|plan this|make a plan(?: to| for)?)\b/.test(t)) {
     const words = /^\s*(?:start something|plan this|plan|make a plan(?: to| for)?)[\s,:]+(.+)$/i.exec(raw)?.[1]?.trim();
     if (words) return { kind: "plan", text: words };
+  }
+
+  // "start the billing plan", "start plan export notes", "start the plan", "start the billing plan in PPN"
+  const start = /^(?:start|begin|launch|kick off)(?: the| this| a)? plan(?: called| named)?(?: (.+))?$/.exec(t) ?? /^(?:start|begin|launch|kick off)(?: the)? (.+?) plan(?: (?:in|for|on) .+)?$/.exec(t);
+  if (start) {
+    let name = start[1]?.trim() || null;
+    let slug: string | null = null;
+    // A trailing "in <project>" names the project, when it is exactly one's name.
+    const where = /^(.*) (?:in|for|on) (.+)$/.exec(t);
+    if (where) {
+      slug = matchProject(where[2], projects, true);
+      // The project phrase is normalized words only, so it can sit in a pattern as is.
+      if (slug && name) name = name.replace(new RegExp(`(?:^| )(?:in|for|on) ${where[2]}$`), "").trim() || null;
+    }
+    return { kind: "start-plan", name, slug };
   }
 
   if (/^(?:new|start|make|create|add)(?: a)?(?: new)? project$/.test(t)) return { kind: "go", target: { kind: "new-project" } };
@@ -229,4 +271,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what's new. Read the card. Option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add task, then the task. New project. Tell Rowan, then your message. Start something, then what you'd like done. How's it going. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what's new. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Start something, then what you'd like done. How's it going. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

@@ -318,5 +318,8 @@ describe("hear status (§4.1, §5.4)", () => {
     expect(parse("make a plan to Add a sound library", names)).toEqual({ kind: "plan", text: "Add a sound library" });
     // "Start something" with no words asks for nothing.
     expect(parse("start something", names).kind).not.toBe("plan");
+    // Words ending in "plan" stay a request for a new plan, not "start the … plan".
+    expect(parse("Start something: a billing plan", names)).toEqual({ kind: "plan", text: "a billing plan" });
+    expect(parse("start the billing plan", names)).toEqual({ kind: "start-plan", name: "billing", slug: null });
   });
 });

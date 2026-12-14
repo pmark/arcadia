@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { matchProject, normalize, parse, resolveOption } from "./grammar.ts";
-import { cardSentence, confirmSentence, portfolioSummary, projectSentence, routeSentence } from "./sentences.ts";
+import { cardSentence, confirmSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, routeSentence } from "./sentences.ts";
+import { taskWords } from "./VoiceProvider.tsx";
 import { coalesce, diffActivity, type Snapshot } from "./activity.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import type { DecisionCard, LoopPlan, LoopTask, Portfolio } from "../contract/operator.ts";
@@ -50,7 +51,37 @@ describe("grammar", () => {
   });
 
   it("keeps the operator's casing for a new task", () => {
-    expect(parse("Add a task: Export invoices as PDF", projects)).toEqual({ kind: "add-task", text: "Export invoices as PDF" });
+    expect(parse("Add a task: Export invoices as PDF", projects)).toEqual({ kind: "add-task", text: "Export invoices as PDF", slug: null });
+  });
+
+  it.each([
+    ["what needs me", { kind: "summary" }],
+    ["What needs me?", { kind: "summary" }],
+    ["answer A", { kind: "choose", option: { index: 1 } }],
+    ["Answer B.", { kind: "choose", option: { index: 2 } }],
+    ["answer see", { kind: "choose", option: { index: 3 } }],
+    ["option b", { kind: "choose", option: { index: 2 } }],
+    ["answer two", { kind: "choose", option: { index: 2 } }],
+    ["start plan", { kind: "start-plan", name: null, slug: null }],
+    ["start the plan", { kind: "start-plan", name: null, slug: null }],
+    ["start the billing plan", { kind: "start-plan", name: "billing", slug: null }],
+    ["Start plan Export notes as PDF", { kind: "start-plan", name: "export notes as pdf", slug: null }],
+    ["start the billing plan in PPN", { kind: "start-plan", name: "billing", slug: "ppn" }],
+    ["start plan billing in private practice now", { kind: "start-plan", name: "billing", slug: "ppn" }],
+    ["start a new project", { kind: "go", target: { kind: "new-project" } }],
+    ["add task", { kind: "unknown", text: "add task" }],
+    ["add a task to PPN: PDF export", { kind: "add-task", text: "PDF export", slug: "ppn" }],
+    ["Add a task to Private Practice Now send receipts", { kind: "add-task", text: "send receipts", slug: "ppn" }],
+    ["add a task in the arcadia project tidy logs", { kind: "add-task", text: "tidy logs", slug: "arcadia" }],
+    ["add a task to export invoices", { kind: "add-task", text: "export invoices", slug: null }],
+    ["new task fix the logo", { kind: "add-task", text: "fix the logo", slug: null }]
+  ])("understands %s", (said, want) => {
+    expect(parse(said, projects)).toEqual(want);
+  });
+
+  it("keeps the quick-task syntax out of a dictated task", () => {
+    expect(taskWords("Billing: PDF export -- one page @ellis")).toBe("Billing PDF export one page at ellis");
+    expect(taskWords("  PDF   export ")).toBe("PDF export");
   });
 
   it("sends words to the coordinator verbatim", () => {
@@ -160,6 +191,33 @@ describe("sentences", () => {
     expect(line).toMatch(/projects?:/);
     const project = await source.project("ppn");
     expect(projectSentence(project, 1)).toMatch(/^Private Practice Now: /);
+  });
+});
+
+describe("plan start sentences", () => {
+  const plan: LoopPlan = { id: "p", moduleId: null, title: "Billing", outcome: "", status: "draft", proposalId: null, priority: 1, approvedAt: null };
+  const task = (id: string, order: number, status: LoopTask["status"]): LoopTask => ({
+    id, planId: "p", title: `Task ${id}`, acceptance: ["works"], persona: "ellis", status, dependsOn: [], order, attempts: [], openCardId: null
+  });
+
+  it("reads back a draft: it approves the plan and names the first step and who works it", () => {
+    expect(planStartSentence(plan, [task("a", 1, "ready"), task("b", 2, "ready")], "PPN")).toBe(
+      "Start Billing in PPN. This approves it and starts its first step, Task a, now. Ellis will work on it. 2 steps. Say yes to start it, or cancel."
+    );
+  });
+
+  it("reads back an approved plan part way through, and one with nothing ready", () => {
+    expect(planStartSentence({ ...plan, status: "approved" }, [task("a", 1, "done"), task("b", 2, "ready")], "PPN")).toBe(
+      "Start Billing in PPN. This starts its next step, Task b, now. Ellis will work on it. 2 steps. Say yes to start it, or cancel."
+    );
+    expect(planStartSentence({ ...plan, status: "approved" }, [task("a", 1, "running")], "PPN")).toBe(
+      "Start Billing in PPN. No step is ready to start yet, so nothing starts now. 1 step. Say yes to start it, or cancel."
+    );
+  });
+
+  it("says who started, or the loop's reason nothing did", () => {
+    expect(planStartResult({ plan: { ...plan, status: "approved" }, taskId: "a", note: null }, [task("a", 1, "running")])).toBe("Started Billing. Ellis is on Task a.");
+    expect(planStartResult({ plan: { ...plan, status: "approved" }, taskId: null, note: "The project is paused" }, [])).toBe("Billing is approved, but nothing started. The project is paused.");
   });
 });
 

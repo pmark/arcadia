@@ -43,6 +43,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "New project";
     case "remote":
       return "Remote";
+    case "pair":
+      return "Pair";
     case "learned":
       return "Learned";
     case "lab":
