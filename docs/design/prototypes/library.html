@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Outputs and the Library: sketch</title>
+<!-- Throwaway UX sketch of docs/design/library/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Pictures are drawn inline so the sketch carries no binary files. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+.sheet-title { text-align: center; padding: var(--space-gap-group) var(--space-gap-related) 0; }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.phone { width: 360px; height: 740px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; position: relative; background: var(--color-surface-canvas); display: flex; flex-direction: column; }
+.laptop { width: 1280px; height: 800px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; position: relative; background: var(--color-surface-canvas); display: grid; grid-template-rows: auto 1fr; }
+.caption, .label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0; }
+.caption { margin: 0 0 var(--space-gap-related); }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.grow { flex: 1; min-width: 0; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glyph { width: 16px; height: 16px; flex: none; }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; }
+.btn-quiet { border-color: transparent; background: none; }
+:is(a, button):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+
+/* Head of the room */
+.head { display: flex; align-items: center; gap: var(--space-gap-related); padding: var(--space-gap-related) var(--space-inset-control); border-bottom: 1px solid var(--color-line-subtle); background: var(--color-surface-panel); }
+.pmark { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; background: var(--color-surface-sunken); flex: none; box-shadow: inset 0 0 0 1.5px var(--color-brand-accent); }
+.title { font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); margin: 0; }
+
+/* Messages */
+.thread { flex: 1; overflow: hidden; padding: var(--space-gap-related); display: flex; flex-direction: column; gap: var(--space-gap-related); }
+.msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--space-gap-tight) var(--space-gap-related); }
+.ins { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 12px/1 var(--font-display); background: var(--color-surface-sunken); color: var(--color-ink-secondary); border: 1px solid var(--color-line-subtle); }
+.who { font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.who b { color: var(--color-ink-primary); font-weight: 600; }
+.msg > * { min-width: 0; }
+.body { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); border-top-left-radius: var(--radius-bubble-tail); padding: var(--space-inset-control); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); }
+.body p { margin: 0; font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.mine { margin-left: 48px; background: var(--color-surface-bubble); border: 1px solid var(--color-line-bubble); border-radius: var(--radius-card); border-top-right-radius: var(--radius-bubble-tail); padding: var(--space-inset-control); font-size: var(--type-small-size); }
+
+/* The Outputs part */
+.outputs { border-top: 1px solid var(--color-line-subtle); padding-top: var(--space-gap-related); display: grid; gap: var(--space-gap-tight); }
+.outputs ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.out { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); color: inherit; text-decoration: none; border-radius: var(--radius-control); padding: 0 var(--space-gap-tight); }
+.out:hover { background: var(--color-surface-sunken); }
+.tile { width: var(--size-preview-toolbar); height: var(--size-preview-toolbar); border-radius: 6px; flex: none; display: grid; place-items: center; background: var(--color-surface-sunken); color: var(--color-ink-secondary); overflow: hidden; border: 1px solid var(--color-line-subtle); }
+.tile svg.pic { width: 100%; height: 100%; display: block; }
+.out .name { font-size: var(--type-small-size); }
+.out .meta { font-size: var(--type-small-size); color: var(--color-ink-muted); white-space: nowrap; }
+.chev { color: var(--color-ink-muted); }
+.st { width: 12px; height: 12px; flex: none; }
+.more { font-size: var(--type-small-size); color: var(--color-brand-accent-text); text-decoration: none; min-height: var(--size-target-min); display: inline-flex; align-items: center; padding: 0 var(--space-gap-tight); }
+
+/* Composer */
+.composer { margin: var(--space-gap-related); display: flex; gap: var(--space-gap-tight); align-items: center; padding: var(--space-gap-tight) var(--space-gap-tight) var(--space-gap-tight) var(--space-inset-control); background: var(--color-surface-raised); border: 1px solid var(--color-line-strong); border-radius: var(--radius-round); color: var(--color-ink-muted); font-size: var(--type-small-size); }
+
+/* Library */
+.seg { display: flex; gap: var(--space-gap-tight); overflow: hidden; }
+.chip { min-height: 36px; padding: 0 12px; border-radius: var(--radius-round); border: 1px solid var(--color-line-subtle); background: none; color: var(--color-ink-secondary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chip[aria-pressed="true"] { background: var(--color-surface-sunken); color: var(--color-ink-primary); border-color: var(--color-line-strong); }
+.chip .n { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.lib { display: grid; gap: var(--space-gap-related); }
+.lib h3 { margin: var(--space-gap-related) 0 0; }
+.lib ul { list-style: none; margin: 0; padding: 0; }
+.lrow { display: grid; grid-template-columns: var(--size-preview-toolbar) 1fr auto; gap: 2px var(--space-gap-related); align-items: center; min-height: 56px; padding: var(--space-gap-tight); border-radius: var(--radius-control); color: inherit; text-decoration: none; }
+.lrow[aria-current="true"] { background: var(--color-surface-sunken); box-shadow: inset 3px 0 0 var(--color-brand-accent); }
+.lrow .tile { grid-row: span 2; }
+.lrow .name { font-size: var(--type-small-size); font-weight: 600; }
+.lrow .by { font-size: var(--type-small-size); color: var(--color-ink-muted); grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lrow .when { grid-row: 1 / span 2; grid-column: 3; font-size: var(--type-small-size); color: var(--color-ink-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.mini { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 9px/1 var(--font-display); background: var(--color-surface-sunken); border: 1px solid var(--color-line-subtle); flex: none; }
+.find { min-height: var(--size-target-min); border-radius: var(--radius-round); border: 1px solid var(--color-line-subtle); background: var(--color-surface-sunken); color: var(--color-ink-muted); display: flex; align-items: center; gap: var(--space-gap-related); padding: 0 var(--space-inset-control); font-size: var(--type-small-size); }
+
+/* Preview sheet */
+.scrim { position: absolute; inset: 0; background: var(--color-surface-scrim); }
+.sheet { position: absolute; background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas); box-shadow: var(--elevation-overlay-shadow); display: flex; flex-direction: column; }
+.phone .sheet { left: 0; right: 0; bottom: 0; top: 36px; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; }
+.laptop .sheet { top: 16px; right: 16px; bottom: 16px; width: 560px; border-radius: var(--radius-sheet); }
+.sheet-head { display: flex; align-items: center; gap: var(--space-gap-related); padding: var(--space-gap-related) var(--space-gap-related) var(--space-gap-related) var(--space-inset-sheet); border-bottom: 1px solid var(--color-line-subtle); }
+.sheet-body { flex: 1; overflow: hidden; padding: var(--space-inset-sheet); display: grid; align-content: start; gap: var(--space-gap-group); }
+.stage { border-radius: var(--radius-control); background: var(--color-preview-light); display: grid; place-items: center; overflow: hidden; }
+.stage svg { width: 100%; height: auto; display: block; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: var(--space-gap-tight) var(--space-gap-group); font-size: var(--type-small-size); margin: 0; }
+.facts dt { color: var(--color-ink-muted); }
+.facts dd { margin: 0; }
+.ref { color: var(--color-brand-accent-text); text-decoration: none; }
+.sheet-foot { display: flex; gap: var(--space-gap-tight); padding: var(--space-gap-related) var(--space-inset-sheet); border-top: 1px solid var(--color-line-subtle); align-items: center; }
+.alt { font-size: var(--type-small-size); color: var(--color-ink-secondary); margin: 0; }
+.doc h4 { margin: 0 0 6px; font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+.doc p { margin: 0 0 8px; font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.doc { background: var(--color-surface-sunken); border-radius: var(--radius-control); padding: var(--space-inset-control); }
+.pr-state { display: inline-flex; align-items: center; gap: 6px; font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-secondary); }
+
+/* Laptop layout */
+.lap-main { display: grid; grid-template-columns: 1fr 500px; gap: var(--space-gap-group); padding: var(--space-gap-group); min-height: 0; }
+.lap-room { display: flex; flex-direction: column; min-height: 0; }
+.lap-room .thread { padding: var(--space-gap-group) 0; max-width: 680px; }
+.lap-pane { padding: var(--space-inset-card); display: flex; flex-direction: column; gap: var(--space-gap-related); min-height: 0; overflow: hidden; }
+.tabs { display: flex; gap: 2px; padding: 3px; border-radius: var(--radius-round); background: var(--color-surface-sunken); }
+.tabs { overflow: hidden; }
+.tabs span { padding: 6px 9px; white-space: nowrap; border-radius: var(--radius-round); font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.tabs span[aria-selected="true"] { background: var(--color-surface-raised); color: var(--color-ink-primary); box-shadow: 0 0 0 1px var(--color-line-strong); }
+.menu { position: absolute; right: 12px; top: 56px; width: 200px; padding: 6px; background: var(--color-surface-raised); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); box-shadow: var(--elevation-overlay-shadow); display: grid; }
+.menu span { min-height: var(--size-target-min); display: flex; align-items: center; padding: 0 12px; border-radius: 8px; font-size: var(--type-small-size); }
+.menu span.new { background: var(--color-surface-sunken); font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<!-- Shared glyphs: one per kind of output (shape, never colour alone), and the status glyphs a PR borrows. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="k-picture" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 12 L6.5 7.5 L9.5 10.5 L11 9 L14 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="11" cy="5.5" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="k-recording" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 5.5 L10.5 8 L6.5 10.5 Z" fill="currentColor"/></symbol>
+    <symbol id="k-pr" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3 V10.7 M12 10.7 V7 Q12 4.5 9.5 4.5 H7.5 M9 3 L7.5 4.5 L9 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="k-design" viewBox="0 0 16 16"><path d="M8 1.5 L12.5 9 L8 14.5 L3.5 9 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 1.5 V8" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="9" r="1.3" fill="currentColor"/></symbol>
+    <symbol id="k-report" viewBox="0 0 16 16"><path d="M3.5 1.5 H12.5 V14.5 H3.5 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 5 H10.5 M5.5 8 H10.5 M5.5 11 H8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="k-file" viewBox="0 0 16 16"><path d="M3.5 1.5 H9.5 L12.5 4.5 V14.5 H3.5 Z M9.5 1.5 V4.5 H12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="s-done" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="var(--color-status-done)"/></symbol>
+    <symbol id="s-waiting" viewBox="0 0 12 12"><path d="M6 1 A5 5 0 1 1 1.7 3.5" fill="none" stroke="var(--color-status-waiting)" stroke-width="2"/></symbol>
+    <symbol id="s-idle" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="var(--color-status-idle)" stroke-width="1.6" stroke-dasharray="2 2"/></symbol>
+    <symbol id="chev" viewBox="0 0 16 16"><path d="M6 3 L11 8 L6 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="x" viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="views" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="ext" viewBox="0 0 16 16"><path d="M9 2.5 H13.5 V7 M13.5 2.5 L7.5 8.5 M12 9.5 V13.5 H2.5 V4 H6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5 L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <!-- A sample screenshot: the operator app's Velocity panel, drawn, not captured. -->
+    <symbol id="shot" viewBox="0 0 180 120"><rect width="180" height="120" fill="var(--color-preview-light)"/><rect x="10" y="10" width="160" height="100" rx="8" fill="#fff" stroke="#d9d4cc"/><rect x="20" y="20" width="60" height="6" rx="3" fill="#9a8f80"/><rect x="20" y="34" width="68" height="22" rx="4" fill="#f1ece4"/><rect x="92" y="34" width="68" height="22" rx="4" fill="#f1ece4"/><g fill="#3f8f5b"><rect x="26" y="92" width="8" height="8"/><rect x="50" y="80" width="8" height="20"/><rect x="74" y="86" width="8" height="14"/><rect x="98" y="72" width="8" height="28"/><rect x="122" y="88" width="8" height="12"/><rect x="146" y="76" width="8" height="24"/></g><g fill="none" stroke="#6c6458"><rect x="35" y="84" width="7" height="16"/><rect x="59" y="74" width="7" height="26"/><rect x="83" y="80" width="7" height="20"/><rect x="107" y="70" width="7" height="30"/><rect x="131" y="82" width="7" height="18"/><rect x="155" y="80" width="7" height="20"/></g></symbol>
+    <symbol id="shot2" viewBox="0 0 180 120"><rect width="180" height="120" fill="var(--color-preview-dark)"/><rect x="58" y="8" width="64" height="104" rx="10" fill="#1f2230" stroke="#3a3f52"/><rect x="66" y="20" width="48" height="5" rx="2.5" fill="#8a90a8"/><rect x="66" y="32" width="48" height="16" rx="4" fill="#2c3042"/><rect x="66" y="52" width="48" height="16" rx="4" fill="#2c3042"/><rect x="66" y="72" width="48" height="16" rx="4" fill="#2c3042"/><circle cx="90" cy="100" r="5" fill="#c43f16"/></symbol>
+  </defs>
+</svg>
+
+<h1 class="sheet-title caption">Outputs on replies and the Library · sketch, sample data</h1>
+
+<div class="screens" id="phones">
+
+  <!-- Phone 1: a reply in its thread, with its Outputs part. -->
+  <figure class="frame" id="phone-reply" style="margin:0">
+    <p class="caption">Phone 1 · a reply carries its Outputs</p>
+    <div class="phone">
+      <div class="head"><span class="pmark" aria-hidden="true">🛰️</span><p class="title grow ellip">Arcadia · Velocity view</p><button class="btn btn-quiet" aria-label="Close the thread"><svg class="glyph"><use href="#x"/></svg></button></div>
+      <div class="thread">
+        <div class="mine">Build the velocity view from Iris's design.</div>
+        <article class="msg" aria-label="Cody, 4:12 PM">
+          <span class="ins" aria-hidden="true">C</span>
+          <span class="who"><b>Cody</b> · Builder · 4:12 PM</span>
+          <span></span>
+          <div class="body">
+            <p>Done. The Velocity view is in, behind its switch, with the table for screen readers. Review is green.</p>
+            <section class="outputs" aria-label="Outputs, 3">
+              <h3 class="label">Outputs · 3</h3>
+              <ul>
+                <li><a class="out" href="#preview">
+                  <span class="tile"><svg class="pic" role="img" aria-label=""><use href="#shot"/></svg></span>
+                  <span class="name grow ellip">Velocity on a phone</span><span class="meta">Picture</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                <li><a class="out" href="#preview">
+                  <span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span>
+                  <span class="name grow ellip">#3531 Project and Portfolio velocity</span><svg class="st" aria-hidden="true"><use href="#s-waiting"/></svg><span class="meta">Open</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                <li><a class="out" href="#preview">
+                  <span class="tile"><svg class="glyph"><use href="#k-report"/></svg></span>
+                  <span class="name grow ellip">QA walk: velocity at 360 and 1280</span><span class="meta">Report</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+              </ul>
+            </section>
+          </div>
+        </article>
+        <article class="msg" aria-label="Iris, 3:40 PM">
+          <span class="ins" aria-hidden="true">I</span>
+          <span class="who"><b>Iris</b> · Designer · 3:40 PM</span>
+          <span></span>
+          <div class="body">
+            <p>The design is ready: paired bars, merged filled, planned outlined.</p>
+            <section class="outputs" aria-label="Outputs, 6">
+              <h3 class="label">Outputs · 6</h3>
+              <ul>
+                <li><a class="out" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-design"/></svg></span><span class="name grow ellip">Velocity design</span><span class="meta">Design</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                <li><a class="out" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name grow ellip">#3529 Design: the velocity view</span><svg class="st" aria-hidden="true"><use href="#s-done"/></svg><span class="meta">Merged</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                <li><a class="out" href="#preview"><span class="tile"><svg class="pic" role="img" aria-label=""><use href="#shot2"/></svg></span><span class="name grow ellip">Sketch, dark, phone</span><span class="meta">Picture</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+              </ul>
+              <a class="more" href="#library">3 more in the Library ›</a>
+            </section>
+          </div>
+        </article>
+      </div>
+      <div class="composer"><span class="grow">Reply to Cody…</span><button class="btn" style="min-height:36px">Send</button></div>
+    </div>
+  </figure>
+
+  <!-- Phone 2: the Library, from the Views menu. -->
+  <figure class="frame" id="phone-library" style="margin:0">
+    <p class="caption">Phone 2 · Views › Library</p>
+    <div class="phone">
+      <div class="head"><span class="pmark" aria-hidden="true">🛰️</span><p class="title grow ellip">Arcadia</p><button class="btn btn-quiet" aria-label="Close the views"><svg class="glyph"><use href="#x"/></svg></button></div>
+      <div style="padding: var(--space-gap-related); display:grid; gap: var(--space-gap-related); overflow:hidden">
+        <div class="tabs" role="tablist" aria-label="Views" style="overflow:hidden"><span>Plans</span><span>Docs</span><span>Crew</span><span aria-selected="true">Library</span><span>History</span></div>
+        <div class="seg" role="group" aria-label="Show">
+          <button class="chip" aria-pressed="true">All <span class="n">24</span></button>
+          <button class="chip"><svg class="glyph"><use href="#k-picture"/></svg>Pictures <span class="n">11</span></button>
+          <button class="chip"><svg class="glyph"><use href="#k-pr"/></svg>PRs <span class="n">8</span></button>
+          <button class="chip"><svg class="glyph"><use href="#k-design"/></svg>Designs</button>
+        </div>
+        <div class="lib">
+          <h3 class="label">Today</h3>
+          <ul>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="pic"><use href="#shot"/></svg></span><span class="name ellip">Velocity on a phone</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · Picture</span></a></li>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name ellip">#3531 Project and Portfolio velocity</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · <svg class="st"><use href="#s-waiting"/></svg> Open</span></a></li>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-report"/></svg></span><span class="name ellip">QA walk: velocity at 360 and 1280</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · Report</span></a></li>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-design"/></svg></span><span class="name ellip">Velocity design</span><span class="when">3:40 PM</span><span class="by"><span class="mini">I</span>Iris · Design</span></a></li>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name ellip">#3529 Design: the velocity view</span><span class="when">3:40 PM</span><span class="by"><span class="mini">I</span>Iris · <svg class="st"><use href="#s-done"/></svg> Merged</span></a></li>
+          </ul>
+          <h3 class="label">Yesterday</h3>
+          <ul>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="pic"><use href="#shot2"/></svg></span><span class="name ellip">Install walk, step 4</span><span class="when">Sat</span><span class="by"><span class="mini">Q</span>Quinn · Picture</span></a></li>
+            <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-recording"/></svg></span><span class="name ellip">Install walk, full run</span><span class="when">Sat</span><span class="by"><span class="mini">Q</span>Quinn · Recording 2:41</span></a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- Phone 3: tapping an output previews it, over the place it was opened from. -->
+  <figure class="frame" id="phone-preview" style="margin:0">
+    <p class="caption">Phone 3 · tap previews (sheet)</p>
+    <div class="phone">
+      <div class="head"><span class="pmark" aria-hidden="true">🛰️</span><p class="title grow ellip">Arcadia</p></div>
+      <div class="scrim"></div>
+      <section class="sheet" role="dialog" aria-label="Velocity on a phone, picture by Cody">
+        <div class="sheet-head">
+          <svg class="glyph sec"><use href="#k-picture"/></svg>
+          <h2 class="title grow ellip" style="font-size:var(--type-heading-size)">Velocity on a phone</h2>
+          <button class="btn btn-quiet" aria-label="Close"><svg class="glyph"><use href="#x"/></svg></button>
+        </div>
+        <div class="sheet-body">
+          <div class="stage"><svg viewBox="0 0 180 120" role="img" aria-label="The Velocity panel at 360 pixels: two tiles, Merged 21 and Planned 26, over seven pairs of bars."><use href="#shot"/></svg></div>
+          <p class="alt">The Velocity panel at 360 pixels: two tiles, Merged 21 and Planned 26, over seven pairs of bars.</p>
+          <dl class="facts">
+            <dt>Who</dt><dd class="row" style="gap:6px"><span class="mini">C</span>Cody, Builder</dd>
+            <dt>When</dt><dd>Today, 4:12 PM</dd>
+            <dt>From</dt><dd><a class="ref" href="#thread">Velocity view · the reply ›</a></dd>
+            <dt>Size</dt><dd>PNG · 780 × 1688 · 214 KB</dd>
+          </dl>
+        </div>
+        <div class="sheet-foot">
+          <button class="btn" aria-label="Previous output">‹</button>
+          <span class="small muted grow" style="text-align:center">1 of 24</span>
+          <button class="btn" aria-label="Next output">›</button>
+          <a class="btn" href="#full"><svg class="glyph"><use href="#ext"/></svg>Full size</a>
+        </div>
+      </section>
+    </div>
+  </figure>
+</div>
+
+<div class="screens">
+  <!-- Laptop: the room, the Library in the views pane beside it, a PR previewed in the sheet. -->
+  <figure class="frame" id="laptop" style="margin:0">
+    <p class="caption">Laptop · room + Views › Library beside it; a PR previewed</p>
+    <div class="laptop">
+      <div class="head">
+        <span class="pmark" aria-hidden="true">🛰️</span>
+        <p class="title grow">Arcadia</p>
+        <button class="btn btn-quiet" aria-label="Views" aria-expanded="false"><svg class="glyph"><use href="#views"/></svg></button>
+      </div>
+      <div class="lap-main">
+        <section class="lap-room" aria-label="Room">
+          <div class="thread">
+            <div class="mine" style="margin-left:auto; max-width:420px">Build the velocity view from Iris's design.</div>
+            <article class="msg">
+              <span class="ins" aria-hidden="true">C</span>
+              <span class="who"><b>Cody</b> · Builder · 4:12 PM</span>
+              <span></span>
+              <div class="body">
+                <p>Done. The Velocity view is in, behind its switch, with the table for screen readers. Review is green.</p>
+                <section class="outputs" aria-label="Outputs, 3">
+                  <h3 class="label">Outputs · 3</h3>
+                  <ul>
+                    <li><a class="out" href="#preview"><span class="tile"><svg class="pic"><use href="#shot"/></svg></span><span class="name grow ellip">Velocity on a phone</span><span class="meta">Picture</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                    <li><a class="out" href="#preview" style="background:var(--color-surface-sunken)"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name grow ellip">#3531 Project and Portfolio velocity</span><svg class="st"><use href="#s-waiting"/></svg><span class="meta">Open</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                    <li><a class="out" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-report"/></svg></span><span class="name grow ellip">QA walk: velocity at 360 and 1280</span><span class="meta">Report</span><svg class="glyph chev"><use href="#chev"/></svg></a></li>
+                  </ul>
+                </section>
+              </div>
+            </article>
+          </div>
+          <div class="composer" style="margin:auto 0 0; max-width:680px"><span class="grow">Reply to Cody…</span><button class="btn" style="min-height:36px">Send</button></div>
+        </section>
+        <aside class="panel lap-pane" aria-label="Project views">
+          <div class="row"><div class="tabs grow"><span>Plans</span><span>Docs</span><span>Crew</span><span>Learned</span><span aria-selected="true">Library</span><span>History</span></div><button class="btn btn-quiet" aria-label="Close the views"><svg class="glyph"><use href="#x"/></svg></button></div>
+          <div class="find"><svg class="glyph"><use href="#search"/></svg>Find an output</div>
+          <div class="seg"><button class="chip" aria-pressed="true">All <span class="n">24</span></button><button class="chip"><svg class="glyph"><use href="#k-picture"/></svg>Pictures <span class="n">11</span></button><button class="chip"><svg class="glyph"><use href="#k-pr"/></svg>PRs <span class="n">8</span></button><button class="chip"><svg class="glyph"><use href="#k-design"/></svg>Designs <span class="n">3</span></button></div>
+          <div class="lib">
+            <h3 class="label">Today</h3>
+            <ul>
+              <li><a class="lrow" href="#preview"><span class="tile"><svg class="pic"><use href="#shot"/></svg></span><span class="name ellip">Velocity on a phone</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · Picture</span></a></li>
+              <li><a class="lrow" href="#preview" aria-current="true"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name ellip">#3531 Project and Portfolio velocity</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · <svg class="st"><use href="#s-waiting"/></svg> Open</span></a></li>
+              <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-report"/></svg></span><span class="name ellip">QA walk: velocity at 360 and 1280</span><span class="when">4:12 PM</span><span class="by"><span class="mini">C</span>Cody · Report</span></a></li>
+              <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-design"/></svg></span><span class="name ellip">Velocity design</span><span class="when">3:40 PM</span><span class="by"><span class="mini">I</span>Iris · Design</span></a></li>
+              <li><a class="lrow" href="#preview"><span class="tile"><svg class="glyph"><use href="#k-pr"/></svg></span><span class="name ellip">#3529 Design: the velocity view</span><span class="when">3:40 PM</span><span class="by"><span class="mini">I</span>Iris · <svg class="st"><use href="#s-done"/></svg> Merged</span></a></li>
+            </ul>
+            <h3 class="label">Yesterday</h3>
+            <ul>
+              <li><a class="lrow" href="#preview"><span class="tile"><svg class="pic"><use href="#shot2"/></svg></span><span class="name ellip">Install walk, step 4</span><span class="when">Sat</span><span class="by"><span class="mini">Q</span>Quinn · Picture</span></a></li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+      <!-- On a desk the preview is a side sheet over the room, so the Library row it came from stays visible and marked. -->
+      <section class="sheet" role="dialog" aria-label="#3531, pull request by Cody" style="right:540px; width:520px">
+        <div class="sheet-head">
+          <svg class="glyph sec"><use href="#k-pr"/></svg>
+          <h2 class="title grow ellip" style="font-size:var(--type-heading-size)">#3531 Project and Portfolio velocity</h2>
+          <button class="btn btn-quiet" aria-label="Close"><svg class="glyph"><use href="#x"/></svg></button>
+        </div>
+        <div class="sheet-body">
+          <span class="pr-state"><svg class="st"><use href="#s-waiting"/></svg>Open · waiting for review</span>
+          <div class="doc">
+            <h4>Operator app: Project and Portfolio velocity views</h4>
+            <p>Adds the Velocity view to a Project's Views and to the portfolio, behind <code>?velocity=1</code>. Merged work is a filled bar, planned an outlined one; the table is always in the DOM.</p>
+            <p class="muted">12 files · +840 −16 · checks green</p>
+          </div>
+          <dl class="facts">
+            <dt>Who</dt><dd class="row" style="gap:6px"><span class="mini">C</span>Cody, Builder</dd>
+            <dt>When</dt><dd>Today, 4:12 PM</dd>
+            <dt>From</dt><dd><a class="ref" href="#thread">Velocity view · the reply ›</a></dd>
+            <dt>Branch</dt><dd><code>loop/velocity-view</code> → <code>main</code></dd>
+          </dl>
+        </div>
+        <div class="sheet-foot">
+          <button class="btn" aria-label="Previous output">‹</button>
+          <span class="small muted grow" style="text-align:center">2 of 24</span>
+          <button class="btn" aria-label="Next output">›</button>
+          <a class="btn" href="#gh"><svg class="glyph"><use href="#ext"/></svg>Open on GitHub</a>
+        </div>
+      </section>
+    </div>
+  </figure>
+</div>
+
+</body>
+</html>
