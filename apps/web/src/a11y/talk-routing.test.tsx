@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 const state = vi.hoisted(() => ({
   status: null as Record<string, unknown> | null,
   onWords: null as ((text: string) => void) | null,
+  onKept: null as ((text: string) => void) | null,
   send: null as unknown as ReturnType<typeof vi.fn>
 }));
 vi.mock("../client/coordinator.ts", () => ({ useCoordinatorStatus: () => state.status }));
@@ -21,8 +22,9 @@ vi.mock("../client/ask.ts", async (original) => ({
   routeAsk: () => Promise.reject(new Error("The host couldn't work out the Project."))
 }));
 vi.mock("../voice/holdToTalk.ts", () => ({
-  useHoldToTalk: (onWords: (text: string) => void) => {
+  useHoldToTalk: (onWords: (text: string) => void, _onProblem: unknown, onKept: (text: string) => void) => {
     state.onWords = onWords;
+    state.onKept = onKept;
     return { state: "idle", heard: "", controller: { press() {}, release() {}, cancel() {} } };
   }
 }));
@@ -62,6 +64,14 @@ describe("push-to-talk with the Project worked out", () => {
     await speak("Add a task for the invoices");
     expect(alert()).toContain("couldn't work out the Project");
     expect(field().value).toBe("Add a task for the invoices");
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
+  it("when the mic fails mid-turn, what was heard waits in the field and nothing is sent", async () => {
+    state.status = { live: true, persona: "rowan", route: true };
+    await mount();
+    await act(async () => void state.onKept!("Half a thought"));
+    expect(field().value).toBe("Half a thought");
     expect(state.send).not.toHaveBeenCalled();
   });
 });

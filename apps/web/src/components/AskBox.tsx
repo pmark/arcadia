@@ -164,12 +164,15 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
   /** `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard. */
   const submit = async (said = text) => {
     if (!(said.trim() || ready.length > 0) || busy || uploading || routing) return;
+    // On a failure the message goes back in the field; anything typed meanwhile stays after it.
+    const before = text;
+    const restore = () => setText((t) => (t === before ? said : t.startsWith(before) ? `${said}${t.slice(before.length)}` : t));
     setProblem(null);
     setWent(null);
     if (slug) return deliver(slug, about ?? undefined, said);
     if (!status.route) {
       // Spoken words aren't in the field yet; put them there so nothing said is lost.
-      setText(said);
+      restore();
       setProblem("Pick a Project first: this host can't work it out.");
       return;
     }
@@ -186,7 +189,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
       }
     } catch (error) {
       // Routing failed before anything was sent: the words wait in the field to send again.
-      setText(said);
+      restore();
       setProblem(error instanceof Error ? error.message : String(error));
     } finally {
       setRouting(false);
@@ -211,12 +214,17 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
       }
       const message = [text.trim(), heard].filter(Boolean).join(" ");
       earcon("heard", voice?.sounds ?? false);
-      tell(`Sending to ${name}: ${heard}`);
+      tell(`Sending to ${name}: ${message}`);
       void submit(message);
     },
     (why) => {
       earcon("refused", voice?.sounds ?? false);
       tell(why);
+    },
+    (heard) => {
+      // The mic failed mid-turn: what was heard waits in the field to send by hand.
+      setText((t) => [t.trim(), heard].filter(Boolean).join(" "));
+      tell("Your words are in the box; send them when you're ready.");
     }
   );
   const lastPointer = useRef(0);
@@ -365,6 +373,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
             }}
             onPointerUp={() => talk.controller.release()}
             onPointerCancel={() => talk.controller.cancel()}
+            onLostPointerCapture={() => talk.controller.lost()}
+            onBlur={() => talk.controller.lost()}
             onKeyDown={(e) => {
               if (e.key !== " " && e.key !== "Enter") return;
               // Held Space or Enter talks like a held finger; the button's own click doesn't fire.

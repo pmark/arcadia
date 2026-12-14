@@ -30,6 +30,8 @@ export interface HoldToTalkDeps {
   onWords: (text: string) => void;
   /** Something to tell the operator: nothing heard, the mic refused. */
   onProblem: (message: string) => void;
+  /** Words heard before the mic failed: kept for the operator to send by hand, never sent on their own. */
+  onKept: (text: string) => void;
 }
 
 export class HoldToTalk {
@@ -105,6 +107,11 @@ export class HoldToTalk {
     this.finish();
   }
 
+  /** The held press lost its key-up or pointer (focus moved, capture lost): drop it. A latched turn waits on. */
+  lost(): void {
+    if (this.pressed) this.cancel();
+  }
+
   /** The press was taken away (a scroll, the page hidden): nothing is sent. */
   cancel(): void {
     if (!this.pressed && !this.latched) return;
@@ -131,20 +138,26 @@ export class HoldToTalk {
     this.pressed = false;
     this.latched = false;
     this.deps.onState("idle");
-    if (this.dropped || this.failed) return;
+    if (this.dropped) return;
+    if (this.failed) {
+      if (words) this.deps.onKept(words);
+      return;
+    }
     if (words) this.deps.onWords(words);
     else this.deps.onProblem("I didn't hear anything, so nothing was sent.");
   }
 }
 
 /** The Talk button's state and handlers; null where the browser can't listen. */
-export function useHoldToTalk(onWords: (text: string) => void, onProblem: (message: string) => void) {
+export function useHoldToTalk(onWords: (text: string) => void, onProblem: (message: string) => void, onKept: (text: string) => void = () => {}) {
   const [state, setState] = useState<TalkState>("idle");
   const [heard, setHeard] = useState("");
   const words = useRef(onWords);
   words.current = onWords;
   const problem = useRef(onProblem);
   problem.current = onProblem;
+  const kept = useRef(onKept);
+  kept.current = onKept;
   const ctl = useRef<HoldToTalk | null>(null);
   ctl.current ??= new HoldToTalk({
     listen: listenOnce,
@@ -155,9 +168,22 @@ export function useHoldToTalk(onWords: (text: string) => void, onProblem: (messa
       if (s === "idle") setHeard("");
     },
     onWords: (t) => words.current(t),
-    onProblem: (m) => problem.current(m)
+    onProblem: (m) => problem.current(m),
+    onKept: (t) => kept.current(t)
   });
-  useEffect(() => () => ctl.current?.cancel(), []);
+  useEffect(() => {
+    // The mic never stays open behind the operator's back: a hidden page ends the turn,
+    // and a window losing focus drops a held press whose release it will never see.
+    const hidden = () => document.hidden && ctl.current?.cancel();
+    const blur = () => ctl.current?.lost();
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("blur", blur);
+      ctl.current?.cancel();
+    };
+  }, []);
   if (!recognitionAvailable()) return null;
   return { state, heard, controller: ctl.current };
 }
