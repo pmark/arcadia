@@ -98,10 +98,11 @@ function Shell({ labs }: { labs: boolean }) {
         </Scope>
         {place.name !== "remote" && !calm && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
-          <>
+          // One landmark, so VoiceOver's rotor reaches both from anywhere.
+          <aside aria-label="Rowan and pull requests">
             <MergeDock />
             <Companion portfolio={portfolio.data ?? null} />
-          </>
+          </aside>
         )}
         {labs && <CaptionDock />}
         {labs && <StageSync portfolio={portfolio.data ?? null} />}
@@ -159,6 +160,7 @@ function Places() {
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
+            {waiting > 0 && " "}
             {waiting > 0 && (
               <span className="nav-badge" aria-hidden="true">
                 {waiting}

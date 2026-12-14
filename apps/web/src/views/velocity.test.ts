@@ -39,7 +39,8 @@ describe("the Project's Velocity view", () => {
     expect(html).toContain(`id="${described}" class="t-small velocity-sum">PPN merged 21 points`);
     const days = html.match(/<button type="button" aria-pressed="(true|false)" aria-label="[^"]+"/g) ?? [];
     expect(days).toHaveLength(7);
-    expect(html).toContain('aria-label="Saturday 12 Dec: planned 6, merged 8"');
+    // Each day's name leads with the word it shows (Voice Control: "tap Sat").
+    expect(html).toContain('aria-label="Sat 12 Dec: planned 6, merged 8"');
     // Today is picked and read out politely; only it takes Tab (arrow keys move between days).
     expect(html).toMatch(/aria-pressed="true" aria-label="Today, Sunday 13 Dec: planned 4, merged 0" tabindex="0"/);
     expect(html).toMatch(/<p class="t-small velocity-readout" aria-live="polite">Today, Sunday 13 Dec: planned 4 · merged 0<\/p>/);

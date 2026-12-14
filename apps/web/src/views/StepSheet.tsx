@@ -20,6 +20,7 @@ import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import { useSheetFocus } from "../components/useSheetFocus.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -48,32 +49,10 @@ export function StepSheet({
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
+  // Focus moves in, Tab stays inside, and focus goes back on close.
+  useSheetFocus(ref, code);
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    return () => opener?.focus?.();
-  }, [code]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") return closeRef.current();
-      // A modal keeps Tab inside itself: wrap from the last control to the first and back.
-      if (e.key !== "Tab" || !ref.current) return;
-      const items = [...ref.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), textarea, input, [tabindex]:not([tabindex='-1'])")];
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === ref.current)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      } else if (!ref.current.contains(active)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);

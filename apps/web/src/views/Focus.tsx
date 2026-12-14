@@ -367,12 +367,12 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
           {drafts.map(({ plan, proj }) => (
             <li key={`${proj.slug}/${plan.id}`} className="step-row compact">
               <StatusGlyph status="attention" size="md" label="Draft" />
-              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`Draft plan: ${plan.title}, ${proj.title}. Open it to start.`}>
+              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`${plan.title}, draft plan, ${proj.title}. Open it to start.`}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
                     <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                   </Scope>
-                  <span className="step-title">{plan.title}</span>
+                  <span className="step-title">{plan.title}</span>{" "}
                   <span className="t-small step-latest">Draft plan</span>
                 </span>
               </a>
@@ -442,7 +442,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
                       <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                     </Scope>
                   )}
-                  <span className="step-title">{c.title}</span>
+                  <span className="step-title">{c.title}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>

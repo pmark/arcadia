@@ -68,7 +68,7 @@ function PersonaRow({ persona: p, people, project, idle = false }: { persona: Pe
           {p.purpose}
         </span>
         {holding.length > 0 && (
-          <div className="row-tight" aria-label={`${holding.length} open tasks`}>
+          <div className="row-tight" role="group" aria-label={`${holding.length} open ${holding.length === 1 ? "task" : "tasks"}`}>
             {holding.map((t) => (
               <a key={t.id} className="crew-task" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })} title={t.title}>
                 <StatusGlyph status={taskStatus(t.status)} size="sm" label={t.title} />

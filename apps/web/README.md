@@ -12,6 +12,7 @@ pnpm --filter arcadia-web dev        # http://127.0.0.1:3030, API on fixtures
 pnpm --filter arcadia-web build      # tokens + typecheck + bundle to dist/
 pnpm --filter arcadia-web serve      # dist/ + API on one port (3031), the host's shape
 pnpm exec vitest run apps/web        # seam, status, brand and token-literal tests
+pnpm exec vitest run apps/web/src/a11y  # VoiceOver reach, sheet focus and axe, every place in jsdom
 ```
 
 `?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
@@ -28,6 +29,15 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 | Back (every place but the Portfolio) | `‹ Back` first in the header, and at the top-left of a routed sheet (which covers the header on a phone). It returns to the place this tab came from (`src/client/back.ts` keeps the trail; closing a sheet or the browser's back counts as a step back), or to the Portfolio when there is none. Its name says where: "Back to Private Practice Now". Typed text in a field with no draft of its own asks before leaving; mark a field's container `data-keeps-draft` when it keeps its own |
 | Docs tab | The Project's `docs/` as its index file groups it |
 | Crew tab | Persona insignia and what each one holds now |
+
+## Screen readers
+
+Every place is built to be run with VoiceOver, and `src/a11y/a11y.test.tsx` draws the whole app over the fixtures at every place and with every sheet open to prove it:
+
+- **Landmarks.** The header (`header.chrome`) holds the Places navigation and the tools; the place is the one `main`; the bottom-right merge button and Rowan share one `aside` ("Rowan and pull requests"). Each place has exactly one `h1` (a `sr-only` one where the header already shows the place's name), and headings go down one level at a time.
+- **Names.** Every control has a spoken name. A name leads with the words the control shows, so Voice Control's "tap <words>" finds what VoiceOver reads (axe's label-in-name rule). A summary row that reads out a line of data (a project tile, a learning, a velocity line) must hold its title word for word instead; the test lists them in `SUMMARY_ROWS`. Separate visible words with a real space (`{" "}` between flex children costs nothing visually), or screen readers and axe run them together ("General4d").
+- **Sheets.** A modal sheet uses `useSheetFocus` (`src/components/useSheetFocus.ts`): focus moves in when it opens, Tab stays inside, and on close focus goes back to the control that opened it, found again by `id`, `data-focus-key`, `href` or name if its place redrew, else to the place's `h1`. Give a redrawn opener a stable `data-focus-key`.
+- **axe.** Every rule runs except colour contrast (jsdom has no layout; `src/design/brand.test.ts` checks brand accent contrast, and the rest needs a browser), and a rule that errors instead of running fails the test.
 
 ## The seam
 

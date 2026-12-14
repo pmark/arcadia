@@ -1821,6 +1821,10 @@ main[data-labs] {
 
 /* ---------- PR flow: the floating merge button and its sheet ---------- */
 /* Modelled on Mission Control's floating "What's possible" pill; see MergeDock.tsx. */
+/* Under its open sheet the button stays mounted (focus returns to it) but is not drawn. */
+.merge-fab[hidden] {
+  display: none;
+}
 .merge-fab {
   position: fixed;
   z-index: var(--elevation-overlay-z);
