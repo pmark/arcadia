@@ -6,6 +6,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
+import { needsYouNow } from "../design/attention.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VELOCITY } from "../client/labs.ts";
@@ -27,7 +28,7 @@ export function Portfolio() {
   if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
-  const asking = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const asking = (cards.data ?? []).filter(needsYouNow);
 
   return (
     <div className="stack-group">

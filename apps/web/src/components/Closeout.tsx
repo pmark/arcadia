@@ -5,7 +5,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 /** How a check reads: met, partly, not met, or not checked by any worker (never drawn as met). */
 const MET: Record<CloseoutCheck["met"], { status: Status; word: string }> = {
   yes: { status: "done", word: "Met" },
-  partly: { status: "attention", word: "Partly met" },
+  partly: { status: "waiting", word: "Partly met" },
   no: { status: "failed", word: "Not met" },
   unchecked: { status: "unknown", word: "Not checked" }
 };

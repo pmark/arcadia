@@ -7,7 +7,7 @@ const project = (slug: string, title: string, health: ProjectSummary["health"], 
 });
 const portfolio = (projects: ProjectSummary[]): Portfolio => ({ id: "p", title: "Portfolio", brand: null, projects });
 const card = (id: string, kind: DecisionCard["kind"], projectSlug = "ppn", extra: Partial<DecisionCard> = {}): DecisionCard => ({
-  id, project: projectSlug, taskId: null, kind, title: "Ellis wants to run a shell command (pnpm)", body: "", options: [], recommended: null, links: [], createdAt: "2026-12-12T00:00:00Z", answer: null, ...extra
+  id, project: projectSlug, taskId: null, kind, title: "Ellis wants to run a shell command (pnpm)", body: "", options: [{ id: "allow", label: "Allow", consequence: "" }], recommended: null, links: [], createdAt: "2026-12-12T00:00:00Z", answer: null, ...extra
 } as DecisionCard);
 
 describe("Zen words", () => {
@@ -29,7 +29,7 @@ describe("Zen words", () => {
   });
 
   it("orders decisions before things that went wrong, and leaves out answered and informational cards", () => {
-    const open = [card("f", "failed"), card("d", "done"), card("n", "needs-you"), card("x", "needs-you", "ppn", { answer: { optionId: "allow", note: null, by: "operator", answeredAt: "2026-12-12T00:00:00Z" } })];
+    const open = [card("f", "failed"), card("d", "done", "ppn", { options: [] }), card("n", "needs-you"), card("x", "needs-you", "ppn", { answer: { optionId: "allow", note: null, by: "operator", answeredAt: "2026-12-12T00:00:00Z" } })];
     expect(zenAsks(open).map((c) => c.id)).toEqual(["n", "f"]);
     expect(zenState(portfolio([]), open).sentence).toBe("Two things need you.");
   });

@@ -27,6 +27,7 @@ import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { Failed } from "./Reading.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { needsYouNow } from "../design/attention.ts";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 import { messageKeys, useAnnouncer } from "../client/announcer.tsx";
@@ -100,7 +101,7 @@ export function unreadOf(messages: ConversationMessage[], seenAt: string | undef
   return messages.filter((m) => m.from.kind === "persona" && m.at > seenAt);
 }
 
-const asking = (c: DecisionCard) => c.answer === null && c.options.length > 0 && (c.kind === "needs-you" || c.kind === "failed");
+const asking = needsYouNow;
 
 export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   const place = usePlace();

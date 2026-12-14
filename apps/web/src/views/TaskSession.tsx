@@ -496,7 +496,8 @@ function Entry({ entry, who, persona, people, read, runEnd = true }: { entry: Se
         </li>
       );
     case "outcome": {
-      const status = entry.outcome.kind === "done" ? "done" : entry.outcome.kind === "failed" ? "failed" : "attention";
+      // History, not the live ask: the card it raised carries the amber while it is open.
+      const status = entry.outcome.kind === "done" ? "done" : entry.outcome.kind === "failed" ? "failed" : "waiting";
       const word = entry.outcome.kind === "done" ? "Finished" : entry.outcome.kind === "failed" ? "Stopped without finishing" : "Asked you a question";
       return (
         <li className="msg" data-from="system">

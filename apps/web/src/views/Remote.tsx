@@ -11,6 +11,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { MicGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
+import { needsYouNow } from "../design/attention.ts";
 
 /**
  * The phone as the remote (UX-VISION.md §7): the big screen is the stage, this
@@ -42,7 +43,7 @@ export function Remote() {
   }
   if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
   const p = portfolio.data;
-  const list: DecisionCard[] = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const list: DecisionCard[] = (cards.data ?? []).filter(needsYouNow);
   const index = Math.max(0, list.findIndex((c) => c.id === voice.focusCardId));
   const card = list[index];
   const projectOf = (slug: string) => p.projects.find((x) => x.slug === slug) ?? null;
