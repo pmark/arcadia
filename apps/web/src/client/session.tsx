@@ -34,7 +34,8 @@ export interface SessionCtx {
   theirFocus: FocusEvent | null;
   /** Subscribe to every event from other devices. Returns an unsubscribe. */
   onEvent: (fn: (ev: FocusEvent | CaptionEvent) => void) => () => void;
-  publishFocus: (focus: Focus, follow: boolean) => void;
+  /** held: the view is on the phone and the big screen holds (client/handoff.ts). */
+  publishFocus: (focus: Focus, follow: boolean, held?: boolean) => void;
   publishCaption: (who: "heard" | "said", text: string) => void;
 }
 
@@ -141,7 +142,7 @@ export function SessionProvider({ enabled, role, device, children }: { enabled: 
       listeners.current.add(fn);
       return () => listeners.current.delete(fn);
     },
-    publishFocus: (focus, follow) => post({ kind: "focus", device: me, role, focus, follow }),
+    publishFocus: (focus, follow, held) => post({ kind: "focus", device: me, role, focus, follow, ...(held ? { held: true } : {}) }),
     publishCaption: (who, text) => post({ kind: "caption", device: me, role, who, text })
   };
   return <Ctx.Provider value={enabled ? value : null}>{children}</Ctx.Provider>;

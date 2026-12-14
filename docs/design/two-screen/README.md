@@ -38,7 +38,7 @@ Audit of `apps/web` at `e9edbd42a`.
 | Browser side: connects, relays focus and captions, re-reads on "changed" | `client/session.tsx` | built, **only with the voice preview on** (`?voice=1`) | partly: hidden behind a lab flag |
 | Device roles | `App.tsx`: `#/remote` is a remote; **every other page is a stage** | built | **no**: a phone on Focus counts as a second stage, and nothing says which stage belongs to which phone |
 | Joining | open the app on any device on the tailnet | built | **no pairing**: there's no step and no list of paired devices, and with two stages it's ambiguous |
-| Remote view: Talk, What's new, Read card, card pager, "Show on big screen", a list of places | `views/Remote.tsx` | built | partly: shows the view on the big screen, but nothing brings it back |
+| Remote view: Talk, What's new, Read card, card pager, "Show on big screen", a list of places | `views/Remote.tsx` | built | yes (slice 3): "Show on big screen" from any place on a paired phone, "Bring to phone" from the remote or the big screen, the held stage with "Show here", and the same verbs spoken ("show it on the big screen", "bring it to my phone", "show it here"); `client/handoff.ts` |
 | Stage follows the remote | `App.tsx` `StageSync` | built | yes for buttons |
 | Voice navigation on the phone | `voice/VoiceProvider.tsx` `go` | built, **navigates the phone itself** | **no**: "show me PPN" said into the remote takes the phone away from the remote |
 | Captions across devices | `VoiceProvider.tsx` (`publishCaption`, "phone"/"screen") | built | yes |

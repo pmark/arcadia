@@ -36,6 +36,8 @@ export type Command =
   | { kind: "start-plan"; name: string | null; slug: string | null }
   | { kind: "tell"; text: string }
   | { kind: "go"; target: Target }
+  /** "Show it on the big screen", "bring it to my phone", "show it here" (client/handoff.ts): move the current view between paired screens. */
+  | { kind: "move-view"; to: "stage" | "phone" | "here" | "other" }
   /** Open or fold the floating companion (components/Companion.tsx). */
   | { kind: "companion"; open: boolean }
   /** "Ask about this": the open step or task's ask box, else the companion. */
@@ -145,6 +147,9 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(?:earlier|before that|go back further|(?:show |read )?(?:the )?earlier(?: ones| messages)?|older(?: messages)?)$/.test(t)) return { kind: "earlier" };
   if (/^(?:(?:go )?back to(?: the)? room|close(?: the)? thread|leave(?: the)? thread)$/.test(t)) return { kind: "back-to-room" };
   if (/^where (?:did|has) (?:that|it|my message|this) (?:go|gone|end up)$|^where(?:s| is) (?:that|it|my message)(?: gone)?$/.test(t)) return { kind: "where-message" };
+  // Before "move it to <thread>": "move it to the big screen" moves the view, not a message.
+  const moved = moveView(t);
+  if (moved) return moved;
   const move = /^move(?: (?:it|that|this|my message))?(?: (?:to|into)(?: the)?(?: thread)? (.+))?$/.exec(t);
   if (move) return { kind: "move-message", to: move[1]?.trim() || null };
   if (/^(?:new|new thread|(?:put|move) (?:it|that) in a new thread|start a new thread(?: for (?:it|that))?)$/.test(t)) return { kind: "new-thread" };
@@ -239,6 +244,19 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   return { kind: "unknown", text: raw };
 }
 
+const STAGE_WORDS = "(?:big screen|large screen|tv|television|telly|laptop|computer|mac|desktop|monitor|stage)";
+const MOVE_VERB = "(?:show|put|move|send|throw|cast|bring|take|open)";
+const WHAT = "(?: (?:it|this|that|the view|this view|the screen|everything))?";
+
+/** "Show it on the big screen", "on the TV", "bring it to my phone", "bring it here", "show here", "the other screen". */
+function moveView(t: string): Command | null {
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto|up on)(?: the| my)? |(?:on|to)(?: the| my)? )?${STAGE_WORDS}$`).test(t)) return { kind: "move-view", to: "stage" };
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto)(?: the| my)? |(?:on|to)(?: the| my)? )?phone$`).test(t)) return { kind: "move-view", to: "phone" };
+  if (new RegExp(`^${MOVE_VERB}${WHAT}(?: back)? (?:here|to me|over here)$`).test(t)) return { kind: "move-view", to: "here" };
+  if (new RegExp(`^(?:${MOVE_VERB}${WHAT}(?: back)? (?:on|to|onto)(?: the)? )?other screen$|^(?:switch|swap) screens$`).test(t)) return { kind: "move-view", to: "other" };
+  return null;
+}
+
 function place(phrase: string, projects: ProjectName[]): Target | null {
   const p = phrase.replace(/^the /, "");
   if (/^(home|portfolio|everything|all projects|projects|overview|the hall|hall)$/.test(p)) return { kind: "portfolio" };
@@ -266,4 +284,4 @@ export function resolveOption<T extends { id: string; label: string }>(ref: Opti
 }
 
 export const HELP_SENTENCE =
-  "You can say: what needs me. Brief me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";
+  "You can say: what needs me. Brief me. Read the card. Answer A, or option two, then yes. Next card. Go to a project's name. How is a project. Pause, or resume, then undo. Add a task to a project's name, then the task, then yes. Start the plan's name plan, then yes. New project. Tell Rowan, then your message. Open messages, or close messages. Show it on the big screen, or bring it to my phone. Ask about this. Open thread, then its name; read thread; earlier; reply, then your words; back to room. After you send from the room: where did that go; move, or move to a thread's name; new; undo. Stop.";

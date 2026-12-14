@@ -142,9 +142,10 @@ export function createSessionHub(opts: { max?: number; heartbeatMs?: number; now
       if (Number.isFinite(last) && last > 0 && last >= (events[0]?.seq ?? 1) - 1) {
         for (const ev of events) if (ev.seq > last) write(res, ev);
       } else {
-        // A fresh device (or one that fell too far behind) gets the latest focus to start from.
+        // A fresh device (or one that fell too far behind) gets the latest focus to start from:
+        // where things are, never a stale command to move ("Show on big screen", "Bring to phone").
         const focus = [...events].reverse().find((e) => e.kind === "focus");
-        if (focus) write(res, focus);
+        if (focus) write(res, { ...focus, follow: false });
       }
       const client = { res, device: { id: who.device, role: who.role, since: now().toISOString() } };
       clients.add(client);

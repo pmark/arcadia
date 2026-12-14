@@ -3,6 +3,7 @@ import type { DecisionCard } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { useSession } from "../client/session.tsx";
+import { useHandoff } from "../client/handoff.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { earcon } from "../voice/speech.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
@@ -25,6 +26,7 @@ export function Remote() {
   const session = useSession();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const handoff = useHandoff();
 
   // When the stage focuses a Card, the remote holds the same one.
   const theirCard = session?.theirFocus?.focus.cardId ?? null;
@@ -92,6 +94,12 @@ export function Remote() {
           <MicGlyph />
           <span>{voice.listening ? "Listening… tap to stop" : "Tap and talk"}</span>
         </button>
+        {handoff.side === "remote" && session?.live && (
+          // The view and back (two-screen §3.2): the other verb is "Show on big screen", on the place it brings here.
+          <button type="button" className="btn" onClick={() => voice.say(handoff.move("phone"))} disabled={handoff.viewOn === "phone"}>
+            Bring to phone <span aria-hidden="true">↓</span>
+          </button>
+        )}
         <div className="remote-quick">
           <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>
             What's new
