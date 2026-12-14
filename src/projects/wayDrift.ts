@@ -100,9 +100,12 @@ export function mergeWayProjects(...lists: WayProjectRef[][]): WayProjectRef[] {
       const key = canonicalPath(ref.repoPath);
       const first = seen.get(key);
       if (first) {
-        // Keep the other registry's id and name findable, and its slug when it is the engine's.
-        first.aliases = [...new Set([...(first.aliases ?? []), ...(ref.aliases ?? []), ref.projectId, ref.projectName])];
-        if (ref.registry === "engine" && ref.slug) first.slug = ref.slug;
+        // Across registries only: keep the engine's id and name findable, and its slug over the loop's.
+        // Two Projects of one registry on one folder stay as the first one is.
+        if (first.registry === "loop" && ref.registry === "engine") {
+          first.aliases = [...new Set([...(first.aliases ?? []), ...(ref.aliases ?? []), ref.projectId, ref.projectName])];
+          if (ref.slug) first.slug = ref.slug;
+        }
         continue;
       }
       const copy = { ...ref };

@@ -254,4 +254,12 @@ describe("one Way report for the CLI and the Operator app", () => {
     );
     expect(merged).toEqual([expect.objectContaining({ projectId: "ppn", projectName: "PPN", slug: "private-practice-now", aliases: ["prj_1", "Private Practice Now"] })]);
   });
+
+  it("keeps the first of two engine Projects on one folder as it is", () => {
+    const merged = mergeWayProjects([
+      { projectId: "a", projectName: "A", repoPath: "/tmp", slug: "a", registry: "engine" },
+      { projectId: "b", projectName: "B", repoPath: "/tmp", slug: "b", registry: "engine" }
+    ]);
+    expect(merged).toEqual([{ projectId: "a", projectName: "A", repoPath: "/tmp", slug: "a", registry: "engine" }]);
+  });
 });
