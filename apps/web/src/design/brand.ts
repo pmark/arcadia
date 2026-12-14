@@ -148,7 +148,7 @@ export function brandStyle(brand: Brand | null): Record<string, string> | undefi
 }
 
 /** Status hues (light scheme) the build warns about when an accent sits near one. */
-const STATUS_HUES: Record<string, string> = {
+export const STATUS_HUES: Record<string, string> = {
   done: "#1f9d5a",
   working: "#2f7fd8",
   attention: "#b5750a",

@@ -4,7 +4,8 @@
  * metadata, so the two can't drift.
  */
 import { checkThreadInput } from "./threads.ts";
-import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch } from "./operator.ts";
+import { markIssue } from "./newProject.ts";
+import { DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch } from "./operator.ts";
 
 type Params = Record<string, string>;
 
@@ -365,6 +366,18 @@ export const ROUTES = {
       }
       if (!input.repoPath && !input.memoryIndex) throw new OperatorError("invalid", "Give repoPath or memoryIndex");
       return s.moveProject(p(pr, "slug"), input);
+    }
+  },
+  setTheme: {
+    method: "POST",
+    path: "/projects/:slug/theme",
+    call: (s, pr, _q, b) => {
+      if (!s.setTheme) throw new OperatorError("unavailable", SETTINGS_OFF);
+      const body = (b ?? {}) as Record<string, unknown>;
+      const { accent, mark } = body;
+      if (typeof accent !== "string" || !/^#[0-9a-f]{6}$/i.test(accent)) throw new OperatorError("invalid", "accent must be a #rrggbb colour");
+      if (typeof mark !== "string" || mark.length > 32 || (mark !== DRAWN_MARK && markIssue(mark) !== null)) throw new OperatorError("invalid", `mark must be one emoji, empty, or "${DRAWN_MARK}"`);
+      return s.setTheme(p(pr, "slug"), { accent, mark });
     }
   },
   folders: {

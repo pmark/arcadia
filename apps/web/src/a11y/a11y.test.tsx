@@ -183,6 +183,7 @@ const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/p/ppn/settings" },
   { hash: "#/p/ppn/settings/caps/starts" },
   { hash: "#/p/ppn/settings/push" },
+  { hash: "#/p/ppn/settings/look" },
   { hash: "#/settings" },
   { hash: "#/settings/push/ntfy" },
   { hash: "#/settings/autopilot" },
