@@ -1,23 +1,26 @@
 ---
 type: north_star
-target: Production runs for long unattended stretches
+target: The portfolio ships and earns every week on under an hour a day of the operator's time
 project: arcadia
-why: 'The operator plans a day at a time: planning and design fill an approved queue; work that needs his merge runs in the day lane and reaches him in batches, and autonomous work runs in the night lane. Every Project is built faster as the hours between operator-needed stops grow and no night is empty. Unattended-run reliability breaks ties.'
-looks_like: "Each night production runs the night lane's approved work with no operator step; each day the day lane's pull requests reach him in batches; the 8 AM report shows the hours between operator-needed stops rising and no empty night."
-updated: 2026-11-20
+why: "Money and calm are what the operator wants. Unattended hours measured the engine, not the result: the engine is paused, headless runs may be metered, and the model vendors now bundle remote control, push, scheduling and voice. No vendor optimizes one maker's shipped, paid outcomes across a portfolio. Operator minutes per shipped change break ties."
+looks_like: "The Focus Board shows each week's releases and client deliveries across PPN, MIDI Opener and Number Trek, each tied to a customer or revenue number. The operator steers in under an hour a day, mostly by phone. Martin and two other makers do the same without his help, and some of them pay."
+updated: 2026-12-13
 gates:
-  - id: merges-without-a-person-under-checked-conditions
-    title: Merges happen without a person under checked conditions
-    action: plan/draft-an-inactive-plan-of-five-bounded-actions-that-keep-unattended-production#worker-applies-standing-merge-conditions
-  - id: one-failure-never-ends-the-night
-    title: One failure never ends the night
-    action: plan/draft-an-inactive-plan-of-five-bounded-actions-that-keep-unattended-production#park-and-continue
-  - id: both-lanes-filled-across-approved-plans
-    title: Both lanes are filled across approved Plans
-    action: plan/draft-an-inactive-plan-of-five-bounded-actions-that-keep-unattended-production#queue-approved-plans-and-start-the-next
-  - id: every-overnight-merge-reverified
-    title: Every overnight merge is reverified at 8 AM
-    action: plan/draft-an-inactive-plan-of-five-bounded-actions-that-keep-unattended-production#verify-overnight-merges-at-8am
+  - id: beats-a-claude-project
+    title: Arcadia matches or beats a Claude Project on the operator's real work
+    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#beta-side-by-side
+  - id: merged-means-shipped
+    title: Merged work reaches users from the app through an Allow card
+    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#beta-merged-means-shipped
+  - id: ppn-site-through-arcadia
+    title: A paid PPN site (payment recorded) is delivered through Arcadia in eight operator hours or fewer
+    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#ppn-delivery-template
+  - id: outside-makers-stay
+    title: Martin keeps using it for a month (two strangers follow once the beta opens wider)
+    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#martins-month
+  - id: strangers-pay
+    title: At least three distinct non-friend payers pay for one named outcome before any paid tier is built
+    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#strangers-pay-test
 ---
 
 # Arcadia North Star
@@ -31,58 +34,68 @@ the `north_star` type yet and would report this file as a schema error in
 Arcadia's own repository. `support-per-project-north-star` should register the
 type and restore the marker.
 
+## Right now
+
+The operator, 2026-12-13, 3:47 PM Pacific: "our exclusive focus should be on
+releasing the Operator app to beta testers by next Friday." The first two
+gates are also the beta's gates. Everything else in the plan waits until the
+beta ships on Friday 2026-12-18. The plan is
+[`docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md`](docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md).
+
 ## Why this target, and why now
 
-Every Plan in every Project goes faster as production runs longer without an
-operator-needed stop. The order of work toward that is in `docs/roadmap.md`,
-and how planning ranks and fills the two lanes is in `docs/planning-process.md`.
+The operator asked how Arcadia makes money, and then asked Mira (Investigator)
+for the most realistic conclusions. Those conclusions, the evidence and the
+experiments that could change them are in the ongoing study
+[`docs/strategy/studies/how-arcadia-makes-money.md`](docs/strategy/studies/how-arcadia-makes-money.md).
+In short:
+
+- Running coding agents is now free (T3 Code, Orca) or bundled by the vendors
+  (Claude Code's remote control, scheduled tasks, channels and voice; Codex in
+  the ChatGPT app). Arcadia shouldn't compete there.
+- The realistic money over the next 12 months is the portfolio (PPN first),
+  with Arcadia as the engine behind it. Arcadia stays free and open.
+- Arcadia's best kernel is a single step list shared by agents and the
+  operator. So far it is proven only for him.
+
+So the target measures shipped, paid outcomes and the operator's time, not
+unattended hours.
 
 ## The larger vision this serves
 
-On 2026-12-02 the operator logged what he wants Arcadia to become, as current
-thinking: a project partner you simply talk to, through one friendly front door
-(Relay), that turns ideas, problems and outcomes into something real, early and
-continuously, and keeps improving it with you, first for him and later for
-friends, colleagues and children. The text is
-[`docs/strategy/arcadia-vision.md`](docs/strategy/arcadia-vision.md).
-
-This target stays as written, and the vision blends with it instead of
-replacing it. Long unattended stretches are the engine that vision runs on: a
-full queue of ideas helps no one if the engine behind it is not reliable. The
-operator said unattended production "has not yet crossed the critical threshold
-of acceptance to support that vision", that a reduced version "is still
-acceptable, or possibly even better", and that the vision will change as real
-usage teaches us more. So the vision is a direction, not a claim about what
-works today. The operator's order of 2026-12-02 stands: Workspace and
-Relay (the operator interface, not the coordinator handoff relay) rank below
-Production engine work and must not slow it. That restates the existing
-production-first order and changes no current Plan ranking. The vision grants
-no authority and changes no gate.
+The vision in [`docs/strategy/arcadia-vision.md`](docs/strategy/arcadia-vision.md)
+still stands as direction: a project partner you simply talk to, that turns
+ideas into something real and keeps improving it with you. UX stays the
+differentiator ([`docs/design/UX-VISION.md`](docs/design/UX-VISION.md)).
+Full access for blind users is no longer a goal (the operator, 2026-12-13).
+What stays is a mostly hands-free voice mode, so the operator can keep a
+development flow going away from the screen. Accessible output still earns
+money where the buyer needs it (for example, accessible sites for PPN's clients).
 
 ## Measures
 
-Hours between operator-needed stops, read from the 8 AM report, and empty
-nights per week; the target is zero empty nights.
-
-## History
-
-The one-click whole-Plan goal was retired as superseded on 2026-11-18 ("what we
-have is better ... There's a big process of planning and design that creates a
-queue of work. Right now we're doing it a day at a time, and that seems good.").
-On 2026-11-19 the operator made long unattended stretches the target, with day
-and night lanes. On 2026-12-02 he logged a broader vision as current thinking
-and asked that this North Star stay in alignment with it (see "The larger
-vision this serves"); the target above did not change.
+- operator minutes per shipped change
+- releases and deliveries per week
+- portfolio revenue per month
+- weekly active outside makers
+- paying strangers
 
 ## The gates
 
 Each gate takes its status from the Action it names, so this list never needs
-maintaining by hand.
+maintaining by hand. Each gate's thresholds are that Action's acceptance
+criteria.
 
-`docs/managed-production-readiness.md` carries the derivation behind this list.
-It is re-derived whenever a gate moves.
+## History
 
-## After the target
-
-Plan G comes next, then the host-coordinators Plan, then concurrency behind
-Decisions 0066 and 0071.
+- **2026-11-18:** The one-click whole-Plan goal was retired as superseded.
+- **2026-11-19:** The operator made "production runs for long unattended
+  stretches" the target, with day and night lanes and four gates (merges
+  without a person, one failure never ends the night, both lanes filled,
+  overnight merges reverified at 8 AM). Those gates' Actions live in
+  `plan/draft-an-inactive-plan-of-five-bounded-actions-that-keep-unattended-production`.
+- **2026-12-02:** He logged the broader vision as current thinking.
+- **2026-12-10:** He paused engine work indefinitely (`docs/strategy/current.md`).
+- **2026-12-13:** He asked for the North Star to be updated from the
+  monetization study. The unattended-stretches target was replaced by the one
+  above. The engine's records stay as they are, paused, not deleted.
