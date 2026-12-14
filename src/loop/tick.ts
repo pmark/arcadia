@@ -684,6 +684,8 @@ function askToStartDrafts(deps: TickDeps, project: LoopProject, at: Date): boole
 
 function closeStale(file: CardsFile, project: LoopProject, keep: string | null, at: Date): void {
   for (const stale of staleMomentumCards(file, project, keep)) {
+    // Retire the key too: a quiet close is no answer, so the same drafts are asked again the next time the Project runs dry.
+    stale.questionKey = `${stale.questionKey}:closed:${at.toISOString()}`;
     stale.answer = { optionId: null, note: "The drafted plans changed or work resumed, so this question no longer applies.", answeredAt: at.toISOString(), by: "arcadia" };
   }
 }

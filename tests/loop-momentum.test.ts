@@ -105,6 +105,19 @@ describe("the momentum keeper", () => {
     expect(api.getProject("arc").plans[1].status).toBe("draft");
   });
 
+  it("asks again about the same drafts after a quiet close, when the Project runs dry again", async () => {
+    const { api, tick, draft, momentumCards } = setup();
+    draft("First");
+    await tick();
+    // Paused, the Project isn't dry: the open card closes quietly. Resumed, it is dry again with the same drafts.
+    api.updateSettings("arc", { paused: true });
+    await tick();
+    expect(momentumCards()[0].answer).toMatchObject({ by: "arcadia" });
+    api.updateSettings("arc", { paused: false });
+    await tick();
+    expect(momentumCards().filter((c) => c.answer === null)).toHaveLength(1);
+  });
+
   it("asks nothing while work runs, when no draft is ready, or with ARCADIA_MOMENTUM=0", async () => {
     const off = setup({ ARCADIA_LOOP: "1", ARCADIA_MOMENTUM: "0" });
     off.draft("First");
