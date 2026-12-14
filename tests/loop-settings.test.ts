@@ -146,6 +146,43 @@ describe("setTheme for the Look row", () => {
     expect(themeOf(repo).$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" });
   });
 
+  it("changes only the accent, tint colour, mark and name, keeping every other token in the file", () => {
+    const { api, repo } = setup();
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const hand = {
+      $schema: "https://example.com/tokens.json",
+      $extensions: { "com.arcadia.brand": { scope: "project", mark: "🌿", name: "PPN" }, "com.example.other": { keep: true } },
+      color: {
+        $type: "color",
+        brand: { accent: { $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#102443" } }, tint: { $value: { hex: "#102443", alpha: 0.03 } }, deep: { $value: { hex: "#000000" } } },
+        surface: { $value: { hex: "#ffffff" } }
+      },
+      spacing: { unit: { $value: "4px" } }
+    };
+    writeFileSync(path.join(repo, "docs", "design", "theme.json"), JSON.stringify(hand));
+    api.setTheme("ppn", { accent: "#a43fa0", mark: "🚀" });
+    const after = themeOf(repo);
+    expect(after.$schema).toBe(hand.$schema);
+    expect(after.spacing).toEqual(hand.spacing);
+    expect(after.color.surface).toEqual(hand.color.surface);
+    expect(after.color.brand.deep).toEqual(hand.color.brand.deep);
+    expect(after.$extensions["com.example.other"]).toEqual({ keep: true });
+    expect(after.color.brand.accent.$value.hex).toBe("#a43fa0");
+    expect(after.color.brand.tint.$value).toMatchObject({ hex: "#a43fa0", alpha: 0.03 });
+    expect(after.$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "🚀", name: "Private Practice Now" });
+  });
+
+  it("refuses to overwrite a theme.json it can't read, and leaves it as it was", () => {
+    const { api, repo } = setup();
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const file = path.join(repo, "docs", "design", "theme.json");
+    for (const broken of ["{ not json", "[1, 2]", "null"]) {
+      writeFileSync(file, broken);
+      expect(() => api.setTheme("ppn", { accent: "#a43fa0", mark: "" })).toThrow(/isn't a readable theme/);
+      expect(readFileSync(file, "utf8")).toBe(broken);
+    }
+  });
+
   it("refuses the drawn mark for a room that has none", () => {
     const { api } = setup();
     expect(() => api.setTheme("ppn", { accent: "#2f6f8f", mark: "drawn" })).toThrow(/no drawn mark/);

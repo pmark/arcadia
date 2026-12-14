@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
 import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
-import { writeProjectLook } from "../../../src/loop/newProject.ts";
-import type { DecisionCard, LoopProject } from "../src/contract/operator.ts";
+import { DRAWN_MARK as HOST_DRAWN_MARK, writeProjectLook } from "../../../src/loop/newProject.ts";
+import { DRAWN_MARK, type DecisionCard, type LoopProject } from "../src/contract/operator.ts";
 
 /** A LoopApi stand-in with the loop's error style (plain Error messages). */
 function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards: DecisionCard[] } {
@@ -153,6 +153,8 @@ describe("loop source", () => {
       for (const bad of [{ accent: "purple", mark: "" }, { accent: "#a43fa0" }, { accent: "#a43fa0", mark: "ab" }]) {
         await expect(app.setTheme!("ppn", bad as never)).rejects.toMatchObject({ code: "invalid" });
       }
+      // The app and the loop spell "the room's drawn mark" the same way.
+      expect(DRAWN_MARK).toBe(HOST_DRAWN_MARK);
     } finally {
       server.close();
     }

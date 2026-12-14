@@ -368,24 +368,36 @@ export function writeProjectLook(folder: string, look: ProjectLook, name: string
   if (link) throw new Error(link);
   const old = readTheme(folder);
   const file = path.join(folder, "docs", "design", "theme.json");
-  type ThemeJson = { $description?: unknown; $extensions?: Record<string, unknown>; color?: { brand?: { tint?: { $value?: { alpha?: unknown } } } } };
+  type Token = { $value?: Record<string, unknown> };
+  type ThemeJson = { $extensions?: Record<string, unknown>; color?: { brand?: { accent?: Token; tint?: Token } } };
   let existing: ThemeJson | null = null;
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (parsed && typeof parsed === "object") existing = parsed;
-  } catch {
-    /* no file yet, or not JSON: start from New project's theme */
+  if (existsSync(file)) {
+    // A theme that is there but unreadable is the operator's to repair: overwriting it would lose it, with nothing to undo.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("docs/design/theme.json isn't a readable theme; fix or remove it, then save again.");
+    existing = parsed;
   }
   const ext = (existing?.$extensions?.["com.arcadia.brand"] ?? {}) as Record<string, unknown>;
   const svg = (v: unknown): string | null => (typeof v === "string" && v.endsWith(".svg") ? v : null);
   const drawn = svg(ext.mark) ?? svg(ext.drawnMark);
   if (mark === DRAWN_MARK && !drawn) throw new Error("This room has no drawn mark; pick an emoji or the first letter.");
-  const alpha = existing?.color?.brand?.tint?.$value?.alpha;
-  // A theme that had no tint keeps none; a new file starts with New project's.
-  const tint = typeof alpha === "number" && alpha >= 0 ? Math.min(0.08, alpha) : existing ? undefined : THEME_TINT;
-  const next = JSON.parse(themeFile({ accent, mark: "", name, tint: tint ?? THEME_TINT })) as Required<ThemeJson> & { color: { brand: Record<string, unknown> } };
-  if (tint === undefined) delete next.color.brand.tint;
-  if (existing && typeof existing.$description === "string") next.$description = existing.$description;
+  const fresh = JSON.parse(themeFile({ accent, mark: "", name, tint: THEME_TINT })) as Required<ThemeJson> & { color: { brand: { accent: Token; tint: Token } } };
+  // An existing theme is changed in place: only the accent, the tint's colour (its alpha capped at 0.08, or no tint if it had none), the mark and the name.
+  const next = (existing ? structuredClone(existing) : fresh) as ThemeJson & { color: { brand: { accent?: Token; tint?: Token } } };
+  if (existing) {
+    next.color = { $type: "color", ...next.color, brand: { ...next.color?.brand } } as typeof next.color;
+    next.color.brand.accent = { ...next.color.brand.accent, $value: fresh.color.brand.accent.$value };
+    const tint = next.color.brand.tint;
+    if (tint) {
+      const alpha = tint.$value?.alpha;
+      tint.$value = { ...fresh.color.brand.tint.$value, alpha: typeof alpha === "number" && alpha >= 0 ? Math.min(0.08, alpha) : THEME_TINT };
+    }
+  }
   const { mark: _mark, drawnMark: _drawn, ...kept } = ext;
   next.$extensions = {
     ...existing?.$extensions,
