@@ -78,6 +78,20 @@ export function asksDirOf(runDir: string): string {
 }
 
 /**
+ * How long Claude Code waits on one `ask` call, in ms: the server's own wait
+ * plus ten minutes, so the server always answers first (no answer in time is
+ * a no the worker can act on). The server is silent while the operator
+ * decides, and Claude Code aborts a silent stdio tool call after 30 minutes
+ * unless the server's "timeout" is longer: it raises that idle limit and the
+ * call's total limit together. Without it, a card unanswered for 30 minutes
+ * was dropped and its command never ran.
+ */
+export function permitCallTimeoutMs(wait: string | undefined): number {
+  const minutes = wait && /^\d{1,4}$/.test(wait) && Number.parseInt(wait, 10) > 0 ? Number.parseInt(wait, 10) : DEFAULT_PERMIT_WAIT_MINUTES;
+  return (minutes + 10) * 60_000;
+}
+
+/**
  * Writes <run folder>/mcp.json for one worker and returns the extra Claude
  * Code flags that route its permission prompts to the server. Empty when the
  * server script can't be found, so a worker still starts (and is refused
@@ -93,7 +107,7 @@ export function permitFlags(runDir: string, env: NodeJS.ProcessEnv = process.env
   if (wait && /^\d{1,4}$/.test(wait)) serverEnv[PERMIT_WAIT_ENV] = wait;
   // A question never outlives the run's backstop: it is a no by then, not a killed worker.
   if (deadline) serverEnv.ARCADIA_PERMIT_DEADLINE = deadline.toISOString();
-  const config = { mcpServers: { [PERMIT_SERVER_NAME]: { type: "stdio", command: nodePath, args: [server], env: serverEnv } } };
+  const config = { mcpServers: { [PERMIT_SERVER_NAME]: { type: "stdio", command: nodePath, args: [server], env: serverEnv, timeout: permitCallTimeoutMs(wait) } } };
   const file = path.join(runDir, "mcp.json");
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   return ["--mcp-config", file, "--permission-prompt-tool", PERMIT_TOOL];

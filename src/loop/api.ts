@@ -361,6 +361,21 @@ export class LoopApi {
     return this.mutate(slug, (project) => draftPlan(project, input, this.clock()));
   }
 
+  /**
+   * Sets which part of the project a plan works on (creating the module if
+   * new), or none. Plans on different parts run side by side; a plan with no
+   * part waits for every other running plan (model.ts planInTheWay).
+   */
+  setPlanModule(slug: string, planId: string, module: string | null): LoopPlan {
+    return this.mutate(slug, (project) => {
+      const plan = requirePlan(project, planId);
+      if (plan.status === "done") throw new Error(`"${plan.title}" is done; its part no longer matters.`);
+      plan.moduleId = resolveModule(project, module, true)?.id ?? null;
+      plan.updatedAt = this.clock().toISOString();
+      return plan;
+    });
+  }
+
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
     return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));

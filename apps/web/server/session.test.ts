@@ -132,6 +132,13 @@ describe("shared session", () => {
     expect(checkSessionInput({ kind: "focus", device: "x", role: "remote", focus, follow: true, held: "yes" })).toEqual({ kind: "focus", device: "x", role: "remote", focus, follow: true });
   });
 
+  it("carries speak on a said caption only: the phone asks its big screen to read a reply aloud", () => {
+    const said = { kind: "caption", device: "x", role: "remote", who: "said", text: "Showing PPN." } as const;
+    expect(checkSessionInput({ ...said, speak: true })).toEqual({ ...said, speak: true });
+    expect(checkSessionInput({ ...said, speak: "yes" })).toEqual(said);
+    expect(checkSessionInput({ ...said, who: "heard", speak: true })).toEqual({ ...said, who: "heard" });
+  });
+
   it("rejects bad input", async () => {
     expect(checkSessionInput({ kind: "focus", device: "x", role: "stage", focus: { hash: "javascript:alert(1)", cardId: null, label: "" } })).toMatch(/app route/);
     expect(checkSessionInput({ kind: "caption", device: "../etc", role: "stage", who: "said", text: "hi" })).toMatch(/device/);

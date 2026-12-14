@@ -40,8 +40,9 @@ Audit of `apps/web` at `e9edbd42a`.
 | Joining | open the app on any device on the tailnet | built | **no pairing**: there's no step and no list of paired devices, and with two stages it's ambiguous |
 | Remote view: Talk, What's new, Read card, card pager, "Show on big screen", a list of places | `views/Remote.tsx` | built | yes (slice 3): "Show on big screen" from any place on a paired phone, "Bring to phone" from the remote or the big screen, the held stage with "Show here", and the same verbs spoken ("show it on the big screen", "bring it to my phone", "show it here"); `client/handoff.ts` |
 | Stage follows the remote | `App.tsx` `StageSync` | built | yes for buttons |
-| Voice navigation on the phone | `voice/VoiceProvider.tsx` `go` | built, **navigates the phone itself** | **no**: "show me PPN" said into the remote takes the phone away from the remote |
+| Voice navigation on the phone | `voice/VoiceProvider.tsx` `go` | built | yes (the phone as the mic): on a paired remote the Talk button is push-to-talk (hold, speak, let go; a tap latches), what it heard is captioned on the session, and "show me PPN", "go to the portfolio" and "open plans" or "docs" move the big screen while the phone stays the remote. Commands about "here" (tell, open plans) mean the room on the big screen. Not yet: point phrases, `targets`, and waiting for the stage to confirm before the reply (§3.4 Latency) |
 | Captions across devices | `VoiceProvider.tsx` (`publishCaption`, "phone"/"screen") | built | yes |
+| Where replies are read aloud | `views/Remote.tsx` "Read replies aloud on": this phone (default) or the paired big screen; a `said` caption with `speak: true` asks the big screen to read it, and it reads only its own paired phone's | built | yes: replies are read on the phone while the chosen big screen isn't connected |
 | Tailnet-only reach | `install.sh` `setup_tailscale`: `tailscale serve --https`, never `funnel`; app binds `127.0.0.1`; `ARCADIA_ALLOW_HOSTS` holds the tailnet name; `hostAllowed` refuses other Host headers | built | yes, but nothing tests that it stays that way |
 
 ## 3. Choices made

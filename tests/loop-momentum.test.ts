@@ -137,3 +137,23 @@ describe("the momentum keeper", () => {
     expect(empty.momentumCards()).toHaveLength(0);
   });
 });
+
+describe("a plan's part of the project", () => {
+  it("lets plans on different parts run side by side, and none clears it", async () => {
+    const { api, launcher, tick, draft } = setup();
+    const a = draft("Zen");
+    const b = draft("Library");
+    api.setPlanStatus("arc", a.id, "approved");
+    api.setPlanStatus("arc", b.id, "approved");
+    await tick();
+    await tick();
+    // No part: the second plan waits for the first.
+    expect(launcher.started).toHaveLength(1);
+    api.setPlanModule("arc", a.id, "zen");
+    api.setPlanModule("arc", b.id, "library");
+    await tick();
+    expect(launcher.started.map((request) => request.plan.id)).toEqual([a.id, b.id]);
+    expect(api.setPlanModule("arc", b.id, null).moduleId).toBeNull();
+    expect(api.getProject("arc").modules.map((m) => m.id)).toEqual(["zen", "library"]);
+  });
+});

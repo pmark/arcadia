@@ -156,6 +156,23 @@ describe("permit flags", () => {
     expect(permitFlags(tempDir(), { ARCADIA_WORKER_ASKS: "0" })).toEqual([]);
   });
 
+  it("lets a card wait past Claude Code's 30-minute idle abort, and the server still answers first", () => {
+    const timeoutOf = (env: NodeJS.ProcessEnv): number => {
+      const run = tempDir();
+      permitFlags(run, env, "/usr/bin/node");
+      return (JSON.parse(readFileSync(path.join(run, "mcp.json"), "utf8")) as { mcpServers: { arcadia: { timeout: number } } }).mcpServers.arcadia.timeout;
+    };
+    // Default 240-minute wait: well past the 1,800,000 ms stdio idle default, ten minutes past the server's own no.
+    expect(timeoutOf({})).toBe(250 * 60_000);
+    expect(timeoutOf({})).toBeGreaterThan(30 * 60_000);
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "45" })).toBe(55 * 60_000);
+    // A wait the server ignores is ignored here too.
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "0" })).toBe(250 * 60_000);
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "x" })).toBe(250 * 60_000);
+    // Claude Code caps a server timeout at 2^31 - 1 ms; the largest wait stays under it.
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "9999" })).toBeLessThan(2 ** 31 - 1);
+  });
+
   it("words the question plainly and offers always only where it can be scoped", () => {
     expect(describeAsk("Bash", { command: "FOO=1 curl -s x" }).action).toBe("run curl");
     expect(describeAsk("WebFetch", { url: "https://dash.cloudflare.com/x" }).action).toBe("open dash.cloudflare.com");

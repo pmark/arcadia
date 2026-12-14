@@ -265,6 +265,12 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`Plan ${plan.id} is ${plan.status}.`]);
     })());
 
+  common(loop.command("module <slug> <planId> <module>").description("Set the part of the project a plan works on (none to clear); plans on different parts run side by side"))
+    .action((slug: string, planId: string, module: string, options: Opts) => run(() => {
+      const plan = api(options).setPlanModule(slug, planId, module === "none" ? null : module);
+      print(options, plan, () => [`Plan ${plan.id} works on ${plan.moduleId ?? "no single part (it waits for other running plans)"}.`]);
+    })());
+
   common(loop.command("task <slug> <planId> <title>").description("Add a task with criteria to a plan")
     .requiredOption("--accept <criterion...>", "Acceptance criteria").option("--persona <persona>").option("--after <taskId...>")
     .option("--size <size>", "T-shirt size: XS, S, M, L or XL"))
