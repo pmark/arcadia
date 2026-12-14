@@ -32,6 +32,8 @@ import {
   type LoopProposal,
   type LoopSettings,
   type LoopSwitch,
+  type PortfolioSettings,
+  type PortfolioSettingsPatch,
   loopSwitchLine,
   type LoopTask,
   type OperatorSource,
@@ -103,6 +105,9 @@ export interface LoopApiLike {
   reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
+  updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   switches?(): { enabled: boolean; killed: boolean; flag: boolean };
   setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
@@ -489,6 +494,17 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const { repoPath, memoryIndex } = api.moveProject(slug, input);
         return { repoPath, memoryIndex };
       }),
+    // The portfolio's Settings: Autopilot keeps its own switch, so its copy here is left out.
+    portfolioSettings: () =>
+      Promise.resolve().then(() => {
+        if (!api.portfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OLD);
+        return portfolioView(guard(() => api.portfolioSettings!()));
+      }),
+    updatePortfolioSettings: (patch) =>
+      Promise.resolve().then(() => {
+        if (!api.updatePortfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OLD);
+        return portfolioView(guard(() => api.updatePortfolioSettings!(patch)));
+      }),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);
@@ -722,6 +738,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
 /** Maps LoopApi's plain Errors onto the API's codes. */
 const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia checkout.";
+
+const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
+
+function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
+  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem } = settings;
+  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem };
+}
 
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {
   const state = { enabled: s.enabled, killed: s.killed, flag: s.flag };

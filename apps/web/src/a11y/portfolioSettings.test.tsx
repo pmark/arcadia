@@ -1,0 +1,179 @@
+/**
+ * The portfolio's Settings view (docs/design/settings/README.md §4.2, §5):
+ * the settings every project shares show and save through the host's loop
+ * (updatePortfolioSettings), each row has its own link, and other screens
+ * (Projects, a project's Settings, a refusal naming a rail) link to them.
+ */
+import "./dom.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { App } from "../App.tsx";
+import { SourceProvider } from "../client/data.tsx";
+import { createFixtureSource } from "../fixtures/source.ts";
+import type { OperatorSource } from "../contract/operator.ts";
+import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, rowDomId, settingsHref } from "../design/settingsRows.ts";
+import { PORTFOLIO_LABEL } from "../views/PortfolioSettings.tsx";
+import { SettingsFix } from "../components/SettingsFix.tsx";
+
+let root: Root | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+});
+
+const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await tick();
+};
+
+async function draw(source: OperatorSource, hash: string) {
+  act(() => root?.unmount());
+  document.body.innerHTML = '<div id="root"></div>';
+  window.location.hash = hash;
+  root = createRoot(document.getElementById("root")!);
+  await act(async () => {
+    root!.render(
+      <SourceProvider source={source} pollMs={0}>
+        <App labs />
+      </SourceProvider>
+    );
+  });
+  await settle();
+}
+
+const row = (id: string) => document.getElementById(rowDomId(id))!;
+const line = (id: string) => row(id).querySelector<HTMLButtonElement>(".settings-line")!;
+const click = (el: Element) => act(() => (el as HTMLElement).click());
+function type(el: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** Save, read the change back, then Yes. Returns the read-back lines. */
+async function saveRow(id: string): Promise<string[]> {
+  const body = row(id);
+  click([...body.querySelectorAll<HTMLButtonElement>("button[type=submit]")].find((b) => b.textContent === "Save")!);
+  await tick();
+  const lines = [...body.querySelectorAll(".settings-readback li")].map((li) => li.textContent ?? "");
+  const yes = body.querySelector<HTMLButtonElement>("[data-confirm]");
+  expect(yes).toBeTruthy();
+  click(yes!);
+  await settle();
+  return lines;
+}
+
+describe("the portfolio's Settings view", () => {
+  it("shows every shared row closed, each with its value", async () => {
+    const source = createFixtureSource();
+    await draw(source, "#/settings");
+    expect(document.querySelector("h1")?.textContent).toBe("Settings shared by every project");
+    for (const id of PORTFOLIO_ROWS) {
+      expect(line(id).getAttribute("aria-expanded")).toBe("false");
+      expect(line(id).textContent).toContain(PORTFOLIO_LABEL[id]);
+    }
+    expect(line("autopilot").textContent).toContain("Off");
+    expect(line("push").textContent).toContain("ntfy off · Discord on · Pushover off");
+    expect(line("digest").textContent).toContain("once an hour");
+    expect(line("app-link").textContent).toContain("Not set");
+    expect(line("digest").textContent).toBe("Ping at most, once an hour, shared by every project.");
+  });
+
+  it("gives every row and field its own link, which opens that row and focuses that field", async () => {
+    const source = createFixtureSource();
+    for (const id of PORTFOLIO_ROWS) {
+      await draw(source, portfolioSettingsHref(id));
+      expect(line(id).getAttribute("aria-expanded")).toBe("true");
+      for (const other of PORTFOLIO_ROWS.filter((o) => o !== id)) expect(line(other).getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement?.id).toBe(fieldDomId(id, PORTFOLIO_FIELDS[id][0]));
+      expect(row(id).querySelector(".settings-link")!.getAttribute("href")).toBe(portfolioSettingsHref(id));
+    }
+    await draw(source, portfolioSettingsHref("push", "discord"));
+    expect(document.activeElement?.id).toBe(fieldDomId("push", "discord"));
+    await draw(source, "#/settings/colour");
+    expect(document.querySelector(".settings-gone")?.textContent).toBe("That setting isn't here any more.");
+  });
+
+  it("saves the digest window, the app address and the channels through updatePortfolioSettings, with Undo", async () => {
+    const source = createFixtureSource();
+    const update = vi.spyOn(source, "updatePortfolioSettings");
+
+    await draw(source, portfolioSettingsHref("digest"));
+    click([...row("digest").querySelectorAll<HTMLInputElement>("input[type=radio]")].find((r) => r.parentElement?.textContent?.includes("every 4 hours"))!);
+    expect(await saveRow("digest")).toEqual(["Ping at most: once an hour → once every 4 hours"]);
+    expect(update).toHaveBeenLastCalledWith({ digestEveryMinutes: 240 });
+    expect(line("digest").textContent).toContain("once every 4 hours");
+    click([...row("digest").querySelectorAll("button")].find((b) => b.textContent === "Undo")!);
+    await settle();
+    expect(update).toHaveBeenLastCalledWith({ digestEveryMinutes: 60 });
+    expect((await source.portfolioSettings!()).digestEveryMinutes).toBe(60);
+
+    await draw(source, portfolioSettingsHref("app-link"));
+    type(document.getElementById(fieldDomId("app-link", "url")) as HTMLInputElement, "http://arcadia.local:5173");
+    expect(await saveRow("app-link")).toEqual(["App address: none → http://arcadia.local:5173"]);
+    expect(update).toHaveBeenLastCalledWith({ appUrl: "http://arcadia.local:5173" });
+    expect(line("app-link").textContent).toContain("http://arcadia.local:5173");
+
+    await draw(source, portfolioSettingsHref("push", "ntfy"));
+    click(document.getElementById(fieldDomId("push", "ntfy"))!);
+    click(document.getElementById(fieldDomId("push", "discord"))!);
+    expect(await saveRow("push")).toEqual(["ntfy: off → on", "Discord: on → off"]);
+    expect(update).toHaveBeenLastCalledWith({ ntfy: { enabled: true }, discord: { enabled: false } });
+    // Turning ntfy on with no topic picks one on the host.
+    expect((await source.portfolioSettings!()).push.ntfy.topic).toBeTruthy();
+    expect(line("push").textContent).toContain("ntfy on · Discord off · Pushover off");
+  });
+
+  it("refuses in the row what the host refuses, and never asks for a key", async () => {
+    const source = createFixtureSource();
+    await draw(source, portfolioSettingsHref("push", "pushover"));
+    expect(row("push").textContent).toContain("Key missing ✕. Add ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN to");
+    expect(row("push").querySelector("input[type=password]")).toBeNull();
+    click(document.getElementById(fieldDomId("push", "pushover"))!);
+    click([...row("push").querySelectorAll<HTMLButtonElement>("button[type=submit]")].find((b) => b.textContent === "Save")!);
+    await tick();
+    click(row("push").querySelector("[data-confirm]")!);
+    await settle();
+    expect(row("push").querySelector("[role=alert]")?.textContent).toMatch(/Pushover needs ARCADIA_PUSHOVER_USER/);
+    expect((await source.portfolioSettings!()).push.pushover.enabled).toBe(false);
+  });
+});
+
+describe("links to Settings from other screens", () => {
+  it("Projects links to the shared settings", async () => {
+    await draw(createFixtureSource(), "#/projects");
+    expect(document.querySelector<HTMLAnchorElement>("a.settings-home")?.getAttribute("href")).toBe("#/settings");
+  });
+
+  it("a project's Settings links up to the shared settings, and its push row to the channels", async () => {
+    await draw(createFixtureSource(), settingsHref("ppn", "push"));
+    expect(document.querySelector<HTMLAnchorElement>("a.settings-shared")?.getAttribute("href")).toBe("#/settings");
+    const hrefs = [...row("push").querySelectorAll<HTMLAnchorElement>("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("#/settings/push");
+  });
+
+  it("a refusal naming a rail links to the one row that changes it", async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    await act(async () => root!.render(<SettingsFix slug="number-trek" message="daily cap reached (12 of 12 starts)" />));
+    const link = document.querySelector<HTMLAnchorElement>("a.settings-fix")!;
+    expect(link.getAttribute("href")).toBe("#/p/number-trek/settings/caps/starts");
+    expect(link.textContent).toContain("Change the daily cap");
+    await act(async () => root!.render(<SettingsFix slug="number-trek" message="Network down" />));
+    expect(document.querySelector("a.settings-fix")).toBeNull();
+  });
+
+  it("a plan's Start that a rail holds back shows the fix link beside its note", async () => {
+    const source = createFixtureSource();
+    vi.spyOn(source, "startPlan").mockRejectedValue(new Error("daily cap reached (12 of 12 starts)"));
+    await draw(source, "#/p/ppn/plan/notes-export");
+    const start = [...document.querySelectorAll<HTMLButtonElement>(".plan-start button")][0];
+    expect(start).toBeTruthy();
+    click(start);
+    await settle();
+    expect(document.querySelector<HTMLAnchorElement>(".plan-note a.settings-fix")?.getAttribute("href")).toBe("#/p/ppn/settings/caps/starts");
+  });
+});
