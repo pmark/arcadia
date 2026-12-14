@@ -248,7 +248,7 @@ export async function checkTailnet(appUrl: string | null, run: Runner = runComma
   if (!target) return null;
   const status = await run(bin, ["status", "--json"]);
   if (status.code === null && /ENOENT|not found/i.test(status.output)) return { check: "tailnet", ok: null, output: status.output };
-  let parsed: { BackendState?: string; Self?: { DNSName?: string; Online?: boolean }; CertDomains?: string[] | null } = {};
+  let parsed: { BackendState?: string; Self?: { DNSName?: string; Online?: boolean }; CertDomains?: string[] | null };
   try {
     parsed = status.code === 0 ? JSON.parse(status.output) : {};
   } catch {
@@ -257,7 +257,7 @@ export async function checkTailnet(appUrl: string | null, run: Runner = runComma
   if (parsed.BackendState !== "Running" || !parsed.Self?.DNSName) return { check: "tailnet", ok: false, cause: "signed-out", output: status.output, port: target.port, bin };
   const serve = await run(bin, ["serve", "status", "--json"]);
   if (serve.code === null) return { check: "tailnet", ok: null, output: serve.output };
-  let web: Record<string, unknown> = {};
+  let web: Record<string, unknown>;
   try {
     web = (JSON.parse(serve.output || "{}") as { Web?: Record<string, unknown> }).Web ?? {};
   } catch {
