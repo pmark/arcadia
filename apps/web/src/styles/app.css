@@ -5312,3 +5312,56 @@ button.crew-persona {
   align-items: center;
   gap: var(--space-gap-tight);
 }
+
+/* ---------- Phone header and Focus line (2026-12-14) ---------- */
+/* The Focus line's link never breaks inside its words (it wrapped one letter a line). */
+.brief-link {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  /* Header: Back is the arrow alone (its name stays in aria-label), the places take what is left, and the tools never lay over them. */
+  .chrome {
+    gap: var(--space-gap-tight);
+    padding-inline: var(--space-gap-related);
+  }
+  .back-word {
+    display: none;
+  }
+  .back-button {
+    padding-inline: 0;
+    justify-content: center;
+  }
+  .places {
+    overflow: hidden;
+  }
+  .places .seg {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .places .seg .seg-item {
+    padding-inline: var(--space-gap-related);
+    min-width: 0;
+  }
+  /* Focus line: the switch on one row, the brief and the time on the next when they don't fit; a card's corners, not a pill's. */
+  .focus-header,
+  .panel.focus-header {
+    flex-wrap: wrap;
+    row-gap: 0;
+    border-radius: var(--radius-card);
+  }
+  .focus-header > .grow {
+    flex: 1 1 0;
+  }
+}
+@media (max-width: 700px) {
+  .focus-header .as-of {
+    margin-left: auto;
+  }
+}
+@media (max-width: 360px) {
+  /* The narrowest phones: Focus already goes home, so the home mark steps aside rather than crush the places. */
+  .places:has(.seg) .place-home {
+    display: none;
+  }
+}
