@@ -247,13 +247,23 @@ export function isStartCard(card: Pick<DecisionCard, "questionKey">): boolean {
 
 /**
  * What Zen says once an ask is answered (§4.3, §5.3): the result in plain
- * words. A Start says what happens next, or the plain reason nothing starts
- * yet (a paused project).
+ * words. A Start says "Started" only once the host has approved the plan:
+ * `card` is the answered card the host sent back, or the open card while the
+ * answer still waits with Undo. A Start the host refused (src/loop/momentum.ts
+ * applyMomentumAnswer) says the plan stays a draft; a paused project says
+ * nothing starts yet.
  */
 export function zenResult(card: DecisionCard, choice: Pick<ZenChoice, "optionId" | "consequence">, project: Pick<ProjectSummary, "slug" | "title" | "paused"> | null, projects: readonly Pick<ProjectSummary, "slug" | "title">[] = []): string {
   if (choice.optionId === null) return "Got it.";
   if (isStartCard(card)) {
     if (choice.optionId === "later") return "Not now. It waits until you start it.";
+    const refused = card.answer?.refused?.length ?? 0;
+    if (refused > 0) {
+      return refused === 1
+        ? "It didn't start: Arcadia couldn't approve the plan. It waits as a draft in Plans."
+        : `Not everything started: Arcadia couldn't approve ${refused} plans. They wait as drafts in Plans.`;
+    }
+    if (!card.answer) return "Starting it.";
     if (project?.paused) return `It's ready, but ${zenProjectName(project, projects)} is paused, so nothing starts yet.`;
     return "Started. The builder takes the first step next.";
   }

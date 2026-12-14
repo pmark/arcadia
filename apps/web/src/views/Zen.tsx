@@ -202,11 +202,14 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
   const [others, setOthers] = useState(false);
   const [asking, setAsking] = useState<ZenChoice | null>(null);
   const [chosen, setChosen] = useState<ZenChoice | null>(null);
+  // The answered card the host sent back: what actually happened, such as a Start it refused.
+  const [sent, setSent] = useState<DecisionCard | null>(null);
   const view = zenAskView(card, projects);
   useEffect(() => {
     setOthers(false);
     setAsking(null);
     setChosen(null);
+    setSent(null);
   }, [card.id]);
   // Each new ask, read-back and result takes focus, so the operator always hears what is in front of them.
   const confirming = asking !== null;
@@ -229,7 +232,7 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
     }
     const optionId = choice.optionId;
     answerSoon({ cardId: card.id, optionId, label: choice.label, consequence: choice.consequence }, async () => {
-      await source.answerCard(card.id, { optionId, note: "Answered in Zen" });
+      setSent(await source.answerCard(card.id, { optionId, note: "Answered in Zen" }));
       bump();
       notifyWrote();
     });
@@ -261,14 +264,16 @@ function ZenAsk({ card, left, project, projects, onBack }: { card: DecisionCard;
 
   // The result stays until the next ask arrives: while the answer waits with Undo, while it sends, and once it is sent.
   if (chosen) {
-    const result = zenResult(card, chosen, project, projects);
+    const outcome = sent?.id === card.id ? sent : card;
+    const result = zenResult(outcome, chosen, project, projects);
+    const refused = (outcome.answer?.refused?.length ?? 0) > 0;
     return (
       <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
         <Scope kind="project" brand={project?.brand ?? null}>
           <div className="panel zen-panel stack">
             {whereRow}
             <h1 id="zen-ask-sentence" className="t-title row" tabIndex={-1} ref={heading}>
-              <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
+              <StatusGlyph status={soon?.kind === "failed" ? "failed" : refused ? "waiting" : "done"} size="lg" />
               <span role="status">{soon?.kind === "failed" ? "That didn't go through." : result}</span>
             </h1>
             {soon?.kind === "waiting" && (

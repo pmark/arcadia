@@ -499,9 +499,21 @@ export class LoopApi {
    */
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
     const at = this.clock();
-    const card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
-    if (isMomentumCard(card)) this.mutate(card.project, (project) => applyMomentumAnswer(project, card, at));
+    if (isMomentumCard(card)) {
+      const answered = card;
+      const applied = this.mutate(answered.project, (project) => applyMomentumAnswer(project, answered, at));
+      // A Start the host refused is kept on the answer, so no surface says "Started" for a plan that stays a draft.
+      if (applied.refused.length > 0) {
+        card = this.store.updateCards((file) => {
+          const stored = file.cards.find((item) => item.id === answered.id);
+          if (!stored?.answer) return answered;
+          stored.answer.refused = applied.refused.map((item) => item.reason);
+          return stored;
+        });
+      }
+    }
     if (card.taskId && card.kind !== "done") {
       this.mutate(card.project, (project) => {
         // Every task waiting on this card moves on, including tasks that asked the same question.

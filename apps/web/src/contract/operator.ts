@@ -394,6 +394,8 @@ export interface CardAnswer {
   answeredAt: string;
   /** "arcadia" closes a question nobody can act on any more (a worker's question after it ended); it allows nothing. */
   by: "operator" | "arcadia";
+  /** Only on a "Start it?" answer the host couldn't carry out: why each plan stayed a draft (mirror src/loop/types.ts). */
+  refused?: string[];
 }
 
 /**

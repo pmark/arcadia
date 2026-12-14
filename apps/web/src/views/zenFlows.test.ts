@@ -267,11 +267,30 @@ describe("start a plan (§4.4 to §4.8, §5.3)", () => {
       ["Not now", false]
     ]);
     const here = portfolio.projects.find((p) => p.slug === slug)!;
-    expect(zenResult(ask, view.big[0], here, portfolio.projects)).toBe("Started. The builder takes the first step next.");
-    expect(zenResult(ask, view.big[0], { ...here, paused: true }, portfolio.projects)).toMatch(/^It's ready, but .+ is paused, so nothing starts yet\.$/);
+    // While the answer waits with Undo, nothing has been approved yet, so Zen doesn't say "Started".
+    expect(zenResult(ask, view.big[0], here, portfolio.projects)).toBe("Starting it.");
     expect(zenResult(ask, view.big[1], here, portfolio.projects)).toBe("Not now. It waits until you start it.");
-    await source.answerCard(ask.id, { optionId: "start-all" });
+    const answered = await source.answerCard(ask.id, { optionId: "start-all" });
     expect((await source.project(slug)).plans.find((p) => p.id === plan.id)?.status).toBe("approved");
+    expect(zenResult(answered, view.big[0], here, portfolio.projects)).toBe("Started. The builder takes the first step next.");
+    expect(zenResult(answered, view.big[0], { ...here, paused: true }, portfolio.projects)).toMatch(/^It's ready, but .+ is paused, so nothing starts yet\.$/);
+  });
+
+  it("a Start the host refused says the plan stays a draft, never Started", () => {
+    const ask = card("s2", {
+      questionKey: "momentum:asked:plan-9",
+      title: 'Start "Save your progress"?',
+      options: [
+        { id: "start-all", label: "Start it", consequence: "It is approved." },
+        { id: "later", label: "Not now", consequence: "Nothing starts." }
+      ]
+    });
+    const refused = { ...ask, answer: { optionId: "start-all", note: null, answeredAt: "2026-12-14T03:00:00Z", by: "operator" as const, refused: ['Task "Save" has no acceptance criteria; every task needs at least one before approval.'] } };
+    const start = { optionId: "start-all", consequence: "It is approved." };
+    expect(zenResult(refused, start, null)).toBe("It didn't start: Arcadia couldn't approve the plan. It waits as a draft in Plans.");
+    expect(zenResult({ ...refused, answer: { ...refused.answer, refused: ["a", "b"] } }, start, null)).toBe("Not everything started: Arcadia couldn't approve 2 plans. They wait as drafts in Plans.");
+    // A refusal outranks a paused project's "It's ready".
+    expect(zenResult(refused, start, { slug: "nt", title: "Number Trek", paused: true })).not.toMatch(/ready|Started/);
   });
 });
 
@@ -299,7 +318,8 @@ describe("a Start it? ask whose plan title would leak", () => {
       ["later", "Not now", false]
     ]);
     for (const said of [view.sentence, view.line, ...view.big.map((b) => b.label)]) expect(said === "" || zenWords(said, projects) !== null).toBe(true);
-    expect(zenResult(start(title), view.big[0], trek, projects)).toBe("Started. The builder takes the first step next.");
+    const answered = { ...start(title), answer: { optionId: "start-all", note: null, answeredAt: "2026-12-14T03:00:00Z", by: "operator" as const } };
+    expect(zenResult(answered, view.big[0], trek, projects)).toBe("Started. The builder takes the first step next.");
   });
 
   it("leaves out a project name that would leak too", () => {

@@ -330,7 +330,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (plan && plan.status === "draft") {
           plan.status = "approved";
           plan.approvedAt = now();
-        }
+        } else if (!plan) card.answer.refused = ["The plan no longer exists."];
       }
       const task = card.taskId ? projects.get(card.project)?.tasks.find((t) => t.id === card.taskId) : undefined;
       if (task && task.openCardId === card.id) {

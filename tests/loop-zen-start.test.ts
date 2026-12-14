@@ -90,6 +90,28 @@ describe("Zen's Start it? card for a requested draft", () => {
     expect(launcher.started.map((r) => r.task.title)).toEqual(["Save the player's level"]);
   });
 
+  it("a Start the host refuses keeps the plan a draft and says why on the answer", async () => {
+    const { api, launcher, tick, draft, cards } = setup();
+    const plan = draft("Save your progress");
+    api.askToStartPlan("nt", plan.id);
+    // A step loses its criteria after the card was raised, so approval refuses the plan.
+    api.addTask("nt", { planId: plan.id, title: "No criteria yet", acceptance: [] });
+    const answered = api.answerCard(cards()[0].id, { optionId: "start-all" });
+    expect(api.getProject("nt").plans[0].status).toBe("draft");
+    expect(answered.answer?.refused).toEqual([expect.stringMatching(/no acceptance criteria/)]);
+    // The stored card says the same, so every surface reads the refusal.
+    expect(cards()[0].answer?.refused).toEqual(answered.answer?.refused);
+    await tick();
+    expect(launcher.started).toHaveLength(0);
+  });
+
+  it("a Start that approves the plan records no refusal", () => {
+    const { api, draft, cards } = setup();
+    const plan = draft("Save your progress");
+    api.askToStartPlan("nt", plan.id);
+    expect(api.answerCard(cards()[0].id, { optionId: "start-all" }).answer?.refused).toBeUndefined();
+  });
+
   it("Start under a paused project approves, and the rail still holds the step", async () => {
     const { api, launcher, tick, draft, cards } = setup();
     const plan = draft("Save your progress");
