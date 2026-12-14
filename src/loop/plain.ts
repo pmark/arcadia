@@ -37,6 +37,10 @@ export interface PlainAsk {
   safe: { label: string; optionId: string | null };
   /** The worker's exact request (a command, an address, a file and its change), carried apart from the card's prose. */
   request?: string;
+  /** How much could go wrong, in a word and a reason ("Low: …"). Set on every worker ask (plainForPermit). */
+  risk?: string;
+  /** Why this reached the operator instead of being approved by auto mode. Set on every worker ask. */
+  why?: string;
 }
 
 /** Tiers that always reach the operator as an ask: never pre-allowed, never "allow for this job". */
@@ -59,8 +63,38 @@ const DONT_ALLOW = { label: "Don't allow", optionId: "deny" };
 const NOT_YET = { label: "Not yet", optionId: "deny" };
 
 function unknown(): PlainAsk {
-  return { sentence: UNKNOWN_SENTENCE, happens: "Arcadia can't tell", undo: "Unknown", cost: "Unknown", seenBy: "Unknown", tier: "never-routine", safe: DONT_ALLOW };
+  return {
+    sentence: UNKNOWN_SENTENCE,
+    happens: "Arcadia can't tell",
+    undo: "Unknown",
+    cost: "Unknown",
+    seenBy: "Unknown",
+    tier: "never-routine",
+    safe: DONT_ALLOW,
+    risk: "Unknown: Arcadia can't tell what this does, so read it before you allow it",
+    why: "Arcadia can't explain this request, and auto mode never approves what it can't explain."
+  };
 }
+
+function tooLong(): PlainAsk {
+  return { ...unknown(), why: "The request is too long to show here in full, so it can only be refused." };
+}
+
+/** A worker ask's risk, from its tier, when its row doesn't say more. */
+const RISK: Record<PlainTier, string> = {
+  routine: "Low: it stays in its own copy and changes nothing that matters",
+  check: "Medium: usually fine, but worth a look",
+  "always-ask": "High: it reaches people, money or the live project",
+  "never-routine": "High: it may lose work or reach outside its own copy"
+};
+
+/** Why a worker ask came to the operator instead of auto mode, from its tier, when its row doesn't say more. */
+const WHY: Record<PlainTier, string> = {
+  routine: "Auto mode would approve this, but it is off.",
+  check: "Auto mode approves only reading, testing, building and saving in the builder's own copy. This goes a little further, so it asks you.",
+  "always-ask": "Going live, publishing, spending and messaging people always ask you, whatever auto mode says.",
+  "never-routine": "Auto mode never approves deleting, running code it can't read, keys, Arcadia's own rules or anything outside the builder's own copy."
+};
 
 /* ---------- Worker tool asks (permit.ts) ---------- */
 
@@ -75,7 +109,8 @@ export function plainForPermit(tool: string, input: Record<string, unknown>, con
   // The card shows at most what permit.ts keeps; past that it says so, and refuses.
   const shown = full.length > ASK_DETAIL_MAX;
   const request = shown ? `${full.slice(0, ASK_DETAIL_MAX)}\n… ${full.length - ASK_DETAIL_MAX} more characters not shown` : full;
-  const result = { ...(describeAsk(tool, input).complete && !shown ? permitRow(tool, input, context) : unknown()), request };
+  const row = describeAsk(tool, input).complete && !shown ? permitRow(tool, input, context) : shown ? tooLong() : unknown();
+  const result = { ...row, risk: row.risk ?? RISK[row.tier], why: row.why ?? WHY[row.tier], request };
   if (!options) return result;
   const offered = options.find((option) => option.id === result.safe.optionId);
   // An allow keeps the card's own words for it, so the safe pick and its button read the same; a no keeps "Not yet".
@@ -237,12 +272,13 @@ type Kind =
   | "publish"
   | "store"
   | "delete"
+  | "script"
   | "outside"
   | "keys"
   | "rules"
   | "unknown";
 
-const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "outside", "keys", "rules", "unknown"];
+const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "script", "outside", "keys", "rules", "unknown"];
 
 interface Piece {
   kind: Kind;
@@ -254,6 +290,12 @@ interface Piece {
   own?: boolean;
   /** For "delete": git reset, restore or clean, which throw away unsaved edits as well as files. */
   discard?: boolean;
+  /** For "delete": every target is a link in its own copy, so only the link goes. */
+  links?: boolean;
+  /** For "delete": the names it removes. For "script": the files in its own copy the script names. */
+  targets?: string[];
+  /** For "script": the language it is written in. */
+  language?: string;
 }
 
 const ROUTINE_KINDS = new Set<Kind>(["look", "test", "check", "build", "setup", "catchup", "save"]);
@@ -278,7 +320,8 @@ const ALSO: Partial<Record<Kind, string>> = {
   keys: "a password or key is used",
   rules: "Arcadia's own rules change",
   unknown: "it does something Arcadia can't explain",
-  add: "code written by others joins the project"
+  add: "code written by others joins the project",
+  script: "a script it wrote runs"
 };
 
 /** What another non-routine piece of a chain adds, so the card never leaves out a step it would allow. */
@@ -290,21 +333,24 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
 };
 
 function bashRow(command: string, context: PlainContext): PlainAsk {
-  const row = bashRowFor(command, context);
-  const pieces = splitCommand(command);
-  if (!pieces || pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
-  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+  const { composed, ...row } = bashRowFor(command, context);
+  const read = readCommand(command);
+  const pieces = read?.pieces;
+  if (!read || !pieces || pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""], scripts: read.scripts };
   const kinds = pieces.map((words) => classify(words, where).kind);
-  if (kinds.some((kind) => GO_LIVE.includes(kind))) return row;
+  // A script's row already names every piece beside it.
+  if (kinds.some((kind) => GO_LIVE.includes(kind)) || composed) return row;
   const gravest = kinds.reduce((worst, kind) => (GRAVITY.indexOf(kind) > GRAVITY.indexOf(worst) ? kind : worst));
   const extra = [...new Set(kinds.filter((kind) => kind !== gravest && ALSO_ANY[kind]).map((kind) => ALSO_ANY[kind]!))];
   return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
 }
 
-function bashRowFor(command: string, context: PlainContext): PlainAsk {
-  const pieces = splitCommand(command);
-  if (!pieces || pieces.length === 0) return unknown();
-  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""] };
+function bashRowFor(command: string, context: PlainContext): PlainAsk & { composed?: boolean } {
+  const read = readCommand(command);
+  const pieces = read?.pieces;
+  if (!read || !pieces || pieces.length === 0) return unknown();
+  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""], scripts: read.scripts };
   const classified = pieces.map((words) => classify(words, where));
   const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
   // Going live comes first: "Not yet" is its safe pick whatever else is chained to it.
@@ -325,12 +371,27 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk {
       return keysRow();
     case "outside":
       return outsideRow("change or delete");
+    case "script":
+      if (classified.some((piece) => piece.kind === "delete" && !piece.own)) return outsideRow("delete");
+      return scriptRow(classified, context);
     case "delete":
       return classified.some((piece) => piece.kind === "delete" && !piece.own)
         ? outsideRow("delete")
         : classified.some((piece) => piece.kind === "delete" && piece.discard)
           ? { sentence: `The builder wants to throw away work it hasn't saved, or files${on(context)}.`, happens: "Unsaved changes or files are thrown away", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW }
-          : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW };
+          : classified.every((piece) => piece.kind !== "delete" || piece.links)
+            ? {
+              sentence: `The builder wants to remove ${linkWords(classified)} from its own copy${on(context)}.`,
+              happens: "Only the link goes; what it points to stays",
+              undo: "Yes: the link can be made again",
+              cost: "Free",
+              seenBy: "Nobody",
+              tier: "never-routine",
+              safe: DONT_ALLOW,
+              risk: "Low: it removes a link in its own copy, not the files it points to",
+              why: "Auto mode never approves removing anything, even a link."
+            }
+            : { sentence: `The builder wants to delete files${on(context)}.`, happens: "Files are deleted", undo: "Maybe not", cost: "Free", seenBy: "Nobody", tier: "never-routine", safe: DONT_ALLOW, risk: "Medium: only its own copy, but files may be lost", why: "Auto mode never approves deleting files." };
     case "message":
       return {
         sentence: "The builder wants to post a message that other people will see.",
@@ -382,6 +443,61 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk {
   const plain = doing.length === 0 ? lookRow(context) : namedRow(doing, context);
   // Outside the templates it is at most worth a look, and the safe pick is no.
   return templated ? plain : { ...plain, tier: "check", safe: DONT_ALLOW };
+}
+
+/** Kinds a script's card can name beside the script itself; any other piece leaves the whole request unexplained. */
+const BESIDE_SCRIPT = new Set<Kind>([...ROUTINE_KINDS, "files", "delete", "script"]);
+
+/**
+ * A short program the worker wrote and runs on the spot (python3 - <<EOF, or
+ * python3 -c): named, with whatever it removes or runs beside it, in order.
+ * Arcadia doesn't read the program line by line, so it is never routine; the
+ * files it names are listed because they are in it, not as a promise that it
+ * touches nothing else.
+ */
+function scriptRow(classified: Piece[], context: PlainContext): PlainAsk & { composed?: boolean } {
+  if (classified.some((piece) => !BESIDE_SCRIPT.has(piece.kind))) return unknown();
+  const doing: string[] = [];
+  const happens: string[] = [];
+  for (const piece of classified) {
+    let words = "";
+    if (piece.kind === "script") {
+      words = `run a short ${piece.language ?? ""} script it wrote`.replace(/\s+/g, " ");
+      const files = piece.targets ?? [];
+      happens.push(files.length > 0 ? `a script it wrote runs and names ${joinWords(files)}` : "a script it wrote runs");
+    } else if (piece.kind === "delete") {
+      words = piece.links ? `remove ${linkWords([piece])}` : "delete files";
+      happens.push(piece.links ? `${linkWords([piece])} goes, and what it points to stays` : "files are deleted");
+    } else if (piece.kind === "files") {
+      words = "make, copy or move files";
+      happens.push("files in its own copy move or appear");
+    } else if (PHRASE[piece.kind]) {
+      words = PHRASE[piece.kind]!;
+      if (piece.kind !== "look") happens.push(piece.kind === "save" ? "its work is saved" : piece.kind === "catchup" ? "it takes in the newest saved changes" : piece.kind === "setup" ? "it downloads what the project already lists" : "its checks run");
+    }
+    if (words && !doing.includes(words)) doing.push(words);
+  }
+  const unique = [...new Set(happens)];
+  const named = context.project ? plainName(context.project) : "";
+  const deletes = classified.some((piece) => piece.kind === "delete" && !piece.links);
+  return {
+    sentence: `The builder wants to ${joinWords(doing)} in its own copy${named ? ` of ${named}` : ""}.`,
+    // One short clause per thing it does, each its own sentence.
+    happens: unique.map(capital).join(". "),
+    undo: deletes ? "Maybe not" : "Usually: its changes stay in its own copy until they are reviewed",
+    cost: "Free",
+    seenBy: "Nobody yet",
+    tier: "never-routine",
+    safe: DONT_ALLOW,
+    risk: "Medium: Arcadia found nothing in the script that reaches outside its own copy, but it doesn't check a script line by line, so read it first",
+    why: "Auto mode never approves a script the builder wrote, because Arcadia can't check what one does. Changing files with its editing tools needs no card.",
+    composed: true
+  };
+}
+
+function linkWords(pieces: Piece[]): string {
+  const names = [...new Set(pieces.flatMap((piece) => (piece.kind === "delete" ? piece.targets ?? [] : [])))];
+  return names.length === 1 ? `the link ${names[0]}` : `the links ${joinWords(names.slice(0, 3))}`;
 }
 
 function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
@@ -440,6 +556,100 @@ function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
     tier: "always-ask",
     safe: NOT_YET
   };
+}
+
+/** A short program the worker runs on the spot: its language and its text. */
+interface InlineScript {
+  language: string;
+  body: string;
+}
+
+/** Programs that run a short script given on the spot, and the flag (or "-" with a here-document) that takes it. */
+const SCRIPT_PROGRAMS: Record<string, { language: string; flags: string[] }> = {
+  python: { language: "Python", flags: ["-c"] },
+  python3: { language: "Python", flags: ["-c"] },
+  node: { language: "JavaScript", flags: ["-e", "--eval"] },
+  ruby: { language: "Ruby", flags: ["-e"] },
+  perl: { language: "Perl", flags: ["-e"] }
+};
+
+/** A NUL can't come from a typed command's words, so this placeholder can't be forged by one. */
+const SCRIPT_MARK = "\u0000script:";
+
+/**
+ * A command split into pieces (splitCommand), after each here-document fed to
+ * a script program ("python3 - <<'EOF' … EOF") is lifted out as one piece. A
+ * here-document whose end word isn't quoted lets the shell expand $ and `
+ * inside it, so one with either is left in place (and so unreadable).
+ */
+function readCommand(command: string): { pieces: string[][] | null; scripts: InlineScript[] } | null {
+  const scripts: InlineScript[] = [];
+  // The end word must stand alone on its line, as the shell needs it (only <<- lets tabs lead it); a carriage return is never read.
+  const heredoc = /(^|[\s;&|])(python3?|node|ruby|perl)[ \t]+-[ \t]*<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\4[ \t]*\n([\s\S]*?)\n(\t*)\5(?=\n|$)/g;
+  const lifted = command.includes("\r") ? command : command.replace(heredoc, (whole, before: string, program: string, dash: string, quote: string, _end: string, body: string, tabs: string, at: number) => {
+    // Inside quotes or a comment it is text, not a here-document: lifting it out could hide the commands around it.
+    if (!topLevel(command, at + before.length)) return whole;
+    if ((!dash && tabs) || (!quote && /[$`\\]/.test(body))) return whole;
+    scripts.push({ language: SCRIPT_PROGRAMS[program].language, body });
+    return `${before}${SCRIPT_MARK}${scripts.length - 1}`;
+  });
+  if (lifted.includes(SCRIPT_MARK) && command.includes(SCRIPT_MARK)) return null;
+  return { pieces: splitCommand(lifted), scripts };
+}
+
+/** True when a place in a command is outside any quotes and any comment, read from the start. Any backslash fails closed. */
+function topLevel(command: string, index: number): boolean {
+  let quote: "'" | '"' | null = null;
+  let comment = false;
+  for (let at = 0; at < index; at += 1) {
+    const char = command[at];
+    if (comment) {
+      if (char === "\n") comment = false;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "\\") return false;
+    if (char === "'" || char === '"') quote = char;
+    else if (char === "#" && (at === 0 || /[\s;&|]/.test(command[at - 1]))) comment = true;
+  }
+  return quote === null && !comment;
+}
+
+/**
+ * What makes a script more than one sentence can say: loading other code or
+ * programs, reaching the system, the network or the environment, building
+ * text Arcadia can't read (escapes, char codes, decoding), and any path that
+ * starts outside its own copy. Such a script reads as unexplained. Passing
+ * this is no proof a script stays in its own copy; the card says so.
+ */
+const SCRIPT_REACH = [
+  /\b(import|require|__import__|importlib|exec|eval|compile|globals|locals|getattr|setattr|vars|breakpoint|input|subprocess|system|spawn|fork|socket|urllib|requests|http|https|fetch|environ|getenv|process|child_process|Function|chr|fromCharCode|decode|encode|base64|codecs|bytes|pickle|marshal|ctypes|shutil|rmtree|unlink|remove|rmdir|chmod|symlink|rename|constructor|prototype|globalThis|Deno|Bun)\b\s*[.(]?/,
+  /\\(x|u|U|N|[0-7])/,
+  /['"]\s*(\/|~|\.\.)/
+];
+
+/** A script's piece: the files in its own copy it names (at most three), found as quoted paths that are there. */
+function scriptPiece(script: InlineScript, where: Where): Piece {
+  if (SCRIPT_REACH.some((pattern) => pattern.test(script.body))) return { kind: "unknown" };
+  const named: string[] = [];
+  for (const match of script.body.matchAll(/['"]([A-Za-z0-9_][A-Za-z0-9_./-]{0,120}\.[A-Za-z0-9]{1,8})['"]/g)) {
+    const file = match[1];
+    if (named.includes(file) || climbsBack(file) || !where.root) continue;
+    if (!where.cwds.every((cwd) => exists(path.join(where.root!, cwd, file)))) continue;
+    if (ownPath(file, where)) named.push(file.replace(/[^A-Za-z0-9._/-]/g, "").slice(0, 80));
+  }
+  return { kind: "script", language: script.language, targets: named.slice(0, 3) };
+}
+
+function exists(place: string): boolean {
+  try {
+    return present(place);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -588,6 +798,8 @@ const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "
 interface Where {
   root: string | null;
   cwds: string[];
+  /** Scripts readCommand lifted out of the command, by their placeholder's number. */
+  scripts?: InlineScript[];
 }
 
 function classify(raw: string[], where: Where): Piece {
@@ -599,6 +811,10 @@ function classify(raw: string[], where: Where): Piece {
     words = words.slice(1);
   }
   if (words.length === 0) return { kind: "look" };
+  if (words[0].startsWith(SCRIPT_MARK)) {
+    const script = words.length === 1 && raw.length === 1 ? where.scripts?.[Number(words[0].slice(SCRIPT_MARK.length))] : undefined;
+    return script ? scriptPiece(script, where) : { kind: "unknown" };
+  }
   const [program, ...args] = words;
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
@@ -618,6 +834,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
+    // rm takes a link away and never follows it, so a link in its own copy is its own even when it points elsewhere.
+    if (name !== "shred" && targets.every((target) => ownLink(target, where))) return { kind: "delete", own: true, links: true, targets: targets.map((target) => nameOf(target)) };
     return { kind: "delete", own: targets.every((target) => ownPath(target, where)) };
   }
   if (name === "mkdir" || name === "touch" || name === "cp" || name === "mv" || name === "ln") {
@@ -652,6 +870,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "swift") return args[0] === "test" ? { kind: "test" } : args[0] === "build" ? { kind: "build" } : { kind: "unknown" };
   if (name === "make") return args.length === 0 || args.every((arg) => arg === "build" || arg === "all") ? { kind: "build" } : args.every((arg) => arg === "test" || arg === "check") ? { kind: "test" } : { kind: "unknown" };
   if (name === "xcodebuild") return args.includes("archive") || args.includes("-exportArchive") ? { kind: "unknown" } : args.includes("test") ? { kind: "test" } : { kind: "build" };
+  if (Object.hasOwn(SCRIPT_PROGRAMS, name) && args.length === 2 && SCRIPT_PROGRAMS[name].flags.includes(args[0])) return scriptPiece({ language: SCRIPT_PROGRAMS[name].language, body: args[1] }, where);
   if (name === "python" || name === "python3") return args[0] === "-m" && args[1] === "pytest" ? { kind: "test" } : { kind: "unknown" };
   if (name === "wrangler") return wranglerPiece(args);
   if (HOSTING.has(name)) return hostingPiece(name, args);
@@ -1386,6 +1605,23 @@ function ownPath(target: string, where: Where): boolean {
   if (/[*?[\]]/.test(target)) return false;
   const reached = resolveAll(target, where);
   return reached !== null && reached.every((place) => place !== "");
+}
+
+/** A link (not what it points to) in its own copy, wherever the shell may be: its folder must be inside, and it must be a link there. */
+function ownLink(target: string, where: Where): boolean {
+  if (/[*?[\]]/.test(target) || target.endsWith("/") || target.startsWith("-") || !where.root) return false;
+  const name = path.posix.basename(target);
+  if (name === "" || name === "." || name === "..") return false;
+  const folder = path.posix.dirname(target);
+  const places = folder === "." ? where.cwds : resolveAll(folder, where);
+  if (!places) return false;
+  return places.every((place) => {
+    try {
+      return fs.lstatSync(path.join(where.root!, place, name)).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Files that decide what runs when the project is built, checked or saved: scripts, CI and hooks. */

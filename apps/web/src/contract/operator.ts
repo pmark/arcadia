@@ -519,6 +519,10 @@ export interface PlainAsk {
   safe: { label: string; optionId: string | null };
   /** The worker's exact request, carried apart from the card's prose and shown whole above the options. */
   request?: string;
+  /** How much could go wrong, in a word and a reason ("Low: …"). On worker asks. */
+  risk?: string;
+  /** Why this reached the operator instead of auto mode. On worker asks. */
+  why?: string;
 }
 
 export interface CardBatch {

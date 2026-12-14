@@ -419,6 +419,69 @@ describe("plain-language asks", () => {
     expect(bash("rm -rf dist", wt).happens).toBe("Files are deleted");
   });
 
+  it("explains a short script and a removed link, with a risk and a reason (the Number Trek card)", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "plain-script-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "plain-deps-"));
+    fs.mkdirSync(path.join(base, "docs"));
+    fs.writeFileSync(path.join(base, "docs/website.md"), "x");
+    fs.writeFileSync(path.join(base, "docs/web-checkout.md"), "x");
+    // The worker's node_modules is a link to dependencies outside its copy.
+    fs.symlinkSync(outside, path.join(base, "node_modules"));
+    const nt = { project: "Number Trek", workspace: base };
+    const script = [
+      "rm node_modules && python3 - <<'EOF'",
+      "p='docs/website.md'; s=open(p).read()",
+      "s=s.replace(\"plus `/privacy/` pages.\",\"plus `/privacy/`, `/terms/` and `/refund/` pages.\")",
+      "open(p,'w').write(s)",
+      "p='docs/web-checkout.md'; s=open(p).read()",
+      "assert 'x' in s",
+      "open(p,'w').write(s)",
+      "EOF",
+      "git diff --stat docs; npm run test:site 2>&1 | grep -E \"# (pass|fail)\"; git status --short"
+    ].join("\n");
+    const card = bash(script, nt);
+    expect(card).toMatchObject({
+      sentence: "The builder wants to remove the link node_modules, run a short Python script it wrote and test its work in its own copy of Number Trek.",
+      happens: "The link node_modules goes, and what it points to stays. A script it wrote runs and names docs/website.md and docs/web-checkout.md. Its checks run",
+      tier: "never-routine",
+      safe: { label: "Don't allow", optionId: "deny" }
+    });
+    expect(card.risk).toMatch(/^Medium: /);
+    expect(card.why).toMatch(/^Auto mode never approves a script/);
+    expectPlainWords(card);
+    // Removing the link alone: only the link goes.
+    expect(bash("rm node_modules", nt)).toMatchObject({ sentence: "The builder wants to remove the link node_modules from its own copy on Number Trek.", undo: "Yes: the link can be made again", tier: "never-routine" });
+    expect(bash("rm node_modules", nt).risk).toMatch(/^Low: /);
+    // A trailing slash follows the link: that is deleting what it points to.
+    expect(bash("rm -rf node_modules/", nt).sentence).toBe("The builder wants to delete files outside its own workspace.");
+    // python3 -c reads the same way.
+    expect(bash("python3 -c \"open('docs/website.md','w').write('x')\"", nt).sentence).toBe("The builder wants to run a short Python script it wrote in its own copy of Number Trek.");
+    // A script that loads code, reaches outside its copy or hides its text stays unexplained.
+    for (const body of ["import os\nos.remove('docs/website.md')", "open('/etc/hosts','w')", "open('../x','w')", "open('~/x','w')", "exec('x')", "open('\\x2fetc','w')", "__import__('os')"]) {
+      expect(bash(`python3 - <<'EOF'\n${body}\nEOF`, nt).sentence, body).toBe(UNKNOWN_SENTENCE);
+    }
+    expect(bash("node -e \"require('fs').rmSync('/')\"", nt).sentence).toBe(UNKNOWN_SENTENCE);
+    // An unquoted end word lets the shell expand $ inside; an end word the shell wouldn't take; a script beside a push.
+    expect(bash("python3 - <<EOF\nprint('$(id)')\nEOF", nt).sentence).toBe(UNKNOWN_SENTENCE);
+    expect(bash("python3 - <<'EOF'\nprint('x')\n\tEOF\nrm -rf /\nEOF", nt).sentence).not.toMatch(/short Python script/);
+    expect(bash("python3 - <<'EOF'\nprint('x')\nEOF\ngit push origin x", nt).sentence).toBe(UNKNOWN_SENTENCE);
+    // Heredoc-shaped text inside quotes or a comment is not lifted out, so the commands around it can't hide.
+    expect(bash("echo \"x python3 - <<EOF\n\"; rm -rf ~; echo \"\nEOF\"", nt).tier).not.toBe("routine");
+    expect(bash("echo \"x python3 - <<EOF\n\"; rm -rf ~; echo \"\nEOF\"", nt).sentence).not.toMatch(/look through/);
+    expect(bash("pnpm test # python3 - <<EOF\nrm -rf ~\nEOF", nt).sentence).not.toMatch(/short Python script|test its work/);
+    // The placeholder can't be typed into a command to pose as a script.
+    expect(bash("\u0000script:0", nt).sentence).toBe(UNKNOWN_SENTENCE);
+  });
+
+  it("gives every worker ask a risk and a reason it wasn't approved automatically", () => {
+    for (const command of ["pnpm test", "npm install date-fns", "rm -rf /", "wrangler deploy", "./x.sh", "x".repeat(4000)]) {
+      const card = bash(command);
+      expect(card.risk, command).toMatch(/^(Low|Medium|High|Unknown): /);
+      expect(card.why, command).toBeTruthy();
+    }
+    expect(bash("x".repeat(4000)).why).toMatch(/too long/);
+  });
+
   it("reads only the shell it understands", () => {
     expect(splitCommand("cd a && pnpm test 2>&1 | tail -5")).toEqual([["cd", "a"], ["pnpm", "test"], ["tail", "-5"]]);
     expect(splitCommand("git commit -m 'it works; really'")).toEqual([["git", "commit", "-m", "it works; really"]]);

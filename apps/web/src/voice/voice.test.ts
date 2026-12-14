@@ -182,6 +182,10 @@ describe("sentences", () => {
       "PPN. The builder wants to put PPN live. It happens: The new version replaces the old. Undo: Usually. Costs: Usually nothing. Seen by: Everyone who visits. In technical words: Ellis wants to run a shell command (cd, pnpm). Rule: always ask. Option 1, Allow once: The worker may run it this once. Option 2, Don't allow: The worker is told no. Safe pick: Not yet, option 2."
     );
     expect(cardSentence({ ...permit, answer: { optionId: "deny", note: null, answeredAt: "2026-12-12T00:00:00Z", by: "operator" as const } })).toBe("The builder wants to put PPN live. Already answered: Don't allow.");
+    // A worker ask's risk and the reason it reached the operator are read too, after the four facts.
+    expect(cardSentence({ ...permit, plain: { ...permit.plain, risk: "High: it reaches the live project", why: "Going live always asks you" } })).toContain(
+      "Seen by: Everyone who visits. Risk: High: it reaches the live project. Why you're asked: Going live always asks you. In technical words:"
+    );
   });
 
   it("reads words without the exact request as an older card, like the screen", () => {
