@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -313,6 +314,40 @@ describe("previewing a pull request", () => {
     await h.lab.preview({ pr: 7 });
     expect(readFileSync(join(h.stateDir, "lab-previews/pr-7/experiments/tide/index.html"), "utf8")).toBe("<p>newer</p>");
     await expect(h.lab.preview({ pr: 99 })).rejects.toThrow(/Couldn't fetch pull request #99/);
+  });
+
+  it("serves nothing through a link a pull request commits, and survives a preview folder deleted by hand", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    const outside = mkdtempSync(join(tmpdir(), "lab-outside-"));
+    mkdirSync(join(outside, "tide"));
+    writeFileSync(join(outside, "tide/experiment.json"), "{}");
+    writeFileSync(join(outside, "tide/index.html"), "secret");
+    const other = mkdtempSync(join(tmpdir(), "lab-pr-"));
+    git(other, "clone", "-q", join(h.bare, "octo/lab.git"), "c");
+    const c = join(other, "c");
+    // The pull request replaces experiments/ with a link out of the checkout.
+    git(c, "rm", "-q", "-r", "experiments");
+    symlinkSync(outside, join(c, "experiments"));
+    git(c, "add", "experiments");
+    git(c, "commit", "-q", "-m", "Link out");
+    git(c, "push", "-q", "origin", "HEAD:refs/pull/8/head");
+    const report = await h.lab.preview({ pr: 8 });
+    expect(report.links).toEqual([]);
+    const s = await serve(h);
+    try {
+      const at = `${s.url}/lab/_/p8.${createHmac("sha256", Buffer.from(readFileSync(join(h.stateDir, "lab-secret"), "utf8").trim(), "base64url")).update("pr8/tide").digest("base64url")}/tide/`;
+      const r = await fetch(at);
+      expect(r.status).toBe(404);
+      expect(await r.text()).not.toBe("secret");
+      // A non-canonical number opens nothing either.
+      expect((await fetch(`${s.url}/lab/_/p08.x/tide/`)).status).toBe(404);
+    } finally {
+      s.close();
+    }
+    rmSync(join(h.stateDir, "lab-previews/pr-8"), { recursive: true, force: true });
+    await expect(h.lab.preview({ pr: 8 })).resolves.toMatchObject({ links: [] });
   });
 
   it("refuses a Lab that isn't on GitHub", async () => {

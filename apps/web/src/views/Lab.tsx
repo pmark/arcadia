@@ -345,7 +345,8 @@ function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
           {action.busy ? "Getting it…" : action.report ? "Preview again" : "Preview"}
         </button>
       </div>
-      {action.report?.links && action.report.links.length > 0 && (
+      {/* Old links would open a stale checkout while a new preview runs or after one fails. */}
+      {!action.busy && !action.error && action.report?.links && action.report.links.length > 0 && (
         <div className="row lab-links">
           {action.report.links.map((l) => (
             <a key={l.href} className="btn btn-primary" href={l.href} target="_blank" rel="noopener">

@@ -513,8 +513,10 @@ export function createLab(opts: LabOptions): Lab {
     let file = join(base, ...segments);
     try {
       const realBase = realpathSync(base);
-      // The experiment's own folder must itself be inside the Lab's experiments (not a link out of it).
-      if (!inside(realpathSync(join(root, "experiments")), realBase)) return notFound();
+      const realExperiments = realpathSync(join(root, "experiments"));
+      // experiments/ must be inside its root (a pull request can commit it as a link), and the
+      // experiment's own folder inside experiments/ (not a link out of it).
+      if (!inside(realpathSync(root), realExperiments) || !inside(realExperiments, realBase)) return notFound();
       let real = realpathSync(file);
       if (statSync(real).isDirectory()) {
         if (!slashed && segments.length > 0) {
@@ -708,6 +710,8 @@ export function createLab(opts: LabOptions): Lab {
         // A worktree of the Lab's own repository: it shares its history and never touches the Lab's folder.
         if (!existsSync(join(dir, ".git"))) {
           mkdirSync(dirname(dir), { recursive: true });
+          // A preview folder deleted by hand leaves its registration behind, which would refuse the add.
+          await run("git", ["-C", lab.path, "worktree", "prune"], lab.path);
           const added = await run("git", ["-C", lab.path, "worktree", "add", "-q", "--detach", dir], lab.path);
           if (!added.ok) throw new OperatorError("unavailable", `git couldn't make a place for the preview: ${added.err}`);
         }
@@ -719,10 +723,21 @@ export function createLab(opts: LabOptions): Lab {
         const head = await run("git", ["-C", dir, "rev-parse", "--short", "HEAD"], dir);
         did.push(`Checked out pull request #${req.pr}${head.ok ? ` at ${head.out}` : ""} to preview. Your Lab and its data are untouched.`);
         // The experiments it changes; with none, every experiment it has.
-        const base = await run("git", ["-C", dir, "merge-base", "HEAD", "main"], dir);
-        const diff = base.ok ? await run("git", ["-C", dir, "diff", "--name-only", base.out, "HEAD", "--", "experiments"], dir) : null;
-        const changed = [...new Set((diff?.ok ? diff.out.split("\n") : []).map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
-        const names = (changed.length ? changed : experimentNamesIn(dir)).filter((n) => existsSync(join(dir, "experiments", n, "experiment.json")) || existsSync(join(dir, "experiments", n, "index.html")));
+        // Against GitHub's main, not the Lab folder's (which may be behind).
+        const main = await run("git", ["-C", dir, "fetch", "-q", "origin", "main"], dir);
+        const base = await run("git", ["-C", dir, "merge-base", "HEAD", main.ok ? "FETCH_HEAD" : "main"], dir);
+        const diff = base.ok ? await run("git", ["-C", dir, "diff", "-z", "--name-only", base.out, "HEAD", "--", "experiments"], dir) : null;
+        const changed = [...new Set((diff?.ok ? diff.out.split("\0") : []).map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
+        // Only folders really inside the checkout: a pull request can commit links.
+        const realDir = realpathSync(dir);
+        const within = (n: string) => {
+          try {
+            return inside(realDir, realpathSync(join(dir, "experiments", n)));
+          } catch {
+            return false;
+          }
+        };
+        const names = (changed.length ? changed : experimentNamesIn(dir)).filter((n) => within(n) && (existsSync(join(dir, "experiments", n, "experiment.json")) || existsSync(join(dir, "experiments", n, "index.html"))));
         const links = names.map((name) => {
           const meta = readJson<{ title?: unknown }>(join(dir, "experiments", name, "experiment.json")) ?? {};
           return { title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name, href: `/lab/${KEYED}/p${req.pr}.${tokenFor(`pr${req.pr}/${name}`)}/${name}/` };
@@ -846,7 +861,7 @@ export function createLab(opts: LabOptions): Lab {
       if (decoded[0] === KEYED) {
         const seg = decoded[1] ?? "";
         // A pull request's preview is "p<number>.<token>"; the Lab itself is the bare token.
-        const preview = /^p(\d{1,7})\.(.+)$/.exec(seg);
+        const preview = /^p([1-9]\d{0,6})\.(.+)$/.exec(seg);
         const pr = preview ? Number(preview[1]) : null;
         const token = preview ? preview[2] : seg;
         const root = pr ? previewDir(pr) : lab.path;
