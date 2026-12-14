@@ -117,6 +117,24 @@ describe("3. each state", () => {
     expect(steps(receiptOf(asked, { messages: [asked], turn: failedTurn }))).toEqual(["sent", "seen"]);
   });
 
+  it("not handed by words alone: a task made before it, or one a later message with the same words asked for", () => {
+    const short = op("m1", 0, "yes", { kind: "topic", id: "general" });
+    const again = op("m2", 2, "yes", { kind: "topic", id: "general" });
+    // The task was made before this message was said.
+    expect(steps(receiptOf(again, { messages: [short, again], tasks: [task("t3", { ask: "yes", createdAt: at(1) })] }))).toEqual(["sent"]);
+    // The same words said again before the task was made: only the later message was handed.
+    const made = task("t3", { ask: "yes", createdAt: at(3) });
+    expect(steps(receiptOf(short, { messages: [short, again], tasks: [made] }))).toEqual(["sent"]);
+    expect(steps(receiptOf(again, { messages: [short, again], tasks: [made] }))).toEqual(["sent", "seen", "handed"]);
+  });
+
+  it("not answered by a reply that came after the operator spoke again in the thread", () => {
+    const later = op("m2", 2, "And the invoice?", { kind: "topic", id: "general" });
+    const reply = from("r1", 3, "rowan", "The invoice is fine.", { kind: "topic", id: "general" });
+    expect(steps(receiptOf(asked, { messages: [asked, later, reply] }))).toEqual(["sent"]);
+    expect(steps(receiptOf(later, { messages: [asked, later, reply] }))).toEqual(["sent", "seen", "answered"]);
+  });
+
   it("all four, in the order they happen", () => {
     const moved = op("m1", 0, "Fix the confirmation email", { kind: "task", id: "t1" });
     const reply = from("r1", 1, "rowan", "Ellis is on it.", { kind: "task", id: "t1" });

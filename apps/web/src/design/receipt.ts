@@ -8,11 +8,15 @@
  *   `said` event carried it back).
  * - Seen by <coordinator>: the coordinator's turn on it has begun writing or
  *   using a tool, or anything below (a reply, a task) came of it.
- * - Handed to <worker>: a task started from it (in its thread and created
- *   after it, or carrying its words as the task's ask) went to a worker: it
- *   has an attempt, or it is running.
- * - Answered: a crew member spoke in its thread after it. A system note (a
- *   failed turn, "the operator left") is not an answer.
+ * - Handed to <worker>: a task started from it went to a worker (it has an
+ *   attempt, or it is running). Started from it means created after it and
+ *   either in its thread, or carrying its words as the task's ask when it is
+ *   the latest operator message with those words before the task was made, so
+ *   repeating the same words never claims a task twice.
+ * - Answered: a crew member spoke in its thread after it and before the
+ *   operator's next message there; a reply to a later message answers that
+ *   one, not this. A system note (a failed turn, "the operator left") is not
+ *   an answer.
  *
  * Pure, so each state is tested without a browser.
  */
@@ -52,15 +56,19 @@ const wordsOf = (m: Pick<ConversationMessage, "parts">) =>
     .trim();
 
 /** The task this message started and that went to a worker, if any. */
-function handedTask(message: ConversationMessage, tasks: LoopTask[]): LoopTask | null {
+function handedTask(message: ConversationMessage, tasks: LoopTask[], messages: ConversationMessage[]): LoopTask | null {
   const key = keyOf(message);
   const words = wordsOf(message);
   for (const t of tasks) {
     const given = t.attempts.length > 0 || t.status === "running";
-    if (!given || t.withdrawn) continue;
-    const startedHere = key === `task:${t.id}` && !!t.createdAt && t.createdAt >= message.at;
-    const askedHere = !!words && !!t.ask && t.ask.trim() === words;
-    if (startedHere || askedHere) return t;
+    // When it was made; older records without createdAt use their first attempt's start.
+    const created = t.createdAt ?? t.attempts[0]?.startedAt;
+    if (!given || t.withdrawn || !created || created < message.at) continue;
+    if (key === `task:${t.id}`) return t;
+    if (!words || !t.ask || t.ask.trim() !== words) continue;
+    // The same words said again before the task was made: that later message asked for it, not this one.
+    const repeated = messages.some((m) => m.id !== message.id && m.from.kind === "operator" && m.at > message.at && m.at <= created && wordsOf(m) === words);
+    if (!repeated) return t;
   }
   return null;
 }
@@ -71,9 +79,12 @@ export function receiptOf(message: ConversationMessage, ctx: ReceiptContext): Re
   const key = keyOf(message);
   const after = ctx.messages.filter((m) => m.id !== message.id && m.at > message.at && keyOf(m) === key);
   const turn = ctx.turn && ctx.turn.said?.id === message.id ? ctx.turn : null;
+  // Only what came before the operator spoke again in this thread answers this message.
+  const next = after.filter((m) => m.from.kind === "operator").reduce<string | null>((min, m) => (min === null || m.at < min ? m.at : min), null);
+  const between = next === null ? after : after.filter((m) => m.at < next);
 
-  const answered = after.some((m) => m.from.kind === "persona") || turn?.reply?.from.kind === "persona";
-  const task = handedTask(message, ctx.tasks ?? []);
+  const answered = between.some((m) => m.from.kind === "persona") || turn?.reply?.from.kind === "persona";
+  const task = handedTask(message, ctx.tasks ?? [], ctx.messages);
   const seen = answered || !!task || (!!turn && (!!turn.text || !!turn.tool || !!turn.reply));
 
   const steps: ReceiptStep[] = ["sent"];
