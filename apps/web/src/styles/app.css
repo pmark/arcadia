@@ -5332,8 +5332,11 @@ button.crew-persona {
     padding-inline: 0;
     justify-content: center;
   }
+  /* Clip what doesn't fit, but leave room for a 2px ring at a 2px offset around Back and the tabs. */
   .places {
     overflow: hidden;
+    padding: 4px;
+    margin: -4px;
   }
   .places .seg {
     flex: 0 1 auto;
@@ -5363,5 +5366,25 @@ button.crew-persona {
   /* The narrowest phones: Focus already goes home, so the home mark steps aside rather than crush the places. */
   .places:has(.seg) .place-home {
     display: none;
+  }
+  /* The mark's activity ping moves to a dot at the Focus tab's corner, so the host's work still shows. */
+  .places:has(.seg) .seg-item:first-child {
+    position: relative;
+  }
+  .places[data-busy]:has(.seg) .seg-item:first-child::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-start: 4px;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: var(--radius-round);
+    background: var(--color-mark-dot);
+    pointer-events: none;
+  }
+}
+@media (max-width: 360px) and (prefers-reduced-motion: no-preference) {
+  .places[data-busy]:has(.seg) .seg-item:first-child::before {
+    animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
   }
 }
