@@ -122,7 +122,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "brief" ? (
               <BriefView />
             ) : (
-              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
+              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} />
             )}
           </main>
         </Scope>

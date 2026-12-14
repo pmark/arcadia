@@ -92,6 +92,8 @@ export interface LoopApiLike {
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
   updateSettings(slug: string, settings: Partial<LoopSettings>): LoopSettings;
   renameProject(slug: string, title: string): { slug: string; title: string };
+  /** A project's folder or memory index (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  moveProject?(slug: string, input: { repoPath?: string; memoryIndex?: string }): { repoPath: string; memoryIndex: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
@@ -479,6 +481,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           return { slug: renamed, title: name };
         })
       ),
+    // The Settings view: every row writes through the loop's own verbs and checks.
+    updateSettings: (slug, patch) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, patch))),
+    moveProject: (slug, input) =>
+      guardAsync(async () => {
+        if (!api.moveProject) throw new OperatorError("unavailable", "This loop can't move a project's folder yet; update the Arcadia checkout.");
+        const { repoPath, memoryIndex } = api.moveProject(slug, input);
+        return { repoPath, memoryIndex };
+      }),
     loopSwitch: () =>
       Promise.resolve().then(() => {
         if (!api.switches) throw new OperatorError("unavailable", OLD_LOOP);

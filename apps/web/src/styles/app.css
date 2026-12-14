@@ -5312,3 +5312,58 @@ button.crew-persona {
   align-items: center;
   gap: var(--space-gap-tight);
 }
+
+/* ---------- Settings (views/Settings.tsx): one line per row, opened in place ---------- */
+.settings-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-row {
+  padding: 0;
+}
+.settings-line {
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  gap: var(--space-gap-related);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-name {
+  flex: none;
+  font-weight: 600;
+}
+.settings-value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-ink-secondary);
+}
+.settings-mark[data-source="set"] {
+  color: var(--color-ink-secondary);
+}
+.settings-mark[data-source="follows"] {
+  color: var(--color-ink-muted);
+}
+.settings-body,
+.settings-saved,
+.settings-row > .settings-problem {
+  padding: 0 var(--space-inset-control) var(--space-inset-control);
+  margin: 0;
+}
+.settings-choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.settings-number .field {
+  width: 7em;
+}
+.settings-problem {
+  color: var(--color-status-failed);
+}

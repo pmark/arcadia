@@ -650,7 +650,12 @@ function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
   return async (batch, cards) => {
     const config = loopApi.store.readConfig();
     const workspace = config.discord.enabled ? discordWorkspace(process.env) : null;
-    const notify = loopDigestNotifier(config, { stateDir: loopApi.store.stateDir, workspace, log: (line) => process.stderr.write(`${line}\n`) });
+    const notify = loopDigestNotifier(config, {
+      stateDir: loopApi.store.stateDir,
+      workspace,
+      log: (line) => process.stderr.write(`${line}\n`),
+      roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
+    });
     if (notify) await notify(batch, cards);
   };
 }

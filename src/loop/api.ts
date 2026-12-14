@@ -2,7 +2,7 @@
  * The loop's typed API. The web app and the CLI both call this; neither
  * touches the store directly. Every method returns plain JSON-safe data.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
@@ -76,8 +76,8 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
-import { reviewSkillProblem } from "./types.js";
-import { createProjectFromFolder, listFolders, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
+import { INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem } from "./types.js";
+import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, type FolderListing, type NewProjectReport, type NewProjectRequest } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
@@ -217,6 +217,26 @@ export class LoopApi {
       if (problem) throw new Error(problem);
       settings = { ...settings, reviewSkill: settings.reviewSkill.trim() };
     }
+    if (settings.timeZone !== undefined) {
+      let ok = typeof settings.timeZone === "string" && settings.timeZone.trim().length > 0;
+      try {
+        if (ok) new Intl.DateTimeFormat("en-US", { timeZone: settings.timeZone.trim() });
+      } catch {
+        ok = false;
+      }
+      if (!ok) throw new Error("timeZone must be an IANA time zone, like America/Los_Angeles.");
+      settings = { ...settings, timeZone: settings.timeZone.trim() };
+    }
+    if (settings.instructions !== undefined) {
+      if (typeof settings.instructions !== "string") throw new Error("instructions must be text.");
+      const text = settings.instructions.replace(/\r\n?/g, "\n").trim();
+      if (text.length > INSTRUCTIONS_MAX) throw new Error(`Standing instructions are at most ${INSTRUCTIONS_MAX.toLocaleString("en-US")} characters (these are ${text.length.toLocaleString("en-US")}).`);
+      settings = { ...settings, instructions: text };
+    }
+    if (settings.push !== undefined) {
+      const problem = roomPushProblem(settings.push);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -245,6 +265,52 @@ export class LoopApi {
       writeBoard(this.store.stateDir, board);
     }
     return { slug: project.slug, title: project.title, before };
+  }
+
+  /**
+   * Points a Project at another folder on the host, or another memory index
+   * inside it. The folder passes New project's checks (a real folder inside
+   * the projects root) and must be no other Project's; the index is
+   * a repo-relative .md path. Refused while one of its workers runs, because a
+   * running worker has the old folder checked out. The slug, history and
+   * settings stay. Moves no files.
+   */
+  moveProject(slug: string, input: { repoPath?: string; memoryIndex?: string }): { repoPath: string; memoryIndex: string; before: { repoPath: string; memoryIndex: string } } {
+    let repoPath: string | undefined;
+    if (input.repoPath !== undefined) {
+      const raw = String(input.repoPath).trim();
+      if (!raw) throw new Error("Give the folder to move to.");
+      // The same checks as New project: a real folder inside the projects root (ARCADIA_PROJECTS_ROOT, else home).
+      repoPath = resolveFolder(raw, projectsRoot(this.env));
+      for (const other of this.store.listProjectSlugs()) {
+        if (other === slug) continue;
+        const project = this.store.readProject(other);
+        if (!project) continue;
+        let where = path.resolve(project.repoPath);
+        try {
+          where = realpathSync(where);
+        } catch {
+          /* a moved folder still counts at its old path */
+        }
+        if (where === repoPath) throw new Error(`${raw} is already the folder of project ${other}.`);
+      }
+    }
+    let memoryIndex: string | undefined;
+    if (input.memoryIndex !== undefined) {
+      const rel = String(input.memoryIndex).trim().replace(/\\/g, "/");
+      if (!/\.md$/.test(rel) || rel.startsWith("/") || rel.split("/").includes("..") || rel.length > 200) throw new Error("The memory index must be a .md file inside the folder, like docs/INDEX.md.");
+      memoryIndex = rel;
+    }
+    if (repoPath === undefined && memoryIndex === undefined) throw new Error("Nothing to change: give a folder or a memory index.");
+    return this.mutate(slug, (project) => {
+      const running = project.tasks.filter((task) => task.status === "running");
+      if (repoPath !== undefined && repoPath !== project.repoPath && running.length > 0)
+        throw new Error(`The folder can't move while a worker runs (${running.map((task) => task.title).join("; ")}). Stop it or let it finish first.`);
+      const before = { repoPath: project.repoPath, memoryIndex: project.memoryIndex };
+      if (repoPath !== undefined) project.repoPath = repoPath;
+      if (memoryIndex !== undefined) project.memoryIndex = memoryIndex;
+      return { repoPath: project.repoPath, memoryIndex: project.memoryIndex, before };
+    });
   }
 
   /** Creates the project's memory index (docs/INDEX.md) if it does not exist. Returns its path. */
