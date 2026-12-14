@@ -265,4 +265,49 @@ describe("live announcements", () => {
     ]);
     expect(heard.filter((t) => t.includes("Pick the launch day")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Pick the launch day."]);
   }, 60_000);
+
+  it("a message with words and a card landing in the companion is heard for its words, and the card by its title", async () => {
+    window.location.hash = "#/";
+    const source = createFixtureSource();
+    // The message lands by polling (not a Talk turn): the fixture reply, carrying a card after its words.
+    // The card is kept out of the open cards until the message has been heard, so the companion hears it first.
+    const raised = await source.raiseCard("ppn", { question: "Choose the launch city", body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] });
+    const cardId = raised.card.id;
+    let messageHeard = false;
+    const cardsOf = source.cards.bind(source);
+    source.cards = async (o) => (await cardsOf(o)).filter((c) => c.id !== cardId || messageHeard);
+    let withCard = false;
+    const conversationOf = source.conversation.bind(source);
+    source.conversation = async (slug) =>
+      (await conversationOf(slug)).map((m) => (withCard && slug === "ppn" && m.from.kind === "persona" && m.parts.some((p) => p.kind === "text" && p.text.startsWith("Noted.")) ? { ...m, parts: [...m.parts, { kind: "card" as const, cardId }] } : m));
+    function Cards() {
+      useCardsHook();
+      return null;
+    }
+    function Corner() {
+      const portfolio = useRead("portfolio", (s) => s.portfolio());
+      return <Companion portfolio={portfolio.data ?? null} />;
+    }
+    const { useCardAnnouncements: useCardsHook } = await import("../components/Activity.tsx");
+    await mount(
+      <SourceProvider source={source} pollMs={60}>
+        <AnnouncerProvider>
+          <Cards />
+          <Corner />
+        </AnnouncerProvider>
+      </SourceProvider>
+    );
+    const heard = listen();
+
+    withCard = true;
+    await act(async () => void (await source.say("ppn", "When do we launch?")));
+    await until(() => heard.some((t) => t.includes("Noted.")), heard);
+    messageHeard = true;
+    await until(() => heard.some((t) => t.includes("Choose the launch city")), heard);
+    await wait(MIN_HOLD_MS * 3);
+    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
+      "New message from Rowan in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    ]);
+    expect(heard.filter((t) => t.includes("Choose the launch city")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Choose the launch city."]);
+  }, 60_000);
 });

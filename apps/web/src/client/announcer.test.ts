@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Announcer, CLEAR_MS, holdMs, MAX_HOLD_MS, messageKeys, MIN_HOLD_MS } from "./announcer.tsx";
+import { Announcer, CLEAR_MS, holdMs, MAX_HOLD_MS, MIN_HOLD_MS } from "./announcer.tsx";
 import { newCardsSentence, replySentence, REPLY_WORDS_MAX } from "../voice/activity.ts";
 
 /** The live region's text over time, and the sentences it actually carried. */
@@ -31,7 +31,7 @@ describe("Announcer", () => {
     // Activity hears the card first (cards are read before the conversation)...
     expect(a.claim("card:c1")).toBe(true);
     // ...and the reply carrying words plus that card is still heard, once.
-    expect(a.announce(messageKeys({ id: "m2", parts: [{ kind: "text", text: "Done." }, { kind: "card", cardId: "c1" }] }), "Rowan replied in PPN: Done.")).toBe(true);
+    expect(a.announce("message:m2", "Rowan replied in PPN: Done.")).toBe(true);
     expect(a.announce(["message:m2", "card:c1"], "New message from Rowan in PPN: Done.")).toBe(false);
     // The other way round: the message claims its card, so the card isn't announced after it.
     a.announce(["message:m3", "card:c2"], "New message from Rowan in PPN: Asks: Name it");
@@ -97,10 +97,5 @@ describe("announcement sentences", () => {
     const long = replySentence("Rowan", "PPN", "word ".repeat(300));
     expect(long.endsWith(". The rest is on screen.")).toBe(true);
     expect(long.length).toBeLessThan(REPLY_WORDS_MAX + 60);
-  });
-
-  it("keys a message by itself and by any card it raises", () => {
-    expect(messageKeys({ id: "m1", parts: [{ kind: "text", text: "hi" }] })).toEqual(["message:m1"]);
-    expect(messageKeys({ id: "m2", parts: [{ kind: "card", cardId: "c9" }] })).toEqual(["message:m2", "card:c9"]);
   });
 });

@@ -8,14 +8,14 @@
  * - Once: each announcement carries keys (`message:<id>`, `card:<id>`). A key
  *   already announced is never announced again, whichever part of the app
  *   noticed it first, so a reply streamed here and the same message landing
- *   in the companion are heard once. The first key decides; a message's card
- *   keys only ride along, so a card heard first never silences the message.
+ *   in the companion are heard once. A message claims only its own key: the
+ *   sentence says its words, so the card it raises is still named by the
+ *   card announcer.
  * - No interrupting: one sentence shows at a time, for about as long as it
  *   takes to say; the next waits in a queue. Streaming text never reaches
  *   the region, only the finished reply.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import type { ConversationMessage } from "../contract/operator.ts";
 
 /** The shortest time a sentence stays before the next replaces it (the 1.5 s the eyes-free design allows). */
 export const MIN_HOLD_MS = 1500;
@@ -30,11 +30,6 @@ const KEYS_KEPT = 1000;
 
 export function holdMs(text: string): number {
   return Math.min(MAX_HOLD_MS, Math.max(MIN_HOLD_MS, text.length * MS_PER_CHAR));
-}
-
-/** A message's keys: itself, and any card it raises (so the card isn't heard again as "new"). */
-export function messageKeys(m: Pick<ConversationMessage, "id" | "parts">): string[] {
-  return [`message:${m.id}`, ...m.parts.flatMap((p) => (p.kind === "card" ? [`card:${p.cardId}`] : []))];
 }
 
 export interface Timers {

@@ -30,7 +30,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
-import { messageKeys, useAnnouncer } from "../client/announcer.tsx";
+import { useAnnouncer } from "../client/announcer.tsx";
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -206,7 +206,9 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
       }
       const from = message.from;
       const who = (from.kind === "persona" && people.find((p) => p.id === from.persona)?.name) || coordinatorName;
-      announcer.announce(messageKeys(message), `New message from ${who} in ${title(s)}: ${plainText(messageWords(message, card))}`);
+      // Only the message's own key: the sentence says its words, not its cards, so a card it raises
+      // stays unclaimed and is still named aloud by the card announcer (useCardAnnouncements).
+      announcer.announce(`message:${message.id}`, `New message from ${who} in ${title(s)}: ${plainText(messageWords(message, card))}`);
     }
   }, [data, announcer]);
 
