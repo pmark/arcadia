@@ -6,6 +6,8 @@
 
 - [Open a task's live session](task-session/README.md) — Iris's design for opening a loop worker's session from the task sheet in the web app, reading it as a conversation and telling the worker something, with mocks (proposal, 2026-12-11; nothing built).
 
+- [Velocity](velocity/README.md): Iris's design for how fast work is planned and merged, per Project and across the portfolio. It has phone-first sketches, merged and planned tiles for this week against last week, a 7-day chart (filled merged bars beside outlined planned bars), the unsized count, T-shirt points, a screen-reader summary and table, and a throwaway [sketch](prototypes/velocity.html) (design, 2026-12-13; nothing built).
+
 - [Arcadia Design skill](../../.agents/skills/arcadia-design/SKILL.md) — the method for design help and large module designs, with its [record format](../../.agents/skills/arcadia-design/references/record-format.md). Sustained designs live here as `docs/design/<slug>/`. [Revision 8](agent-naming-and-design-help/arcadia-design-revision-8.md) records how it was filled in.
 
 - [Agent insignia and generation prompts](arcadia-agent-insignia-prompts.md) — Astra’s proposed visual language for identities, roles, skills and Behaviors, with reusable prompts and validation limits.
