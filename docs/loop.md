@@ -43,11 +43,12 @@ Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
 
 ### A project's Settings
 
-The operator app's Settings view (`#/p/<slug>/settings`, one link per row: `name`, `instructions`, `repository`, `review`, `push`, `caps`; ids in `apps/web/src/design/settingsRows.ts`, design in [design/settings](design/settings/README.md)) changes a project only through `LoopApi`: `renameProject` for Name; `updateSettings` for the caps above, `reviewSkill`, `instructions` and `push`; and `moveProject` for the folder and memory index.
+The operator app's Settings view (`#/p/<slug>/settings`, one link per row: `name`, `instructions`, `repository`, `review`, `push`, `caps`, `look`; ids in `apps/web/src/design/settingsRows.ts`, design in [design/settings](design/settings/README.md)) changes a project only through `LoopApi`: `renameProject` for Name; `updateSettings` for the caps above, `reviewSkill`, `instructions` and `push`; `moveProject` for the folder and memory index; and `setTheme` for Look.
 
 - **`instructions`** (at most 2,000 characters): standing instructions every worker in the project gets in its brief, quoted under "Standing instructions for this project".
 - **`push`**: `"follow"` (unset; every channel the portfolio has on), `"quiet"` (no pings; cards still wait in the app) or a list of `ntfy`, `pushover`, `discord`. The digest gives each channel only the cards whose project allows it.
 - **`moveProject`** points the project at another folder (New project's checks: a real folder inside the projects root, and no other project's) or memory index. It moves no files, and refuses a folder change while one of the project's workers runs.
+- **`setTheme`** (Look) writes the project folder's `docs/design/theme.json`, the theme's one home (DESIGN.md §4): a `#rrggbb` accent and one emoji mark (or none: the name's first letter), with New project's checks and no write through a link. The file's tint is kept, capped at 0.08; the name is the project's. Every room view reads that file, so the room's frame and mark change on the next read. Undo writes the old look back. The file is not committed: it changes in the folder like any other edit there.
 
 ### The portfolio's Settings
 

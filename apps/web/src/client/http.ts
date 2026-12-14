@@ -71,6 +71,7 @@ export function createHttpSource(base = ""): OperatorSource {
     renameProject: (slug, title) => call("renameProject", { slug }, {}, { title }),
     updateSettings: (slug, patch) => call("updateSettings", { slug }, {}, patch),
     moveProject: (slug, input) => call("moveProject", { slug }, {}, input),
+    setTheme: (slug, input) => call("setTheme", { slug }, {}, input),
     portfolioSettings: () => call("portfolioSettings"),
     updatePortfolioSettings: (patch) => call("updatePortfolioSettings", {}, {}, patch),
     loopSwitch: () => call("loopSwitch"),

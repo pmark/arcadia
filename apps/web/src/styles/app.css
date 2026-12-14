@@ -5429,6 +5429,20 @@ button.crew-persona {
 .settings-problem {
   color: var(--color-status-failed);
 }
+/* Look: the custom colour well is a full target, and the preview is the room's header in the chosen theme. */
+.look-colour {
+  width: var(--size-target-min);
+  height: var(--size-target-min);
+  padding: 0;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+.look-preview {
+  border-inline-start: 4px solid var(--color-brand-accent);
+  background-color: var(--tint-cast);
+}
 /* Links into Settings from elsewhere (design/settings §5.4): Projects, a project's Settings foot, a refusal that names a rail. */
 .settings-home {
   min-height: var(--size-target-min);
