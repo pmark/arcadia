@@ -146,7 +146,10 @@ function propagateOneProject(
   }
   // A folder inside a repository would be planned there but written at the repository's top: refuse it.
   const top = tryRunCommand(context.runCommand, repoPath, "git", ["rev-parse", "--show-toplevel"]);
-  if (top && safeRealpath(top) !== repoPath) {
+  if (!top) {
+    return { ...base, repoPath, status: "unreachable-repo", detail: `Couldn't find the top of the repository at ${repoPath}, so propagation won't guess where to write.` };
+  }
+  if (safeRealpath(top) !== repoPath) {
     return { ...base, repoPath, status: "unreachable-repo", detail: `${repoPath} is a folder inside the repository at ${top}; propagation works on a whole repository only.` };
   }
   if (context.arcadiaRoot && sharesRepository(repoPath, context.arcadiaRoot)) {
