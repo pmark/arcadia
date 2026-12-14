@@ -236,21 +236,24 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
         </h3>
       )}
       {!editing && <Route stops={tasks.map((t) => ({ status: taskStatus(t.status), title: t.title }))} label={plan.title} />}
-      <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps" hidden={editing}>
-        {tasks.map((t) => (
-          <li key={t.id}>
-            <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
-              <StatusGlyph status={taskStatus(t.status)} size="md" />
-              <span className="grow">{t.title}</span>
-              <span className="t-label" title={t.acceptance.join("\n")}>
-                {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
-                <span aria-hidden="true">✓</span>
-              </span>
-              <Insignia persona={t.persona} size="md" people={people} />
-            </a>
-          </li>
-        ))}
-      </ol>
+      {/* Conditional, not [hidden]: .stack sets display:flex, which beats the hidden attribute. */}
+      {!editing && (
+        <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Steps">
+          {tasks.map((t) => (
+            <li key={t.id}>
+              <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
+                <StatusGlyph status={taskStatus(t.status)} size="md" />
+                <span className="grow">{t.title}</span>
+                <span className="t-label" title={t.acceptance.join("\n")}>
+                  {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
+                  <span aria-hidden="true">✓</span>
+                </span>
+                <Insignia persona={t.persona} size="md" people={people} />
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
       {canStart(plan, state, project.tasks) && (
         <div className="stack">
           <StartButton project={project} plan={plan} onNote={setNote} />
