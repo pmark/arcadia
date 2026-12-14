@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settings sketch</title>
+<!-- Throwaway UX sketch of docs/design/settings/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Rows open and close, and the address line shows each row's link. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; max-width: 100%; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.laptop { width: 1280px; min-height: 640px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); display: grid; gap: var(--space-gap-related); align-content: start; }
+.phone { width: 360px; min-height: 740px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); align-content: start; }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0; }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.title .where { color: var(--color-brand-accent-text); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+:is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.pmark { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; background: var(--color-surface-sunken); flex: none; }
+
+/* Address line: shows the link of what is open */
+.addr { font: 500 12px/1.4 var(--font-mono); color: var(--color-ink-secondary); background: var(--color-surface-sunken); border-radius: var(--radius-round); padding: 6px var(--space-inset-control); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs { display: flex; gap: var(--space-gap-tight); overflow: hidden; }
+.tabs a { min-height: var(--size-target-min); padding: 0 var(--space-inset-control); display: inline-flex; align-items: center; color: var(--color-ink-secondary); text-decoration: none; font-size: var(--type-small-size); border-radius: var(--radius-round); }
+.tabs a[aria-current] { background: var(--color-surface-raised); color: var(--color-ink-primary); font-weight: 600; box-shadow: inset 0 -2px 0 var(--color-brand-accent); }
+
+/* Settings rows: one line, expands in place */
+.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.list > li + li { border-top: 1px solid var(--color-line-subtle); }
+.srow { width: 100%; display: flex; align-items: center; gap: var(--space-gap-related); min-height: 52px; padding: 0 var(--space-inset-control); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.srow:hover { background: var(--color-surface-sunken); }
+.srow .name { font-weight: 600; white-space: nowrap; }
+.srow .val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-secondary); font-size: var(--type-small-size); text-align: right; }
+.srow .chev { color: var(--color-ink-muted); transition: transform var(--motion-duration-quick) var(--motion-ease-standard); }
+.srow[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.srow[aria-expanded="true"] .val { visibility: hidden; }
+.body { padding: 0 var(--space-inset-control) var(--space-inset-control); display: grid; gap: var(--space-gap-related); }
+.body[hidden] { display: none; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); }
+.field label { font-size: var(--type-small-size); }
+.field .unit { font-size: var(--type-small-size); color: var(--color-ink-muted); }
+.num { width: 72px; min-height: var(--size-target-min); border-radius: var(--radius-control); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; text-align: center; }
+.txt { width: 100%; min-height: var(--size-target-min); border-radius: var(--radius-control); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; padding: 0 var(--space-inset-control); }
+.meter { height: 6px; border-radius: var(--radius-round); background: var(--color-surface-sunken); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--color-status-working); }
+.readback { border-left: 3px solid var(--color-line-focus); padding: var(--space-gap-tight) var(--space-inset-control); background: var(--color-surface-sunken); border-radius: 0 var(--radius-control) var(--radius-control) 0; font-size: var(--type-small-size); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-gap-tight); align-items: center; }
+.switch { width: 44px; height: 26px; border-radius: 13px; background: var(--color-surface-sunken); border: 1px solid var(--color-line-strong); position: relative; flex: none; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--color-ink-muted); }
+.switch[aria-checked="true"] { background: var(--color-intent-primary); border-color: transparent; }
+.switch[aria-checked="true"]::after { left: 20px; background: var(--color-ink-inverse); }
+.group { padding: var(--space-gap-related) var(--space-inset-control) 0; }
+.foot { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); padding: 0 var(--space-inset-control); color: var(--color-ink-secondary); text-decoration: none; font-size: var(--type-small-size); }
+.key { display: flex; flex-wrap: wrap; gap: var(--space-gap-group); font-size: var(--type-small-size); color: var(--color-ink-secondary); }
+.key span { display: inline-flex; align-items: center; gap: var(--space-gap-tight); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-gap-group); align-items: start; }
+.sub { border: 1px solid var(--color-line-subtle); border-radius: var(--radius-control); padding: var(--space-gap-tight) var(--space-inset-control); display: grid; gap: var(--space-gap-tight); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="set" viewBox="0 0 16 16"><circle style="fill:var(--color-ink-secondary)" cx="8" cy="8" r="4.5"/></symbol>
+  <symbol id="follows" viewBox="0 0 16 16"><circle style="stroke:var(--color-ink-muted);fill:none;stroke-width:1.6" cx="8" cy="8" r="4.5"/></symbol>
+  <symbol id="fail" viewBox="0 0 16 16"><g style="stroke:var(--color-status-failed);fill:none;stroke-width:2.2"><circle cx="8" cy="8" r="6"/><path d="M5.5 5.5l5 5m0-5l-5 5"/></g></symbol>
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+</svg>
+
+<h1 class="sheet-title">Settings: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Phone: a room's Settings, the caps row opened by its link -->
+  <section class="frame">
+    <p class="caption">1 · Phone · a room's Settings, opened from "Change the cap ›"</p>
+    <div class="phone" id="phone-room" data-scope="room" data-base="#/p/number-trek/settings">
+      <div class="addr" aria-live="polite">#/p/number-trek/settings/caps/starts</div>
+      <div class="row"><a class="btn btn-quiet" href="#" aria-label="Back">‹</a><span class="pmark" aria-hidden="true">🚀</span><h2 class="title grow">Number Trek <span class="where">Settings</span></h2></div>
+      <nav class="tabs" aria-label="Views"><a href="#">Map</a><a href="#">Docs</a><a href="#">Crew</a><a href="#" aria-current="page">Settings</a></nav>
+      <div class="panel">
+        <ul class="list">
+          <li><button class="srow" aria-expanded="false" data-row="name"><svg class="g" role="img" aria-label="Set for this room"><use href="#set"/></svg><span class="name">Name</span><span class="val">Number Trek</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><input class="txt" value="Number Trek" aria-label="Name"><p class="small muted" style="margin:0">Link name: number-trek (stays the same, so old links keep working)</p><div class="actions"><button class="btn btn-primary">Save</button><button class="btn btn-quiet" data-copy>Copy link</button></div></div></li>
+          <li><button class="srow" aria-expanded="false" data-row="instructions"><svg class="g" role="img" aria-label="Set for this room"><use href="#set"/></svg><span class="name">Standing instructions</span><span class="val">Kid-friendly words. No ads.</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><textarea class="txt" rows="4" aria-label="Standing instructions" style="padding:var(--space-gap-tight) var(--space-inset-control)">Kid-friendly words. No ads.
+Every screen works with one hand.</textarea><a class="small sec" href="#">Workers also read docs/MEMORY.md ›</a><div class="actions"><button class="btn btn-primary">Save</button><button class="btn btn-quiet" data-copy>Copy link</button></div></div></li>
+          <li><button class="srow" aria-expanded="false" data-row="repository"><svg class="g" role="img" aria-label="Set for this room"><use href="#set"/></svg><span class="name">Repository and folder</span><span class="val">~/Dev/number-trek · main</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><p class="small" style="margin:0">~/Dev/number-trek<br><span class="muted">github.com/…/number-trek · main · docs/MEMORY.md</span></p><div class="actions"><button class="btn" disabled>Move folder (not while a worker runs)</button></div></div></li>
+          <li><button class="srow" aria-expanded="false" data-row="review"><svg class="g" role="img" aria-label="Follows the default"><use href="#follows"/></svg><span class="name">Review skill</span><span class="val">Automatic</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><p class="small sec" style="margin:0">Every pull request is reviewed before merge. This changes which review, never whether.</p><label class="small"><input type="radio" name="rv" checked> Automatic (arcadia-code-review)</label><label class="small"><input type="radio" name="rv"> A skill</label><label class="small"><input type="radio" name="rv"> A procedure file</label><div class="actions"><button class="btn btn-primary">Save</button><button class="btn btn-quiet" data-copy>Copy link</button></div></div></li>
+          <li><button class="srow" aria-expanded="false" data-row="push"><svg class="g" role="img" aria-label="Follows the portfolio"><use href="#follows"/></svg><span class="name">Push channels</span><span class="val">Follows portfolio: ntfy, Discord</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><label class="small"><input type="radio" name="pc" checked> Follow the portfolio</label><label class="small"><input type="radio" name="pc"> Quiet for this room</label><label class="small"><input type="radio" name="pc"> Pick channels</label><a class="small sec" href="#">Set up channels ›</a><div class="actions"><button class="btn btn-primary">Save</button><button class="btn btn-quiet" data-copy>Copy link</button></div></div></li>
+          <li><button class="srow" aria-expanded="true" data-row="caps"><svg class="g" role="img" aria-label="Set for this room"><use href="#set"/></svg><span class="name">Autopilot caps</span><span class="val">2 at once · 12 a day · 3 tries</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body">
+              <div class="field"><label for="c1">At once</label><input id="c1" class="num" value="2" inputmode="numeric"></div>
+              <div class="field"><label for="c2">Starts a day</label><input id="c2" class="num" value="20" inputmode="numeric" autofocus style="outline:2px solid var(--color-line-focus)"></div>
+              <div class="meter" role="img" aria-label="12 of 12 starts used today"><i style="width:100%"></i></div>
+              <p class="small muted" style="margin:0">12 of 12 used today · resets at midnight Pacific</p>
+              <div class="field"><label for="c3">Tries per task</label><input id="c3" class="num" value="3" inputmode="numeric"></div>
+              <div class="field"><label for="c4">Quiet before stopping</label><span class="row" style="gap:6px"><input id="c4" class="num" value="15"><span class="unit">min</span></span></div>
+              <div class="field"><label for="c5">Longest run</label><span class="row" style="gap:6px"><input id="c5" class="num" value="90"><span class="unit">min</span></span></div>
+              <div class="field"><span class="small">Routine asks without a card</span><span class="switch" role="switch" aria-checked="true" aria-label="Routine asks without a card"></span></div>
+              <div class="field"><span class="small">Pause this room</span><span class="switch" role="switch" aria-checked="false" aria-label="Pause this room"></span></div>
+              <div class="field"><span class="small">Day starts in</span><a class="small sec" href="#">Follows portfolio: Pacific ›</a></div>
+              <div class="readback" role="status">Starts a day: 12 → 20. Save?</div>
+              <div class="actions"><button class="btn btn-primary">Save</button><button class="btn btn-quiet">Cancel</button><span class="grow"></span><button class="btn btn-quiet" data-copy>Copy link</button></div>
+              <p class="small muted" style="margin:0">Changed Dec 12 by you</p>
+            </div></li>
+          <li><button class="srow" aria-expanded="false" data-row="look"><svg class="g" role="img" aria-label="Set for this room"><use href="#set"/></svg><span class="name">Look</span><span class="val">🚀 rust accent</span><span class="chev" aria-hidden="true">›</span></button>
+            <div class="body" hidden><p class="small sec" style="margin:0">Mark, accent and tint, with a live header preview.</p></div></li>
+        </ul>
+        <a class="foot" href="#"><span class="grow">Shared by all rooms: time zone, ping limits, channels</span><span aria-hidden="true">›</span></a>
+      </div>
+      <div class="key"><span><svg class="g" aria-hidden="true"><use href="#set"/></svg>set here</span><span><svg class="g" aria-hidden="true"><use href="#follows"/></svg>follows</span><span><svg class="g" aria-hidden="true"><use href="#fail"/></svg>can't be used</span></div>
+    </div>
+  </section>
+
+  <!-- 2. Laptop: the portfolio's Settings, push row open -->
+  <section class="frame">
+    <p class="caption">2 · Laptop · the portfolio's Settings, push channels open</p>
+    <div class="laptop" id="laptop-portfolio" data-scope="portfolio" data-base="#/settings">
+      <div class="row"><div class="addr grow" aria-live="polite">#/settings/push</div></div>
+      <div class="row"><a class="btn btn-quiet" href="#">‹ Projects</a><h2 class="title grow">All rooms <span class="where">Settings</span></h2></div>
+      <div class="cols">
+        <div class="panel">
+          <p class="label group">All rooms</p>
+          <ul class="list">
+            <li><button class="srow" aria-expanded="false" data-row="autopilot"><svg class="g" role="img" aria-label="Set"><use href="#set"/></svg><span class="name">Autopilot</span><span class="val">On</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden><div class="field"><span class="small">Autopilot</span><span class="switch" role="switch" aria-checked="true" aria-label="Autopilot"></span></div><p class="small muted" style="margin:0">Host flag ARCADIA_LOOP: set ✓</p></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="defaults"><svg class="g" role="img" aria-label="Default"><use href="#follows"/></svg><span class="name">Caps for new rooms</span><span class="val">2 at once · 12 a day · 3 tries</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden><p class="small sec" style="margin:0">Changes new rooms only. Existing rooms keep their own.</p></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="time-zone"><svg class="g" role="img" aria-label="Set"><use href="#set"/></svg><span class="name">Time zone</span><span class="val">Pacific (Los Angeles)</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden><p class="small sec" style="margin:0">Every time shown or spoken uses it.</p></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="brief"><svg class="g" role="img" aria-label="Set"><use href="#set"/></svg><span class="name">Morning brief</span><span class="val">7:30 AM, on the phone</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+            <li><button class="srow" aria-expanded="true" data-row="push"><svg class="g" role="img" aria-label="Can't be used: Pushover key missing"><use href="#fail"/></svg><span class="name">Push channels</span><span class="val">ntfy on · Discord on · Pushover key missing</span><span class="chev" aria-hidden="true">›</span></button>
+              <div class="body">
+                <div class="sub"><div class="field"><b class="small">ntfy</b><span class="switch" role="switch" aria-checked="true" aria-label="ntfy"></span></div><p class="small muted" style="margin:0">ntfy.sh · topic set · key not needed</p><div class="actions"><button class="btn">Send a test</button><span class="small sec"><svg class="g" aria-hidden="true"><use href="#done"/></svg> Sent 9:41 AM</span></div></div>
+                <div class="sub"><div class="field"><b class="small">Discord</b><span class="switch" role="switch" aria-checked="true" aria-label="Discord"></span></div><p class="small muted" style="margin:0">#arcadia-pings</p></div>
+                <div class="sub"><div class="field"><b class="small">Pushover</b><span class="switch" role="switch" aria-checked="true" aria-label="Pushover"></span></div><p class="small" style="margin:0"><svg class="g" role="img" aria-label="Failed"><use href="#fail"/></svg> Key missing. Add <code>ARCADIA_PUSHOVER_TOKEN=…</code> to ~/.config/arcadia/secrets.env</p></div>
+                <div class="actions"><button class="btn btn-primary">Save</button><span class="grow"></span><button class="btn btn-quiet" data-copy>Copy link</button></div>
+              </div></li>
+            <li><button class="srow" aria-expanded="false" data-row="digest"><svg class="g" role="img" aria-label="Default"><use href="#follows"/></svg><span class="name">Ping at most</span><span class="val">once an hour</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="app-link"><svg class="g" role="img" aria-label="Set"><use href="#set"/></svg><span class="name">App address</span><span class="val">http://arcadia.local:5173</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+          </ul>
+        </div>
+        <div class="panel">
+          <p class="label group">💻 This device only</p>
+          <ul class="list">
+            <li><button class="srow" aria-expanded="false" data-row="voice"><svg class="g" role="img" aria-label="Set"><use href="#set"/></svg><span class="name">Read-back</span><span class="val">On</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="scheme"><svg class="g" role="img" aria-label="Follows the system"><use href="#follows"/></svg><span class="name">Light or dark</span><span class="val">Follows the system</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+            <li><button class="srow" aria-expanded="false" data-row="zen"><svg class="g" role="img" aria-label="Default"><use href="#follows"/></svg><span class="name">Zen</span><span class="val">Off</span><span class="chev" aria-hidden="true">›</span></button><div class="body" hidden></div></li>
+          </ul>
+          <p class="label group">Rooms</p>
+          <ul class="list">
+            <li><a class="foot" href="#"><span class="pmark" aria-hidden="true">🚀</span><span class="grow">Number Trek</span><span aria-hidden="true">›</span></a></li>
+            <li><a class="foot" href="#"><span class="pmark" aria-hidden="true">🌱</span><span class="grow">Garden Log</span><span aria-hidden="true">›</span></a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+<script>
+// Sketch only: one row open per frame, and the address line shows that row's link.
+for (const frame of document.querySelectorAll("[data-base]")) {
+  const addr = frame.querySelector(".addr");
+  const base = frame.dataset.base;
+  frame.addEventListener("click", (ev) => {
+    const copy = ev.target.closest("[data-copy]");
+    if (copy) { navigator.clipboard?.writeText(addr.textContent); copy.textContent = "Link copied"; return; }
+    const btn = ev.target.closest(".srow");
+    if (!btn) return;
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    for (const other of frame.querySelectorAll(".srow")) { other.setAttribute("aria-expanded", "false"); other.nextElementSibling.hidden = true; }
+    btn.setAttribute("aria-expanded", String(open));
+    btn.nextElementSibling.hidden = !open;
+    addr.textContent = open ? `${base}/${btn.dataset.row}` : base;
+  });
+}
+</script>
+</body>
+</html>
