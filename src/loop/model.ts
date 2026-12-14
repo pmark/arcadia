@@ -9,13 +9,16 @@ import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
   LOOP_SCHEMA,
   PERSONA_IDS,
+  TASK_SIZES,
+  parseTaskSize,
   type LoopModule,
   type LoopPlan,
   type LoopProject,
   type LoopProjectSettings,
   type LoopProposal,
   type LoopTask,
-  type PersonaId
+  type PersonaId,
+  type TaskSize
 } from "./types.js";
 
 export function newId(prefix: string): string {
@@ -116,7 +119,8 @@ export interface PlanDraftInput {
   outcome: string;
   /** The plan's "Done when", one check per line. */
   acceptance: string[];
-  steps: { title: string; acceptance: string[]; persona?: PersonaId | null }[];
+  /** size: the planner's proposed T-shirt size (types.ts TASK_SIZES); absent leaves the step unsized. */
+  steps: { title: string; acceptance: string[]; persona?: PersonaId | null; size?: TaskSize | null }[];
   /** Steps run one after another (each waits on the one before) unless false. */
   inOrder?: boolean;
   module?: string | null;
@@ -153,6 +157,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   input.steps.forEach((step, i) => {
     requireText(step.title, `Step ${i + 1} title`);
     if (step.persona && !isPersona(step.persona)) throw new Error(`Unknown persona "${String(step.persona)}" for step ${i + 1}.`);
+    taskSize(step.size, `Step ${i + 1}'s size`);
     if (!step.acceptance.some((line) => line.trim())) throw new Error(`Step ${i + 1} ("${step.title.trim()}") needs at least one acceptance criterion.`);
     long(step.title, PLAN_LIMITS.title, `Step ${i + 1}'s title`);
     const criteria = step.acceptance.filter((line) => line.trim());
@@ -173,7 +178,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {
-    const task: LoopTask = addTask(project, { planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? undefined, dependsOn: input.inOrder === false || !previous ? [] : [previous.id] }, now);
+    const task: LoopTask = addTask(project, { planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? undefined, size: taskSize(step.size), dependsOn: input.inOrder === false || !previous ? [] : [previous.id] }, now);
     previous = task;
   }
   return plan;
@@ -218,6 +223,16 @@ export interface NewTaskInput {
   persona?: PersonaId;
   dependsOn?: string[];
   sourceId?: string | null;
+  /** The proposed T-shirt size; null or absent leaves the task unsized. */
+  size?: TaskSize | null;
+}
+
+/** A size given as text (any case), or null for "unsized" (absent, empty, "none"); anything else is refused in words. */
+export function taskSize(value: unknown, what = "Size"): TaskSize | null {
+  if (value === null || value === undefined || (typeof value === "string" && /^(|none|unsized)$/i.test(value.trim()))) return null;
+  const size = parseTaskSize(value);
+  if (!size) throw new Error(`${what} must be one of ${TASK_SIZES.join(", ")}, or none.`);
+  return size;
 }
 
 export function addTask(project: LoopProject, input: NewTaskInput, now: Date = new Date()): LoopTask {
@@ -227,6 +242,7 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
   }
   const siblings = project.tasks.filter((task) => task.planId === plan.id);
   const stamp = now.toISOString();
+  const size = taskSize(input.size);
   const task: LoopTask = {
     id: newId("task"),
     planId: plan.id,
@@ -241,6 +257,8 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     askedKeys: [],
     pendingMerges: [],
     sourceId: input.sourceId ?? null,
+    // Absent when unsized, so older readers and saved tasks look the same.
+    ...(size ? { size } : {}),
     createdAt: stamp,
     updatedAt: stamp
   };

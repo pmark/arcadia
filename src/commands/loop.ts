@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, type Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
-import { isPersona } from "../loop/model.js";
+import { isPersona, taskSize } from "../loop/model.js";
+import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -265,11 +266,31 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("task <slug> <planId> <title>").description("Add a task with criteria to a plan")
-    .requiredOption("--accept <criterion...>", "Acceptance criteria").option("--persona <persona>").option("--after <taskId...>"))
-    .action((slug: string, planId: string, title: string, options: Opts & { accept: string[]; persona?: string; after?: string[] }) => run(() => {
+    .requiredOption("--accept <criterion...>", "Acceptance criteria").option("--persona <persona>").option("--after <taskId...>")
+    .option("--size <size>", "T-shirt size: XS, S, M, L or XL"))
+    .action((slug: string, planId: string, title: string, options: Opts & { accept: string[]; persona?: string; after?: string[]; size?: string }) => run(() => {
       if (options.persona && !isPersona(options.persona)) throw new Error(`Unknown persona ${options.persona}.`);
-      const task = api(options).addTask(slug, { planId, title, acceptance: options.accept, persona: options.persona as never, dependsOn: options.after });
-      print(options, task, () => [`Task ${task.id}: ${task.title}`]);
+      const task = api(options).addTask(slug, { planId, title, acceptance: options.accept, persona: options.persona as never, dependsOn: options.after, size: taskSize(options.size) });
+      print(options, task, () => [`Task ${task.id}: ${task.title}${task.size ? ` (${task.size})` : ""}`]);
+    })());
+
+  common(loop.command("size <slug> <taskId> <size>").description("Set a task's T-shirt size (XS 1, S 2, M 3, L 5, XL 8 points), or none to clear it"))
+    .action((slug: string, taskId: string, size: string, options: Opts) => run(() => {
+      const task = api(options).setTaskSize(slug, taskId, size);
+      print(options, task, () => [`Task ${task.id} is ${task.size ? `${task.size} (${SIZE_POINTS[task.size]} points)` : "unsized"}.`]);
+    })());
+
+  common(loop.command("velocity [slug]").description("Planned and merged points per day for the last 7 days (Pacific), this week against last; one Project, or the portfolio")
+    .option("--time-zone <zone>", "IANA time zone for day boundaries", VELOCITY_TIME_ZONE))
+    .action((slug: string | undefined, options: Opts & { timeZone: string }) => run(() => {
+      const view = slug ? api(options).projectVelocity(slug, { timeZone: options.timeZone }) : api(options).portfolioVelocity({ timeZone: options.timeZone });
+      const signed = (n: number) => (n > 0 ? `up ${n}` : n < 0 ? `down ${-n}` : "level");
+      print(options, view, () => [
+        `${view.title}: merged ${view.thisWeek.merged} points in the last 7 days (${signed(view.change.merged)} from ${view.lastWeek.merged}); planned ${view.thisWeek.planned} (${signed(view.change.planned)} from ${view.lastWeek.planned}).`,
+        ...view.days.map((day) => `  ${day.day}${day.day === view.today ? " (today)" : ""}: planned ${day.planned}, merged ${day.merged}`),
+        ...(view.unsizedTasks.length > 0 ? [`${view.unsizedTasks.length} unsized task(s) not counted: ${view.unsizedTasks.map((task) => `${task.project}/${task.taskId}`).join(", ")}`] : []),
+        ...("projects" in view ? (view as PortfolioVelocity).projects.map((p) => `  ${p.project}: merged ${p.thisWeek.merged} (${signed(p.change.merged)}), planned ${p.thisWeek.planned}, unsized ${p.thisWeek.unsized}`) : [])
+      ]);
     })());
 
   common(loop.command("cards").description("List decision cards").option("--all", "Include answered and informational cards").option("--project <slug>"))

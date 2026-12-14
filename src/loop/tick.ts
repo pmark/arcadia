@@ -567,6 +567,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (nextStatus === "done") {
       // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
       target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
+      // Velocity: work done without a pull request lands now; with one, when it merges (resolveMerges).
+      target.mergedAt = target.pendingMerges.length === 0 ? at.toISOString() : null;
       settlePlanIfComplete(fresh, target.planId, at);
     }
   }, at);
@@ -605,10 +607,14 @@ async function resolveMerges(deps: TickDeps, slug: string, report: ProjectTickRe
     deps.store.updateProject(slug, (fresh) => {
       const target = fresh.tasks.find((item) => item.id === task.id);
       if (!target) return;
+      const hadPending = (target.pendingMerges ?? []).length > 0;
       target.pendingMerges = (target.pendingMerges ?? []).filter((url) => states.get(url) !== "merged" && states.get(url) !== "closed");
       if (cardId) {
         target.status = "needs-you";
         target.openCardId = cardId;
+      } else if (hadPending && target.pendingMerges.length === 0 && target.status === "done") {
+        // Velocity: the task's last pull request merged now.
+        target.mergedAt = at.toISOString();
       }
       target.updatedAt = at.toISOString();
       settlePlanIfComplete(fresh, target.planId, at);

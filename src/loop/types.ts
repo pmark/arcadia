@@ -20,6 +20,20 @@ export type ProposalStatus = "exploring" | "promoted" | "dropped";
 export type PlanStatus = "draft" | "approved" | "paused" | "done";
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
 
+/**
+ * A task's rough T-shirt size. The planner (Rowan) proposes it; the operator
+ * may change it; the task's own worker never sets it. Points: velocity.ts SIZE_POINTS.
+ */
+export const TASK_SIZES = ["XS", "S", "M", "L", "XL"] as const;
+export type TaskSize = typeof TASK_SIZES[number];
+
+/** The size named by a string (any case, surrounding space ignored), or null when it names none. */
+export function parseTaskSize(value: unknown): TaskSize | null {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  return (TASK_SIZES as readonly string[]).includes(upper) ? (upper as TaskSize) : null;
+}
+
 export interface LoopModule {
   id: string;
   title: string;
@@ -214,6 +228,13 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
+  size?: TaskSize | null;
+  /**
+   * When the task's work landed: its last pending pull request merged, or it
+   * finished done without one. Absent on older tasks and unfinished ones.
+   */
+  mergedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

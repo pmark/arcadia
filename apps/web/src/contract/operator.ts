@@ -139,7 +139,8 @@ export interface PlanDraft {
   title: string;
   outcome: string;
   acceptance: string[];
-  steps: { title: string; acceptance: string[]; persona?: PersonaId | null }[];
+  /** size: the coordinator's proposed T-shirt size (XS, S, M, L, XL); the operator may change it. */
+  steps: { title: string; acceptance: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null }[];
   inOrder?: boolean;
 }
 
@@ -271,6 +272,10 @@ export interface LoopTask {
   ask?: string;
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
+  /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
+  size?: "XS" | "S" | "M" | "L" | "XL" | null;
+  /** When its work merged, or it finished without a pull request (src/loop/types.ts); absent otherwise. */
+  mergedAt?: string | null;
   /** PR URLs opened and not merged yet (src/loop/types.ts); absent on older records. */
   pendingMerges?: string[];
   /** A running worker's progress through its own to-do list; added by the host on read, absent when it keeps none. */
