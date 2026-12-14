@@ -8,6 +8,8 @@ import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type Operat
 
 type Params = Record<string, string>;
 
+const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
+
 interface RouteDef {
   method: "GET" | "POST" | "DELETE";
   /** Path below the API prefix, with :params. */
@@ -149,6 +151,22 @@ export const ROUTES = {
     }
   },
   designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },
+  velocity: {
+    method: "GET",
+    path: "/projects/:slug/velocity",
+    call: (s, pr) => {
+      if (!s.velocity) throw new OperatorError("unavailable", VELOCITY_OFF);
+      return s.velocity(p(pr, "slug"));
+    }
+  },
+  portfolioVelocity: {
+    method: "GET",
+    path: "/velocity",
+    call: (s) => {
+      if (!s.portfolioVelocity) throw new OperatorError("unavailable", VELOCITY_OFF);
+      return s.portfolioVelocity();
+    }
+  },
   startPlan: {
     method: "POST",
     path: "/projects/:slug/plans/:id/start",

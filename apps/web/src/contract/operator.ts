@@ -513,6 +513,51 @@ export interface Portfolio {
 }
 
 /**
+ * Velocity (mirror src/loop/velocity.ts; docs/design/velocity/README.md):
+ * planned and merged T-shirt points per day for the last 7 days in the
+ * operator's time zone, this week against the 7 days before.
+ */
+export interface VelocityDay {
+  /** YYYY-MM-DD in the view's time zone. */
+  day: string;
+  planned: number;
+  merged: number;
+  plannedTasks: number;
+  mergedTasks: number;
+  unsizedPlanned: number;
+  unsizedMerged: number;
+}
+
+export interface VelocityWeek {
+  planned: number;
+  merged: number;
+  plannedTasks: number;
+  mergedTasks: number;
+  unsized: number;
+}
+
+export interface VelocityView {
+  /** The Project's slug, or null for the portfolio. */
+  project: string | null;
+  title: string;
+  timeZone: string;
+  today: string;
+  /** The last 7 days, oldest first, ending today. */
+  days: VelocityDay[];
+  thisWeek: VelocityWeek;
+  lastWeek: VelocityWeek;
+  change: { planned: number; merged: number };
+  /** False when nothing planned or merged this week has a size: the view counts tasks instead. */
+  sized: boolean;
+  unsizedTasks: { project: string; taskId: string; title: string }[];
+}
+
+export interface PortfolioVelocity extends VelocityView {
+  /** One view per Project, busiest first. */
+  projects: VelocityView[];
+}
+
+/**
  * The New project flow (mirror src/loop/newProject.ts). Folders are browsed
  * only inside the host's projects root (its user's home folder by default).
  */
@@ -829,6 +874,10 @@ export interface OperatorSource {
   docs(slug: string): Promise<DocsIndex>;
   /** The Project's designs (docs/design/<slug>/), newest first. */
   designs(slug: string): Promise<DesignEntry[]>;
+  /** A Project's velocity (read-only, no model call). Absent on hosts whose loop has none. */
+  velocity?(slug: string): Promise<VelocityView>;
+  /** The whole portfolio's velocity, and each Project's. Absent on hosts whose loop has none. */
+  portfolioVelocity?(): Promise<PortfolioVelocity>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */
