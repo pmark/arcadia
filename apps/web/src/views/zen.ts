@@ -5,6 +5,7 @@
  */
 import type { CardOption, DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
+import { needsYouNow } from "../design/attention.ts";
 
 const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
@@ -24,8 +25,8 @@ export function askWords(card: DecisionCard): string {
 
 /** The asks Zen puts in front of the operator, in order: things to decide, then things that went wrong. */
 export function zenAsks(open: readonly DecisionCard[]): DecisionCard[] {
-  const asking = open.filter((card) => card.answer === null && (card.kind === "needs-you" || card.kind === "failed"));
-  return [...asking.filter((card) => card.kind === "needs-you"), ...asking.filter((card) => card.kind === "failed")];
+  const asking = open.filter(needsYouNow);
+  return [...asking.filter((card) => card.kind === "needs-you"), ...asking.filter((card) => card.kind !== "needs-you")];
 }
 
 export interface ZenState {

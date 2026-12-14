@@ -76,7 +76,7 @@ describe("reporting finished work", () => {
     expect(reports[1].text).toContain("Task t1, “Fix the email”, done by Ellis, finished.");
     expect(reports[1].fallback).toBe(`Ellis finished “Fix the email”. ${PR} is yours to decide.`);
     expect(reports[1].verbs).toEqual(["raise_card"]);
-    expect(reports[1].parts).toEqual([{ kind: "ref", ref: { kind: "task", id: "t1" } }]);
+    expect(reports[1].parts).toMatchObject([{ kind: "ref", ref: { kind: "task", id: "t1" } }, { kind: "outputs", items: [{ kind: "pr", url: PR }] }]);
   });
 
   it("reports a plan's close-out once, on its own, when the plan closes after its last ending", async () => {
@@ -144,7 +144,8 @@ describe("reporting finished work", () => {
     Object.assign(launched, { status: "done" });
     Object.assign(launched.attempts[0], { endedAt: "2026-12-11T17:40:00Z", outcome: "done", summary: "Merged-ready.", links: [PR] });
     await reporter.check();
-    expect(reports.map((r) => r.parts)).toEqual([[{ kind: "ref", ref: { kind: "task", id: "b1" } }]]);
+    // The task, then what its worker delivered (an Outputs part).
+    expect(reports.map((r) => r.parts)).toMatchObject([[{ kind: "ref", ref: { kind: "task", id: "b1" } }, { kind: "outputs", items: [{ kind: "pr", url: PR, by: "ellis", task: "b1" }] }]]);
     expect(reports[0].text).toContain("Task b1, “PPN-3: Finish the favicons”");
   });
 
@@ -166,7 +167,7 @@ describe("reporting finished work", () => {
     const card = { id: "c1", kind: "failed", title: "Ellis couldn't finish", options: [{ id: "retry", label: "Try again" }], answer: null } as unknown as DecisionCard;
     const failed = task({ status: "needs-you", openCardId: "c1" });
     Object.assign(failed.attempts[0], { endedAt: "x", outcome: "failed", summary: "Tests fail on main." });
-    const r = endingReport(failed, failed.attempts[0], [card], people);
+    const r = endingReport(failed, failed.attempts[0], [card], people, "demo");
     expect(r.text).toContain("couldn't finish");
     expect(r.text).toContain("Open card c1 (failed): “Ellis couldn't finish”; options: Try again");
     expect(r.fallback).toBe("Ellis couldn't finish “Fix the email”: Tests fail on main.");

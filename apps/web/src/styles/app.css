@@ -1821,6 +1821,10 @@ main[data-labs] {
 
 /* ---------- PR flow: the floating merge button and its sheet ---------- */
 /* Modelled on Mission Control's floating "What's possible" pill; see MergeDock.tsx. */
+/* Under its open sheet the button stays mounted (focus returns to it) but is not drawn. */
+.merge-fab[hidden] {
+  display: none;
+}
 .merge-fab {
   position: fixed;
   z-index: var(--elevation-overlay-z);
@@ -5091,4 +5095,154 @@ button.crew-persona {
   gap: var(--space-gap-related);
   color: inherit;
   text-decoration: none;
+}
+
+/* ---------- Outputs (components/Outputs.tsx): what a reply delivered, at its foot. Ink only: an output asks nothing. ---------- */
+.outputs {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-width: var(--space-measure);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+}
+.outputs-title {
+  margin: 0;
+  padding-bottom: var(--space-gap-tight);
+  border-bottom: 1px solid var(--color-line-subtle);
+  color: var(--color-ink-secondary);
+}
+.outputs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.output-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  color: var(--color-ink-primary);
+  text-decoration: none;
+}
+.output-tile {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-preview-toolbar);
+  height: var(--size-preview-toolbar);
+  border-radius: var(--radius-bubble-tail);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+  overflow: hidden;
+}
+.output-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.output-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.output-kind,
+.outputs-more {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+
+/* ---------- Library (views/Library.tsx): every output of a Project, newest first by day; tap previews. Ink only. ---------- */
+.library-title {
+  margin: 0;
+}
+.library-empty {
+  color: var(--color-ink-secondary);
+}
+.library-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.library-day-title {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-tight) 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.library-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.library-row-top {
+  display: flex;
+  gap: var(--space-gap-related);
+}
+.library-when,
+.library-who {
+  color: var(--color-ink-secondary);
+}
+.library-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.output-sheet-title {
+  margin: 0;
+}
+.output-preview {
+  margin: 0;
+  max-width: 100%;
+}
+.output-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+}
+.output-preview-none {
+  color: var(--color-ink-secondary);
+}
+.output-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+}
+.output-facts dt {
+  color: var(--color-ink-secondary);
+}
+.output-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

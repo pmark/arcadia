@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { hasDoubts, type DecisionCard, type LoopProject, type LoopTask, type OperatorSource, type Persona } from "../src/contract/operator.ts";
+import { outputsFromLinks, outputsPart } from "../src/contract/outputs.ts";
 import type { CoordinatorChat, CoordinatorReport } from "./coordinator.ts";
 
 export interface TaskReporterOptions {
@@ -88,7 +89,7 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
       for (const { task, attempt } of endings) {
         // A stop the operator pressed needs no report; they know.
         if (attempt.summary !== CANCELLED) {
-          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people));
+          const result = await opts.chat.report(project.slug, endingReport(task, attempt, cards, people, project.slug));
           if (result === "busy") continue projects; // the operator is talking with Rowan; report after that turn
         }
         done.add(attempt.id);
@@ -135,7 +136,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const pullOf = (links: string[]) => links.filter((l) => /\/pull\/\d+/.test(l)).at(-1);
 
 /** The report turn for one ending: what happened, what to say, and the plain sentence if the coordinator can't. */
-export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[]): CoordinatorReport {
+export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[], project: string): CoordinatorReport {
   const who = people.find((p) => p.id === attempt.persona)?.name ?? attempt.persona;
   const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
   const pr = pullOf(attempt.links);
@@ -164,7 +165,9 @@ export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCa
       : attempt.outcome === "needs-you"
         ? `${who} needs you on “${task.title}”${card ? `: ${card.title}` : "."}`
         : `${who} couldn't finish “${task.title}”${summary ? `: ${clip(summary, 200)}` : "."}`;
-  return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }], verbs: ["raise_card"], about: { kind: "task", id: task.id } };
+  // What the worker delivered goes under Rowan's message, whichever words it says (docs/design/library).
+  const outputs = outputsFromLinks(attempt.links, { project, by: attempt.persona, at: attempt.endedAt ?? attempt.startedAt, task: task.id });
+  return { text, fallback, parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }, ...outputsPart(outputs)], verbs: ["raise_card"], about: { kind: "task", id: task.id } };
 }
 
 const CAUSES: Record<NonNullable<Attempt["cause"]>, string> = {

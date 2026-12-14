@@ -11,6 +11,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { MicGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
+import { needsYouNow } from "../design/attention.ts";
 
 /**
  * The phone as the remote (UX-VISION.md §7): the big screen is the stage, this
@@ -42,7 +43,7 @@ export function Remote() {
   }
   if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
   const p = portfolio.data;
-  const list: DecisionCard[] = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const list: DecisionCard[] = (cards.data ?? []).filter(needsYouNow);
   const index = Math.max(0, list.findIndex((c) => c.id === voice.focusCardId));
   const card = list[index];
   const projectOf = (slug: string) => p.projects.find((x) => x.slug === slug) ?? null;
@@ -76,7 +77,10 @@ export function Remote() {
 
   return (
     <div className="remote stack-group">
+      {/* The place's name for screen readers; the header shows Remote as the current place. */}
+      <h1 className="sr-only">Remote</h1>
       <section className="panel stack remote-talk" aria-label="Talk">
+        <h2 className="sr-only">Talk</h2>
         <p className="remote-status t-small" role="status">
           <StatusGlyph status={connection.status} size="sm" />
           <span className="clip-line" aria-hidden="true">
@@ -102,6 +106,8 @@ export function Remote() {
       </section>
 
       <section className="stack" aria-label="Card">
+        {/* Heading levels in order (the card's own question is an h3), and a rotor stop. */}
+        <h2 className="sr-only">Card</h2>
         {card ? (
           <>
             <div className="spread panel remote-pager">

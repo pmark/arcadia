@@ -104,7 +104,7 @@ describe("plain words, enforced (§6)", () => {
     const odd = project("x-1", "plan-7 rewrite", { summary: "Fix src/app.ts" });
     expect(markName(odd, false, [odd])).toBe("a project, working");
     expect(markSaid(odd, [odd])).toBe("A project.");
-    const state = zenState({ id: "p", title: "P", brand: null, projects: [trek] }, [card("a", { title: "Ellis wants to run a shell command (pnpm)" })]);
+    const state = zenState({ id: "p", title: "P", brand: null, projects: [trek] }, [card("a", { title: "Ellis wants to run a shell command (pnpm)", options: allowDeny })]);
     expect(state.line).toBe(`Number Trek: ${ZEN_UNEXPLAINED}`);
   });
 

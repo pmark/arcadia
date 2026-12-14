@@ -6,6 +6,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
+import { needsYouNow } from "../design/attention.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VELOCITY } from "../client/labs.ts";
@@ -27,10 +28,12 @@ export function Portfolio() {
   if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
-  const asking = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const asking = (cards.data ?? []).filter(needsYouNow);
 
   return (
     <div className="stack-group">
+      {/* The place's name for screen readers; the header already shows Projects as the current place. */}
+      <h1 className="sr-only">Projects</h1>
       <Stale read={portfolio} />
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
@@ -74,9 +77,9 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   const n = cards.length;
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
-      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`${n} ${n === 1 ? "card needs" : "cards need"} you. Answer them on Focus.`}>
+      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
-        <span className="t-heading grow">Needs you</span>
+        <span className="t-heading grow">Needs you</span>{" "}
         <span className="count" aria-hidden="true">{n}</span>
         <span className="chevron" aria-hidden="true" />
       </a>

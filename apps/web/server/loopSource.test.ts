@@ -86,7 +86,8 @@ describe("loop source", () => {
     expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
     expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
     const w = await source.weather();
-    expect(w).toMatchObject({ health: "attention", line: "4 cards wait for you." });
+    // The one rule for amber: every open card with options counts, the given-up failure card (Retry / Set aside) included.
+    expect(w).toMatchObject({ health: "attention", line: "5 cards wait for you." });
   });
 
   it("keeps the conversation on disk and shows cards where they were raised", async () => {

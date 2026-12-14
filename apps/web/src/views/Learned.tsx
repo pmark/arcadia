@@ -400,7 +400,7 @@ function Section({ title, count, startOpen, children }: { title: string; count: 
   if (count === 0) return null;
   return (
     <section className="learned-section">
-      <h3 className="learned-section-head">
+      <h2 className="learned-section-head">
         <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
           <span className="grow">{title}</span>
           <span className="learned-section-count">{count}</span>
@@ -408,7 +408,7 @@ function Section({ title, count, startOpen, children }: { title: string; count: 
             <path d="M5 3 L11 8 L5 13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
-      </h3>
+      </h2>
       {open && (
         <ul id={id} className="learned-rows" role="list">
           {children}

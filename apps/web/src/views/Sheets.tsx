@@ -15,6 +15,7 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { SessionNow, TaskSessionView } from "./TaskSession.tsx";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SheetBack } from "../components/BackButton.tsx";
+import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { aboutLabel } from "../client/ask.ts";
 import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts";
 import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
@@ -29,11 +30,7 @@ export function RecordSheet({ project, people, sheet }: { project: FullProject; 
   const closeRef = useRef(escape);
   closeRef.current = escape;
   // Focus the sheet when a record opens, not on every refresh; give focus back on close.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    return () => opener?.focus?.();
-  }, [sheet.kind, sheet.id, sheet.session]);
+  useSheetFocus(ref, `${sheet.kind}:${sheet.id}:${sheet.session ? "session" : ""}`);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);

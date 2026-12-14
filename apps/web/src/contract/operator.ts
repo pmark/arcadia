@@ -13,6 +13,7 @@
  * loop decides what it permits.
  */
 import type { LearnedMark } from "./learned.ts";
+import type { Output } from "./outputs.ts";
 import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
@@ -661,7 +662,9 @@ export type MessagePart =
   /** A picture the operator pasted or uploaded, kept in the workspace asset store (asset:<project>/<key>), never in git. */
   | { kind: "picture"; project: string; key: string; type: string; alt: string }
   /** Learnings this message saved, proposed or was shaped by (contract/learned.ts); the room shows them as ✦ and ↺ marks. */
-  | { kind: "learned"; marks: LearnedMark[] };
+  | { kind: "learned"; marks: LearnedMark[] }
+  /** What this message delivered: PRs, pictures, designs, reports (contract/outputs.ts). The room draws them under the message. */
+  | { kind: "outputs"; items: Output[] };
 
 /**
  * The item a message is about. The browser names it; the server reads the

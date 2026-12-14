@@ -30,6 +30,7 @@ import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts"
 import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
+import { needsYouNow } from "../design/attention.ts";
 
 export interface Caption {
   id: number;
@@ -81,7 +82,7 @@ export function useVoice(): VoiceCtx | null {
   return useContext(Ctx);
 }
 
-const asking = (c: DecisionCard) => c.kind === "needs-you" || c.kind === "failed";
+const asking = needsYouNow;
 
 export function VoiceProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   if (!enabled) return <>{children}</>;

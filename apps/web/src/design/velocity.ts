@@ -63,6 +63,16 @@ export function dayReadout(day: VelocityDay, today: string, unit: Unit): string 
   return `${dayLong(day.day, today)}: planned ${v.planned}, merged ${v.merged}${suffix}`;
 }
 
+/**
+ * A day button's name: its visible word first, then the readout ("Mon 7 Dec:
+ * planned 11, merged 6"; "Today, Sunday 13 Dec: …"), so Voice Control's "tap
+ * Mon" finds the button VoiceOver reads.
+ */
+export function dayButtonName(day: VelocityDay, today: string, unit: Unit): string {
+  const readout = dayReadout(day, today, unit);
+  return day.day === today ? readout : `${dayShort(day.day, today)}${readout.slice(parts(day.day).weekday.length)}`;
+}
+
 /** A tile's accessible name: "Merged: 21 points in the last 7 days, up 7 from 14". */
 export function tilePhrase(kind: "Merged" | "Planned", now: number, was: number, unit: Unit): string {
   const change = now > was ? `up ${now - was} from ${was}` : now < was ? `down ${was - now} from ${was}` : `the same as the 7 days before`;

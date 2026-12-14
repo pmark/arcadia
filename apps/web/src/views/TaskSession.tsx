@@ -246,27 +246,30 @@ function SessionBody({ session, who, people, slug, task }: { session: TaskSessio
         </button>
       )}
       {all && session.truncated && <p className="t-small" style={{ margin: 0 }}>The very first steps are too long ago to show.</p>}
-      <ol ref={list} className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} role="log" aria-label={`${who}'s session`}>
-        {items.slice(hidden).map((item) =>
-          item.kind === "note" ? (
-            <NoteBubble key={item.note.id} note={item.note} who={who} />
-          ) : (
-            <Entry key={item.i} entry={item.entry} who={who} persona={session.persona} people={people} read={item.i < lastReply} runEnd={endsRun(session.entries, item.i)} />
-          )
-        )}
-        {session.running && (
-          <li className="msg" data-from="persona" aria-busy="true">
-            <Insignia persona={session.persona} size="lg" plate people={people} />
-            <span className="t-label streaming-status">
-              <StatusGlyph status="working" size="md" />
-              {nowLine(who, session)}
-            </span>
-          </li>
-        )}
-        {queued.map((note) => (
-          <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} draft={drafts[note.id] ?? null} setDraft={draftFor(note.id)} />
-        ))}
-      </ol>
+      {/* A log of list items: the live region wraps the list, so VoiceOver still counts the items. */}
+      <div role="log" aria-label={`${who}'s session`}>
+        <ol ref={list} className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {items.slice(hidden).map((item) =>
+            item.kind === "note" ? (
+              <NoteBubble key={item.note.id} note={item.note} who={who} />
+            ) : (
+              <Entry key={item.i} entry={item.entry} who={who} persona={session.persona} people={people} read={item.i < lastReply} runEnd={endsRun(session.entries, item.i)} />
+            )
+          )}
+          {session.running && (
+            <li className="msg" data-from="persona" aria-busy="true">
+              <Insignia persona={session.persona} size="lg" plate people={people} />
+              <span className="t-label streaming-status">
+                <StatusGlyph status="working" size="md" />
+                {nowLine(who, session)}
+              </span>
+            </li>
+          )}
+          {queued.map((note) => (
+            <QueuedNote key={note.id} note={note} who={who} slug={slug} taskId={task.id} draft={drafts[note.id] ?? null} setDraft={draftFor(note.id)} />
+          ))}
+        </ol>
+      </div>
       <div ref={end} className="convo-end" />
       <Resume slug={slug} task={task} who={who} session={session} />
     </>
@@ -493,7 +496,8 @@ function Entry({ entry, who, persona, people, read, runEnd = true }: { entry: Se
         </li>
       );
     case "outcome": {
-      const status = entry.outcome.kind === "done" ? "done" : entry.outcome.kind === "failed" ? "failed" : "attention";
+      // History, not the live ask: the card it raised carries the amber while it is open.
+      const status = entry.outcome.kind === "done" ? "done" : entry.outcome.kind === "failed" ? "failed" : "waiting";
       const word = entry.outcome.kind === "done" ? "Finished" : entry.outcome.kind === "failed" ? "Stopped without finishing" : "Asked you a question";
       return (
         <li className="msg" data-from="system">

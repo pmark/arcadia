@@ -23,7 +23,7 @@
  */
 import { useEffect, useState } from "react";
 
-export type Tab = "map" | "docs" | "crew" | "learned" | "history" | "velocity";
+export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
 export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
@@ -51,7 +51,7 @@ export function parse(hash: string): Place {
       const session = a === "task" && parts[4] === "session";
       return { name: "project", slug, tab: a === "doc" ? "docs" : "map", sheet: session ? { kind: a, id: b, session } : { kind: a, id: b } };
     }
-    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "history" || a === "velocity" ? a : "map";
+    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "library" || a === "history" || a === "velocity" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };

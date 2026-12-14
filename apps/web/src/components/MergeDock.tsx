@@ -22,6 +22,7 @@ import { useBump } from "../client/data.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { useSheetFocus } from "./useSheetFocus.ts";
 
 const MERGE_HASH = "#/merge";
 
@@ -44,7 +45,8 @@ export function MergeDock() {
   if (!view.on) return null;
   return (
     <>
-      {!open && view.prs.length > 0 && <MergeFab view={view} onOpen={() => setOpen(true)} />}
+      {/* Kept mounted under the sheet, so closing it gives focus back to this same button. */}
+      {view.prs.length > 0 && <MergeFab view={view} hidden={open} onOpen={() => setOpen(true)} />}
       {open && <MergeSheet view={view} act={act} onClose={close} />}
     </>
   );
@@ -64,7 +66,7 @@ function usePageTitle(view: PrFlowView) {
   }, [count]);
 }
 
-function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
+function MergeFab({ view, hidden, onOpen }: { view: PrFlowView; hidden: boolean; onOpen: () => void }) {
   const [shown, setShown] = useState(false);
   const [folded, setFolded] = useState(false);
   const [pulse, setPulse] = useState(0);
@@ -122,6 +124,7 @@ function MergeFab({ view, onOpen }: { view: PrFlowView; onOpen: () => void }) {
       aria-label={label}
       title={label}
       inert={!shown}
+      hidden={hidden}
     >
       <span key={pulse} className="merge-fab-mark">
         {quiet ? (
@@ -180,15 +183,11 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
     const t = window.setTimeout(() => setArmed(false), 6000);
     return () => window.clearTimeout(t);
   }, [armed]);
+  useSheetFocus(ref, "merge");
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      opener?.focus?.();
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const press = async (key: string, input: PrActInput) => {

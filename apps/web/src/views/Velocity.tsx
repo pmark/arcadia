@@ -22,6 +22,7 @@ import {
   arrow,
   chartShape,
   dayLong,
+  dayButtonName,
   dayReadout,
   dayShort,
   dayValues,
@@ -184,7 +185,7 @@ function Chart({ view, unit, describedBy }: { view: VelocityView; unit: Unit; de
             }}
             type="button"
             aria-pressed={i === picked}
-            aria-label={dayReadout(d, view.today, unit)}
+            aria-label={dayButtonName(d, view.today, unit)}
             tabIndex={i === picked ? 0 : -1}
             onClick={() => setPicked(i)}
             onKeyDown={(e) => move(e, i)}

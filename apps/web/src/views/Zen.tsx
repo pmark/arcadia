@@ -23,6 +23,7 @@ import {
   zenState,
   type ZenChoice
 } from "./zen.ts";
+import { needsYouNow } from "../design/attention.ts";
 
 type Screen = "home" | "asks" | "start";
 
@@ -40,7 +41,7 @@ export function Zen() {
   const [screen, setScreen] = useState<Screen>("home");
   const [back, setBack] = useState(false);
   const p = portfolio.data;
-  const left = cards.data ? cards.data.filter((card) => card.answer === null && (card.kind === "needs-you" || card.kind === "failed")).length : 0;
+  const left = cards.data ? cards.data.filter(needsYouNow).length : 0;
   // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
   useEffect(() => {
     if (screen === "asks" && cards.data && left === 0) {

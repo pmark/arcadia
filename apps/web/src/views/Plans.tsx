@@ -15,7 +15,7 @@ import { ProjectMap, QuickTask } from "./ProjectMap.tsx";
 
 /** The plan card's state, drawn with the one status vocabulary (DESIGN.md §3): amber only for what needs the operator. */
 export const STATE_STATUS: Record<PlanState, Status> = {
-  draft: "attention",
+  draft: "waiting",
   "needs-you": "attention",
   stuck: "failed",
   running: "working",
@@ -162,13 +162,13 @@ export const DESIGN_WORD: Record<DesignState, string> = {
   built: "Built"
 };
 
-const DESIGN_STATUS: Record<DesignState, Status> = { exploring: "waiting", choosing: "attention", chosen: "working", built: "done" };
+const DESIGN_STATUS: Record<DesignState, Status> = { exploring: "waiting", choosing: "waiting", chosen: "working", built: "done" };
 
 /** A design: its first picture before its words (or a mark when it has none), what it is, where it stands. Opens its doc. */
 function DesignRow({ slug, design }: { slug: string; design: DesignEntry }) {
-  const needs = design.state === "choosing";
+  // No amber edge: a design choice that truly needs the operator arrives as a card (docs/design/calm/README.md, L2).
   return (
-    <div className="plan-row" data-need={needs ? "" : undefined}>
+    <div className="plan-row">
       <a className="node grow" href={href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: design.path } })} title={design.summary}>
         {design.image ? (
           <img className="design-thumb" src={pictureUrl(design.image)} alt="" loading="lazy" />
@@ -218,7 +218,8 @@ function PlanRow({
 }) {
   const steps = stepsOf(project, plan);
   const line = planLine(plan, project.tasks, state, nameFor(people));
-  const needs = state === "draft" || state === "needs-you" || state === "stuck";
+  // The amber edge only for a plan holding an open card (a needs-you step); drafts and stuck plans stay quiet.
+  const needs = state === "needs-you";
   return (
     <div className="plan-row" data-need={needs ? "" : undefined}>
       <a className="node grow" aria-current={current} href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })}>

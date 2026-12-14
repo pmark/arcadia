@@ -5,6 +5,7 @@ import { go, href, parse, type BoardFocus } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
+import { needsYouNow } from "../design/attention.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
@@ -41,7 +42,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   if (!board.data) return board.state === "error" ? <Failed error={board.error} /> : <Reading what="the Focus Board" />;
   const b = board.data;
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
-  const allOpen = (cards.data ?? []).filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const allOpen = (cards.data ?? []).filter(needsYouNow);
   const live = b.steps.filter((s) => !isStepDone(s));
   const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
@@ -354,7 +355,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
   return (
     <section className="panel stack index-section" aria-labelledby="plans-title">
       <div className="row">
-        <StatusGlyph status={drafts.length > 0 ? "attention" : running > 0 ? "working" : "idle"} size="md" />
+        <StatusGlyph status={drafts.length > 0 ? "waiting" : running > 0 ? "working" : "idle"} size="md" />
         <h2 id="plans-title" className="t-heading grow">
           Plans
         </h2>
@@ -366,13 +367,13 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
         <ul className="steps">
           {drafts.map(({ plan, proj }) => (
             <li key={`${proj.slug}/${plan.id}`} className="step-row compact">
-              <StatusGlyph status="attention" size="md" label="Draft" />
-              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`Draft plan: ${plan.title}, ${proj.title}. Open it to start.`}>
+              <StatusGlyph status="waiting" size="md" label="Draft" />
+              <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`${plan.title}, draft plan, ${proj.title}. Open it to start.`}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
                     <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                   </Scope>
-                  <span className="step-title">{plan.title}</span>
+                  <span className="step-title">{plan.title}</span>{" "}
                   <span className="t-small step-latest">Draft plan</span>
                 </span>
               </a>
@@ -442,7 +443,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
                       <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                     </Scope>
                   )}
-                  <span className="step-title">{c.title}</span>
+                  <span className="step-title">{c.title}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>
@@ -561,7 +562,9 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   const id = `board-${project.slug}`;
   const attention = [...attentionWords(steps), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
   const hasFocus = focused !== null && steps.some((s) => s.code === focused);
-  // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards) in amber, else what runs, quiet.
+  // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards), else what runs.
+  // Amber only when a card needs him now (a needs-you step always holds one); failed steps alone stay quiet.
+  const needsYou = live.some((s) => s.task?.status === "needs-you") || cards > 0;
   const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
   const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (
@@ -580,7 +583,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
               {steps.length === 0 ? "–" : `${done.length}/${steps.length}`}
             </span>
             {attention.length > 0 && (
-              <span className="count" data-tone={asking ? undefined : "quiet"} aria-hidden="true">
+              <span className="count" data-tone={needsYou ? undefined : "quiet"} aria-hidden="true">
                 {needsCount}
               </span>
             )}

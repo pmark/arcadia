@@ -23,6 +23,7 @@ import { createLab, labOn } from "./lab.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { selfProject } from "./learned.ts";
 import { createPictureStore } from "./pictures.ts";
+import { createOutputLedger } from "./library.ts";
 import { createTaskReporter } from "./taskReports.ts";
 import { frontDoorFromEnv } from "./messaging.ts";
 import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
@@ -215,7 +216,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const pictures = opts.assetsDir ? createPictureStore({ assetsDir: opts.assetsDir }) : undefined;
   // What Arcadia has learned: one store for Rowan's turns, its verbs and the Learned views.
   const learned = learnedFromEnv(webState, env);
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned });
+  // The Library ledger: replies write it, the Library view reads it (workspace asset store, never git).
+  const library = opts.assetsDir ? createOutputLedger(opts.assetsDir) : undefined;
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
@@ -292,7 +295,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const session = sessionFromEnv(env);
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

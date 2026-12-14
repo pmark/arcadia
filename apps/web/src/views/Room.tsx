@@ -23,6 +23,7 @@ import { markOf, type MarkOf } from "./Conversation.tsx";
 import { RoutedPair } from "./RoutedPair.tsx";
 import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
+import { useSheetFocus } from "../components/useSheetFocus.ts";
 
 /**
  * The room (room/design.md): the head, then a condensed list of threads that
@@ -491,12 +492,14 @@ export function ThreadRow({
         type="button"
         className="thread-open"
         aria-expanded={open}
+        data-focus-key={t.key}
         onClick={onToggle}
-        aria-label={`${kindWord(t.about)}: ${t.title}, ${name}${live && live !== "done" ? `, ${STATUS_WORD[live]}` : ""}${age ? `, ${age} ago` : ""}${state ? `, ${state}` : ""}`}
+        aria-label={`${t.title}${age ? `, ${age} ago` : ""}. ${kindWord(t.about)}, ${name}${live && live !== "done" ? `, ${STATUS_WORD[live]}` : ""}${state ? `, ${state}` : ""}`}
       >
         <Insignia persona={who} size="xs" plate people={people} />
         <span className="thread-title">{t.title}</span>
         {live && <StatusGlyph status={live} size="xs" />}
+        {age && " "}
         {age && <span className="thread-age t-small">{age}</span>}
         <span className="thread-dot" data-on={t.needsYou ? "" : undefined} aria-hidden="true" />
       </button>
@@ -517,16 +520,14 @@ export function ThreadRow({
 export function AllThreads({ threads, people, onClose, onPick }: { threads: ThreadSummary[]; people: Persona[]; onClose: () => void; onPick: (t: ThreadSummary) => void }) {
   const [query, setQuery] = useState("");
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const back = document.activeElement as HTMLElement | null;
-    field.current?.focus();
-    return () => back?.focus?.();
-  }, []);
+  const sheet = useRef<HTMLDivElement>(null);
+  useSheetFocus(sheet, "all-threads", field);
   const groups = threadGroups(findThreads(threads, query));
   return (
     <>
       <div className="scrim" onClick={onClose} />
       <div
+        ref={sheet}
         className="sheet stack threads-sheet"
         role="dialog"
         aria-modal="true"
