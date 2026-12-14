@@ -27,6 +27,18 @@ describe("DecisionCardView with everyday words", () => {
     expect(html.indexOf("Ellis wants to run a shell command")).toBeGreaterThan(details);
   });
 
+  it("leads with the risk and ends the facts with why auto mode asked; an older card has neither", () => {
+    const html = render({ ...permit, plain: { ...permit.plain!, risk: "Medium: worth a look", why: "Auto mode is off for this project." } });
+    const risk = html.indexOf('<dt class="t-label">Risk</dt>');
+    const why = html.indexOf('<dt class="t-label">Why you&#x27;re asked</dt>');
+    expect(risk).toBeGreaterThan(-1);
+    expect(risk).toBeLessThan(html.indexOf('<dt class="t-label">Happens</dt>'));
+    expect(why).toBeGreaterThan(html.indexOf('<dt class="t-label">Seen by</dt>'));
+    expect(why).toBeLessThan(optionsAt(html));
+    expect(html).toContain("Auto mode is off for this project.");
+    expect(render(permit)).not.toContain('<dt class="t-label">Risk</dt>');
+  });
+
   it("marks the safe pick in words, announced as recommended, without choosing it", () => {
     const html = render(permit);
     // A routine ask answers with one tap: plain buttons, no radios and no Answer button.
