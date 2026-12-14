@@ -173,6 +173,8 @@ describe("experiments", () => {
     expect(git(join(h.root, "lab"), "ls-files", "experiments/star-catcher")).toContain("experiments/star-catcher/scenes/play.js");
     expect(h.tasks[0].ask).toMatch(/GAME\.md/);
     expect(h.tasks[0].acceptance.join(" ")).toMatch(/game-settings\.js/);
+    await h.lab.newExperiment({ name: "cash-out", title: "Cash $' out $&", idea: "", starter: "game" });
+    expect(readFileSync(join(h.root, "lab", "experiments", "cash-out", "index.html"), "utf8")).toContain("<title>Cash $' out $&amp;</title>");
   });
 
   it("still makes the page when launching is off, and says how to build it", async () => {

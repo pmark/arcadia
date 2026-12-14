@@ -668,13 +668,20 @@ export function createLab(opts: LabOptions): Lab {
         const game = req.starter === "game";
         const starterDir = join(startersDir, "game");
         if (game && !existsSync(join(starterDir, "index.html"))) throw new OperatorError("unavailable", "This Arcadia checkout has no game starter (templates/lab-starters/game). Update it.");
-        mkdirSync(dir, { recursive: true });
-        if (game) {
-          copyTemplate(starterDir, dir);
-          const page = join(dir, "index.html");
-          writeFileSync(page, readFileSync(page, "utf8").replace(/__TITLE__/g, escapeHtml(req.title)), "utf8");
-        } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
-        writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
+        try {
+          mkdirSync(dir, { recursive: true });
+          if (game) {
+            copyTemplate(starterDir, dir);
+            const page = join(dir, "index.html");
+            // A function, so a "$" in the title is never read as a replacement pattern.
+            writeFileSync(page, readFileSync(page, "utf8").replace(/__TITLE__/g, () => escapeHtml(req.title)), "utf8");
+          } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
+          writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
+        } catch (error) {
+          // Leave nothing half-made behind, so the same name can be tried again.
+          rmSync(dir, { recursive: true, force: true });
+          throw new OperatorError("unavailable", `Couldn't make the experiment's files: ${error instanceof Error ? error.message : String(error)}`);
+        }
         did.push(game ? `Made experiments/${req.name}/ from the game starter: a little game you can play now.` : `Made experiments/${req.name}/ with a starter page you can open now.`);
         const saved = await commit(lab.path, `Start the ${req.title} experiment`, [`experiments/${req.name}`]);
         if (!saved.ok) {

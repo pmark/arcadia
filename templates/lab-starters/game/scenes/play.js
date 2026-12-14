@@ -79,7 +79,9 @@ export class PlayScene extends Phaser.Scene {
     if (!bad) {
       play(S.SOUND_CATCH);
       store.set({ score: store.get().score + S.POINTS_PER_GOODY });
-      this.tweens.add({ targets: this.player, scale: 1.25, duration: 80, yoyo: true });
+      // A little hop. Starting from 1 each time keeps quick catches from leaving it big.
+      this.tweens.killTweensOf(this.player);
+      this.tweens.add({ targets: this.player, scale: { from: 1, to: 1.25 }, duration: 80, yoyo: true });
       return;
     }
     const lives = store.get().lives - 1;

@@ -40,7 +40,7 @@ function Overlay() {
     html`<div class="panel tap">
       <h1>Game over</h1>
       <p class="score">⭐ ${s.score}</p>
-      <p>${s.score >= s.best && s.score > 0 ? "A new best score! 🎉" : `Best: ${s.best}`}</p>
+      <p>${s.newBest ? "A new best score! 🎉" : `Best: ${s.best}`}</p>
       <button class="go" style=${{ background: BUTTON_COLOR }} onClick=${play}>Play again</button>
     </div>`}
   `;
