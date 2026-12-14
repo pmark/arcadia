@@ -4,7 +4,7 @@
  * updateSettings and used by the worker brief and the digest; and moveProject
  * for the repository row.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -151,5 +151,67 @@ describe("a project's push choice in the digest", () => {
     await mixed(batch, [card("1", "a"), card("2", "b")]);
     expect(bodies).toHaveLength(1);
     expect(JSON.parse(bodies[0]).message).toBe("Arcadia needs you in a: Pick for a");
+  });
+});
+
+describe("the portfolio's shared settings", () => {
+  function shared() {
+    const root = tempDir();
+    const secrets = path.join(root, "secrets.env");
+    const api = new LoopApi(tempDir(), { ARCADIA_SECRETS_FILE: secrets }, () => new Date("2026-12-14T12:00:00Z"));
+    return { api, secrets };
+  }
+
+  it("shows Autopilot, the digest window, the app address and every channel, never a key", () => {
+    const { api, secrets } = shared();
+    writeFileSync(secrets, "ARCADIA_PUSHOVER_USER=u-secret\nARCADIA_PUSHOVER_TOKEN=t-secret\n", { mode: 0o600 });
+    const view = api.portfolioSettings();
+    expect(view).toEqual({
+      autopilot: { enabled: false, killed: false, flag: false },
+      digestEveryMinutes: 60,
+      appUrl: null,
+      push: {
+        ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false },
+        pushover: { enabled: false, keysSet: true },
+        discord: { enabled: false, channel: null }
+      },
+      secretsFile: secrets,
+      keysProblem: null
+    });
+    expect(JSON.stringify(view)).not.toMatch(/secret"|u-secret|t-secret/);
+  });
+
+  it("saves each row into config.json with the CLI's checks, changing only what is given", () => {
+    const { api } = shared();
+    expect(api.updatePortfolioSettings({ digestEveryMinutes: 240 }).digestEveryMinutes).toBe(240);
+    expect(api.updatePortfolioSettings({ appUrl: "http://arcadia.local:5173/" }).appUrl).toBe("http://arcadia.local:5173");
+    const ntfy = api.updatePortfolioSettings({ ntfy: { enabled: true } }).push.ntfy;
+    expect(ntfy.enabled).toBe(true);
+    expect(ntfy.topic).toMatch(/^arcadia-[A-Za-z0-9_-]{22}$/);
+    expect(api.updatePortfolioSettings({ discord: { enabled: true, channel: "Ops" } }).push.discord).toEqual({ enabled: true, channel: "ops" });
+    const config = api.store.readConfig();
+    expect(config).toMatchObject({ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173", discord: { enabled: true, channel: "ops" } });
+    expect(config.push.ntfy).toMatchObject({ enabled: true, topic: ntfy.topic, token: null });
+    expect(api.updatePortfolioSettings({ appUrl: null }).appUrl).toBeNull();
+    expect(api.store.readConfig().digestEveryMinutes).toBe(240);
+  });
+
+  it("refuses what the CLI refuses, writing nothing", () => {
+    const { api } = shared();
+    const before = JSON.stringify(api.store.readConfig());
+    expect(() => api.updatePortfolioSettings({ digestEveryMinutes: -1 })).toThrow(/whole number of minutes/);
+    expect(() => api.updatePortfolioSettings({ digestEveryMinutes: 1.5 })).toThrow(/whole number of minutes/);
+    expect(() => api.updatePortfolioSettings({ appUrl: "ftp://x" })).toThrow(/plain http\(s\) URL/);
+    expect(() => api.updatePortfolioSettings({ ntfy: { topic: "has space" } })).toThrow(/ntfy topic/);
+    expect(() => api.updatePortfolioSettings({ discord: { channel: "#bad name" } })).toThrow(/Discord channel/);
+    expect(() => api.updatePortfolioSettings({ pushover: { enabled: true } })).toThrow(/Pushover needs ARCADIA_PUSHOVER_USER/);
+    expect(JSON.stringify(api.store.readConfig())).toBe(before);
+  });
+
+  it("turns Pushover on once its keys are in the secrets file", () => {
+    const { api, secrets } = shared();
+    writeFileSync(secrets, "ARCADIA_PUSHOVER_USER=u\nARCADIA_PUSHOVER_TOKEN=t\n", { mode: 0o600 });
+    expect(api.updatePortfolioSettings({ pushover: { enabled: true } }).push.pushover).toEqual({ enabled: true, keysSet: true });
+    expect(api.store.readConfig().push.pushover).toEqual({ enabled: true, user: null, token: null });
   });
 });

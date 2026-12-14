@@ -5388,6 +5388,22 @@ button.crew-persona {
 .settings-problem {
   color: var(--color-status-failed);
 }
+/* Links into Settings from elsewhere (design/settings §5.4): Projects, a project's Settings foot, a refusal that names a rail. */
+.settings-home {
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  text-decoration: none;
+  color: inherit;
+}
+.settings-shared,
+.settings-fix {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+}
+.settings-fix {
+  white-space: nowrap;
+}
 
 /* ---------- Phone header and Focus line (2026-12-14) ---------- */
 /* The Focus line's link never breaks inside its words (it wrapped one letter a line). */

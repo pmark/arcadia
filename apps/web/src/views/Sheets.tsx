@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Persona } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { go, href, type Sheet } from "../client/router.ts";
@@ -248,8 +249,8 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       )}
       {/* A Start note is about the moment after Start: once the plan is done, stuck or needs you, its own state says more. */}
       {note && state !== "done" && state !== "stuck" && state !== "needs-you" && (
-        <p className="t-small" role="status" style={{ margin: 0 }}>
-          {note}
+        <p className="t-small plan-note" role="status" style={{ margin: 0 }}>
+          {note} <SettingsFix slug={project.slug} message={note} />
         </p>
       )}
       {proposal && (

@@ -45,6 +45,10 @@ The operator app's Settings view (`#/p/<slug>/settings`, one link per row: `name
 - **`push`**: `"follow"` (unset; every channel the portfolio has on), `"quiet"` (no pings; cards still wait in the app) or a list of `ntfy`, `pushover`, `discord`. The digest gives each channel only the cards whose project allows it.
 - **`moveProject`** points the project at another folder (New project's checks: a real folder inside the projects root, and no other project's) or memory index. It moves no files, and refuses a folder change while one of the project's workers runs.
 
+### The portfolio's Settings
+
+`#/settings` (rows `autopilot`, `push`, `digest`, `app-link`; links `#/settings/<row>[/<field>]`) holds what every project shares. Autopilot keeps its own switch (`setLoopOn`); the rest go through `LoopApi.updatePortfolioSettings` into the loop's `config.json`, with the same checks as `arcadia loop discord` and `loop notify`: `digestEveryMinutes` (0 to 1,440), `appUrl`, ntfy's `enabled`/`server`/`topic` (a private random topic when it turns on with none), Pushover's `enabled` (refused until its keys are in the environment or the secrets file) and Discord's `enabled`/`channel`. Keys never pass through it: `portfolioSettings()` reports each only as set or not. A loop refusal that names a rail ("daily cap reached", "workers running", "project is paused", the OFF switch) shows a link to the Settings row that changes it (`settingsFixFor`).
+
 ### Safe to repeat
 
 The Mac can sleep, and the app or the timer can stop at any moment. Every step is written so the next poll picks up where things stood:

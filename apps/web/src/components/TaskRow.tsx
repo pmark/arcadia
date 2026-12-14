@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SettingsFix } from "./SettingsFix.tsx";
 import { hasDoubts, type LoopProject, type LoopTask, type Persona } from "../contract/operator.ts";
 import { groupWork, quietWords, stuckFor, WORK_HEADING, WORK_STATUS, type WorkState } from "../design/work.ts";
 import { useWrite } from "../client/data.tsx";
@@ -132,6 +133,7 @@ export function TaskRow({ slug, task, people, from = "conversation" }: { slug: s
         </a>
       </div>
       {error && <Failed error={error} />}
+      {error && <SettingsFix slug={slug} message={error.message} />}
     </section>
   );
 }

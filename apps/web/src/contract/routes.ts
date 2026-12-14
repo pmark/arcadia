@@ -4,7 +4,7 @@
  * metadata, so the two can't drift.
  */
 import { checkThreadInput } from "./threads.ts";
-import { INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type SettingsPatch } from "./operator.ts";
+import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch } from "./operator.ts";
 
 type Params = Record<string, string>;
 
@@ -38,6 +38,55 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
   }
   if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
   return out;
+}
+
+const PORTFOLIO_OFF = "This host's loop can't change shared settings from the app yet; update the Arcadia checkout.";
+
+/** One portfolio Settings row's save: known fields only, each of its own type. The loop's own checks (URLs, topic, keys) still run. */
+export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
+  const object = (value: unknown, what: string): Record<string, unknown> => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new OperatorError("invalid", `${what} must be an object`);
+    return value as Record<string, unknown>;
+  };
+  const only = (raw: Record<string, unknown>, keys: readonly string[], what: string) => {
+    const unknown = Object.keys(raw).filter((key) => !keys.includes(key));
+    if (unknown.length) throw new OperatorError("invalid", `Not a ${what} setting: ${unknown.join(", ")}`);
+  };
+  const flag = (value: unknown, what: string) => {
+    if (value !== undefined && typeof value !== "boolean") throw new OperatorError("invalid", `${what} must be true or false`);
+    return value;
+  };
+  const text = (value: unknown, what: string, nullable = false) => {
+    if (value === undefined || (nullable && value === null)) return value as string | null | undefined;
+    if (typeof value !== "string" || value.length > 500) throw new OperatorError("invalid", `${what} must be text`);
+    return value;
+  };
+  const raw = object(body, "settings");
+  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord"], "shared");
+  const out: PortfolioSettingsPatch = {};
+  if (raw.digestEveryMinutes !== undefined) {
+    const v = raw.digestEveryMinutes;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > DIGEST_MAX_MINUTES) throw new OperatorError("invalid", `digestEveryMinutes must be a whole number from 0 to ${DIGEST_MAX_MINUTES}`);
+    out.digestEveryMinutes = v;
+  }
+  if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
+  if (raw.ntfy !== undefined) {
+    const n = object(raw.ntfy, "ntfy");
+    only(n, ["enabled", "server", "topic"], "ntfy");
+    out.ntfy = { enabled: flag(n.enabled, "ntfy.enabled"), server: text(n.server, "ntfy.server") ?? undefined, topic: text(n.topic, "ntfy.topic") ?? undefined };
+  }
+  if (raw.pushover !== undefined) {
+    const n = object(raw.pushover, "pushover");
+    only(n, ["enabled"], "pushover");
+    out.pushover = { enabled: flag(n.enabled, "pushover.enabled") };
+  }
+  if (raw.discord !== undefined) {
+    const n = object(raw.discord, "discord");
+    only(n, ["enabled", "channel"], "discord");
+    out.discord = { enabled: flag(n.enabled, "discord.enabled"), channel: text(n.channel, "discord.channel", true) };
+  }
+  if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
+  return JSON.parse(JSON.stringify(out)) as PortfolioSettingsPatch;
 }
 
 function validZone(zone: string): boolean {
@@ -355,6 +404,22 @@ export const ROUTES = {
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
   refreshBoard: { method: "POST", path: "/board/refresh", call: (s) => s.refreshBoard() },
+  portfolioSettings: {
+    method: "GET",
+    path: "/settings",
+    call: (s) => {
+      if (!s.portfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OFF);
+      return s.portfolioSettings();
+    }
+  },
+  updatePortfolioSettings: {
+    method: "POST",
+    path: "/settings",
+    call: (s, _pr, _q, b) => {
+      if (!s.updatePortfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OFF);
+      return s.updatePortfolioSettings(checkPortfolioPatch(b));
+    }
+  },
   loopSwitch: { method: "GET", path: "/loop", call: (s) => s.loopSwitch() },
   setLoop: {
     method: "POST",

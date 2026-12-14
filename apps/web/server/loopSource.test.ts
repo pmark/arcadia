@@ -147,6 +147,46 @@ describe("loop source", () => {
     }
   });
 
+  it("shows and saves the shared settings over the HTTP routes, leaving Autopilot to its switch and refusing what isn't a setting", async () => {
+    const view = {
+      autopilot: { enabled: true, killed: false, flag: true },
+      digestEveryMinutes: 60,
+      appUrl: null as string | null,
+      push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
+      secretsFile: "/home/op/.config/arcadia/secrets.env",
+      keysProblem: null
+    };
+    const patches: unknown[] = [];
+    const loop: LoopApiLike = {
+      ...fakeLoop(repo),
+      portfolioSettings: () => view,
+      updatePortfolioSettings: (patch) => {
+        patches.push(patch);
+        if (patch.appUrl !== undefined) view.appUrl = patch.appUrl;
+        if (patch.digestEveryMinutes !== undefined) view.digestEveryMinutes = patch.digestEveryMinutes;
+        if (patch.pushover?.enabled) throw new Error("Pushover needs ARCADIA_PUSHOVER_USER and ARCADIA_PUSHOVER_TOKEN.");
+        return view;
+      }
+    };
+    const server = createServer((req, res) => void createOperatorHandler(createLoopSource(loop, { conversationsDir: convDir }))(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const app = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const shown = await app.portfolioSettings!();
+      expect(shown).not.toHaveProperty("autopilot");
+      expect(shown).toMatchObject({ digestEveryMinutes: 60, push: { discord: { enabled: true } } });
+      expect(await app.updatePortfolioSettings!({ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" })).toMatchObject({ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" });
+      expect(patches).toEqual([{ digestEveryMinutes: 240, appUrl: "http://arcadia.local:5173" }]);
+      await expect(app.updatePortfolioSettings!({ pushover: { enabled: true } })).rejects.toMatchObject({ code: "invalid", message: expect.stringMatching(/Pushover needs/) });
+      for (const bad of [{}, { enabled: true }, { digestEveryMinutes: -5 }, { digestEveryMinutes: "60" }, { ntfy: { token: "x" } }, { ntfy: { enabled: "yes" } }, { pushover: { user: "u" } }, { discord: [] }]) {
+        await expect(app.updatePortfolioSettings!(bad as never)).rejects.toMatchObject({ code: "invalid" });
+      }
+      expect(patches).toHaveLength(2);
+    } finally {
+      server.close();
+    }
+  });
+
   it("maps personas to registered roles and one-sentence purposes", async () => {
     const [rowan] = await createLoopSource(fakeLoop(repo), { conversationsDir: convDir }).personas();
     expect(rowan).toEqual({ id: "rowan", name: "Rowan", role: "lead", title: "Coordinator", purpose: "Establish what matters." });
