@@ -17,11 +17,12 @@ function temp(prefix: string): string {
   return dir;
 }
 
-/** A loop whose projects root is a fresh folder, so nothing outside it is touched. */
+/** A loop whose projects root and workspace are fresh folders, so nothing outside them is touched or read. */
 function setup() {
   const state = temp("loop-new-state-");
   const root = temp("loop-new-root-");
-  const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root });
+  // An empty workspace, so the Way report never falls back to this machine's configured one.
+  const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: temp("loop-new-ws-") });
   return { loop, root, state };
 }
 
@@ -71,6 +72,31 @@ describe("new project: browsing folders", () => {
 });
 
 describe("new project: making it", () => {
+  it("won't write the Way through a linked AGENTS.md", async () => {
+    const { loop, root } = setup();
+    const outside = temp("loop-new-outside-");
+    writeFileSync(path.join(outside, "elsewhere.md"), "not yours\n");
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    symlinkSync(path.join(outside, "elsewhere.md"), path.join(folder, "AGENTS.md"));
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
+    expect(report.did).toContain("Couldn't set it up with the Arcadia Way: AGENTS.md in that folder is a link, so Arcadia won't write through it.");
+    expect(readFileSync(path.join(outside, "elsewhere.md"), "utf8")).toBe("not yours\n");
+    expect(existsSync(path.join(folder, "CONSTITUTION.md"))).toBe(false);
+  });
+
+  it("leaves a folder's own Constitution alone and says how to update it", async () => {
+    const { loop, root } = setup();
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    writeFileSync(path.join(folder, "CONSTITUTION.md"), "# Our own rules\n");
+    const report = await loop.createProjectFromFolder({ ...base, path: folder, startGit: false });
+    expect(report.did).toContain("Left its own CONSTITUTION.md alone. If `arcadia way` shows it stale, `arcadia way propagate` brings it current in a pull request (once the folder is a git repository with a GitHub origin).");
+    expect(readFileSync(path.join(folder, "CONSTITUTION.md"), "utf8")).toBe("# Our own rules\n");
+    expect(existsSync(path.join(folder, "AGENTS.md"))).toBe(false);
+    expect(loop.wayStatus().projects[0]).toMatchObject({ projectId: "kite-club", status: "stale" });
+  });
+
   it("starts git, saves the theme, registers it, starts its memory and puts it on a new board", async () => {
     const { loop, root } = setup();
     const folder = path.join(root, "kite-club");
@@ -83,9 +109,15 @@ describe("new project: making it", () => {
       "Saved its colour and mark in docs/design/theme.json.",
       "Registered Kite Club with Arcadia.",
       "Started its memory index, docs/INDEX.md.",
+      "Set it up with the Arcadia Way (AGENTS.md, CLAUDE.md, CONSTITUTION.md and the agent guidance in docs/).",
       "Put it on the Focus Board."
     ]);
     expect(existsSync(path.join(folder, ".git"))).toBe(true);
+    // The Way files are in, and the one Way check (CLI and app alike) calls it current.
+    for (const file of ["AGENTS.md", "CLAUDE.md", "CONSTITUTION.md", "docs/agent-guidance/index.json"]) expect(existsSync(path.join(folder, file))).toBe(true);
+    const way = loop.wayStatus();
+    expect(way.projects).toEqual([expect.objectContaining({ projectId: "kite-club", projectName: "Kite Club", repoPath: folder, status: "current", arcadiaSource: false })]);
+    expect(way.totals).toEqual({ projects: 1, current: 1, stale: 0, unknown: 0 });
     expect(execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8" }).trim()).toBe("https://github.com/octocat/kite-club.git");
     const theme = JSON.parse(readFileSync(path.join(folder, "docs/design/theme.json"), "utf8"));
     expect(theme.color.brand.accent.$value.hex).toBe("#2f8f8a");

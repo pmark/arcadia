@@ -30,7 +30,9 @@ import {
   type TaskNote,
   type TaskSession,
   type TaskStatus,
-  type VisitMarks
+  type VisitMarks,
+  type WayProject,
+  type WayStatus
 } from "../contract/operator.ts";
 import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
@@ -683,6 +685,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       shared = next;
       return wait(shared);
     },
+    way: () => wait(fixtureWay([...projects.values()])),
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;
@@ -946,5 +949,29 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const svg = named ? FIXTURE_ARTIFACTS[file] : undefined;
       return Promise.resolve(svg ? { bytes: new TextEncoder().encode(svg), type: "image/svg+xml" } : null);
     }
+  };
+}
+
+/** A Way report over the fixture projects: the first is current, the rest are missing the agent guidance. */
+export function fixtureWay(list: { slug: string; title: string; repoPath: string }[]): WayStatus {
+  const all = (state: WayProject["files"]["constitution"]): WayProject["files"] => ({ constitution: state, agentsRegion: state, continuationProtocol: state, guidanceResources: state, instructionBudget: state });
+  const projects: WayProject[] = list.map((p, i) => ({
+    projectId: p.slug,
+    projectName: p.title,
+    repoPath: p.repoPath,
+    status: i === 0 ? "current" : "stale",
+    files: i === 0 ? all("match") : { ...all("match"), guidanceResources: "missing" },
+    upgradePolicy: i === 1 ? "auto" : null,
+    arcadiaSource: false
+  }));
+  return {
+    projects,
+    totals: {
+      projects: projects.length,
+      current: projects.filter((p) => p.status === "current").length,
+      stale: projects.filter((p) => p.status === "stale").length,
+      unknown: projects.filter((p) => p.status === "unknown").length
+    },
+    problems: []
   };
 }

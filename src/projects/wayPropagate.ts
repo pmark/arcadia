@@ -9,6 +9,7 @@ import { listMonitoredProjects } from "../commands/workMonitor.js";
 import { parseGithubSlug, resolveBaseBranch, sharesRepository } from "../git/worktrees.js";
 import { assertGuidanceTarget } from "./agentGuidance.js";
 import { arcadiaRepoRoot } from "./contextSetup.js";
+import type { WayProjectRef } from "./wayDrift.js";
 import { computeWayPropagationPlan, declinesAutomaticUpgrades, readUpgradePolicy, type WayPropagationPlan } from "./wayPropagation.js";
 
 /**
@@ -68,6 +69,8 @@ export type CommandRunner = (cwd: string, command: string, args: string[]) => Co
 
 export interface RunWayPropagationOptions {
   db: Database.Database;
+  /** The projects to consider; the engine database's active Projects otherwise. `arcadia way propagate` passes the list `arcadia way` shows. */
+  projects?: WayProjectRef[];
   /** Restrict the run to one project id or name; every reachable project otherwise. */
   projectIdentifier?: string;
   /** Compute and report what would happen without writing, committing, or pushing anything. */
@@ -90,12 +93,16 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
   const arcadiaRoot = safeRealpath(arcadiaRepoRoot());
 
   const identifier = options.projectIdentifier?.trim().toLowerCase();
-  const projects = listMonitoredProjects(options.db).filter(
-    (project) => !identifier || project.id.toLowerCase() === identifier || project.name.toLowerCase() === identifier
+  const listed = options.projects
+    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath, slug: ref.slug ?? null, aliases: ref.aliases ?? [] }))
+    : listMonitoredProjects(options.db).map((project) => ({ ...project, slug: undefined as string | null | undefined, aliases: [] as string[] }));
+  const projects = listed.filter(
+    (project) => !identifier || [project.id, project.name, ...project.aliases].some((name) => name.toLowerCase() === identifier)
   );
 
   const results = projects.map((project) => {
-    const slug = getProject(options.db, project.id)?.slug ?? null;
+    // The list's own slug (an engine Project's wins over the loop's), else the engine's lookup.
+    const slug = project.slug ?? getProject(options.db, project.id)?.slug ?? null;
     return propagateOneProject(
       { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug },
       { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot }
@@ -136,6 +143,14 @@ function propagateOneProject(
   const repoPath = realpathSync(project.repositoryPath);
   if (!context.runCommand(repoPath, "git", ["rev-parse", "--is-inside-work-tree"]).ok) {
     return { ...base, repoPath, status: "unreachable-repo", detail: `Not a Git working copy: ${repoPath}` };
+  }
+  // A folder inside a repository would be planned there but written at the repository's top: refuse it.
+  const top = tryRunCommand(context.runCommand, repoPath, "git", ["rev-parse", "--show-toplevel"]);
+  if (!top) {
+    return { ...base, repoPath, status: "unreachable-repo", detail: `Couldn't find the top of the repository at ${repoPath}, so propagation won't guess where to write.` };
+  }
+  if (safeRealpath(top) !== repoPath) {
+    return { ...base, repoPath, status: "unreachable-repo", detail: `${repoPath} is a folder inside the repository at ${top}; propagation works on a whole repository only.` };
   }
   if (context.arcadiaRoot && sharesRepository(repoPath, context.arcadiaRoot)) {
     return { ...base, repoPath, status: "self", detail: "Arcadia does not propagate the Way to itself." };

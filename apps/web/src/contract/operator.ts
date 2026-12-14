@@ -98,6 +98,45 @@ export interface PortfolioSettings {
   keysProblem: string | null;
 }
 
+/** One file group's Way state (mirror src/projects/wayDrift.ts WayFileDriftStatus). */
+export type WayFileState = "match" | "differs" | "missing" | "unknown";
+
+/** One project's Arcadia Way state (mirror src/projects/wayDrift.ts WayDriftReport). */
+export interface WayProject {
+  projectId: string;
+  projectName: string;
+  repoPath: string | null;
+  status: "current" | "stale" | "unknown";
+  files: { constitution: WayFileState; agentsRegion: WayFileState; continuationProtocol: WayFileState; guidanceResources: WayFileState; instructionBudget: WayFileState };
+  upgradePolicy: string | null;
+  arcadiaSource: boolean;
+}
+
+/** The Arcadia Way report: exactly what `arcadia way` prints (src/loop/way.ts wayReport). */
+export interface WayStatus {
+  projects: WayProject[];
+  totals: { projects: number; current: number; stale: number; unknown: number };
+  /** Registries or project files that couldn't be read: the list may be incomplete. */
+  problems: string[];
+}
+
+/** The same labels `arcadia way` prints (src/commands/way.ts FILE_LABELS). */
+export const WAY_FILE_LABELS: Record<keyof WayProject["files"], string> = {
+  constitution: "CONSTITUTION.md",
+  agentsRegion: "AGENTS.md region",
+  guidanceResources: "Indexed agent guidance",
+  instructionBudget: "Instruction delivery budget",
+  continuationProtocol: "docs/agent-continuation-protocol.md"
+};
+
+/** What drifted, as `arcadia way` words it: "AGENTS.md region (differs), …". */
+export function wayDrifted(project: WayProject): string[] {
+  // The report's own key order, as the CLI walks it.
+  return (Object.keys(project.files) as (keyof WayProject["files"])[])
+    .filter((key) => project.files[key] !== "match")
+    .map((key) => `${WAY_FILE_LABELS[key]} (${project.files[key]})`);
+}
+
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
@@ -1048,6 +1087,9 @@ export interface OperatorSource {
   portfolioSettings?(): Promise<PortfolioSettings>;
   /** One portfolio Settings row's save, through the loop's own checks. Absent on hosts whose loop can't. */
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): Promise<PortfolioSettings>;
+
+  /** Every project's Arcadia Way state, the same report `arcadia way` prints. Absent on hosts whose loop can't. */
+  way?(): Promise<WayStatus>;
 
   /** The loop's own On/Off. */
   loopSwitch(): Promise<LoopSwitch>;

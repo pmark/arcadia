@@ -11,6 +11,9 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { guidanceResourcesForTarget } from "../projects/agentGuidance.js";
+import { arcadiaRepoRoot, readAdoptedFile, setupArcadiaProjectContext } from "../projects/contextSetup.js";
+import { isArcadiaSource } from "../projects/wayDrift.js";
 
 export const PROJECTS_ROOT_ENV = "ARCADIA_PROJECTS_ROOT";
 /** The most folders one listing returns. */
@@ -544,6 +547,59 @@ export function dropMadeFolder(folder: string): boolean {
   }
 }
 
+/**
+ * Give the folder the Arcadia Way files, exactly as `arcadia setup-context`
+ * does (AGENTS.md region, CLAUDE.md wrapper, Constitution, the indexed agent
+ * guidance), so `arcadia way` and the app see it current from the start. Text
+ * a repository already has outside the managed regions is kept, and a folder
+ * that already has a Constitution or agent policy (or is Arcadia itself) is
+ * left alone: setup would replace those, so it is updated by pull request. A refusal
+ * (say, an AGENTS.md too big to add to) is reported, never fatal: the Project
+ * is still made, and shows as stale until it is fixed.
+ */
+/** Every file setup-context writes outside the guidance library (src/projects/contextSetup.ts setupArcadiaProjectContext). */
+const WAY_SETUP_FILES = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "CONSTITUTION.md",
+  ".arcadia/AGENT_CONTEXT_POLICY.md",
+  ".arcadia/repo-context.md",
+  ".arcadia/context-policy.json",
+  "docs/agent-continuation-protocol.md",
+  "scripts/services.sh"
+];
+
+function setUpWay(folder: string): string {
+  if (isArcadiaSource(folder, realpathSafe(arcadiaRepoRoot()))) return "Left the Arcadia Way files alone: this is Arcadia's own repository, the source the others copy.";
+  // An earlier adoption, or a repository's own Constitution or agent policy: setup would replace
+  // those outright, so an update goes through a reviewable pull request instead.
+  const owned = ["CONSTITUTION.md", ".arcadia/AGENT_CONTEXT_POLICY.md", ".arcadia/context-policy.json"].filter((rel) => present(path.join(folder, rel)));
+  if (owned.length) return `Left its own ${owned.join(", ")} alone. If \`arcadia way\` shows it stale, \`arcadia way propagate\` brings it current in a pull request (once the folder is a git repository with a GitHub origin).`;
+  try {
+    // Never write through a link: every file setup writes, and every folder on the way to it.
+    const targets = [
+      ...WAY_SETUP_FILES,
+      ...guidanceResourcesForTarget(folder, readAdoptedFile).map((resource) => resource.path)
+    ];
+    const linked = targets.map((rel) => linkProblem(folder, rel)).find((problem) => problem !== null);
+    if (linked) return `Couldn't set it up with the Arcadia Way: ${linked}`;
+    const result = setupArcadiaProjectContext({ repoPath: folder });
+    const claude = result.files.claude ? "CLAUDE.md, " : "";
+    const kept = result.files.claude ? "" : " Its own CLAUDE.md was kept as it is, without Arcadia's wrapper.";
+    return `Set it up with the Arcadia Way (AGENTS.md, ${claude}CONSTITUTION.md and the agent guidance in docs/).${kept}`;
+  } catch (error) {
+    return `Couldn't set it up with the Arcadia Way: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+function realpathSafe(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
 async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv): Promise<NewProjectReport> {
   check(req);
   const root = projectsRoot(env);
@@ -631,6 +687,8 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
 
   const index = loop.ensureMemoryIndex(slug);
   did.push(index.created ? "Started its memory index, docs/INDEX.md." : "Kept its memory index, docs/INDEX.md.");
+
+  did.push(setUpWay(folder));
 
   const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");

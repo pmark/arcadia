@@ -5412,6 +5412,24 @@ button.crew-persona {
   gap: var(--space-gap-tight);
 }
 
+/* ---------- Arcadia Way (components/WayPanel.tsx): one line per project, as `arcadia way` prints it ---------- */
+.way-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-group);
+}
+.way-item {
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+}
+.way-item > :first-child {
+  margin-top: 3px;
+}
+.way-item .stack {
+  gap: var(--space-gap-tight);
+}
+
 /* ---------- Settings (views/Settings.tsx): one line per row, opened in place ---------- */
 .settings-rows {
   list-style: none;

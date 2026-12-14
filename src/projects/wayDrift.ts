@@ -1,10 +1,12 @@
 import { guidanceResourcesForTarget, inspectGuidanceDelivery } from "./agentGuidance.js";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import type Database from "better-sqlite3";
-import type { Project } from "../domain/types.js";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
+import { sharesRepository } from "../git/worktrees.js";
 import {
+  arcadiaRepoRoot,
   adoptContinuationProtocol,
   adoptGuidanceResource,
   CONTINUATION_PROTOCOL_FILE,
@@ -32,6 +34,29 @@ export interface WayDriftReport {
     instructionBudget: WayFileDriftStatus;
   };
   upgradePolicy: string | null;
+  /** Arcadia's own repository: the source every adopter copies, so it is current by definition. */
+  arcadiaSource: boolean;
+}
+
+/** One project whose repository should carry the Way, from whichever registry knows it. */
+export interface WayProjectRef {
+  projectId: string;
+  projectName: string;
+  repoPath: string | null;
+  /** The slug adoption writes into the continuation protocol. An engine Project's slug wins over the loop's. */
+  slug?: string | null;
+  /** Which registry listed it. */
+  registry?: "loop" | "engine";
+  /** Other ids and names the same repository goes by in the other registry, so `--project <either>` finds it. */
+  aliases?: string[];
+}
+
+/** The one answer `arcadia way` prints and the Operator app shows. */
+export interface WayStatus {
+  projects: WayDriftReport[];
+  totals: { projects: number; current: number; stale: number; unknown: number };
+  /** Registries or project files that couldn't be read: the list may be incomplete. */
+  problems: string[];
 }
 
 /**
@@ -47,31 +72,108 @@ export interface WayDriftReport {
  * separate statements of what "adopted" means.
  */
 export function reportWayDrift(db: Database.Database): WayDriftReport[] {
-  const canonicalConstitution = readAdoptedConstitution();
-  const canonicalProtocolSource = readAdoptedFile(CONTINUATION_PROTOCOL_FILE);
+  return reportWay(engineWayProjects(db));
+}
 
+/** The engine database's active Projects, as Way refs. */
+export function engineWayProjects(db: Database.Database): WayProjectRef[] {
   return listProjects(db)
     .filter((project) => project.status === "active")
-    .map((project) => {
-      const repoPath = getProjectMetadata(db, project.id)?.repo_path?.trim() || null;
-      return buildDriftReport(project, repoPath, canonicalConstitution, canonicalProtocolSource);
-    });
+    .map((project) => ({
+      projectId: project.id,
+      projectName: project.name,
+      repoPath: getProjectMetadata(db, project.id)?.repo_path?.trim() || null,
+      slug: project.slug ?? null,
+      registry: "engine" as const
+    }));
+}
+
+/**
+ * One list from several registries (the engine database and the Operator
+ * app's loop), one entry per repository: the same folder registered twice is
+ * one project, named by the first list that has it. A project with no folder
+ * is kept as it is, so it still shows as unknown.
+ */
+export function mergeWayProjects(...lists: WayProjectRef[][]): WayProjectRef[] {
+  const seen = new Map<string, WayProjectRef>();
+  const out: WayProjectRef[] = [];
+  for (const ref of lists.flat()) {
+    if (ref.repoPath) {
+      const key = canonicalPath(ref.repoPath);
+      const first = seen.get(key);
+      if (first) {
+        // Across registries only: keep the engine's id and name findable, and its slug over the loop's.
+        // Two Projects of one registry on one folder stay as the first one is.
+        if (first.registry === "loop" && ref.registry === "engine") {
+          first.aliases = [...new Set([...(first.aliases ?? []), ...(ref.aliases ?? []), ref.projectId, ref.projectName])];
+          if (ref.slug) first.slug = ref.slug;
+        }
+        continue;
+      }
+      const copy = { ...ref };
+      seen.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    out.push({ ...ref });
+  }
+  return out;
+}
+
+/** Every listed project's Way state, checked one way, in list order. */
+export function reportWay(refs: WayProjectRef[]): WayDriftReport[] {
+  const canonicalConstitution = readAdoptedConstitution();
+  const canonicalProtocolSource = readAdoptedFile(CONTINUATION_PROTOCOL_FILE);
+  const arcadiaRoot = safeRealpath(arcadiaRepoRoot());
+  return refs.map((ref) => buildDriftReport(ref, canonicalConstitution, canonicalProtocolSource, arcadiaRoot));
+}
+
+/** The report and its counts, as both the CLI and the app give them. */
+export function wayStatus(refs: WayProjectRef[], problems: string[] = []): WayStatus {
+  const projects = reportWay(refs);
+  return {
+    projects,
+    totals: {
+      projects: projects.length,
+      current: projects.filter((project) => project.status === "current").length,
+      stale: projects.filter((project) => project.status === "stale").length,
+      unknown: projects.filter((project) => project.status === "unknown").length
+    },
+    problems
+  };
 }
 
 function buildDriftReport(
-  project: Project,
-  repoPath: string | null,
+  ref: WayProjectRef,
   canonicalConstitution: string | null,
-  canonicalProtocolSource: string | null
+  canonicalProtocolSource: string | null,
+  arcadiaRoot: string | null
 ): WayDriftReport {
+  const { projectId, projectName, repoPath } = ref;
   if (!repoPath || !isReachableDirectory(repoPath)) {
     return {
-      projectId: project.id,
-      projectName: project.name,
+      projectId,
+      projectName,
       repoPath,
       status: "unknown",
       files: { constitution: "unknown", agentsRegion: "unknown", continuationProtocol: "unknown", guidanceResources: "unknown", instructionBudget: "unknown" },
-      upgradePolicy: null
+      upgradePolicy: null,
+      arcadiaSource: false
+    };
+  }
+
+  // Arcadia's own checkout holds the source text. Its guidance files carry no
+  // adopter markers, so comparing it with an adopted copy of itself always
+  // "differs": it is the canonical copy, current by definition.
+  if (arcadiaRoot && isArcadiaSource(repoPath, arcadiaRoot)) {
+    return {
+      projectId,
+      projectName,
+      repoPath,
+      status: "current",
+      files: { constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match" },
+      upgradePolicy: readUpgradePolicy(repoPath),
+      arcadiaSource: true
     };
   }
 
@@ -85,12 +187,13 @@ function buildDriftReport(
   const stale = Object.values(files).some((status) => status !== "match");
 
   return {
-    projectId: project.id,
-    projectName: project.name,
+    projectId,
+    projectName,
     repoPath,
     status: stale ? "stale" : "current",
     files,
-    upgradePolicy: readUpgradePolicy(repoPath)
+    upgradePolicy: readUpgradePolicy(repoPath),
+    arcadiaSource: false
   };
 }
 
@@ -123,6 +226,27 @@ function readUpgradePolicy(repoPath: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Arcadia's own checkout, or a worktree of it, at its top: a folder inside it is not the source. */
+export function isArcadiaSource(repoPath: string, arcadiaRoot: string): boolean {
+  const here = canonicalPath(repoPath);
+  if (here === arcadiaRoot) return true;
+  try {
+    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (canonicalPath(top) !== here) return false;
+    return sharesRepository(repoPath, arcadiaRoot);
+  } catch {
+    return false;
+  }
+}
+
+function canonicalPath(repoPath: string): string {
+  return safeRealpath(repoPath) ?? path.resolve(repoPath);
+}
+
+function safeRealpath(target: string): string | null {
+  try { return realpathSync(target); } catch { return null; }
 }
 
 function isReachableDirectory(repoPath: string): boolean {

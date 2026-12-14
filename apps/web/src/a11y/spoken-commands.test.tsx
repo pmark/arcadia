@@ -102,9 +102,11 @@ async function mount(source: OperatorSource, hash = "#/p/ppn") {
   window.location.hash = hash;
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById("root")!);
+  // No poll: voice reads the source on demand. A fast poll kept the async act
+  // flushing forever once a render took longer than the interval (busy CI).
   await act(async () =>
     root!.render(
-      <SourceProvider source={source} pollMs={100}>
+      <SourceProvider source={source} pollMs={0}>
         <App labs />
       </SourceProvider>
     )
