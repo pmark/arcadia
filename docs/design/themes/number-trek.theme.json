@@ -1,0 +1,39 @@
+{
+  "$description": "Number Trek's room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/number-trek.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/number-trek.svg",
+      "name": "Number Trek",
+      "sky": "trail"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0.6275,
+            0.5765
+          ],
+          "hex": "#00a093"
+        }
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0.6275,
+            0.5765
+          ],
+          "hex": "#00a093",
+          "alpha": 0.06
+        }
+      }
+    }
+  }
+}

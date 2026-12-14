@@ -1,0 +1,39 @@
+{
+  "$description": "MartianRover's room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/martianrover.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/martianrover.svg",
+      "name": "MartianRover",
+      "sky": "olivine"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4196,
+            0.4902,
+            0.1647
+          ],
+          "hex": "#6b7d2a"
+        }
+      },
+      "tint": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4196,
+            0.4902,
+            0.1647
+          ],
+          "hex": "#6b7d2a",
+          "alpha": 0.05
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ import type {
   PersonaId,
   TaskStatus
 } from "../contract/operator.ts";
+import { ROOM_THEMES } from "../design/rooms.ts";
 
 export const FIXTURE_NOW = "2026-12-10T06:00:00Z";
 const t = (hoursAgo: number) => new Date(Date.parse(FIXTURE_NOW) - hoursAgo * 3_600_000).toISOString();
@@ -57,10 +58,11 @@ function task(planId: string, title: string, persona: PersonaId, status: TaskSta
 }
 
 export const BRANDS: Record<string, Brand> = {
-  arcadia: { name: "Arcadia", accent: "#c43f16", mark: { kind: "path", d: "M12 3 L21 20 H3 Z M12 9 L16.5 17.5 H7.5 Z" } },
-  ppn: { name: "Private Practice Now", accent: "#2f6f8f", tintAlpha: 0.05, mark: { kind: "emoji", value: "🌿" } },
-  numbertrek: { name: "NumberTrek", accent: "#2f8f8a", tintAlpha: 0.06, mark: { kind: "emoji", value: "🧭" } },
-  midi: { name: "MIDI Opener", accent: "#8a4fbf", tintAlpha: 0.05, mark: { kind: "emoji", value: "🎹" } },
+  // The designed rooms (design/rooms.ts), under the fixture's own slugs.
+  arcadia: ROOM_THEMES.arcadia,
+  ppn: ROOM_THEMES.ppn,
+  numbertrek: ROOM_THEMES["number-trek"],
+  midi: ROOM_THEMES["midi-opener"],
   rebuster: { name: "Rebuster", accent: "#b8860b", tintAlpha: 0.05, mark: { kind: "emoji", value: "📺" } }
 };
 
