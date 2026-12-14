@@ -64,7 +64,10 @@ describe("grammar", () => {
     ["bring it back here", "here"],
     ["show here", "here"],
     ["put it on the other screen", "other"],
-    ["switch screens", "other"]
+    ["switch screens", "other"],
+    ["move it to the big screen", "stage"],
+    ["move it to my phone", "phone"],
+    ["move this to the TV", "stage"]
   ])("moves the view: %s", (said, to) => {
     expect(parse(said, projects)).toEqual({ kind: "move-view", to });
   });

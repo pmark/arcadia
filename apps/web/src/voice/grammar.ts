@@ -147,6 +147,9 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(?:earlier|before that|go back further|(?:show |read )?(?:the )?earlier(?: ones| messages)?|older(?: messages)?)$/.test(t)) return { kind: "earlier" };
   if (/^(?:(?:go )?back to(?: the)? room|close(?: the)? thread|leave(?: the)? thread)$/.test(t)) return { kind: "back-to-room" };
   if (/^where (?:did|has) (?:that|it|my message|this) (?:go|gone|end up)$|^where(?:s| is) (?:that|it|my message)(?: gone)?$/.test(t)) return { kind: "where-message" };
+  // Before "move it to <thread>": "move it to the big screen" moves the view, not a message.
+  const moved = moveView(t);
+  if (moved) return moved;
   const move = /^move(?: (?:it|that|this|my message))?(?: (?:to|into)(?: the)?(?: thread)? (.+))?$/.exec(t);
   if (move) return { kind: "move-message", to: move[1]?.trim() || null };
   if (/^(?:new|new thread|(?:put|move) (?:it|that) in a new thread|start a new thread(?: for (?:it|that))?)$/.test(t)) return { kind: "new-thread" };
@@ -224,9 +227,6 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
     }
     return { kind: "start-plan", name, slug };
   }
-
-  const moved = moveView(t);
-  if (moved) return moved;
 
   if (/^(?:new|start|make|create|add)(?: a)?(?: new)? project$/.test(t)) return { kind: "go", target: { kind: "new-project" } };
 
