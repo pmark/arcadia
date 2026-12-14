@@ -16,6 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import path from "node:path";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
+import { lastBusy, readProcesses, type ReadProcesses } from "./busy.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
@@ -104,6 +105,8 @@ export interface CliLauncherOptions {
    * tier (Claude Code: Claudia Atlas; Codex: Cody Atlas). null sets nothing.
    */
   identity?: { agent: string; tier: string } | null;
+  /** Reads the host's processes for the busy check (busy.ts). Default: ps. */
+  readProcesses?: ReadProcesses;
 }
 
 export class CliWorkerLauncher implements WorkerLauncher {
@@ -296,6 +299,15 @@ export class CliWorkerLauncher implements WorkerLauncher {
     for (const name of ["meta.json", "pid", "out.log"]) consider(path.join(dir, name));
     // A question waiting on the operator is kept fresh by whoever asks: waiting isn't going quiet.
     for (const ask of readAsks(asksDirOf(dir))) if (ask.answer === null) consider(path.join(asksDirOf(dir), `${ask.id}.json`));
+    // A long build writes nothing until it ends, but its process tree uses CPU: busy isn't quiet.
+    const pid = readPid(dir);
+    if (pid !== null && !existsSync(path.join(dir, "exit"))) {
+      try {
+        latest = Math.max(latest, lastBusy(dir, pid, Date.now(), this.options.readProcesses ?? readProcesses)?.getTime() ?? 0);
+      } catch {
+        // No CPU reading: the files alone decide.
+      }
+    }
     if (this.options.command) return latest > 0 ? new Date(latest) : null;
     const sessionId = this.sessionOf(handle);
     const env = this.options.env ?? process.env;
@@ -409,6 +421,15 @@ function groupAlive(pid: number): boolean {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function readPid(dir: string): number | null {
+  try {
+    const pid = Number.parseInt(readFileSync(path.join(dir, "pid"), "utf8").trim(), 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
   }
 }
 
