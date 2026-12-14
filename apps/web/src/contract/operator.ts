@@ -56,6 +56,17 @@ export const INSTRUCTIONS_MAX = 2_000;
 export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push"] as const;
 export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
 
+/** A room's look, changed from its Settings (LoopApi.setTheme): one accent and one emoji mark (empty: the name's first letter). */
+export interface ThemeInput {
+  /** #rrggbb */
+  accent: string;
+  /** One emoji, "" for the name's first letter, or DRAWN_MARK for the room's own drawn mark. */
+  mark: string;
+}
+
+/** The mark that keeps (or puts back) the room's own drawn .svg mark (docs/design/themes/README.md). */
+export const DRAWN_MARK = "drawn";
+
 /** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
 export interface ProjectMove {
   repoPath?: string;
@@ -1009,6 +1020,8 @@ export interface OperatorSource {
   updateSettings?(slug: string, patch: SettingsPatch): Promise<LoopSettings>;
   /** Points the project at another folder or memory index. Refused while one of its workers runs. Absent on hosts whose loop can't. */
   moveProject?(slug: string, input: ProjectMove): Promise<{ repoPath: string; memoryIndex: string }>;
+  /** Writes the room's look to its folder's docs/design/theme.json; returns the Brand every room view now reads. Absent on hosts whose loop can't. */
+  setTheme?(slug: string, input: ThemeInput): Promise<Brand | null>;
 
   /** The settings every project shares (the portfolio's Settings view). Absent on hosts whose loop can't. */
   portfolioSettings?(): Promise<PortfolioSettings>;

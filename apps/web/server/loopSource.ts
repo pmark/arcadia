@@ -96,6 +96,8 @@ export interface LoopApiLike {
   renameProject(slug: string, title: string): { slug: string; title: string };
   /** A project's folder or memory index (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   moveProject?(slug: string, input: { repoPath?: string; memoryIndex?: string }): { repoPath: string; memoryIndex: string };
+  /** A project's look in its folder's docs/design/theme.json (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  setTheme?(slug: string, input: { accent: string; mark: string }): { accent: string; mark: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
@@ -493,6 +495,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (!api.moveProject) throw new OperatorError("unavailable", "This loop can't move a project's folder yet; update the Arcadia checkout.");
         const { repoPath, memoryIndex } = api.moveProject(slug, input);
         return { repoPath, memoryIndex };
+      }),
+    setTheme: (slug, input) =>
+      guardAsync(async () => {
+        if (!api.setTheme) throw new OperatorError("unavailable", "This loop can't change a project's look yet; update the Arcadia checkout.");
+        api.setTheme(slug, input);
+        // Read back as every room reads it, so the answer is what the rooms will show.
+        return brandFor(api.getProject(slug));
       }),
     // The portfolio's Settings: Autopilot keeps its own switch, so its copy here is left out.
     portfolioSettings: () =>
