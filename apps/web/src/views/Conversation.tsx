@@ -1,5 +1,6 @@
 import { Fragment, useRef, useState } from "react";
 import { LearnedMarks } from "./Learned.tsx";
+import { OutputsPart } from "../components/Outputs.tsx";
 import type { ConversationMessage, DecisionCard, MessagePart, Persona, PersonaId, RecordRef } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import type { Pending } from "../client/talk.tsx";
@@ -253,6 +254,8 @@ export function Part({ part, project, cards, people, anchor }: { part: MessagePa
       return <AboutChip about={part.about} slug={project.slug} />;
     case "learned":
       return <LearnedMarks marks={part.marks} slug={project.slug} />;
+    case "outputs":
+      return <OutputsPart items={part.items} project={project.slug} people={people} />;
     default:
       return null;
   }

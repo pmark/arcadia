@@ -171,5 +171,8 @@ describe("card artifacts: on the loop", () => {
     const base = { project: { title: "Site", memoryIndex: "docs/INDEX.md", repoPath: repo, modules: [] }, plan: { title: "P", outcome: "O", moduleId: null }, task: { title: "T", persona: "ellis", acceptance: ["x"] }, attemptId: "a1", memoryIndex: null } as unknown as Parameters<typeof buildPersonaBrief>[0];
     expect(buildPersonaBrief({ ...base, artifacts: true })).toContain("Show, don't tell");
     expect(buildPersonaBrief(base)).not.toContain("Show, don't tell");
+    // Every worker learns its links are its outputs (apps/web/src/contract/outputs.ts), assets included.
+    expect(buildPersonaBrief(base)).toContain("links are your outputs");
+    expect(buildPersonaBrief(base)).toContain("asset:<project>/<key>");
   });
 });
