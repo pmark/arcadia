@@ -449,7 +449,16 @@ export function fixtureConversation(slug: string): ConversationMessage[] {
       ]),
       m("ppn-5", 6, { kind: "persona", persona: "mira" }, [
         { kind: "text", text: "The duplicate invoices come from Stripe retrying the webhook. I couldn't reproduce it in a test yet." },
-        { kind: "ref", ref: { kind: "task", id: "billing-sync-t5" } }
+        { kind: "ref", ref: { kind: "task", id: "billing-sync-t5" } },
+        {
+          kind: "outputs",
+          items: [
+            { id: "out_fx_pr", kind: "pr", title: "PR 12", by: "mira", at: new Date(Date.now() - 6 * 3600_000).toISOString(), task: "billing-sync-t5", url: "https://github.com/acme/ppn/pull/12" },
+            { id: "out_fx_log", kind: "picture", title: "webhook retries", by: "mira", at: new Date(Date.now() - 6 * 3600_000).toISOString(), task: "billing-sync-t5", asset: "qa/webhook-retries.png" },
+            { id: "out_fx_report", kind: "report", title: "duplicate invoices", by: "mira", at: new Date(Date.now() - 6 * 3600_000).toISOString(), task: "billing-sync-t5", asset: "reports/duplicate-invoices.md" },
+            { id: "out_fx_rec", kind: "recording", title: "retry replay", by: "mira", at: new Date(Date.now() - 6 * 3600_000).toISOString(), task: "billing-sync-t5", asset: "qa/retry-replay.mp4" }
+          ]
+        }
       ]),
       m("ppn-6", 2, rowan, [{ kind: "text", text: "One question before Ellis can finish intake." }, { kind: "card", cardId: "card-ppn-email" }]),
       m("ppn-7", 0.42, { kind: "operator" }, [{ kind: "text", text: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?" }]),

@@ -1,6 +1,6 @@
 # Outputs and the Library: what each reply delivered, and everything a Project made
 
-**Status:** design, 2026-12-13. Nothing here is built. This design grants no authority and changes no gate. Iris designed it for the plan "Outputs on replies and a Library", at quick depth, so no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md).
+**Status:** design, 2026-12-13. Built so far: the reply's Outputs part and the `library.jsonl` ledger (the plan's second task; the Library view, the preview sheet and PR state are not built yet). This design grants no authority and changes no gate. Iris designed it for the plan "Outputs on replies and a Library", at quick depth, so no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md).
 
 **The plan's outcome:** "Every reply carries its outputs, and each project has one Library of what it produced: screenshots, PRs, designs and reports."
 

@@ -26,6 +26,8 @@ import { readAbout } from "./about.ts";
 import { GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
+import type { OutputLedger } from "./library.ts";
+import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -100,6 +102,8 @@ export interface CoordinatorChatOptions {
   selfSlug?: string;
   /** Files a message sent with no thread named in its thread (threadRoute.ts). Absent: such messages go to General. */
   router?: ThreadRouter;
+  /** The Library ledger in the workspace asset store (library.ts): a reply's outputs are recorded there too. Absent: they are only on the message. */
+  outputs?: OutputLedger;
 }
 
 export interface CoordinatorReport {
@@ -198,6 +202,19 @@ export const chatReplyText = (message: unknown, raisedCards = 0): string => {
 
 export function createCoordinatorChat(opts: CoordinatorChatOptions): CoordinatorChat {
   const persona = opts.persona ?? "rowan";
+  /** Pictures and other workspace assets Rowan cites in its own words (asset:<project>/<key>) are outputs it delivered. */
+  const ownOutputs = (slug: string, text: string): Output[] => outputsFromLinks(assetRefsIn(text, slug).map((key) => `asset:${slug}/${key}`), { project: slug, by: persona, at: now().toISOString() });
+  /** A message's outputs go into the Library ledger as well; a ledger that can't be written never loses the message. */
+  const recordOutputs = (message: ConversationMessage) => {
+    if (!opts.outputs) return;
+    const items = message.parts.flatMap((part) => (part.kind === "outputs" ? part.items : []));
+    if (!items.length) return;
+    try {
+      opts.outputs.record(message.project, message.id, items, message.about ? threadKey(message.about) : undefined);
+    } catch (error) {
+      console.warn(`[arcadia] ${message.project}: Library ledger not written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const now = opts.now ?? (() => new Date());
   const sessions = new SessionMap(opts.stateDir, opts.runtimeName);
   const busy = new Set<string>();
@@ -439,10 +456,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : [])],
+          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : [])],
           about: turnAbout
         };
         await opts.log.append(reply);
+        recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
         if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);
         if (!res.writableEnded) {
@@ -500,14 +518,16 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const answered = !outcome.failed && !abort.signal.aborted && !!outcome.final.trim();
         const replyId = id();
         const said = answered ? applied(outcome.final.trim(), slug, replyId) : { text: report.fallback, marks: [] };
-        await opts.log.append({
+        const message: ConversationMessage = {
           id: replyId,
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: nameIds(said.text, await readNames(opts.source, slug)) }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])],
+          parts: reportParts(answered ? ownOutputs(slug, said.text) : [], [{ kind: "text", text: nameIds(said.text, await readNames(opts.source, slug)) }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])]),
           about: report.about ?? { kind: "topic", id: GENERAL_TOPIC }
-        });
+        };
+        await opts.log.append(message);
+        recordOutputs(message);
         // It has seen everything up to the report; its own reply is in its session.
         const last = thread.at(-1);
         if (answered && last && sessions.get(slug)) sessions.markSeen(slug, last.id, memory.hash);
@@ -564,6 +584,7 @@ export function describe(message: ConversationMessage, cards: DecisionCard[]): s
     } else if (part.kind === "link") lines.push(`${who} linked ${part.url}.`);
     else if (part.kind === "about") lines.push(`${who} was asking about ${part.about.kind === "step" ? `Focus Board step ${part.about.code}` : `${part.about.kind} ${part.about.id}`}.`);
     else if (part.kind === "picture") lines.push(`${who} added a picture (${pictureRef(part)}).`);
+    else if (part.kind === "outputs") lines.push(`Outputs under it: ${part.items.map((o) => `${o.title} (${o.kind}${o.url ? `, ${o.url}` : o.asset ? `, asset:${message.project}/${o.asset}` : ""})`).join("; ")}.`);
   }
   return lines;
 }
@@ -658,4 +679,12 @@ export function createEchoRuntime(opts: { delayMs?: number } = {}): CoordinatorR
       yield { kind: "done", text: sent };
     }
   };
+}
+
+/** A report's parts with Rowan's own outputs merged into the worker's outputs part: one Outputs list per message, each output once. */
+export function reportParts(own: Output[], parts: MessagePart[]): MessagePart[] {
+  const items: Output[] = [];
+  for (const part of parts) if (part.kind === "outputs") for (const item of part.items) if (!items.some((o) => o.id === item.id)) items.push(item);
+  for (const item of own) if (!items.some((o) => o.id === item.id || (o.asset !== undefined && o.asset === item.asset))) items.push(item);
+  return [...parts.filter((part) => part.kind !== "outputs"), ...outputsPart(items)];
 }

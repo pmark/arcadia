@@ -33,6 +33,7 @@ import { createAgentSdkClassifier, createAgentSdkThreadClassifier } from "./agen
 import { createThreadRouter, routeModeFromEnv, type ThreadRouter } from "./threadRoute.ts";
 import { createAskRouter, type AskRouter } from "./askRoute.ts";
 import type { PictureStore } from "./pictures.ts";
+import type { OutputLedger } from "./library.ts";
 
 /** Turns on the coordinator's operator verbs (merge, answer a card, launch a step, loop switch). Needs the chat on. */
 export const COORDINATOR_ACTIONS_ENV = "ARCADIA_COORDINATOR_ACTIONS";
@@ -121,7 +122,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -148,7 +149,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           selfSlug
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
 }
 
 /**
