@@ -181,7 +181,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         mcpServers,
         strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
-        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step")) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step"), input.awayMinutes) },
         ...(opts.model ? { model: opts.model } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
@@ -350,10 +350,23 @@ export function createAgentSdkThreadClassifier(opts: { model?: string; query?: Q
   };
 }
 
-export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr", canRevise = false): string {
+/** Minutes away after which a reply must stay under REPLY_WORDS_AWAY words. */
+export const AWAY_MINUTES = 30;
+export const REPLY_WORDS_AWAY = 80;
+
+/** The reply rules every coordinator turn follows: outcome or ask first, short, progress on the checklist. */
+export const REPLY_RULES = [
+  "The operator reads you on a phone. Your first sentence is the outcome or the ask: what happened, what you did, the answer, or the one thing you need from them. No greeting, no restating their message, no lead-in. Then a few short, plain sentences at most.",
+  "Progress goes on the task's checklist, not into messages. Don't narrate steps, say a worker is still going, or send status updates; the operator sees that on the task. Write when there is an outcome, an ask, or an answer to their question."
+];
+
+export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr", canRevise = false, awayMinutes?: number): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
-    "The operator reads you on a phone. Answer in a few short, plain sentences; lead with the answer or the decision they need to make.",
+    ...REPLY_RULES,
+    ...(awayMinutes !== undefined && awayMinutes >= AWAY_MINUTES
+      ? [`The operator has been away ${AWAY_MINUTES} minutes or more. Keep this reply under ${REPLY_WORDS_AWAY} words: the outcome or the ask, then only what they need to act on it.`]
+      : []),
     "You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (Read, Grep, Glob). You cannot change files or run commands.",
     "Name work, never ids: say the task's, card's or step's title (\"the confirmation email fix\"), never a task_, card_ or other record id or step code. Ids are for your tools only; the app links each thread by its name."
   ];

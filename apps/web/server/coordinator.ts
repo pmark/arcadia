@@ -61,6 +61,20 @@ export interface CoordinatorTurnInput {
   about?: string[];
   /** Pictures the operator added this turn, for the model to see. */
   pictures?: { type: string; data: string; ref: string }[];
+  /** Whole minutes since the operator's last message before this turn (awayMinutes); absent when unknown. */
+  awayMinutes?: number;
+}
+
+/**
+ * Whole minutes since the operator last wrote in this conversation, from the
+ * messages before this turn. With no earlier operator message they are new
+ * here, so they count as away (Infinity). The brief shortens replies past 30.
+ */
+export function awayMinutes(thread: ConversationMessage[], now: Date): number {
+  const last = [...thread].reverse().find((m) => m.from.kind === "operator");
+  const at = last ? Date.parse(last.at) : NaN;
+  if (!Number.isFinite(at)) return Infinity;
+  return Math.max(0, Math.floor((now.getTime() - at) / 60_000));
 }
 
 export type RuntimeEvent =
@@ -425,7 +439,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
           about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : undefined,
-          pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined
+          pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
+          awayMinutes: awayMinutes(thread, now())
         };
         const { final, failed } = await run(turn, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
@@ -511,7 +526,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const verbs = opts.actions?.({ slug, operatorWords: "", about: report.about }).filter((verb) => report.verbs?.includes(verb.name));
         let outcome: { final: string; failed: string | null };
         try {
-          outcome = await run({ slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined });
+          outcome = await run({ slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined, awayMinutes: awayMinutes(thread, now()) });
         } catch (error) {
           outcome = { final: "", failed: error instanceof Error ? error.message : String(error) };
         }
