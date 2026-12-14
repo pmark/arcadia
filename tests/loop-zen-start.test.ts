@@ -132,4 +132,17 @@ describe("Zen's Start it? card for a requested draft", () => {
     expect(api.askToStartPlan("nt", plan.id)).toBeNull();
     expect(api.listCards({ all: true })).toHaveLength(0);
   });
+
+  it("asks nothing when ARCADIA_MOMENTUM=0 turns the card off", () => {
+    const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1", ARCADIA_MOMENTUM: "0" }, () => new Date("2026-12-14T03:00:00Z"));
+    api.registerProject({ slug: "nt", title: "Number Trek", repoPath: tempDir() });
+    const plan = api.draftPlan("nt", {
+      title: "Keep my place",
+      outcome: "Players keep their place.",
+      acceptance: ["A saved game reopens where it left off"],
+      steps: [{ title: "Save the player's level", acceptance: ["The level is saved"] }]
+    });
+    expect(api.askToStartPlan("nt", plan.id)).toBeNull();
+    expect(api.listCards({ all: true })).toHaveLength(0);
+  });
 });
