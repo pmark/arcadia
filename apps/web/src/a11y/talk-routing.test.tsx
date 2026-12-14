@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const state = vi.hoisted(() => ({
-  status: { live: true, persona: "rowan" } as Record<string, unknown>,
+  status: null as Record<string, unknown> | null,
   onWords: null as ((text: string) => void) | null,
   send: null as unknown as ReturnType<typeof vi.fn>
 }));
