@@ -23,6 +23,10 @@
 #   ARCADIA_YES=1     don't ask; take the defaults (projects from ARCADIA_PROJECTS)
 #   ARCADIA_PROJECTS  comma-separated project folders to register
 #   ARCADIA_NOTIFY    ntfy | pushover | none (default: ask; ntfy with ARCADIA_YES)
+#   ARCADIA_PRACTICE_REPO=1|0  make (1) or never offer (0) a private practice
+#                     repository when no project is registered (default: ask)
+#   ARCADIA_TAILSCALE=1    phone access over Tailscale in an unattended install
+#                     (default: ask; off with ARCADIA_YES)
 #   ARCADIA_SKIP_SIGNIN=1  don't sign in to Claude or GitHub
 #   ARCADIA_NO_SERVICE=1   don't install the background service
 #   ARCADIA_GIT_URL, ARCADIA_BRANCH   where to clone from (default pmark/arcadia, beta)
@@ -299,11 +303,51 @@ register_projects() {
       folders+=("$REPLY")
     done
   fi
+  if [ "${#folders[@]}" -eq 0 ] && [ -z "$registered" ]; then
+    PRACTICE_DIR=""
+    offer_practice_repo
+    [ -z "$PRACTICE_DIR" ] || folders+=("$PRACTICE_DIR")
+  fi
   [ "${#folders[@]}" -gt 0 ] || { [ -n "$registered" ] || warn "No projects yet. Add one later: arcadia loop register <name> <folder> --title \"Name\""; return; }
   REGISTERED_NOW=""
   for folder in "${folders[@]}"; do register_one "$folder" "${registered}${REGISTERED_NOW:+
 $REGISTERED_NOW}"; done
   seed_board
+}
+
+# A tester with no project cloned on this Mac would otherwise need git and gh
+# commands before Arcadia can do anything. Offer a private practice repository
+# on their GitHub (one README commit), cloned to ~/Arcadia/practice; sets
+# PRACTICE_DIR when there is one to register. Asks first; an unattended install
+# makes it only with ARCADIA_PRACTICE_REPO=1.
+offer_practice_repo() {
+  local dir="$ARCADIA_HOME/practice" name="${ARCADIA_PRACTICE_NAME:-arcadia-practice}" owner tries=0
+  case "${ARCADIA_PRACTICE_REPO:-}" in
+    0) return 0 ;;
+    1) ;;
+    *) interactive || return 0 ;;
+  esac
+  command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || { note "Sign in to GitHub (run this again) and I can make you a practice repository."; return 0; }
+  if [ "${ARCADIA_PRACTICE_REPO:-}" != 1 ]; then
+    confirm "No project yet? Make a private practice repository, $name, on your GitHub to try Arcadia on?" Y || return 0
+  fi
+  if [ -d "$dir/.git" ]; then PRACTICE_DIR="$dir"; ok "Practice repository: $dir"; return 0; fi
+  [ ! -e "$dir" ] || { warn "$dir is in the way, so no practice repository. Move it and run this again."; return 0; }
+  owner="$(gh api user --jq .login 2>/dev/null)" || owner=""
+  [ -n "$owner" ] || { warn "Couldn't read your GitHub user name, so no practice repository."; return 0; }
+  if ! gh repo view "$owner/$name" >/dev/null 2>&1; then
+    gh repo create "$owner/$name" --private --add-readme --description "Practice repository for trying Arcadia" >/dev/null 2>&1 \
+      || { warn "GitHub didn't create $owner/$name. Make any repository, clone it, and run this again."; return 0; }
+    ok "Created github.com/$owner/$name (private)"
+  fi
+  # A brand-new repository can take a moment before it clones.
+  until gh repo clone "$owner/$name" "$dir" -- --quiet >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ $tries -lt 5 ] || { warn "Couldn't clone $owner/$name into $dir. Run this again."; return 0; }
+    sleep 2
+  done
+  PRACTICE_DIR="$dir"
+  ok "Practice repository: $dir"
 }
 
 # A first Focus Board, only when there is none: one step per project that a
@@ -377,7 +421,13 @@ setup_tailscale() {
   fi
   host="$("$ts" status --json 2>/dev/null | node_json "(d.Self&&d.Self.DNSName||'').replace(/\.$/,'')" || true)"
   if [ -z "$host" ]; then warn "Tailscale is installed but not signed in. Open Tailscale, sign in, then run this again."; return; fi
-  if ! confirm "Open Arcadia from your phone over Tailscale? (Any device your tailnet lets in can reach it: fine for a personal tailnet, not a shared one.)" Y; then return; fi
+  # Opening the app to a tailnet takes a person's yes: an unattended install
+  # (ARCADIA_YES, or no terminal) leaves it off unless ARCADIA_TAILSCALE=1.
+  if ! interactive && [ "${ARCADIA_TAILSCALE:-0}" != 1 ]; then
+    note "Phone access over Tailscale is left off in an unattended install. Run this again in Terminal to turn it on."
+    return
+  fi
+  if interactive && ! confirm "Open Arcadia from your phone over Tailscale? (Any device your tailnet lets in can reach it: fine for a personal tailnet, not a shared one.)" Y; then return; fi
   if "$ts" serve --bg --https="$PORT" "http://127.0.0.1:$PORT" >/dev/null 2>&1; then
     APP_URL="https://$host:$PORT"
     set_app_env ARCADIA_ALLOW_HOSTS "$host"
@@ -618,4 +668,5 @@ finish() {
   if [ "$OS" = Darwin ] && interactive && port_busy; then open "http://127.0.0.1:$PORT/" >/dev/null 2>&1 || true; fi
 }
 
-main "$@"
+# ARCADIA_INSTALL_LIB=1 loads the functions without running (tests only).
+[ "${ARCADIA_INSTALL_LIB:-0}" = 1 ] || main "$@"
