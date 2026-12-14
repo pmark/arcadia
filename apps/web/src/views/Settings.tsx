@@ -5,12 +5,18 @@
  * address rather than adding history, so Back leaves Settings.
  *
  * Every save goes through the host's loop verbs (renameProject,
- * updateSettings, moveProject) and their checks; nothing writes a file. A
+ * updateSettings, moveProject, setTheme) and their checks; the app itself
+ * writes no file. Look writes the room's docs/design/theme.json through the
+ * host, the theme's one home, so every room view picks it up. A
  * save first reads the change back ("Daily starts: 12 → 20") and waits for
  * Yes; after it, Undo puts the old value back for a few seconds.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { INSTRUCTIONS_MAX, PUSH_CHANNELS, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush } from "../contract/operator.ts";
+import { DRAWN_MARK, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
+import { BRAND_SWATCHES, MARK_CHOICES, markIssue } from "../contract/newProject.ts";
+import { statusHueClash } from "../design/brand.ts";
+import { Mark } from "../components/Mark.tsx";
+import { Scope } from "../components/Scope.tsx";
 import { useSource, useWrite } from "../client/data.tsx";
 import { fieldDomId, portfolioSettingsHref, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
 import type { FullProject } from "./Project.tsx";
@@ -24,7 +30,8 @@ export const ROW_LABEL: Record<RoomRow, string> = {
   repository: "Repository and folder",
   review: "Review skill",
   push: "Push channels",
-  caps: "Autopilot caps"
+  caps: "Autopilot caps",
+  look: "Look"
 };
 
 const CHANNEL_WORD: Record<PushChannel, string> = { ntfy: "ntfy", pushover: "Pushover", discord: "Discord" };
@@ -50,7 +57,24 @@ export function rowLine(row: RoomRow, p: FullProject): { value: string; source: 
       return { value: pushWords(s.push), source: s.push === undefined || s.push === "follow" ? "follows" : "set" };
     case "caps":
       return { value: capsWords(s), source: "set" };
+    case "look":
+      return p.brand ? { value: lookWords(lookOf(p.brand)), source: "set" } : { value: "Arcadia's own look: no theme yet", source: "follows" };
   }
+}
+
+/** The look a brand saves as: its accent and its one-emoji mark ("" when it shows the name's first letter, DRAWN_MARK for its drawn mark). */
+export function lookOf(brand: Brand | null): ThemeInput {
+  if (!brand) return { accent: "", mark: "" };
+  const mark = brand.mark.kind === "path" ? DRAWN_MARK : markIssue(brand.mark.value) === null ? brand.mark.value : "";
+  return { accent: brand.accent.toLowerCase(), mark };
+}
+
+/** "🧭 Teal accent", a custom colour as its hex ("… accent"), "Teal accent, its drawn mark", or with no mark "Teal accent, first letter as mark". */
+export function lookWords(look: ThemeInput): string {
+  const swatch = BRAND_SWATCHES.find((s) => s.hex === look.accent)?.name;
+  const colour = `${swatch ?? look.accent} accent`;
+  if (look.mark === DRAWN_MARK) return `${colour}, its drawn mark`;
+  return look.mark ? `${look.mark} ${colour}` : `${colour}, first letter as mark`;
 }
 
 export function pushWords(push: RoomPush | undefined): string {
@@ -202,6 +226,8 @@ function RowEditor({ row, project, onSaved }: { row: RoomRow; project: FullProje
       return <PushEditor project={project} onSaved={onSaved} />;
     case "caps":
       return <CapsEditor project={project} onSaved={onSaved} />;
+    case "look":
+      return <LookEditor project={project} onSaved={onSaved} />;
   }
 }
 
@@ -544,8 +570,157 @@ function CapsEditor({ project, onSaved }: { project: FullProject; onSaved: Saved
   );
 }
 
+/**
+ * The room's look (DESIGN.md §4): one accent and one mark, with a live
+ * preview of the room's header. Every accent is safe to pick: the rooms
+ * derive their text and fills from it so they pass contrast in light and dark
+ * (design/brand.ts, checked in tests). An accent near a status hue is warned
+ * about, as New project does.
+ */
+function LookEditor({ project, onSaved }: { project: FullProject; onSaved: Saved }) {
+  const before = lookOf(project.brand);
+  const [accent, setAccent] = useState(before.accent || BRAND_SWATCHES[4].hex);
+  const [mark, setMark] = useState(before.mark);
+  // The room's own drawn mark, when its theme names one (now, or kept beside an emoji that replaced it).
+  const drawn = project.brand?.mark.kind === "path" ? project.brand.mark : null;
+  const offered = MARK_CHOICES.some((m) => m.mark === mark) || mark === "" || mark === DRAWN_MARK;
+  const [own, setOwn] = useState(offered ? "" : mark);
+  const ownOk = markIssue(own) === null;
+  // Undo puts the old theme back; a room that had none has nothing to put back (the file stays, with the new look).
+  const save = useRowSave(before, before.accent ? onSaved : (words) => onSaved(words, null));
+  const write = (s: OperatorSource, value: ThemeInput) => s.setTheme!(project.slug, value);
+  const after: ThemeInput = { accent: accent.toLowerCase(), mark };
+  const preview: Brand = { name: project.title, accent: after.accent, tintAlpha: project.brand?.tintAlpha ?? 0.06, mark: mark === DRAWN_MARK && drawn ? drawn : { kind: "emoji", value: mark || project.title.charAt(0).toUpperCase() } };
+  const clash = statusHueClash(after.accent);
+  const swatchName = (hex: string) => BRAND_SWATCHES.find((s) => s.hex === hex)?.name ?? hex;
+  const markName = (m: string) => (m === DRAWN_MARK ? "drawn mark" : m ? (MARK_CHOICES.find((c) => c.mark === m)?.name ?? m) : "first letter");
+  return (
+    <>
+      <RowForm
+        save={save}
+        onPropose={() =>
+          ownOk &&
+          save.propose(
+            after,
+            readBack([
+              { label: "Colour", before: before.accent ? swatchName(before.accent) : undefined, after: swatchName(after.accent) },
+              { label: "Mark", before: before.accent ? markName(before.mark) : undefined, after: markName(after.mark) }
+            ])
+          )
+        }
+        onConfirm={() => void save.confirm(write)}
+      >
+        <fieldset id={fieldDomId("look", "colour")} className="stack settings-choices" tabIndex={-1}>
+          <legend className="t-label">Colour</legend>
+          <div className="swatches">
+            {BRAND_SWATCHES.map((s) => (
+              <label key={s.hex} className="swatch" style={{ ["--swatch" as string]: s.hex }}>
+                <input type="radio" name="look-accent" value={s.hex} checked={accent === s.hex} onChange={() => setAccent(s.hex)} />
+                <span className="swatch-dot" aria-hidden="true" />
+                <span className="t-small">{s.name}</span>
+              </label>
+            ))}
+          </div>
+          <label className="row">
+            <span className="t-small">Or any colour</span>
+            <input type="color" className="look-colour" value={accent} onChange={(e) => setAccent(e.target.value.toLowerCase())} />
+          </label>
+          {clash && (
+            <p className="t-small" role="status">
+              This colour sits close to the "{clash}" status colour, so the room could look like a status. A hue further round the wheel reads more clearly.
+            </p>
+          )}
+        </fieldset>
+        <fieldset id={fieldDomId("look", "mark")} className="stack settings-choices" tabIndex={-1}>
+          <legend className="t-label">Mark</legend>
+          <div className="marks">
+            {drawn && (
+              <label className="mark-choice" title="Its own drawn mark">
+                <input
+                  type="radio"
+                  name="look-mark"
+                  value={DRAWN_MARK}
+                  checked={mark === DRAWN_MARK}
+                  onChange={() => {
+                    setOwn("");
+                    setMark(DRAWN_MARK);
+                  }}
+                  aria-label="its own drawn mark"
+                />
+                <Mark brand={{ ...project.brand!, mark: drawn }} size="sm" fallback={project.title} decorative />
+              </label>
+            )}
+            {MARK_CHOICES.map((m) => (
+              <label key={m.mark} className="mark-choice" title={m.name}>
+                <input
+                  type="radio"
+                  name="look-mark"
+                  value={m.mark}
+                  checked={mark === m.mark}
+                  onChange={() => {
+                    setOwn("");
+                    setMark(m.mark);
+                  }}
+                  aria-label={m.name}
+                />
+                <span aria-hidden="true">{m.mark}</span>
+              </label>
+            ))}
+            <label className="mark-choice" title="First letter of the name">
+              <input
+                type="radio"
+                name="look-mark"
+                value=""
+                checked={mark === "" && own === ""}
+                onChange={() => {
+                  setOwn("");
+                  setMark("");
+                }}
+                aria-label="first letter of the name"
+              />
+              <span aria-hidden="true">{project.title.charAt(0).toUpperCase()}</span>
+            </label>
+          </div>
+          <label className="row" style={{ flexWrap: "wrap" }}>
+            <span className="t-small">Or type your own emoji</span>
+            <input
+              className="field mark-own"
+              value={own}
+              maxLength={32}
+              onChange={(e) => {
+                const value = e.target.value;
+                setOwn(value);
+                if (value.trim() && markIssue(value) === null) setMark(value.trim());
+              }}
+              aria-invalid={!ownOk || undefined}
+              aria-describedby="look-mark-help"
+            />
+            <span id="look-mark-help" className="t-small" role="status">
+              {ownOk ? "" : "Just one emoji, please."}
+            </span>
+          </label>
+        </fieldset>
+        <Scope kind="project" brand={preview} className="panel look-preview">
+          <span className="t-label">Preview of the room's header</span>
+          <div className="row">
+            <Mark brand={preview} size="lg" fallback={project.title} />
+            <span className="t-title grow">{project.title}</span>
+            <span className="btn btn-primary" aria-hidden="true">
+              Open
+            </span>
+          </div>
+        </Scope>
+        <p className="t-small">Saved in the project's folder, docs/design/theme.json, so the look travels with the repository.</p>
+        <Unsupported project={project} verb="setTheme">
+          <Confirm save={save} label="Save" />
+        </Unsupported>
+      </RowForm>
+    </>
+  );
+}
+
 /** A host whose loop lacks a verb says so in the row, instead of a Save that can only fail. */
-function Unsupported({ verb, children }: { project: FullProject; verb: "updateSettings" | "moveProject"; children: ReactNode }) {
+function Unsupported({ verb, children }: { project: FullProject; verb: "updateSettings" | "moveProject" | "setTheme"; children: ReactNode }) {
   const source = useSource();
   if (typeof source[verb] !== "function") return <p className="t-small settings-problem">This host's loop can't change this from the app yet; update the Arcadia checkout.</p>;
   return <>{children}</>;

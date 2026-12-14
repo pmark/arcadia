@@ -21,6 +21,7 @@ import {
   type LoopSwitch,
   type PortfolioSettings,
   DIGEST_MAX_MINUTES,
+  DRAWN_MARK,
   type OperatorSource,
   type LoopTask,
   type ProjectSummary,
@@ -112,6 +113,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     return list;
   };
   const brands = new Map<string, Brand>(Object.entries(BRANDS));
+  // A drawn mark an emoji replaced, kept to put back (as the host keeps drawnMark in theme.json).
+  const drawnMarks = new Map<string, Brand["mark"]>();
   const brand = (slug: string): Brand | null => brands.get(slug) ?? null;
   const folders = fixtureFolders();
   const titleOf = (slug: string) => projects.get(slug)?.title ?? slug;
@@ -565,6 +568,27 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (input.repoPath) p.repoPath = input.repoPath.trim();
       if (input.memoryIndex) p.memoryIndex = input.memoryIndex.trim();
       return wait({ repoPath: p.repoPath, memoryIndex: p.memoryIndex });
+    },
+    setTheme: (slug, input) => {
+      const p = get(slug);
+      const accent = input.accent.trim().toLowerCase();
+      const mark = input.mark.trim();
+      if (!/^#[0-9a-f]{6}$/.test(accent)) return Promise.reject(new OperatorError("invalid", "Pick a colour, written #rrggbb."));
+      if (mark !== DRAWN_MARK && markIssue(mark)) return Promise.reject(new OperatorError("invalid", "A mark is one emoji."));
+      const was = brands.get(slug);
+      // As the host does: the tint and sky the theme had stay; an empty mark is the name's first letter; a drawn mark an emoji replaces is kept to put back.
+      const drawn = was?.mark.kind === "path" ? was.mark : drawnMarks.get(slug);
+      if (mark === DRAWN_MARK && !drawn) return Promise.reject(new OperatorError("invalid", "This room has no drawn mark; pick an emoji or the first letter."));
+      if (drawn) drawnMarks.set(slug, drawn);
+      const next: Brand = {
+        ...was,
+        name: p.title,
+        accent,
+        tintAlpha: was ? was.tintAlpha : 0.06,
+        mark: mark === DRAWN_MARK && drawn ? drawn : { kind: "emoji", value: mark || p.title.charAt(0).toUpperCase() }
+      };
+      brands.set(slug, next);
+      return wait(next);
     },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
     brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),

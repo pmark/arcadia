@@ -2,9 +2,9 @@
  * What a project's Settings view writes through (docs/design/settings/README.md
  * §4.1): standing instructions and a project's push choice, checked by
  * updateSettings and used by the worker brief and the digest; and moveProject
- * for the repository row.
+ * for the repository row; setTheme for the Look row.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -104,6 +104,99 @@ describe("moveProject for the repository row", () => {
     }, new Date());
     expect(() => api.moveProject("ppn", { repoPath: "ppn-2" })).toThrow(/can't move while a worker runs \(Build the form\)/);
     expect(api.moveProject("ppn", { memoryIndex: "docs/MEMORY.md" }).memoryIndex).toBe("docs/MEMORY.md");
+  });
+});
+
+describe("setTheme for the Look row", () => {
+  const themeOf = (repo: string) => JSON.parse(readFileSync(path.join(repo, "docs", "design", "theme.json"), "utf8"));
+
+  it("writes the room's docs/design/theme.json, keeps its tint, and returns the look before", () => {
+    const { api, repo } = setup();
+    expect(api.setTheme("ppn", { accent: "#2F6F8F", mark: "🌿" })).toEqual({ accent: "#2f6f8f", mark: "🌿", before: null });
+    const first = themeOf(repo);
+    expect(first.color.brand.accent.$value.hex).toBe("#2f6f8f");
+    expect(first.$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "🌿", name: "Private Practice Now" });
+    expect(first.color.brand.tint.$value.alpha).toBe(0.06);
+    // A tint the theme file already had stays (capped at DESIGN.md §4's 0.08).
+    first.color.brand.tint.$value.alpha = 0.5;
+    writeFileSync(path.join(repo, "docs", "design", "theme.json"), JSON.stringify(first));
+    expect(api.setTheme("ppn", { accent: "#a43fa0", mark: "" })).toEqual({ accent: "#a43fa0", mark: "", before: { accent: "#2f6f8f", mark: "🌿" } });
+    const second = themeOf(repo);
+    expect(second.color.brand.tint.$value.alpha).toBe(0.08);
+    expect(second.$extensions["com.arcadia.brand"].mark).toBeUndefined();
+  });
+
+  it("keeps a designed room's sky, description and lack of tint, and its drawn mark to put back", () => {
+    const { api, repo } = setup();
+    // A designed room (docs/design/themes/README.md): a drawn .svg mark, a sky, no tint.
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const designed = {
+      $description: "PPN's room.",
+      $extensions: { "com.arcadia.brand": { scope: "project", mark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" } },
+      color: { $type: "color", brand: { accent: { $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#102443" } } } }
+    };
+    writeFileSync(path.join(repo, "docs", "design", "theme.json"), JSON.stringify(designed));
+    expect(api.setTheme("ppn", { accent: "#a43fa0", mark: "🚀" })).toEqual({ accent: "#a43fa0", mark: "🚀", before: { accent: "#102443", mark: "drawn" } });
+    const changed = themeOf(repo);
+    expect(changed.$description).toBe("PPN's room.");
+    expect(changed.color.brand.tint).toBeUndefined();
+    expect(changed.$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "🚀", drawnMark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" });
+    // Undo: "drawn" puts the .svg mark back.
+    expect(api.setTheme("ppn", { accent: "#102443", mark: "drawn" })).toEqual({ accent: "#102443", mark: "drawn", before: { accent: "#a43fa0", mark: "🚀" } });
+    expect(themeOf(repo).$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" });
+  });
+
+  it("changes only the accent, tint colour, mark and name, keeping every other token in the file", () => {
+    const { api, repo } = setup();
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const hand = {
+      $schema: "https://example.com/tokens.json",
+      $extensions: { "com.arcadia.brand": { scope: "project", mark: "🌿", name: "PPN" }, "com.example.other": { keep: true } },
+      color: {
+        $type: "color",
+        brand: { accent: { $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#102443" } }, tint: { $value: { hex: "#102443", alpha: 0.03 } }, deep: { $value: { hex: "#000000" } } },
+        surface: { $value: { hex: "#ffffff" } }
+      },
+      spacing: { unit: { $value: "4px" } }
+    };
+    writeFileSync(path.join(repo, "docs", "design", "theme.json"), JSON.stringify(hand));
+    api.setTheme("ppn", { accent: "#a43fa0", mark: "🚀" });
+    const after = themeOf(repo);
+    expect(after.$schema).toBe(hand.$schema);
+    expect(after.spacing).toEqual(hand.spacing);
+    expect(after.color.surface).toEqual(hand.color.surface);
+    expect(after.color.brand.deep).toEqual(hand.color.brand.deep);
+    expect(after.$extensions["com.example.other"]).toEqual({ keep: true });
+    expect(after.color.brand.accent.$value.hex).toBe("#a43fa0");
+    expect(after.color.brand.tint.$value).toMatchObject({ hex: "#a43fa0", alpha: 0.03 });
+    expect(after.$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "🚀", name: "Private Practice Now" });
+  });
+
+  it("refuses to overwrite a theme.json it can't read, and leaves it as it was", () => {
+    const { api, repo } = setup();
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const file = path.join(repo, "docs", "design", "theme.json");
+    for (const broken of ["{ not json", "[1, 2]", "null"]) {
+      writeFileSync(file, broken);
+      expect(() => api.setTheme("ppn", { accent: "#a43fa0", mark: "" })).toThrow(/isn't a readable theme/);
+      expect(readFileSync(file, "utf8")).toBe(broken);
+    }
+  });
+
+  it("refuses the drawn mark for a room that has none", () => {
+    const { api } = setup();
+    expect(() => api.setTheme("ppn", { accent: "#2f6f8f", mark: "drawn" })).toThrow(/no drawn mark/);
+  });
+
+  it("refuses a colour that isn't #rrggbb, a mark that isn't one emoji, and a docs/ that is a link", () => {
+    const { api, root, repo } = setup();
+    expect(() => api.setTheme("ppn", { accent: "teal", mark: "" })).toThrow(/#rrggbb/);
+    expect(() => api.setTheme("ppn", { accent: "#2f6f8f", mark: "ab" })).toThrow(/one emoji/);
+    const elsewhere = path.join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, path.join(repo, "docs"));
+    expect(() => api.setTheme("ppn", { accent: "#2f6f8f", mark: "" })).toThrow(/is a link/);
+    expect(() => api.setTheme("nope", { accent: "#2f6f8f", mark: "" })).toThrow();
   });
 });
 
