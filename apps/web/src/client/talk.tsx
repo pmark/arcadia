@@ -11,7 +11,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { About, ConversationMessage } from "../contract/operator.ts";
 import { streamTurn, useCoordinatorStatus } from "./coordinator.ts";
-import { useOverHttp, useWrite } from "./data.tsx";
+import { useOverHttp, useRead, useWrite } from "./data.tsx";
+import { useAnnouncer } from "./announcer.tsx";
+import { plainText } from "../components/Markdown.tsx";
+import { replySentence } from "../voice/activity.ts";
 import { useHoldReload } from "./reloadHolds.ts";
 
 export interface Pending {
@@ -50,6 +53,30 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   // A turn on its way would be cut off by a reload, and the coordinator's reply with it.
   useHoldReload("talk", busy || Object.values(pending).some(Boolean));
   const turns = useRef(new Map<string, AbortController>());
+  // The finished reply is announced once, whole; the text streaming in never reaches the live region.
+  const announcer = useAnnouncer();
+  const people = useRead("personas", (s) => s.personas());
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const names = useRef({ people: people.data, portfolio: portfolio.data });
+  names.current = { people: people.data, portfolio: portfolio.data };
+  const announceReply = useCallback(
+    (slug: string, m: ConversationMessage) => {
+      if (m.from.kind === "operator") return;
+      // A reply that only raises a card is heard as the card itself (useCardAnnouncements), not as a reply.
+      if (!m.parts.some((p) => p.kind === "text" && p.text.trim()) && m.parts.some((p) => p.kind === "card")) {
+        announcer.claim(`message:${m.id}`);
+        return;
+      }
+      const from = m.from;
+      const who = from.kind === "persona" ? (names.current.people?.find((p) => p.id === from.persona)?.name ?? from.persona.charAt(0).toUpperCase() + from.persona.slice(1)) : "Arcadia";
+      const where = names.current.portfolio?.projects.find((p) => p.slug === slug)?.title ?? slug;
+      const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n"));
+      // Only the message's own key: the sentence says its words, not its cards, so a card it raises
+      // stays unclaimed and is still named aloud by the card announcer (Activity).
+      announcer.announce(`message:${m.id}`, replySentence(who, where, words));
+    },
+    [announcer]
+  );
   useEffect(() => {
     const open = turns.current;
     return () => open.forEach((t) => t.abort());
@@ -94,6 +121,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
               stored = ev.kind === "reply" ? ev.message : ev.reply!;
               const message = stored;
               patch(slug, (p) => ({ ...p, reply: message, tool: null }));
+              announceReply(slug, message);
             }
             if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
           }
@@ -108,7 +136,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       if (!stored) settle(slug);
       return said;
     },
-    [coordinator.live, run, patch, settle]
+    [coordinator.live, run, patch, settle, announceReply]
   );
 
   return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle }}>{children}</Ctx.Provider>;
