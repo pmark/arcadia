@@ -169,6 +169,7 @@ describe("experiments", () => {
     const page = readFileSync(join(dir, "index.html"), "utf8");
     expect(page).toContain("<title>Star &lt;Catcher&gt;</title>");
     expect(page).toContain('src="../_lab/lab.js"');
+    expect(readFileSync(join(dir, "game-settings.js"), "utf8")).toContain('export const GAME_NAME = "Star <Catcher>";');
     expect(JSON.parse(readFileSync(join(dir, "experiment.json"), "utf8"))).toEqual({ title: "Star <Catcher>", about: "Rain cats instead of stars." });
     expect(git(join(h.root, "lab"), "ls-files", "experiments/star-catcher")).toContain("experiments/star-catcher/scenes/play.js");
     expect(h.tasks[0].ask).toMatch(/GAME\.md/);

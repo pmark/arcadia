@@ -675,6 +675,9 @@ export function createLab(opts: LabOptions): Lab {
             const page = join(dir, "index.html");
             // A function, so a "$" in the title is never read as a replacement pattern.
             writeFileSync(page, readFileSync(page, "utf8").replace(/__TITLE__/g, () => escapeHtml(req.title)), "utf8");
+            // The start screen shows the game's name too.
+            const settings = join(dir, "game-settings.js");
+            writeFileSync(settings, readFileSync(settings, "utf8").replace(/^export const GAME_NAME = .*$/m, () => `export const GAME_NAME = ${JSON.stringify(req.title)};`), "utf8");
           } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
           writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
         } catch (error) {
