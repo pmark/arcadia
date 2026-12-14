@@ -12,7 +12,7 @@
  * Yes; after it, Undo puts the old value back for a few seconds.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
+import { DRAWN_MARK, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
 import { BRAND_SWATCHES, MARK_CHOICES, markIssue } from "../contract/newProject.ts";
 import { statusHueClash } from "../design/brand.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -62,17 +62,18 @@ export function rowLine(row: RoomRow, p: FullProject): { value: string; source: 
   }
 }
 
-/** The look a brand saves as: its accent and its one-emoji mark ("" when it shows the name's first letter). */
+/** The look a brand saves as: its accent and its one-emoji mark ("" when it shows the name's first letter, DRAWN_MARK for its drawn mark). */
 export function lookOf(brand: Brand | null): ThemeInput {
   if (!brand) return { accent: "", mark: "" };
-  const mark = brand.mark.kind === "emoji" && markIssue(brand.mark.value) === null ? brand.mark.value : "";
+  const mark = brand.mark.kind === "path" ? DRAWN_MARK : markIssue(brand.mark.value) === null ? brand.mark.value : "";
   return { accent: brand.accent.toLowerCase(), mark };
 }
 
-/** "🧭 Teal accent", a custom colour as its hex ("… accent"), or with no mark "Teal accent, first letter as mark". */
+/** "🧭 Teal accent", a custom colour as its hex ("… accent"), "Teal accent, its drawn mark", or with no mark "Teal accent, first letter as mark". */
 export function lookWords(look: ThemeInput): string {
   const swatch = BRAND_SWATCHES.find((s) => s.hex === look.accent)?.name;
   const colour = `${swatch ?? look.accent} accent`;
+  if (look.mark === DRAWN_MARK) return `${colour}, its drawn mark`;
   return look.mark ? `${look.mark} ${colour}` : `${colour}, first letter as mark`;
 }
 
@@ -580,17 +581,19 @@ function LookEditor({ project, onSaved }: { project: FullProject; onSaved: Saved
   const before = lookOf(project.brand);
   const [accent, setAccent] = useState(before.accent || BRAND_SWATCHES[4].hex);
   const [mark, setMark] = useState(before.mark);
-  const offered = MARK_CHOICES.some((m) => m.mark === mark) || mark === "";
+  // The room's own drawn mark, when its theme names one (now, or kept beside an emoji that replaced it).
+  const drawn = project.brand?.mark.kind === "path" ? project.brand.mark : null;
+  const offered = MARK_CHOICES.some((m) => m.mark === mark) || mark === "" || mark === DRAWN_MARK;
   const [own, setOwn] = useState(offered ? "" : mark);
   const ownOk = markIssue(own) === null;
   // Undo puts the old theme back; a room that had none has nothing to put back (the file stays, with the new look).
   const save = useRowSave(before, before.accent ? onSaved : (words) => onSaved(words, null));
   const write = (s: OperatorSource, value: ThemeInput) => s.setTheme!(project.slug, value);
   const after: ThemeInput = { accent: accent.toLowerCase(), mark };
-  const preview: Brand = { name: project.title, accent: after.accent, tintAlpha: project.brand?.tintAlpha ?? 0.06, mark: { kind: "emoji", value: mark || project.title.charAt(0).toUpperCase() } };
+  const preview: Brand = { name: project.title, accent: after.accent, tintAlpha: project.brand?.tintAlpha ?? 0.06, mark: mark === DRAWN_MARK && drawn ? drawn : { kind: "emoji", value: mark || project.title.charAt(0).toUpperCase() } };
   const clash = statusHueClash(after.accent);
   const swatchName = (hex: string) => BRAND_SWATCHES.find((s) => s.hex === hex)?.name ?? hex;
-  const markName = (m: string) => (m ? (MARK_CHOICES.find((c) => c.mark === m)?.name ?? m) : "first letter");
+  const markName = (m: string) => (m === DRAWN_MARK ? "drawn mark" : m ? (MARK_CHOICES.find((c) => c.mark === m)?.name ?? m) : "first letter");
   return (
     <>
       <RowForm
@@ -631,6 +634,22 @@ function LookEditor({ project, onSaved }: { project: FullProject; onSaved: Saved
         <fieldset id={fieldDomId("look", "mark")} className="stack settings-choices" tabIndex={-1}>
           <legend className="t-label">Mark</legend>
           <div className="marks">
+            {drawn && (
+              <label className="mark-choice" title="Its own drawn mark">
+                <input
+                  type="radio"
+                  name="look-mark"
+                  value={DRAWN_MARK}
+                  checked={mark === DRAWN_MARK}
+                  onChange={() => {
+                    setOwn("");
+                    setMark(DRAWN_MARK);
+                  }}
+                  aria-label="its own drawn mark"
+                />
+                <Mark brand={{ ...project.brand!, mark: drawn }} size="sm" fallback={project.title} decorative />
+              </label>
+            )}
             {MARK_CHOICES.map((m) => (
               <label key={m.mark} className="mark-choice" title={m.name}>
                 <input

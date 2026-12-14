@@ -60,8 +60,12 @@ export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[nu
 export interface ThemeInput {
   /** #rrggbb */
   accent: string;
+  /** One emoji, "" for the name's first letter, or DRAWN_MARK for the room's own drawn mark. */
   mark: string;
 }
+
+/** The mark that keeps (or puts back) the room's own drawn .svg mark (docs/design/themes/README.md). */
+export const DRAWN_MARK = "drawn";
 
 /** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
 export interface ProjectMove {

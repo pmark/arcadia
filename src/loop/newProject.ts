@@ -341,38 +341,66 @@ export function themeFile(input: { accent: string; mark: string; name: string; t
 /** A room's look, as its Settings shows and saves it. */
 export interface ProjectLook {
   accent: string;
-  /** One emoji, or empty for the name's first letter. */
+  /** One emoji, empty for the name's first letter, or DRAWN_MARK for the room's own drawn (.svg) mark. */
   mark: string;
 }
 
+/** The mark value that means the room's own drawn mark, the .svg its theme names (docs/design/themes/README.md). */
+export const DRAWN_MARK = "drawn";
+
 /**
- * Rewrites a Project folder's docs/design/theme.json with a new accent and
- * mark (the Settings view's Look row). The checks are New project's: a
- * #rrggbb colour, one emoji or none, and no write through a link. The tint
- * the file already had is kept (capped at DESIGN.md §4's 0.08); the name is
- * the Project's. Returns the look before, so a save can be undone.
+ * Changes the accent and mark in a Project folder's docs/design/theme.json
+ * (the Settings view's Look row). The checks are New project's: a #rrggbb
+ * colour, one emoji or none, and no write through a link. Everything else the
+ * file holds (its sky, its description, a tint, or none) is kept, the tint
+ * capped at DESIGN.md §4's 0.08; the name is the Project's. A drawn .svg mark
+ * that an emoji replaces is kept beside it as `drawnMark`, so DRAWN_MARK can
+ * put it back. Returns the look before, so a save can be undone.
  */
 export function writeProjectLook(folder: string, look: ProjectLook, name: string): { before: ProjectLook | null; after: ProjectLook } {
   const accent = String(look.accent ?? "").trim().toLowerCase();
   const mark = String(look.mark ?? "").trim();
   if (!HEX.test(accent)) throw new Error("Pick a colour, written #rrggbb.");
-  const problem = markProblem(mark);
+  const problem = mark === DRAWN_MARK ? null : markProblem(mark);
   if (problem) throw new Error(problem);
   if (!existsSync(folder)) throw new Error(`The project's folder isn't there any more: ${shownPath(folder)}.`);
   const link = linkProblem(folder, "docs/design/theme.json");
   if (link) throw new Error(link);
   const old = readTheme(folder);
   const file = path.join(folder, "docs", "design", "theme.json");
-  let tint = THEME_TINT;
+  type ThemeJson = { $description?: unknown; $extensions?: Record<string, unknown>; color?: { brand?: { tint?: { $value?: { alpha?: unknown } } } } };
+  let existing: ThemeJson | null = null;
   try {
-    const alpha = (JSON.parse(readFileSync(file, "utf8")) as { color?: { brand?: { tint?: { $value?: { alpha?: unknown } } } } }).color?.brand?.tint?.$value?.alpha;
-    if (typeof alpha === "number" && alpha >= 0) tint = Math.min(0.08, alpha);
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (parsed && typeof parsed === "object") existing = parsed;
   } catch {
-    /* no file yet, or not JSON: start with the default tint */
+    /* no file yet, or not JSON: start from New project's theme */
   }
+  const ext = (existing?.$extensions?.["com.arcadia.brand"] ?? {}) as Record<string, unknown>;
+  const svg = (v: unknown): string | null => (typeof v === "string" && v.endsWith(".svg") ? v : null);
+  const drawn = svg(ext.mark) ?? svg(ext.drawnMark);
+  if (mark === DRAWN_MARK && !drawn) throw new Error("This room has no drawn mark; pick an emoji or the first letter.");
+  const alpha = existing?.color?.brand?.tint?.$value?.alpha;
+  // A theme that had no tint keeps none; a new file starts with New project's.
+  const tint = typeof alpha === "number" && alpha >= 0 ? Math.min(0.08, alpha) : existing ? undefined : THEME_TINT;
+  const next = JSON.parse(themeFile({ accent, mark: "", name, tint: tint ?? THEME_TINT })) as Required<ThemeJson> & { color: { brand: Record<string, unknown> } };
+  if (tint === undefined) delete next.color.brand.tint;
+  if (existing && typeof existing.$description === "string") next.$description = existing.$description;
+  const { mark: _mark, drawnMark: _drawn, ...kept } = ext;
+  next.$extensions = {
+    ...existing?.$extensions,
+    "com.arcadia.brand": {
+      ...kept,
+      scope: "project",
+      ...(mark === DRAWN_MARK ? { mark: drawn } : mark ? { mark } : {}),
+      ...(mark !== DRAWN_MARK && drawn ? { drawnMark: drawn } : {}),
+      name
+    }
+  };
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, themeFile({ accent, mark, name, tint }), "utf8");
-  return { before: old ? { accent: old.accent, mark: old.mark ?? "" } : null, after: { accent, mark } };
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  const oldMark = svg(old?.mark) ? DRAWN_MARK : (old?.mark ?? "");
+  return { before: old ? { accent: old.accent, mark: oldMark } : null, after: { accent, mark } };
 }
 
 /** How many characters a person sees (a family emoji or a flag is one). */

@@ -19,7 +19,8 @@ import { BRAND_SWATCHES } from "../contract/newProject.ts";
 import { BRANDS } from "../fixtures/data.ts";
 
 const PLUM = BRAND_SWATCHES.find((s) => s.name === "Plum")!.hex;
-const OCEAN = BRANDS.ppn.accent;
+// PPN's designed room (design/rooms.ts): a custom accent and a drawn mark.
+const PPN_ACCENT = BRANDS.ppn.accent;
 
 let root: Root | null = null;
 afterEach(() => {
@@ -115,7 +116,7 @@ describe("a project's Settings view", () => {
     expect(line("review").textContent).toContain("Automatic");
     expect(line("push").textContent).toContain("Follows the portfolio");
     expect(line("caps").textContent).toContain(`${project.settings.maxStartsPerDay} a day`);
-    expect(line("look").textContent).toContain("🌿 Ocean accent");
+    expect(line("look").textContent).toContain(`${PPN_ACCENT} accent, its drawn mark`);
     // The accessible name carries the whole line and where the value comes from.
     expect(line("name").textContent).toBe(`Name, ${project.title}, set for this project.`);
     expect(line("push").textContent).toMatch(/follows the portfolio or the default\.$/);
@@ -257,21 +258,22 @@ describe("a project's Settings view", () => {
     await tick();
     // The preview is the room's header in the chosen theme.
     const preview = row("look").querySelector<HTMLElement>(".look-preview")!;
-    expect(preview.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM }).light["--scope-accent"]);
-    expect(await saveRow("look")).toEqual(["Colour: Ocean → Plum", "Mark: leaf → rocket"]);
+    expect(preview.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM, tintAlpha: BRANDS.ppn.tintAlpha }).light["--scope-accent"]);
+    expect(await saveRow("look")).toEqual([`Colour: ${PPN_ACCENT} → Plum`, "Mark: drawn mark → rocket"]);
     expect(setTheme).toHaveBeenLastCalledWith(SLUG, { accent: PLUM, mark: "🚀" });
     expect(writes()).toEqual(["setTheme"]);
     expect(line("look").textContent).toContain("🚀 Plum accent");
     // The room's frame (header and main) and its mark now carry the new theme.
     const frame = document.querySelector<HTMLElement>(".main[data-scope=project]")!;
-    expect(frame.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM }).light["--scope-accent"]);
-    expect(frame.style.getPropertyValue("--scope-accent-dark")).toBe(deriveBrand({ accent: PLUM }).dark["--scope-accent"]);
+    expect(frame.style.getPropertyValue("--scope-accent-light")).toBe(deriveBrand({ accent: PLUM, tintAlpha: BRANDS.ppn.tintAlpha }).light["--scope-accent"]);
+    expect(frame.style.getPropertyValue("--scope-accent-dark")).toBe(deriveBrand({ accent: PLUM, tintAlpha: BRANDS.ppn.tintAlpha }).dark["--scope-accent"]);
     expect(document.querySelector(".chrome a.place[aria-current=page] .mark")?.textContent).toBe("🚀");
     // Undo puts the old look back.
     click([...row("look").querySelectorAll("button")].find((b) => b.textContent === "Undo")!);
     await settle();
-    expect(setTheme).toHaveBeenLastCalledWith(SLUG, { accent: OCEAN, mark: "🌿" });
-    expect((await source.project(SLUG)).brand).toMatchObject({ accent: OCEAN, mark: { kind: "emoji", value: "🌿" } });
+    // Undo puts the drawn mark back too, and the room's sky stays throughout.
+    expect(setTheme).toHaveBeenLastCalledWith(SLUG, { accent: PPN_ACCENT, mark: "drawn" });
+    expect((await source.project(SLUG)).brand).toMatchObject({ accent: PPN_ACCENT, mark: BRANDS.ppn.mark, sky: BRANDS.ppn.sky });
   });
 
   it("warns when a picked colour sits near a status colour, and refuses a mark that isn't one emoji", async () => {

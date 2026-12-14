@@ -126,6 +126,31 @@ describe("setTheme for the Look row", () => {
     expect(second.$extensions["com.arcadia.brand"].mark).toBeUndefined();
   });
 
+  it("keeps a designed room's sky, description and lack of tint, and its drawn mark to put back", () => {
+    const { api, repo } = setup();
+    // A designed room (docs/design/themes/README.md): a drawn .svg mark, a sky, no tint.
+    mkdirSync(path.join(repo, "docs", "design"), { recursive: true });
+    const designed = {
+      $description: "PPN's room.",
+      $extensions: { "com.arcadia.brand": { scope: "project", mark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" } },
+      color: { $type: "color", brand: { accent: { $value: { colorSpace: "srgb", components: [0, 0, 0], hex: "#102443" } } } }
+    };
+    writeFileSync(path.join(repo, "docs", "design", "theme.json"), JSON.stringify(designed));
+    expect(api.setTheme("ppn", { accent: "#a43fa0", mark: "🚀" })).toEqual({ accent: "#a43fa0", mark: "🚀", before: { accent: "#102443", mark: "drawn" } });
+    const changed = themeOf(repo);
+    expect(changed.$description).toBe("PPN's room.");
+    expect(changed.color.brand.tint).toBeUndefined();
+    expect(changed.$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "🚀", drawnMark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" });
+    // Undo: "drawn" puts the .svg mark back.
+    expect(api.setTheme("ppn", { accent: "#102443", mark: "drawn" })).toEqual({ accent: "#102443", mark: "drawn", before: { accent: "#a43fa0", mark: "🚀" } });
+    expect(themeOf(repo).$extensions["com.arcadia.brand"]).toEqual({ scope: "project", mark: "themes/marks/ppn.svg", name: "Private Practice Now", sky: "morning-calm" });
+  });
+
+  it("refuses the drawn mark for a room that has none", () => {
+    const { api } = setup();
+    expect(() => api.setTheme("ppn", { accent: "#2f6f8f", mark: "drawn" })).toThrow(/no drawn mark/);
+  });
+
   it("refuses a colour that isn't #rrggbb, a mark that isn't one emoji, and a docs/ that is a link", () => {
     const { api, root, repo } = setup();
     expect(() => api.setTheme("ppn", { accent: "teal", mark: "" })).toThrow(/#rrggbb/);
