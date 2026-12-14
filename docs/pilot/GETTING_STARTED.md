@@ -8,7 +8,7 @@ This is a pilot. Expect rough edges, and please tell pmark about every one.
 
 - A Mac with Apple silicon (M1 or later).
 - A **Claude Pro or Max** subscription. Workers run on your Claude plan; Arcadia refuses to run them on a pay-per-use API key, so nothing can surprise you with a bill.
-- A GitHub account, with your projects in GitHub repositories cloned on this Mac.
+- A GitHub account. Your projects should be GitHub repositories cloned on this Mac. If you have none, the installer can make you a private practice repository to try Arcadia on.
 - An iPhone for notifications (optional, but it's the fun part).
 - Optional: [Tailscale](https://tailscale.com) (free) to open the app from your phone. Use your own personal tailnet: any device your tailnet admits can reach the app.
 
@@ -20,11 +20,11 @@ Open Terminal and paste:
 curl -fsSL https://raw.githubusercontent.com/pmark/arcadia/beta/install.sh | bash
 ```
 
-It takes about five minutes and asks a few things on the way:
+The install itself takes about three minutes, plus your answers. From pasting the line to your first merged pull request takes about 15 to 30 minutes, with no other commands to type ([the timed walkthrough](walkthroughs/2026-12-13-beta-install.md)). It asks a few things on the way:
 
 1. **Tools.** It installs what is missing (mise, which pins Node; Claude Code; the GitHub CLI) into your home folder. Nothing needs your password, and nothing outside your home folder changes. If Apple's command line tools are missing, a window asks to install them first; then run the line again.
 2. **Sign in.** Your browser opens once for Claude and once for GitHub.
-3. **Your projects.** Drag a project's folder into the Terminal window and press Return; repeat for each project; press Return on an empty line when done.
+3. **Your projects.** Drag a project's folder into the Terminal window and press Return. Repeat for each project, then press Return on an empty line when done. No projects on this Mac yet? Press Return straight away, and it offers to make a private repository, `arcadia-practice`, on your GitHub. It clones it to `~/Arcadia/practice`, so your first pull request has somewhere safe to land.
 4. **Phone access.** If Tailscale is installed and signed in, it offers to make the app reachable from your phone. Any device your tailnet admits can reach it, so use a personal tailnet, not a shared one.
 5. **Notifications.** Pick ntfy (recommended), Pushover, or not now. See below.
 6. **Background service.** Arcadia starts now and at every login.
@@ -96,6 +96,7 @@ The **Loop** switch in the app stays off unless you turn it on. Off means Arcadi
 | --- | --- |
 | Arcadia itself | `~/Arcadia/arcadia` |
 | Your workspace (Arcadia's records, loop state, conversations) | `~/Arcadia/workspace` |
+| The practice repository, if you made one | `~/Arcadia/practice` (and `arcadia-practice` on your GitHub) |
 | App settings | `~/.config/arcadia/app.env` |
 | Log | `~/Library/Logs/arcadia-app.log` |
 | Background service | `~/Library/LaunchAgents/dev.arcadia.app.plist` |
@@ -108,7 +109,7 @@ rm ~/Library/LaunchAgents/dev.arcadia.app.plist ~/.local/bin/arcadia ~/.local/bi
 rm -rf ~/Arcadia/arcadia ~/.config/arcadia
 ```
 
-That removes Arcadia itself. Your workspace, `~/Arcadia/workspace`, holds your conversations, cards and loop history: delete it too only if you don't want them (`rm -rf ~/Arcadia/workspace`). Don't delete `~/Arcadia` as a whole if you keep any project in it. Your project repositories are never touched. If you set up Tailscale access, also run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=3031 off`.
+That removes Arcadia itself. Your workspace, `~/Arcadia/workspace`, holds your conversations, cards and loop history: delete it too only if you don't want them (`rm -rf ~/Arcadia/workspace`). Don't delete `~/Arcadia` as a whole if you keep any project in it. Your project repositories are never touched. The practice repository stays on your GitHub until you delete it there. If you set up Tailscale access, also run `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=3031 off`.
 
 ## For pmark: releasing to beta
 
@@ -119,4 +120,10 @@ scripts/pilot/promote-beta.sh --dry-run   # what would go out
 scripts/pilot/promote-beta.sh             # promote main's head (or name a commit)
 ```
 
-It refuses a commit that isn't on `main`, that is missing a result for any of CI's required checks (lint, unit-1 to unit-4, dashboard, e2e), whose check runs aren't all success, skipped or neutral (skipped and neutral are jobs GitHub didn't need to run; pending, failed, cancelled and anything else refuse), whose commit statuses aren't all success, or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.
+Before you send an invite, walk the commit you're promoting from a throwaway HOME. The walk installs it headless, times it and starts the app. It prints a record naming the commit, which must equal the one you promote ([what it covers, and what still needs a real clean account](walkthroughs/2026-12-13-beta-install.md)):
+
+```sh
+scripts/pilot/walk-install.sh <commit>    # needs the network; run it from your own Terminal, not a sandboxed agent
+```
+
+`promote-beta.sh` refuses a commit that isn't on `main`, that is missing a result for any of CI's required checks (lint, unit-1 to unit-4, dashboard, e2e), whose check runs aren't all success, skipped or neutral (skipped and neutral are jobs GitHub didn't need to run; pending, failed, cancelled and anything else refuse), whose commit statuses aren't all success, or that isn't a fast-forward of `beta`. To roll back, land a fix or revert on `main` and promote that.
