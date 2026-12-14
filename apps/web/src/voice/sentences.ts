@@ -9,6 +9,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { planState, STATE_WORD } from "../design/plans.ts";
+import { needsYouNow } from "../design/attention.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -27,7 +28,7 @@ function list(items: string[]): string {
 
 /** "Two things need you. First: … Four projects: one working, two waiting." */
 export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[]): string {
-  const asking = open.filter((c) => c.kind === "needs-you" || c.kind === "failed");
+  const asking = open.filter(needsYouNow);
   const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
   const parts: string[] = [];
   if (asking.length === 0) parts.push("Nothing needs you.");

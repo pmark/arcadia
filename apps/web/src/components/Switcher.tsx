@@ -7,6 +7,7 @@ import { planStatus, taskStatus } from "../design/status.ts";
 import { normalize } from "../voice/grammar.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { needsYouNow } from "../design/attention.ts";
 import { setUi, useUi, uiNow } from "../client/ui.ts";
 
 interface Item {
@@ -95,7 +96,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
     ];
     const titleOf = (s: string) => portfolio.data?.projects.find((p) => p.slug === s)?.title ?? s;
     for (const c of cards.data ?? []) {
-      if (c.kind !== "needs-you" && c.kind !== "failed") continue;
+      if (!needsYouNow(c)) continue;
       out.push({ id: `card-${c.id}`, label: c.title, where: `${titleOf(c.project)} · card`, status: c.kind === "failed" ? "failed" : "attention", place: { name: "project", slug: c.project, tab: "map", sheet: null }, cardId: c.id });
     }
     for (const p of portfolio.data?.projects ?? []) {

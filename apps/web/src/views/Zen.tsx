@@ -7,6 +7,7 @@ import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { markName, moreAfter, zenState } from "./zen.ts";
+import { needsYouNow } from "../design/attention.ts";
 
 /**
  * Zen Mode's home (Zen design §4.1 to §4.3, §4.7): one sentence on a panel
@@ -19,7 +20,7 @@ export function Zen() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const [asking, setAsking] = useState(false);
   const p = portfolio.data;
-  const left = cards.data ? cards.data.filter((card) => card.answer === null && (card.kind === "needs-you" || card.kind === "failed")).length : 0;
+  const left = cards.data ? cards.data.filter(needsYouNow).length : 0;
   // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
   useEffect(() => {
     if (asking && cards.data && left === 0) setAsking(false);

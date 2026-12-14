@@ -51,6 +51,7 @@ import {
   type StepRevisionInput
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
+import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
 import { planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
@@ -287,7 +288,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         const status = api.status();
         const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
-        const open = api.listCards({ open: true }).filter((c) => c.kind === "needs-you").length;
+        // The one rule for amber (src/design/attention.ts): every open card has options and no answer, a given-up failure included.
+        const open = needsYouCount(api.listCards({ open: true }));
         const gate = status.gate;
         const health: Status = open ? "attention" : failed ? "failed" : gate.state === "on" ? "working" : "idle";
         const line = open
@@ -305,7 +307,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const cards = api.listCards({ open: true });
         const projects: ProjectSummary[] = api.listProjects().map((s) => {
           const p = project(s.slug);
-          const needsYou = cards.some((c) => c.project === s.slug && c.kind === "needs-you");
+          const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
           return {
