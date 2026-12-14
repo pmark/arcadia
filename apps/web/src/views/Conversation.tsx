@@ -2,7 +2,7 @@ import { Fragment, useRef, useState } from "react";
 import { LearnedMarks } from "./Learned.tsx";
 import { OutputsPart } from "../components/Outputs.tsx";
 import type { ConversationMessage, DecisionCard, MessagePart, Persona, PersonaId, RecordRef } from "../contract/operator.ts";
-import { useRead } from "../client/data.tsx";
+import { useOverHttp, useRead } from "../client/data.tsx";
 import type { Pending } from "../client/talk.tsx";
 import { href } from "../client/router.ts";
 import { planStatus, proposalStatus, taskStatus } from "../design/status.ts";
@@ -21,6 +21,10 @@ import type { ThreadSummary } from "../contract/threads.ts";
 import { readThreads, threadsKey } from "../client/threads.ts";
 import { markedMessages, type MarkEntry } from "../design/thread.ts";
 import { asks } from "../design/room.ts";
+import type { Receipt as MessageReceipt } from "../design/receipt.ts";
+import { ReceiptLine, receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
+import { useTalk } from "../client/talk.tsx";
+import { useCoordinatorStatus } from "../client/coordinator.ts";
 
 /**
  * Views > History: the Project's whole conversation with its coordinator,
@@ -59,6 +63,9 @@ export function HistoryView({
   const newDay = (i: number) => dayOf(found[i].at) !== (i > 0 ? dayOf(found[i - 1].at) : null);
   const marked = markedMessages(found.flatMap((m, i): MarkEntry[] => [...(newDay(i) ? [{ kind: "day" as const }] : []), { kind: "message", id: m.id, thread: m.thread?.key ?? null }]));
   const summaries = new Map(threads.map((t) => [t.key, t]));
+  const coordinator: PersonaId = useCoordinatorStatus(useOverHttp()).persona ?? "rowan";
+  const receipts = receiptsOf(messages, project.tasks, useTalk().pending[slug]);
+  useReceiptVoice(slug, receipts, people, coordinator);
 
   return (
     <div className="convo history">
@@ -83,7 +90,7 @@ export function HistoryView({
                 <span className="t-label on-sky">{dayWords(m.at)}</span>
               </li>
             )}
-            <Message message={m} project={project} people={people} cards={byId} mark={marked.has(m.id) ? markOf(m, slug, summaries, true) : null} />
+            <Message message={m} project={project} people={people} cards={byId} mark={marked.has(m.id) ? markOf(m, slug, summaries, true) : null} receipt={receipts.get(m.id)} coordinator={coordinator} />
           </Fragment>
         ))}
       </ol>
@@ -175,7 +182,9 @@ export function Message({
   people,
   cards,
   anchor = true,
-  mark = null
+  mark = null,
+  receipt = null,
+  coordinator = "rowan"
 }: {
   message: ConversationMessage;
   project: FullProject;
@@ -184,6 +193,9 @@ export function Message({
   anchor?: boolean;
   /** The thread mark over its bubble (History and the room only, the first of a run). */
   mark?: MarkOf | null;
+  /** The operator's own message: what has happened to it so far (design/receipt.ts). */
+  receipt?: MessageReceipt | null;
+  coordinator?: PersonaId;
 }) {
   const from = message.from;
   const who = from.kind === "persona" ? people.find((p) => p.id === from.persona) : undefined;
@@ -221,6 +233,7 @@ export function Message({
           {who ? `${who.name} · ` : ""}
           {at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
         </time>
+        {receipt && <ReceiptLine receipt={receipt} people={people} coordinator={coordinator} className="on-sky" />}
       </div>
     </li>
   );

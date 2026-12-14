@@ -27,6 +27,7 @@ import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts"
 import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
+import { receiptHerald } from "../design/receipt.ts";
 
 export interface Caption {
   id: number;
@@ -197,17 +198,23 @@ function Voice({ children }: { children: ReactNode }) {
   const sendToCoordinator = async (slug: string, text: string, about?: About) => {
     const live = overHttp ? (await coordinatorStatus()).live : false;
     if (!live) {
-      await source.say(slug, about ? `${text}\n\n(${about.kind === "step" ? `About ${about.code}` : `About ${about.kind} ${about.id}`})` : text);
+      const stored = await source.say(slug, about ? `${text}\n\n(${about.kind === "step" ? `About ${about.code}` : `About ${about.kind} ${about.id}`})` : text);
+      // The sentence below says Sent: its receipt isn't said again (design/receipt.ts).
+      if (stored?.id) receiptHerald.mark(stored.id, "sent");
       refresh();
       say(`Sent to ${titleOf(slug)}. The coordinator isn't live on this host, so the message waits in the conversation.`, "done");
       return;
     }
     say("Sent. Waiting for the coordinator.", "heard");
     let reply = "";
+    let saidId: string | null = null;
     for await (const ev of streamTurn(slug, { text, ...(about ? { about } : {}) })) {
+      if (ev.kind === "said") receiptHerald.mark((saidId = ev.message.id), "sent");
       if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
       if (ev.kind === "error") throw new Error(ev.message);
     }
+    // Reading the answer aloud is its receipt: Seen and Answered aren't said over it (design/receipt.ts).
+    if (saidId && reply) receiptHerald.mark(saidId, "seen", "answered");
     refresh();
     const plain = plainText(reply);
     const short = plain.length > 600 ? `${plain.slice(0, 600).replace(/\s\S*$/, "")}. The rest is on screen.` : plain;

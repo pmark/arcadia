@@ -21,6 +21,7 @@ import { Failed, Reading } from "../components/Reading.tsx";
 import { ageWords, answeredByYou, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, shippedThreads, threadGroups } from "../design/room.ts";
 import { markOf, type MarkOf } from "./Conversation.tsx";
 import { RoutedPair } from "./RoutedPair.tsx";
+import { receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
 import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
@@ -209,6 +210,9 @@ export function RoomView({
   const working = [...new Set(project.tasks.filter((t) => t.status === "running").map((t) => t.persona))];
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
   const coordinatorName = people.find((p) => p.id === coordinatorId)?.name ?? "Rowan";
+  // What has happened to each of the operator's messages, under its bubble and said once when voice is on.
+  const receipts = said ? receiptsOf(said, project.tasks, pending) : null;
+  useReceiptVoice(slug, receipts, people, coordinatorId);
   const openThread = open ? byKey.get(open) : undefined;
 
   const mergeFor = (t: ThreadSummary): FlowPr | null => {
@@ -376,6 +380,7 @@ export function RoomView({
           coordinator={coordinatorId}
           mark={routedMark}
           replyMark={replyMark}
+          receipt={receipts?.get(routed.said.id) ?? null}
           onBusy={setHolding}
         />
       )}
@@ -398,6 +403,7 @@ export function RoomView({
           messages={(said ?? []).filter((m) => m.thread?.key === openThread.key)}
           cards={cardsById}
           coordinator={coordinatorId}
+          receipts={receipts}
           onClose={() => show(null)}
         />
       )}
