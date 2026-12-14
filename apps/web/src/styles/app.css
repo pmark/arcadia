@@ -576,6 +576,22 @@ a {
   border-left-color: var(--color-line-strong);
   background: var(--color-surface-panel);
 }
+/* A fix-it card keeps the amber edge (only the operator can fix it); what it blocks are violet chips. */
+.fix-it-blocks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+.fix-it-chip {
+  color: var(--color-status-blocked);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-gap-related);
+}
+.fix-it .fix-it-action {
+  justify-self: start;
+}
 .options {
   display: grid;
   gap: var(--space-gap-related);

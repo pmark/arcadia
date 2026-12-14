@@ -43,10 +43,12 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   // Name the question, so two decisions close together are two different pings
   // (the outbox and push guard drop an identical line inside their windows).
   const question = asking.find((card) => card.kind === "needs-you");
-  const named = question
+  // A broken setup outranks a question: while it is broken, no answer can start anything.
+  const first = asking.find((card) => card.kind === "fix-it") ?? question;
+  const named = first
     ? asking.length === 1 && cards.length === 1
-      ? `Arcadia needs you${where}: ${clip(question.title)}`
-      : `${batch.headline}${where}. First: ${clip(question.title)}`
+      ? `Arcadia needs you${where}: ${clip(first.title)}`
+      : `${batch.headline}${where}. First: ${clip(first.title)}`
     : null;
   return { message: plain ?? named ?? `${batch.headline}${where}.`, link, kind: needsYou ? "attention" : "fyi" };
 }

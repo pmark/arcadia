@@ -6,6 +6,8 @@ import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { fixtureCards } from "../fixtures/data.ts";
 import type { DecisionCard } from "../contract/operator.ts";
+import { needsYouNow } from "../design/attention.ts";
+import { settingsHref } from "../design/settingsRows.ts";
 
 const render = (card: DecisionCard) =>
   renderToStaticMarkup(createElement(SourceProvider, { source: createFixtureSource(), children: createElement(DecisionCardView, { card }) }));
@@ -102,5 +104,69 @@ describe("DecisionCardView with everyday words", () => {
     expect(html).not.toContain("Safe pick");
     expect(html).not.toContain("<dl");
     expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(optionsAt(html));
+  });
+});
+
+describe("DecisionCardView for a fix-it card", () => {
+  const fixIt = (over: Partial<DecisionCard> & { action: NonNullable<DecisionCard["fixIt"]>["action"]; check: NonNullable<DecisionCard["fixIt"]>["check"] }): DecisionCard => ({
+    id: `card-fixit-${over.check}`,
+    project: "number-trek",
+    taskId: null,
+    kind: "fix-it",
+    questionKey: `fixit:${over.check}`,
+    title: over.title ?? "Something broke",
+    body: "",
+    links: [],
+    options: [],
+    recommended: null,
+    createdAt: "2026-12-14T17:00:00Z",
+    batchId: null,
+    answer: over.answer ?? null,
+    fixIt: {
+      check: over.check,
+      cause: "x",
+      blocks: ["every worker", "the coordinator"],
+      action: over.action,
+      closesWhen: "Claude says you're signed in",
+      command: "claude auth status",
+      output: "Not logged in",
+      firstSeenAt: "2026-12-14T17:00:00Z",
+      checkedAt: "2026-12-14T17:01:00Z"
+    }
+  });
+
+  it("shows what broke, what it blocks, one copyable step and the check that closes it, with nothing to answer", () => {
+    const card = fixIt({ check: "claude-signin", title: "Claude is signed out", action: { kind: "copy", lead: "On your Mac, in Terminal:", text: "claude auth login" } });
+    expect(needsYouNow(card)).toBe(true);
+    const html = render(card);
+    expect(html).toMatch(/<h3[^>]*>Claude is signed out<\/h3>/);
+    expect(html).toContain("every worker");
+    expect(html).toContain("the coordinator");
+    expect(html).toContain('aria-label="Copy claude auth login"');
+    expect(html).toContain("Closes itself when Claude says you&#x27;re signed in");
+    // No options, no Answer, no Seen: only the check closes it.
+    expect(html).not.toContain("btn-answer");
+    expect(html).not.toContain('class="options"');
+    expect(html).not.toContain("Seen");
+  });
+
+  it("links to the matching Settings row when there is one", () => {
+    const card = fixIt({ check: "ntfy", title: "Pings to your phone aren't arriving", action: { kind: "settings", label: "Fix ntfy", row: "push", field: "ntfy" } });
+    const html = render(card);
+    expect(html).toContain(`href="${settingsHref("number-trek", "push", "ntfy")}"`);
+    expect(html).toContain("Fix ntfy ›");
+  });
+
+  it("once Arcadia closes it, shows it fixed and no longer counts it", () => {
+    const card = fixIt({
+      check: "claude-signin",
+      title: "Claude is signed out",
+      action: { kind: "copy", lead: "On your Mac, in Terminal:", text: "claude auth login" },
+      answer: { optionId: "fixed", note: "Fixed: Claude is signed in", answeredAt: "2026-12-14T17:05:00Z", by: "arcadia" }
+    });
+    expect(needsYouNow(card)).toBe(false);
+    const html = render(card);
+    expect(html).toMatch(/<h3[^>]*>Fixed: Claude is signed in<\/h3>/);
+    expect(html).not.toContain("Copy claude auth login");
   });
 });

@@ -20,7 +20,9 @@ Each tick, for every registered project:
 
 **Governed plans come in by import.** `arcadia loop import <slug> docs/plans/<plan>.md` brings a governed plan's agent Actions in as a draft loop plan, with their criteria, roles and dependencies. Actions the operator owns, and Actions that depend on them, are left out and listed. Re-importing refreshes tasks that haven't started. Approval stays the operator's act.
 
-Cards are raised only for **needs you**, **done** and **failed**. An answer is stored by its question key, so a worker that asks the same question later gets the stored answer in its brief instead of a new card.
+Cards are raised only for **needs you**, **done**, **failed** and **fix-it**. An answer is stored by its question key, so a worker that asks the same question later gets the stored answer in its brief instead of a new card.
+
+**Fix-it cards** ([design](design/fix-it-cards/README.md), `src/loop/fixIt.ts`). Each tick runs four setup checks: `claude auth status`, `gh auth status`, ntfy's last send (recorded by the push guard in `<state>/ntfy-health.json`; a topic-less ntfy fails at once) and, only when `appUrl` is a `.ts.net` address, `tailscale status --json` and `serve status --json`. A failing check raises one `fix-it` card keyed `fixit:<check>` (filed under the first project: setup is the whole host's) with what broke, the chips it blocks and one action: a copyable step for the sign-ins and `tailscale serve`, the Settings `push` row for ntfy, the Tailscale admin console when HTTPS is off. While it is open a failing check only updates it; a passing one closes it (`answer.by: "arcadia"`, `optionId: "fixed"`). The operator can't answer it away, and a check that can't tell (a tool not installed) changes nothing. It counts as needing the operator and pings at once, like a question.
 
 ## Rails
 

@@ -335,7 +335,41 @@ export interface LoopProject {
   updatedAt: string;
 }
 
-export type CardKind = "needs-you" | "done" | "failed";
+/**
+ * fix-it: a broken setup (docs/design/fix-it-cards/README.md). It has no
+ * options; only Arcadia closes it, and only when its check passes.
+ */
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+
+/** The setup checks that raise fix-it cards, one open card each at most. */
+export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+
+/**
+ * A fix-it card's one action. A copyable step when only the operator may do
+ * it (a sign-in, opening the Mac to the tailnet); a Settings row when the fix
+ * is a value Arcadia keeps; a link when the fix lives on another site.
+ */
+export type FixItAction =
+  | { kind: "copy"; lead: string; text: string }
+  | { kind: "settings"; label: string; row: "push"; field: "ntfy" }
+  | { kind: "link"; label: string; url: string };
+
+export interface FixIt {
+  check: FixItCheckId;
+  /** Which way it broke, when one check has several (the tailnet's signed-out, not-serving, https-off). */
+  cause: string;
+  /** What it blocks, as short chips. */
+  blocks: string[];
+  action: FixItAction;
+  /** "Closes itself when …", in plain words. */
+  closesWhen: string;
+  /** The exact check behind it, for Details. */
+  command: string;
+  /** The check's last words (gh's, ntfy's), for Details. */
+  output: string;
+  firstSeenAt: string;
+  checkedAt: string;
+}
 
 export interface CardOption {
   id: string;
@@ -388,6 +422,8 @@ export interface DecisionCard {
    * older cards and on cards the table has no row for.
    */
   plain?: PlainAsk;
+  /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
+  fixIt?: FixIt;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
