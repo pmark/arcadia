@@ -367,7 +367,29 @@ export interface LoopProject {
   tasks: LoopTask[];
 }
 
-export type CardKind = "needs-you" | "done" | "failed";
+/** fix-it: a broken setup; no options, closed only by Arcadia when its check passes (mirror src/loop/types.ts). */
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+
+export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+
+/** A fix-it card's one action (mirror src/loop/types.ts FixItAction). */
+export type FixItAction =
+  | { kind: "copy"; lead: string; text: string }
+  | { kind: "settings"; label: string; row: "push"; field: "ntfy" }
+  | { kind: "link"; label: string; url: string };
+
+/** What broke, what it blocks, its one action and its check (mirror src/loop/types.ts FixIt). */
+export interface FixIt {
+  check: FixItCheckId;
+  cause: string;
+  blocks: string[];
+  action: FixItAction;
+  closesWhen: string;
+  command: string;
+  output: string;
+  firstSeenAt: string;
+  checkedAt: string;
+}
 
 export interface CardOption {
   id: string;
@@ -418,6 +440,8 @@ export interface DecisionCard {
   recommended: string | null;
   /** The ask in everyday words (mirror src/loop/plain.ts). Absent on older cards: show the card's own words. */
   plain?: PlainAsk;
+  /** Only on a fix-it card. */
+  fixIt?: FixIt;
   createdAt: string;
   batchId: string | null;
   answer: CardAnswer | null;
@@ -1107,9 +1131,9 @@ export function artifactPath(cardId: string, file: string): string {
   return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
-/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something. */
-export function isOpenCard(card: Pick<DecisionCard, "answer" | "options">): boolean {
-  return card.answer === null && card.options.length > 0;
+/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something, or a broken setup not yet fixed. */
+export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { kind?: CardKind }): boolean {
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
 }
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */

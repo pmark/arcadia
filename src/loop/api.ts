@@ -114,7 +114,7 @@ export interface LoopSwitches {
 
 export interface CardQuery {
   project?: string;
-  /** true: unanswered cards with options only. */
+  /** true: unanswered cards with options, and open fix-it cards. */
   open?: boolean;
   limit?: number;
 }
@@ -1129,7 +1129,8 @@ function nothingToStart(project: LoopProject, planId: string): string {
 }
 
 function isOpen(card: DecisionCard): boolean {
-  return card.answer === null && card.options.length > 0;
+  // A fix-it card asks nothing but waits on the operator until its check passes.
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
 }
 
 /** A Project's new name: one line, 1 to 80 characters. */

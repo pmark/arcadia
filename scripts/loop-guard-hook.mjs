@@ -248,10 +248,13 @@ export async function guard(policy, hookInput) {
   if (!policy.asksDir) return denyOutput("This isn't on the worker's allow list and Arcadia can't ask the operator right now. Finish without it, or end with a needs-you outcome that explains what you need.");
   const tool = FILE_TOOLS[toolName] ?? toolName;
   const alwaysScopes = readAlways(policy.alwaysFile);
+  // The loop reads a Bash ask's `command` as a string (its card words, and auto mode's routine reading):
+  // a command sent as an argv array or under `cmd` is recorded as the line the guard judged.
+  const asked = tool === "Bash" && typeof input.command !== "string" ? { ...input, command: commandOf(input) } : input;
   const answer = await askOperator({
     asksDir: policy.asksDir,
     tool,
-    input,
+    input: asked,
     waitMinutes: policy.waitMinutes > 0 ? policy.waitMinutes : 240,
     deadline: Date.parse(policy.deadline ?? ""),
     pollMs: policy.pollMs > 0 ? policy.pollMs : 2000,

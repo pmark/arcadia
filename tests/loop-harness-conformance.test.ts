@@ -5,7 +5,7 @@
  * and one `effective` reader below (how to read back what it will enforce).
  */
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,6 +15,7 @@ import { CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, mana
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
+import { LoopApi } from "../src/loop/api.js";
 import { CliWorkerLauncher, parseWorkerOutcome } from "../src/loop/workers.js";
 import type { LoopPlan, LoopProject, LoopTask } from "../src/loop/types.js";
 
@@ -489,5 +490,81 @@ describe("guard hook", () => {
     expect(JSON.parse(await run(policyFile, { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push -f" } })).hookSpecificOutput.permissionDecision).toBe("deny");
     expect(await run(policyFile, { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git status" } })).toBe("");
     expect(JSON.parse(await run(path.join(tempDir(), "missing.json"), { tool_name: "Bash", tool_input: { command: "git status" } })).hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+});
+
+describe("a Codex worker in auto mode", () => {
+  it("runs a task through --harness codex with the guard on: allowed calls run, a routine ask is answered by auto mode with no card, a merge is refused", async () => {
+    const bin = tempDir();
+    // A stand-in codex that does what Codex does with session hooks: before each shell call it runs the
+    // PreToolUse hook command it was given with -c, feeding it the call on stdin, and skips the call on a deny.
+    const stub = path.join(bin, "codex.mjs");
+    writeFileSync(stub, `import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("codex-cli 0.173.0"); process.exit(0); }
+if (args[1] === "--help") { console.log("--dangerously-bypass-hook-trust"); process.exit(0); }
+readFileSync(0);
+const last = args[args.indexOf("--output-last-message") + 1];
+const pre = args.find((arg, i) => args[i - 1] === "-c" && arg.startsWith("hooks.PreToolUse="));
+const hook = JSON.parse(/command = ("(?:[^"\\\\]|\\\\.)*")/.exec(pre)[1]);
+console.log(JSON.stringify({ type: "thread.started", thread_id: "${SESSION}" }));
+const ran = [];
+const refused = [];
+for (const command of ["git status", "yarn test", "gh pr merge 1 --squash"]) {
+  const out = spawnSync("sh", ["-c", hook], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } }), encoding: "utf8" });
+  (out.stdout.includes('"permissionDecision":"deny"') ? refused : ran).push(command);
+  console.log(JSON.stringify({ type: "item.completed", item: { id: command, type: "command_execution", command } }));
+}
+writeFileSync(last, JSON.stringify({ kind: "done", summary: "ran " + ran.join(", ") + "; refused " + refused.join(", "), links: [] }) + "\\n");
+`);
+    writeFileSync(path.join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${stub}" "$@"\n`);
+    chmodSync(path.join(bin, "codex"), 0o755);
+    const runs = tempDir();
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: tempDir(), ARCADIA_WORKER_AUTO: "1" };
+    // What `arcadia loop tick|run|launch --harness codex` builds.
+    const launcher = new CliWorkerLauncher({ runsDir: runs, harness: harnessById("codex"), worktree: false, env, identity: null });
+    const api = new LoopApi(tempDir(), {});
+    api.registerProject({ slug: "app", title: "App", repoPath: gitRepo(), settings: { maxStartsPerDay: 10 } });
+    expect(api.store.readProject("app")?.settings.autoMode).not.toBe(false);
+    const { task } = api.addQuickTask("app", "Run the tests -- The tests pass");
+    const deps = { launcher, provider: "codex", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("app", task.id, deps);
+
+    const end = Date.now() + 30_000;
+    let current = api.store.readProject("app")?.tasks.find((item) => item.id === task.id);
+    while (current?.status === "running" && Date.now() < end) {
+      await api.pollWorkers(deps);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      current = api.store.readProject("app")?.tasks.find((item) => item.id === task.id);
+    }
+    const attempt = current?.attempts.at(-1);
+    expect(current?.status).toBe("done");
+    expect(attempt?.summary).toBe("ran git status, yarn test; refused gh pr merge 1 --squash");
+    const runDir = path.join(runs, attempt!.workerId!);
+    // The guard ran on every call, and Codex was given it as a blocking hook.
+    expect(existsSync(path.join(runDir, "guard-seen"))).toBe(true);
+    expect(JSON.parse(readFileSync(path.join(runDir, "guard.json"), "utf8")).asksDir).toBe(asksDirOf(runDir));
+    // Only yarn test (off the allow list, read as routine) was asked about, and auto mode said yes without a card.
+    const asks = readdirSync(asksDirOf(runDir)).filter((name) => name.endsWith(".answer.json"));
+    expect(asks).toHaveLength(1);
+    const answer = JSON.parse(readFileSync(path.join(asksDirOf(runDir), asks[0]), "utf8"));
+    expect(answer).toMatchObject({ behavior: "allow", by: "auto" });
+    expect(api.listCards({ project: "app" }).filter((card) => card.questionKey?.startsWith("permit:"))).toEqual([]);
+  }, 40_000);
+
+  it("records a shell call sent as an argv array as one command line, so auto mode can read it", async () => {
+    const guardModule = await import(pathToFileURL(guardHookPath()!).href) as { guard: (policy: object, input: object) => Promise<object | null> };
+    const asksDir = tempDir();
+    const policy = { allow: [...DEFAULT_WORKER_ALLOW], deny: [...DEFAULT_WORKER_DENY], ask: [...DEFAULT_WORKER_ASK], asksDir, pollMs: 20 };
+    const running = guardModule.guard(policy, { tool_name: "Bash", tool_input: { command: ["yarn", "test"] } });
+    let question: string | undefined;
+    for (let i = 0; i < 100 && !question; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      question = readdirSync(asksDir).find((name) => name.endsWith(".json") && !name.endsWith(".answer.json"));
+    }
+    expect(JSON.parse(readFileSync(path.join(asksDir, question!), "utf8")).input.command).toBe("yarn test");
+    writeFileSync(path.join(asksDir, question!.replace(/\.json$/, ".answer.json")), JSON.stringify({ behavior: "allow", by: "auto" }));
+    expect(await running).toBeNull();
   });
 });
