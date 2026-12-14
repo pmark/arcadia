@@ -21,6 +21,15 @@ An experiment is a folder with an `index.html`. It can be one file, or a few
 files beside it. A build step is welcome only when the experiment's own
 folder builds to static files by itself; most experiments never need one.
 
+## Starting a game
+
+In the Operator app's **Try something new**, choose **A game 🎮**. The
+experiment then starts as a small game that already plays: Phaser 4, an
+optional Three.js background, and Preact buttons on top. All of it comes
+from a CDN, so there is no build step. Its `game-settings.js` holds the
+emoji, speeds, colours and sounds, so it's the file to change together.
+`GAME.md` in the experiment's folder tells the agent how to grow the game.
+
 ## Keeping data
 
 Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:

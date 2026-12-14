@@ -101,6 +101,8 @@ export interface LabOptions {
   env?: NodeJS.ProcessEnv;
   /** Default: templates/lab in this checkout. */
   templateDir?: string;
+  /** Default: templates/lab-starters in this checkout; one folder per starter beside the plain page. */
+  startersDir?: string;
   run?: Run;
 }
 
@@ -152,8 +154,10 @@ export function copyTemplate(from: string, to: string): void {
 }
 
 /** The starter page a new experiment opens with, until its idea is built. */
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 export function starterPage(title: string, idea: string): string {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const esc = escapeHtml;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -188,6 +192,7 @@ export function createLab(opts: LabOptions): Lab {
   const env = opts.env ?? process.env;
   const run = opts.run ?? runCommand;
   const templateDir = opts.templateDir ?? fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
+  const startersDir = opts.startersDir ?? fileURLToPath(new URL("../../../templates/lab-starters/", import.meta.url));
   const kvDir = join(opts.stateDir, "lab-kv");
   /** Where a pull request of the Lab is checked out to preview: a git worktree, outside the Lab's folder. */
   const previewDir = (pr: number) => join(opts.stateDir, "lab-previews", `pr-${pr}`);
@@ -660,10 +665,17 @@ export function createLab(opts: LabOptions): Lab {
         if (existsSync(dir)) throw new OperatorError("conflict", `There's already an experiment called ${req.name}.`);
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
         if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+        const game = req.starter === "game";
+        const starterDir = join(startersDir, "game");
+        if (game && !existsSync(join(starterDir, "index.html"))) throw new OperatorError("unavailable", "This Arcadia checkout has no game starter (templates/lab-starters/game). Update it.");
         mkdirSync(dir, { recursive: true });
+        if (game) {
+          copyTemplate(starterDir, dir);
+          const page = join(dir, "index.html");
+          writeFileSync(page, readFileSync(page, "utf8").replace(/__TITLE__/g, escapeHtml(req.title)), "utf8");
+        } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
         writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
-        writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
-        did.push(`Made experiments/${req.name}/ with a starter page you can open now.`);
+        did.push(game ? `Made experiments/${req.name}/ from the game starter: a little game you can play now.` : `Made experiments/${req.name}/ with a starter page you can open now.`);
         const saved = await commit(lab.path, `Start the ${req.title} experiment`, [`experiments/${req.name}`]);
         if (!saved.ok) {
           // Leave nothing half-made behind, so the same name can be tried again.
@@ -681,9 +693,12 @@ export function createLab(opts: LabOptions): Lab {
           try {
             const task = await opts.source.startTask(lab.slug, {
               title: `Build the ${req.title} experiment`,
-              ask: `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/ (its starter page is there), following the Lab's AGENTS.md.`,
+              ask: game
+                ? `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/. It starts from Arcadia's game starter, a small game that already plays: read its GAME.md first and follow it and the Lab's AGENTS.md. It's made with a child, so keep each change small, fun and easy to see, and put every new knob in game-settings.js.`
+                : `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/ (its starter page is there), following the Lab's AGENTS.md.`,
               acceptance: [
                 `experiments/${req.name}/index.html is the working experiment and works on a phone`,
+                ...(game ? [`experiments/${req.name}/game-settings.js holds the game's settings, each with a comment a child can follow`] : []),
                 `experiments/${req.name}/experiment.json has the title "${req.title}" and a one-line about`,
                 "Anything it keeps uses the Lab's store (../_lab/lab.js), not localStorage",
                 "node scripts/check.mjs passes"

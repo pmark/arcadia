@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>__TITLE__</title>
+    <link rel="stylesheet" href="./style.css" />
+    <!-- Every library comes from a CDN, pinned to one version. GAME.md says why these. -->
+    <script type="importmap">
+      {
+        "imports": {
+          "phaser": "https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js",
+          "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+          "preact": "https://cdn.jsdelivr.net/npm/preact@11.3.0/dist/preact.mjs",
+          "preact/hooks": "https://cdn.jsdelivr.net/npm/preact@11.3.0/hooks/dist/hooks.mjs",
+          "htm": "https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.mjs",
+          "zzfx": "https://cdn.jsdelivr.net/npm/zzfx@1.4.0/ZzFX.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="stage">
+      <div id="background"></div>
+      <div id="game"></div>
+      <div id="overlay"></div>
+    </div>
+    <script src="../_lab/lab.js"></script>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

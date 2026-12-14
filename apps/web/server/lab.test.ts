@@ -81,6 +81,9 @@ describe("the Lab's requests", () => {
     expect(checkSetUp({ name: "../x" })).toMatch(/folder name/);
     expect(checkNewExperiment({ title: "Tide Clock!", idea: "When the tide turns." })).toEqual({ name: "tide-clock", title: "Tide Clock!", idea: "When the tide turns." });
     expect(checkNewExperiment({ title: "x", name: "_lab" })).toMatch(/short name/);
+    expect(checkNewExperiment({ title: "Star Catcher", starter: "game" })).toEqual({ name: "star-catcher", title: "Star Catcher", idea: "", starter: "game" });
+    expect(checkNewExperiment({ title: "Tide", starter: "page" })).toEqual({ name: "tide", title: "Tide", idea: "" });
+    expect(checkNewExperiment({ title: "Tide", starter: "rocket" })).toMatch(/page or a game/);
     expect(checkGraduate({ name: "hello", folder: "hello-app", github: null })).toEqual({ name: "hello", folder: "hello-app", github: null });
     expect(checkGraduate({ name: "../x", folder: "y" })).toMatch(/experiment/);
     expect(experimentName("Été à la plage")).toBe("ete-a-la-plage");
@@ -154,6 +157,22 @@ describe("experiments", () => {
     expect(h.tasks[0]).toMatchObject({ title: "Build the Tide clock experiment", persona: null });
     expect(h.tasks[0].ask).toMatch(/^When the tide turns\. Nearest beach\.\n\nBuild it as the Lab experiment experiments\/tide-clock\//);
     await expect(h.lab.newExperiment({ name: "tide-clock", title: "Again", idea: "" })).rejects.toThrow(/already an experiment/);
+  });
+
+  it("starts a game from the game starter, with the title on its page and the crew pointed at GAME.md", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const dir = join(h.root, "lab", "experiments", "star-catcher");
+    const report = await h.lab.newExperiment({ name: "star-catcher", title: "Star <Catcher>", idea: "Rain cats instead of stars.", starter: "game" });
+    expect(report.did.join(" ")).toMatch(/game starter/);
+    for (const file of ["game-settings.js", "main.js", "scenes/play.js", "overlay.js", "store.js", "sounds.js", "background.js", "style.css", "GAME.md"]) expect(existsSync(join(dir, file))).toBe(true);
+    const page = readFileSync(join(dir, "index.html"), "utf8");
+    expect(page).toContain("<title>Star &lt;Catcher&gt;</title>");
+    expect(page).toContain('src="../_lab/lab.js"');
+    expect(JSON.parse(readFileSync(join(dir, "experiment.json"), "utf8"))).toEqual({ title: "Star <Catcher>", about: "Rain cats instead of stars." });
+    expect(git(join(h.root, "lab"), "ls-files", "experiments/star-catcher")).toContain("experiments/star-catcher/scenes/play.js");
+    expect(h.tasks[0].ask).toMatch(/GAME\.md/);
+    expect(h.tasks[0].acceptance.join(" ")).toMatch(/game-settings\.js/);
   });
 
   it("still makes the page when launching is off, and says how to build it", async () => {
