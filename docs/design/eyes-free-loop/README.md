@@ -1,6 +1,6 @@
 # The eyes-free loop: hear, answer, start, add, by voice
 
-**Status:** design, 2026-12-13. Nothing in this file is built yet; §2 lists what already is. It grants no authority and changes no gate. Designed by Iris for the plan "Voice-first, screen-reader-first operator app" (module `operator-app`), at quick depth: no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md) §3–§6. Where this file is stricter than UX-VISION §3.9, the plan's rule wins (§4).
+**Status:** design, 2026-12-13; partly built since. §2 lists what is built. It grants no authority and changes no gate. Designed by Iris for the plan "Voice-first, screen-reader-first operator app" (module `operator-app`), at quick depth: no design brief is kept. It follows [DESIGN.md](../../../DESIGN.md) and [UX-VISION.md](../UX-VISION.md) §3–§6. Where this file is stricter than UX-VISION §3.9, the plan's rule wins (§4).
 
 **The plan's bar, word for word:** "The operator runs a full day's loop with VoiceOver on and eyes closed: hears what needs him, answers cards, starts a plan and adds tasks, with no agent touch." And: "Every spoken command that changes anything is read back and waits for a spoken yes." Out of scope: wake words, always-on listening, any new authority for the coordinator.
 
@@ -29,16 +29,17 @@ Reading, summaries, navigation, "repeat", "help" and "stop" change nothing, so t
 
 | Piece | File | State | Meets the bar? |
 |---|---|---|---|
-| Grammar over the operator verbs | `grammar.ts` | built | partly: no plan verbs, "add task" only inside an open Project |
+| Grammar over the operator verbs | `grammar.ts` | built: "what needs me", "answer A" (or option 1), "start the <name> plan" / "start plan" (the room's only draft), "add a task to <project>: …" from anywhere | partly: "new plan for", "read the draft" and "option N because" are still to build |
 | Plain sentences (portfolio, card, route, project, thread) | `sentences.ts` | built | yes, reused as is |
-| Read-back + yes for answer, add task, tell, reply, "not a command, send it?" | `VoiceProvider.tsx` (`pending`, `confirm`) | built | yes |
+| Read-back + yes for answer, add task, start plan, tell, reply, "not a command, send it?" | `VoiceProvider.tsx` (`propose`, `pending`, `confirm`) | built; "no" or "cancel" says "Cancelled. Nothing changed." | yes |
 | Pause, resume, seen, move message, new thread, undo | `VoiceProvider.tsx` | built, **act at once** with undo | **no**: they change things without a yes |
-| Pending "yes" | `VoiceProvider.tsx` | built, **never expires**, not re-checked | **no**: a stray "yes" minutes later still acts |
+| Pending "yes" | `VoiceProvider.tsx` | built; **silence cancels**: a talk turn that hears no words, or 30 s (`YES_WINDOW`) after the read-back ends; not yet re-checked at yes | partly: re-check at yes (§4.5) is to build |
 | Talk trigger | Alt+V, the dock's Talk button | built, push-to-talk | **no** for hands-free: needs a hand on a key or the screen |
 | Push-to-talk message to the coordinator | the Talk button in every composer (`AskBox.tsx`, `holdToTalk.ts`) | built: hold to speak, let go to send; a tap, key press or VoiceOver double tap latches and the next press sends. The words are said back ("Sending to Rowan: …") as they go; like the Send button, it doesn't wait for yes. With voice on and read-aloud on, the reply is spoken (`talk.tsx`) | yes for talking to the coordinator; a message asks, it changes no record by itself |
 | Who speaks | the `readBack` setting; VoiceDock's polite live region speaks only when `readBack` is off | built | yes in mechanism; mislabelled for this use (§6) |
 | Earcons | `speech.ts` `earcon()` (heard, done, refused, notice) | built | yes; vibration is absent on iPhone Safari |
-| Start a plan, read a draft plan, ask for a new plan | — | **missing** | **no** |
+| Start a plan | `grammar.ts` `start-plan`, `sentences.ts` `planStartSentence`/`planStartResult` | built: read back with the step that starts and who works it; `startPlan` on yes | yes |
+| Read a draft plan, ask for a new plan | — | **missing** | **no** |
 | Automated accessibility check in the app's tests | — | **missing** (no axe in `apps/web`) | **no** (plan line 3) |
 
 ## 3. Choices made

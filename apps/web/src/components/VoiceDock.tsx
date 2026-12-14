@@ -204,6 +204,7 @@ function pendingLine(p: NonNullable<ReturnType<typeof useVoice>>["pending"]): st
   if (p.kind === "answer") return `Answer “${p.card.title}” with ${p.card.options[p.optionIndex].label}?`;
   if (p.kind === "add-task") return `Add to ${p.title}: ${p.text}?`;
   if (p.kind === "reply") return `Reply in ${p.title}: ${p.text}?`;
+  if (p.kind === "start-plan") return `Start ${p.planTitle} in ${p.title}?`;
   return `Send to the coordinator in ${p.title}: ${p.text}?`;
 }
 
