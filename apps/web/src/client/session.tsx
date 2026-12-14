@@ -1,7 +1,8 @@
 /**
  * Browser side of the shared session (src/contract/session.ts). Connects only
- * when the voice preview is on and the host says the session is live; on
- * fixtures or an older host it stays quiet and every device works alone.
+ * when the voice preview is on or this device is paired (or pairing), and the
+ * host says the session is live; on fixtures or an older host it stays quiet
+ * and every device works alone.
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
@@ -17,6 +18,7 @@ import {
   type SessionStatus
 } from "../contract/session.ts";
 import { deviceId } from "./labs.ts";
+import { dropPair, reconcilePairs, rememberPair, sideOf } from "./pairing.ts";
 import { useSourceWithRefresh } from "./data.tsx";
 
 type FocusEvent = Extract<SessionEvent, { kind: "focus" }>;
@@ -38,13 +40,15 @@ export interface SessionCtx {
 
 const Ctx = createContext<SessionCtx | null>(null);
 
-export function SessionProvider({ enabled, role, children }: { enabled: boolean; role: SessionRole; children: ReactNode }) {
+/** `device` overrides this tab's id: a paired device uses its stable pairing id (client/pairing.ts). */
+export function SessionProvider({ enabled, role, device, children }: { enabled: boolean; role: SessionRole; device?: string; children: ReactNode }) {
   const [live, setLive] = useState(false);
   const [connected, setConnected] = useState(false);
   const [devices, setDevices] = useState<Device[]>([]);
   const [theirFocus, setTheirFocus] = useState<FocusEvent | null>(null);
   const listeners = useRef(new Set<(ev: FocusEvent | CaptionEvent) => void>());
-  const me = useRef(deviceId()).current;
+  const tab = useRef(deviceId()).current;
+  const me = device ?? tab;
   const { refresh } = useSourceWithRefresh();
 
   useEffect(() => {
@@ -63,7 +67,11 @@ export function SessionProvider({ enabled, role, children }: { enabled: boolean;
     if (!enabled || !live || typeof EventSource === "undefined") return;
     // EventSource reconnects by itself and sends Last-Event-ID, so the hub replays what was missed.
     const es = new EventSource(`${OPERATOR_API_PREFIX}${SESSION_STREAM_PATH}?device=${encodeURIComponent(me)}&role=${role}`);
-    es.onopen = () => setConnected(true);
+    es.onopen = () => {
+      setConnected(true);
+      // Pairs made while this stream was down, or forgotten by a host restart (client/pairing.ts).
+      if (device) void reconcilePairs(me).catch(() => {});
+    };
     es.onerror = () => setConnected(false);
     const parse = (e: MessageEvent<string>) => {
       try {
@@ -84,6 +92,15 @@ export function SessionProvider({ enabled, role, children }: { enabled: boolean;
     };
     es.addEventListener("focus", relay);
     es.addEventListener("caption", relay);
+    // Pairing, from either side and live: a code accepted on the phone pairs the big screen, Forget on one side unpairs both.
+    es.addEventListener("paired", (e) => {
+      const ev = parse(e as MessageEvent<string>);
+      if (ev?.kind === "paired" && sideOf(ev.pair, me)) rememberPair(ev.pair);
+    });
+    es.addEventListener("unpaired", (e) => {
+      const ev = parse(e as MessageEvent<string>);
+      if (ev?.kind === "unpaired" && sideOf(ev.pair, me)) dropPair(ev.pair.id);
+    });
     es.addEventListener("changed", (e) => {
       const ev = parse(e as MessageEvent<string>);
       if (ev?.kind === "changed" && ev.device !== me) refresh();
@@ -92,7 +109,7 @@ export function SessionProvider({ enabled, role, children }: { enabled: boolean;
       es.close();
       setConnected(false);
     };
-  }, [enabled, live, me, role, refresh]);
+  }, [enabled, live, me, device, role, refresh]);
 
   const post = useCallback(
     (input: SessionInput) => {

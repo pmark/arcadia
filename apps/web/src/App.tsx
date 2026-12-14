@@ -12,6 +12,8 @@ import { usePhone } from "./client/ui.ts";
 import { useMenu } from "./components/useMenu.ts";
 import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
 import { Remote } from "./views/Remote.tsx";
+import { Pair } from "./views/Pair.tsx";
+import { otherSide, pairDeviceId, rememberedPairs, sideOf, usePairs } from "./client/pairing.ts";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark } from "./components/Mark.tsx";
 import { ArcadiaMark } from "./components/ArcadiaMark.tsx";
@@ -41,12 +43,18 @@ import { needsYouCount } from "./design/attention.ts";
  */
 export function App({ labs = false }: { labs?: boolean }) {
   const place = usePlace();
+  // Pairing (docs/design/two-screen/README.md §3.1 rule 6) turns the session on for this device, with no ?voice=1.
+  const pairs = usePairs();
+  const pairing = pairs.length > 0 || place.name === "pair";
+  const device = pairing ? pairDeviceId() : undefined;
+  const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
   return (
     <AnnouncerProvider>
-      <SessionProvider enabled={labs} role={place.name === "remote" ? "remote" : "stage"}>
-        <VoiceProvider enabled={labs}>
+      <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
+        {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
+        <VoiceProvider enabled={labs || pairing}>
           <TalkProvider>
-            <Shell labs={labs} />
+            <Shell labs={labs} paired={pairing} />
           </TalkProvider>
         </VoiceProvider>
       </SessionProvider>
@@ -58,7 +66,7 @@ export function App({ labs = false }: { labs?: boolean }) {
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs }: { labs: boolean }) {
+function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const place = usePlace();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const projectBrand: Brand | null =
@@ -93,6 +101,8 @@ function Shell({ labs }: { labs: boolean }) {
               <NewProject />
             ) : place.name === "remote" ? (
               <Remote />
+            ) : place.name === "pair" ? (
+              <Pair code={place.code} />
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
@@ -112,8 +122,8 @@ function Shell({ labs }: { labs: boolean }) {
             <Companion portfolio={portfolio.data ?? null} />
           </aside>
         )}
-        {labs && <CaptionDock />}
-        {labs && <StageSync portfolio={portfolio.data ?? null} />}
+        {(labs || paired) && <CaptionDock />}
+        {(labs || paired) && <StageSync portfolio={portfolio.data ?? null} />}
       </Scope>
     </>
   );
@@ -227,8 +237,41 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}
+      <PairChip phone={phone} />
       {phone ? <MoreMenu labs={labs} update={update} /> : <SchemeSwitch />}
     </div>
+  );
+}
+
+/**
+ * Pairing in the header (docs/design/two-screen/README.md §3.3): unpaired on a
+ * desk, a 📱 button that opens "Pair a phone"; paired on either side, the other
+ * device's name and whether it is connected, live from the session. It opens
+ * #/pair, where either side can Forget the pair.
+ */
+function PairChip({ phone }: { phone: boolean }) {
+  const pairs = usePairs();
+  const session = useSession();
+  const pair = pairs[0];
+  if (!pair) {
+    if (phone) return null;
+    return (
+      <a className="btn btn-quiet" href={href({ name: "pair", code: null })} aria-label="Pair a phone" title="Pair a phone">
+        <span aria-hidden="true">📱</span>
+      </a>
+    );
+  }
+  const me = pairDeviceId();
+  const other = otherSide(pair, me);
+  const on = !!session?.connected && (session.devices ?? []).some((d) => d.id === other.device);
+  const what = pair.stage.device === me ? "your remote" : "your big screen";
+  const name = `${other.name} is ${what}, ${on ? "connected" : "away"}.`;
+  return (
+    <a className="btn btn-quiet pair-chip" href={href({ name: "pair", code: null })} aria-label={name} title={name}>
+      <span aria-hidden="true">{pair.stage.device === me ? "📱" : "🖥"}</span>
+      {!phone && <span aria-hidden="true">{other.name}</span>}
+      <StatusGlyph status={on ? "done" : "waiting"} size="sm" label={on ? "Connected" : "Away"} />
+    </a>
   );
 }
 
@@ -335,6 +378,12 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
           </a>
           {labs && <ReadAloudButton withLabel />}
           <SchemeChoice />
+          <a className="btn btn-quiet menu-item" href={href({ name: "pair", code: null })} onClick={() => close(false)}>
+            <span className="glyph sz-md" aria-hidden="true">
+              🖥
+            </span>
+            <span className="grow">Pair with a big screen</span>
+          </a>
           {labs && (
             <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
               <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
@@ -451,6 +500,7 @@ function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "portfolio") return "the portfolio";
   if (place.name === "new") return "a new project";
   if (place.name === "remote") return "the remote";
+  if (place.name === "pair") return "pairing";
   if (place.name === "learned") return "what Arcadia has learned";
   if (place.name === "lab") return "the Lab";
   if (place.name === "velocity") return "the portfolio's velocity";
@@ -488,6 +538,10 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
     if (!live || isRemote) return;
     return sessionRef.current?.onEvent((ev) => {
       if (ev.kind !== "focus" || !ev.follow || ev.role !== "remote") return;
+      // A paired big screen follows only its own phones (two-screen §3.1 rule 4); an unpaired one, any remote (the voice preview).
+      const me = sessionRef.current?.me ?? "";
+      const mine = rememberedPairs().filter((p) => p.stage.device === me);
+      if (mine.length > 0 && !mine.some((p) => p.remote.device === ev.device)) return;
       if (ev.focus.cardId) voiceRef.current?.setFocusCardId(ev.focus.cardId);
       if (window.location.hash !== ev.focus.hash) window.location.hash = ev.focus.hash.slice(1);
     });

@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { createLab, labOn } from "./lab.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
 import { createPictureStore } from "./pictures.ts";
 import { createOutputLedger } from "./library.ts";
@@ -293,7 +294,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       : undefined;
   if (prFlow) flowBusy = () => prFlow.busy();
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
-  const session = sessionFromEnv(env);
+  const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
   const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab }));

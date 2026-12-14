@@ -20,6 +20,8 @@
  *   #/p/:slug/thread/:key      a thread opened over the room (key URI-encoded: task%3Aid)
  *   #/p/:slug/card/:id         a card's sheet: the thread it was asked in, the card open at its head
  *   #/remote                   the phone's remote for the big screen (voice preview)
+ *   #/pair                     pair a phone and a big screen: a code on a desk, the code's entry on a phone
+ *   #/pair/:code               the phone's entry with a four-digit code filled in (the link a code opens)
  */
 import { useEffect, useState } from "react";
 
@@ -30,7 +32,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "project"; slug: string; tab: Tab; sheet: Sheet };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -40,6 +42,8 @@ export function parse(hash: string): Place {
     return { name: "board", step: null };
   }
   if (parts[0] === "remote" && parts.length === 1) return { name: "remote" };
+  if (parts[0] === "pair" && parts.length === 1) return { name: "pair", code: null };
+  if (parts[0] === "pair" && parts.length === 2 && /^\d{4}$/.test(parts[1])) return { name: "pair", code: parts[1] };
   if (parts[0] === "learned" && parts.length === 1) return { name: "learned" };
   if (parts[0] === "lab" && parts.length === 1) return { name: "lab" };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
@@ -71,6 +75,7 @@ export function href(place: Place): string {
   if (place.name === "portfolio") return "#/projects";
   if (place.name === "new") return "#/new";
   if (place.name === "remote") return "#/remote";
+  if (place.name === "pair") return place.code ? `#/pair/${place.code}` : "#/pair";
   if (place.name === "learned") return "#/learned";
   if (place.name === "lab") return "#/lab";
   if (place.name === "velocity") return "#/velocity";
