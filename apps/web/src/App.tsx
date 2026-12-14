@@ -158,7 +158,7 @@ function Places() {
   const updating = useUpdating();
   const busy = talking || updating;
   return (
-    <nav className="places" aria-label="Places">
+    <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined}>
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
       <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
