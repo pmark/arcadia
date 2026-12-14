@@ -43,8 +43,12 @@ export interface Focus {
 }
 
 export type SessionInput =
-  /** follow: true asks the other devices to go there too ("Show on the big screen"). */
-  | { kind: "focus"; device: string; role: SessionRole; focus: Focus; follow: boolean }
+  /**
+   * follow: true asks the other devices to go there too ("Show on the big screen").
+   * held: true says the view is on the phone and its big screen holds (docs/design/two-screen/README.md §3.2, §4.4):
+   * sent with follow by either side of a pair it is "Bring to phone"; without follow it is the held stage's own state.
+   */
+  | { kind: "focus"; device: string; role: SessionRole; focus: Focus; follow: boolean; held?: boolean }
   /** What a device heard or said aloud, so every screen can caption it. */
   | { kind: "caption"; device: string; role: SessionRole; who: "heard" | "said"; text: string }
   /** This device just changed something through the operator API; the others re-read now instead of at their next poll. */
@@ -151,7 +155,8 @@ export function checkSessionInput(body: unknown): SessionInput | string {
     if (typeof f.hash !== "string" || !f.hash.startsWith("#/") || f.hash.length > 300) return "focus.hash must be an app route";
     if (f.cardId !== null && (typeof f.cardId !== "string" || f.cardId.length > 128)) return "focus.cardId is invalid";
     if (typeof f.label !== "string" || f.label.length > 200) return "focus.label is invalid";
-    return { kind: "focus", device: b.device, role: b.role, focus: { hash: f.hash, cardId: f.cardId, label: f.label }, follow: b.follow === true };
+    const focus = { hash: f.hash, cardId: f.cardId, label: f.label };
+    return { kind: "focus", device: b.device, role: b.role, focus, follow: b.follow === true, ...(b.held === true ? { held: true } : {}) };
   }
   if (b.kind === "caption") {
     if (b.who !== "heard" && b.who !== "said") return "who must be heard or said";
