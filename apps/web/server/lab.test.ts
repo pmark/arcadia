@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
-import { checkGraduate, checkNewExperiment, checkSetUp, experimentName } from "../src/contract/lab.ts";
+import { checkGraduate, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
 import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 
@@ -83,6 +83,8 @@ describe("the Lab's requests", () => {
     expect(checkGraduate({ name: "hello", folder: "hello-app", github: null })).toEqual({ name: "hello", folder: "hello-app", github: null });
     expect(checkGraduate({ name: "../x", folder: "y" })).toMatch(/experiment/);
     expect(experimentName("Été à la plage")).toBe("ete-a-la-plage");
+    expect(checkPreview({ pr: 7 })).toEqual({ pr: 7 });
+    expect(checkPreview({ pr: "7" })).toMatch(/pull request/);
   });
 
   it("escapes the operator's words in a starter page", () => {
@@ -268,6 +270,55 @@ describe("staying level with GitHub", () => {
     h.source.createProject = create;
     await h.lab.graduate({ name: "hello", folder: "hello-app", github: null });
     expect(existsSync(join(h.root, "hello-app/index.html"))).toBe(true);
+  });
+});
+
+describe("previewing a pull request", () => {
+  it("checks the pull request out beside the Lab and serves its changed experiment with its own store", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    // The crew's pull request: a change to the experiment, on GitHub as refs/pull/7/head.
+    const other = mkdtempSync(join(tmpdir(), "lab-pr-"));
+    git(other, "clone", "-q", join(h.bare, "octo/lab.git"), "c");
+    writeFileSync(join(other, "c/experiments/tide/index.html"), "<p>the pull request's tide</p>");
+    git(join(other, "c"), "commit", "-q", "-am", "Build the Tide experiment");
+    git(join(other, "c"), "push", "-q", "origin", "HEAD:refs/pull/7/head");
+
+    const report = await h.lab.preview({ pr: 7 });
+    expect(report.links).toEqual([{ title: "Tide", href: expect.stringMatching(/^\/lab\/_\/p7\.[A-Za-z0-9_-]+\/tide\/$/) }]);
+    // The Lab's own folder still has the merged page.
+    expect(readFileSync(join(folder, "experiments/tide/index.html"), "utf8")).not.toContain("pull request's tide");
+    const s = await serve(h);
+    try {
+      const at = `${s.url}${report.href}`;
+      expect(await (await fetch(at)).text()).toBe("<p>the pull request's tide</p>");
+      expect((await fetch(`${at}../_lab/lab.js`)).status).toBe(200);
+      // Its store is its own: a write there leaves the merged page's store alone.
+      expect((await fetch(`${at}../_lab/kv/tide/count`, { method: "POST", body: JSON.stringify({ value: 5 }) })).status).toBe(200);
+      expect(existsSync(join(h.stateDir, "lab-kv/pr7.tide.json"))).toBe(true);
+      expect(existsSync(join(h.stateDir, "lab-kv/tide.json"))).toBe(false);
+      // Another pull request's address, or the Lab's own token under a preview, opens nothing.
+      const token = /p7\.([^/]+)\//.exec(report.href ?? "")?.[1] ?? "";
+      expect((await fetch(`${s.url}/lab/_/p8.${token}/tide/`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/${token}/tide/`)).status).toBe(404);
+    } finally {
+      s.close();
+    }
+    // Previewing again follows the pull request's latest.
+    writeFileSync(join(other, "c/experiments/tide/index.html"), "<p>newer</p>");
+    git(join(other, "c"), "commit", "-q", "-am", "More tide");
+    git(join(other, "c"), "push", "-q", "-f", "origin", "HEAD:refs/pull/7/head");
+    await h.lab.preview({ pr: 7 });
+    expect(readFileSync(join(h.stateDir, "lab-previews/pr-7/experiments/tide/index.html"), "utf8")).toBe("<p>newer</p>");
+    await expect(h.lab.preview({ pr: 99 })).rejects.toThrow(/Couldn't fetch pull request #99/);
+  });
+
+  it("refuses a Lab that isn't on GitHub", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await expect(h.lab.preview({ pr: 1 })).rejects.toThrow(/isn't on GitHub/);
   });
 });
 

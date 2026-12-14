@@ -21,7 +21,7 @@ import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
 import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type LearnedView } from "../src/contract/learned.ts";
 import type { LearnedStore } from "./learned.ts";
-import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_SET_UP_PATH, checkGraduate, checkNewExperiment, checkSetUp } from "../src/contract/lab.ts";
+import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
 
 const MAX_BODY = 64 * 1024;
@@ -171,7 +171,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       }
-      if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH) {
+      if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
         if (req.method === "GET" && path === LAB_PATH) return send(res, 200, await opts.lab.view());
         if (req.method !== "POST" || path === LAB_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
@@ -182,6 +182,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         };
         if (path === LAB_SET_UP_PATH) return send(res, 200, await opts.lab.setUp(check(checkSetUp(body))));
         if (path === LAB_EXPERIMENTS_PATH) return send(res, 200, await opts.lab.newExperiment(check(checkNewExperiment(body))));
+        if (path === LAB_PREVIEW_PATH) return send(res, 200, await opts.lab.preview(check(checkPreview(body))));
         return send(res, 200, await opts.lab.graduate(check(checkGraduate(body))));
       }
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;

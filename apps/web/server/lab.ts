@@ -23,7 +23,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OperatorError, type OperatorSource } from "../src/contract/operator.ts";
-import { EXPERIMENT_NAME, type GraduateRequest, type LabExperiment, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest } from "../src/contract/lab.ts";
+import { EXPERIMENT_NAME, type GraduateRequest, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
@@ -109,6 +109,8 @@ export interface Lab {
   setUp(req: LabSetUpRequest): Promise<LabReport>;
   newExperiment(req: NewExperimentRequest): Promise<LabReport>;
   graduate(req: GraduateRequest): Promise<LabReport>;
+  /** Checks out a pull request of the Lab beside it and links its changed experiments, to try before merging. */
+  preview(req: PreviewRequest): Promise<LabReport>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -187,6 +189,27 @@ export function createLab(opts: LabOptions): Lab {
   const run = opts.run ?? runCommand;
   const templateDir = opts.templateDir ?? fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
   const kvDir = join(opts.stateDir, "lab-kv");
+  /** Where a pull request of the Lab is checked out to preview: a git worktree, outside the Lab's folder. */
+  const previewDir = (pr: number) => join(opts.stateDir, "lab-previews", `pr-${pr}`);
+
+  /** The Lab's open pull requests, looked up at most once a minute. */
+  let pullsSeen: { at: number; repo: string; pulls: Promise<LabPull[]> } | null = null;
+  function pulls(repo: string): Promise<LabPull[]> {
+    if (pullsSeen && pullsSeen.repo === repo && Date.now() - pullsSeen.at < 60_000) return pullsSeen.pulls;
+    const asked = run("gh", ["api", `repos/${repo}/pulls?state=open&per_page=20`, "--jq", "[.[] | {number, title, url: .html_url}]"], opts.stateDir).then((got) => {
+      if (!got.ok) return [];
+      try {
+        const list = JSON.parse(got.out) as unknown;
+        return Array.isArray(list)
+          ? list.filter((p): p is LabPull => !!p && typeof (p as LabPull).number === "number" && typeof (p as LabPull).title === "string" && typeof (p as LabPull).url === "string").map((p) => ({ number: p.number, title: p.title.slice(0, 120), url: p.url }))
+          : [];
+      } catch {
+        return [];
+      }
+    });
+    pullsSeen = { at: Date.now(), repo, pulls: asked };
+    return asked;
+  }
   /**
    * Each experiment is served under its own token: /lab/_/<token>/<name>/. The
    * page runs in a sandbox (origin "null"), and a foreign site's sandboxed frame
@@ -346,8 +369,12 @@ export function createLab(opts: LabOptions): Lab {
   }
 
   function experimentNames(lab: Found): string[] {
+    return experimentNamesIn(lab.path);
+  }
+
+  function experimentNamesIn(root: string): string[] {
     try {
-      return readdirSync(join(lab.path, "experiments"), { withFileTypes: true })
+      return readdirSync(join(root, "experiments"), { withFileTypes: true })
         .filter((d) => d.isDirectory() && EXPERIMENT_NAME.test(d.name))
         .map((d) => d.name)
         .sort();
@@ -416,7 +443,8 @@ export function createLab(opts: LabOptions): Lab {
 
   let storeChain: Promise<unknown> = Promise.resolve();
 
-  async function store(req: IncomingMessage, res: ServerResponse, lab: Found, name: string, key: string): Promise<void> {
+  /** One experiment's store: `root` is the folder holding experiments/ (the Lab, or a pull request's preview); `kept` names its file. */
+  async function store(req: IncomingMessage, res: ServerResponse, root: string, kept: string, name: string, key: string): Promise<void> {
     if (req.method === "OPTIONS") {
       res.statusCode = 204;
       res.setHeader("access-control-allow-origin", "null");
@@ -424,12 +452,12 @@ export function createLab(opts: LabOptions): Lab {
       res.setHeader("access-control-allow-headers", "content-type");
       return void res.end();
     }
-    if (!EXPERIMENT_NAME.test(name) || !existsSync(join(lab.path, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
+    if (!EXPERIMENT_NAME.test(name) || !existsSync(join(root, "experiments", name, "experiment.json"))) return sendJson(res, 404, { message: "No such experiment" });
     if (key && !keyOk(key)) return sendJson(res, 400, { message: "A key is 1 to 200 letters, numbers or . _ : -" });
     if (req.method === "GET" || req.method === "HEAD") {
       let data: Map<string, unknown>;
       try {
-        data = readStore(name);
+        data = readStore(kept);
       } catch (error) {
         return sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
       }
@@ -450,13 +478,13 @@ export function createLab(opts: LabOptions): Lab {
     if (parsed.remove !== true && Buffer.byteLength(JSON.stringify(parsed.value ?? null)) > MAX_VALUE) return sendJson(res, 413, { message: "Values are up to 64 KB" });
     // Writes to the files one at a time, so two presses never lose each other's keys.
     const result = storeChain.then(() => {
-      const data = readStore(name);
+      const data = readStore(kept);
       if (parsed.remove === true) data.delete(key);
       else {
         if (!data.has(key) && data.size >= MAX_KEYS) return 413;
         data.set(key, parsed.value ?? null);
       }
-      writeStore(name, data);
+      writeStore(kept, data);
       return 200;
     });
     storeChain = result.catch(() => undefined);
@@ -471,7 +499,8 @@ export function createLab(opts: LabOptions): Lab {
 
   // ---- pages ----
 
-  function page(res: ServerResponse, lab: Found, token: string, name: string, rest: string, slashed: boolean, query: string, rangeHeader?: string): void {
+  /** A file of an experiment under `root` (the Lab, or a pull request's preview), whose pages live under /lab/_/<seg>/. */
+  function page(res: ServerResponse, root: string, seg: string, name: string, rest: string, slashed: boolean, query: string, rangeHeader?: string): void {
     const notFound = () => {
       res.statusCode = 404;
       res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -480,18 +509,18 @@ export function createLab(opts: LabOptions): Lab {
     const segments = rest ? rest.split("/") : [];
     if (segments.at(-1) === "") segments.pop();
     if (!segments.every((s) => SEGMENT.test(s))) return notFound();
-    const base = join(lab.path, "experiments", name);
+    const base = join(root, "experiments", name);
     let file = join(base, ...segments);
     try {
       const realBase = realpathSync(base);
       // The experiment's own folder must itself be inside the Lab's experiments (not a link out of it).
-      if (!inside(realpathSync(join(lab.path, "experiments")), realBase)) return notFound();
+      if (!inside(realpathSync(join(root, "experiments")), realBase)) return notFound();
       let real = realpathSync(file);
       if (statSync(real).isDirectory()) {
         if (!slashed && segments.length > 0) {
           // Relative links in a folder's index.html need the trailing slash.
           res.statusCode = 308;
-          res.setHeader("location", `/lab/${KEYED}/${token}/${name}/${segments.join("/")}/${query}`);
+          res.setHeader("location", `/lab/${KEYED}/${seg}/${name}/${segments.join("/")}/${query}`);
           res.setHeader("access-control-allow-origin", "null");
           res.setHeader("referrer-policy", "no-referrer");
           return void res.end();
@@ -550,11 +579,13 @@ export function createLab(opts: LabOptions): Lab {
           .finally(() => (syncing = false));
       }
       const root = projectsRoot(env);
+      const github = lab ? await origin(lab.path) : null;
       return {
-        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github: await origin(lab.path), url: lab.url } : null,
+        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: lab.url } : null,
         experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title]))) : [],
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
         githubLogin: lab ? null : await login(),
+        pulls: lab && github ? await pulls(github) : [],
         notice: lab ? syncProblem : null
       };
     },
@@ -664,6 +695,40 @@ export function createLab(opts: LabOptions): Lab {
           }
         }
         return { did, href: `/lab/${req.name}/` };
+      });
+    },
+
+    preview(req) {
+      return serial(async () => {
+        const lab = await need();
+        const github = await origin(lab.path);
+        if (!github) throw new OperatorError("conflict", "The Lab isn't on GitHub, so it has no pull requests to preview.");
+        const dir = previewDir(req.pr);
+        const did: string[] = [];
+        // A worktree of the Lab's own repository: it shares its history and never touches the Lab's folder.
+        if (!existsSync(join(dir, ".git"))) {
+          mkdirSync(dirname(dir), { recursive: true });
+          const added = await run("git", ["-C", lab.path, "worktree", "add", "-q", "--detach", dir], lab.path);
+          if (!added.ok) throw new OperatorError("unavailable", `git couldn't make a place for the preview: ${added.err}`);
+        }
+        const fetched = await run("git", ["-C", dir, "fetch", "-q", "origin", `pull/${req.pr}/head`], dir);
+        if (!fetched.ok) throw new OperatorError("not_found", `Couldn't fetch pull request #${req.pr} from github.com/${github}: ${fetched.err}`);
+        const moved = await run("git", ["-C", dir, "checkout", "-q", "-f", "--detach", "FETCH_HEAD"], dir);
+        if (!moved.ok) throw new OperatorError("unavailable", `git couldn't check out pull request #${req.pr}: ${moved.err}`);
+        await run("git", ["-C", dir, "clean", "-q", "-f", "-d"], dir);
+        const head = await run("git", ["-C", dir, "rev-parse", "--short", "HEAD"], dir);
+        did.push(`Checked out pull request #${req.pr}${head.ok ? ` at ${head.out}` : ""} to preview. Your Lab and its data are untouched.`);
+        // The experiments it changes; with none, every experiment it has.
+        const base = await run("git", ["-C", dir, "merge-base", "HEAD", "main"], dir);
+        const diff = base.ok ? await run("git", ["-C", dir, "diff", "--name-only", base.out, "HEAD", "--", "experiments"], dir) : null;
+        const changed = [...new Set((diff?.ok ? diff.out.split("\n") : []).map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
+        const names = (changed.length ? changed : experimentNamesIn(dir)).filter((n) => existsSync(join(dir, "experiments", n, "experiment.json")) || existsSync(join(dir, "experiments", n, "index.html")));
+        const links = names.map((name) => {
+          const meta = readJson<{ title?: unknown }>(join(dir, "experiments", name, "experiment.json")) ?? {};
+          return { title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name, href: `/lab/${KEYED}/p${req.pr}.${tokenFor(`pr${req.pr}/${name}`)}/${name}/` };
+        });
+        did.push(links.length ? "Open it below. It keeps its own store, separate from the merged page's." : "It changes no experiment's page.");
+        return { did, href: links[0]?.href ?? null, links };
       });
     },
 
@@ -779,33 +844,41 @@ export function createLab(opts: LabOptions): Lab {
         return true;
       };
       if (decoded[0] === KEYED) {
-        const token = decoded[1] ?? "";
+        const seg = decoded[1] ?? "";
+        // A pull request's preview is "p<number>.<token>"; the Lab itself is the bare token.
+        const preview = /^p(\d{1,7})\.(.+)$/.exec(seg);
+        const pr = preview ? Number(preview[1]) : null;
+        const token = preview ? preview[2] : seg;
+        const root = pr ? previewDir(pr) : lab.path;
+        const opens = (name: string) => tokenOk(pr ? `pr${pr}/${name}` : name, token);
         const rest = decoded.slice(2);
+        if (pr && !existsSync(join(root, "experiments"))) return notHere();
         if (rest[0] === "_lab" && rest[1] === "kv" && rest.length === 4) {
-          if (!tokenOk(rest[2], token)) {
+          if (!opens(rest[2])) {
             res.statusCode = 403;
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.setHeader("access-control-allow-origin", "null");
             res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
             return true;
           }
-          await store(req, res, lab, rest[2], rest[3]);
+          // A preview keeps its own store, so trying a pull request never touches the merged page's data.
+          await store(req, res, root, pr ? `pr${pr}.${rest[2]}` : rest[2], rest[2], rest[3]);
           return true;
         }
         if (req.method !== "GET" && req.method !== "HEAD") return false;
         // The Lab's shared folder, for any experiment's page; an experiment's own folder, for its page only.
-        const owner = rest[0] === "_lab" ? experimentNames(lab).find((n) => tokenOk(n, token)) : rest[0];
-        if (!owner || !EXPERIMENT_NAME.test(owner) || !tokenOk(owner, token)) return notHere();
+        const owner = rest[0] === "_lab" ? experimentNamesIn(root).find(opens) : rest[0];
+        if (!owner || !EXPERIMENT_NAME.test(owner) || !opens(owner)) return notHere();
         if (rest.length === 1) {
           // Relative links need the trailing slash.
           res.statusCode = 308;
-          res.setHeader("location", `/lab/${KEYED}/${token}/${rest[0]}/${queryOf(req.url)}`);
+          res.setHeader("location", `/lab/${KEYED}/${seg}/${rest[0]}/${queryOf(req.url)}`);
           res.setHeader("access-control-allow-origin", "null");
           res.setHeader("referrer-policy", "no-referrer");
           res.end();
           return true;
         }
-        page(res, lab, token, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url), req.headers.range);
+        page(res, root, seg, rest[0], rest.slice(1).join("/"), pathname.endsWith("/"), queryOf(req.url), req.headers.range);
         return true;
       }
       if (req.method !== "GET" && req.method !== "HEAD") return false;
