@@ -168,6 +168,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
     setWent(null);
     if (slug) return deliver(slug, about ?? undefined, said);
     if (!status.route) {
+      // Spoken words aren't in the field yet; put them there so nothing said is lost.
+      setText(said);
       setProblem("Pick a Project first: this host can't work it out.");
       return;
     }
@@ -183,6 +185,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
         setAsking(route);
       }
     } catch (error) {
+      // Routing failed before anything was sent: the words wait in the field to send again.
+      setText(said);
       setProblem(error instanceof Error ? error.message : String(error));
     } finally {
       setRouting(false);
