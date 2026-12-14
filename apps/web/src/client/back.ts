@@ -51,6 +51,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Lab";
     case "velocity":
       return "Velocity";
+    case "brief":
+      return "Brief";
     case "project": {
       const title = titleOf(place.slug) ?? place.slug;
       if (place.sheet) return `${title} ${place.sheet.kind}${place.sheet.session ? " session" : ""}`;

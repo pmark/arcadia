@@ -81,3 +81,33 @@ describe("the digest over HTTP", () => {
     }
   });
 });
+
+describe("the morning brief over HTTP", () => {
+  it("is ready each morning, composed by the host from the night's work and the cards open now", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-brief-"));
+    const file = visitsPath(join(dir, "operators"));
+    // Last seen at 10:30 PM; a task merged at 2 AM; the brief is opened at 7:30 AM.
+    new VisitStore(file).write({ lastSeenAt: "2026-12-14T06:30:00.000Z", digestSince: null });
+    const clock = new Date("2026-12-14T15:30:00.000Z");
+    const loop = fakeLoop("2026-12-14T10:00:00.000Z");
+    const handle = createOperatorHandler(createLoopSource(loop, { conversationsDir: join(dir, "conversations"), visitsFile: file, now: () => clock }));
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const phone = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const brief = await phone.brief!();
+      const asking = fixtureCards().filter(needsYouNow);
+      expect(brief.since).toBe("2026-12-14T06:30:00.000Z");
+      expect(brief.at).toBe(clock.toISOString());
+      expect(brief.needYou).toHaveLength(asking.length);
+      expect(brief.headline).toMatch(new RegExp(`${asking.length} things need you\\.$`));
+      expect(brief.merged.map((r) => r.at)).toContain("2026-12-14T10:00:00.000Z");
+      expect(brief.lines[0]).toMatch(/^Since .+: \d+ merged, \d+ stuck\.$/);
+      expect(brief.spoken).toBe([brief.headline, ...brief.lines].join(" "));
+      // Reading it changes nothing: the last look is the host's, moved only by seen.
+      expect(new VisitStore(file).read().lastSeenAt).toBe("2026-12-14T06:30:00.000Z");
+    } finally {
+      server.close();
+    }
+  });
+});

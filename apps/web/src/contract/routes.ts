@@ -9,6 +9,7 @@ import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type Operat
 type Params = Record<string, string>;
 
 const DIGEST_OFF = "This host can't keep the since-you-were-away digest yet; update the Arcadia checkout.";
+const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -252,6 +253,14 @@ export const ROUTES = {
     call: (s) => {
       if (!s.digest) throw new OperatorError("unavailable", DIGEST_OFF);
       return s.digest();
+    }
+  },
+  brief: {
+    method: "GET",
+    path: "/brief",
+    call: (s) => {
+      if (!s.brief) throw new OperatorError("unavailable", BRIEF_OFF);
+      return s.brief();
     }
   },
   seen: {

@@ -65,6 +65,7 @@ export function createHttpSource(base = ""): OperatorSource {
     docs: (slug) => call("docs", { slug }),
     doc: (slug, path) => call("doc", { slug }, { path }),
     digest: () => call("digest"),
+    brief: () => call("brief"),
     seen: (input) => call("seen", {}, {}, input ?? {}),
     board: () => call("board"),
     refreshBoard: () => call("refreshBoard"),
