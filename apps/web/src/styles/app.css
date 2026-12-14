@@ -1819,6 +1819,40 @@ main[data-labs] {
   min-width: var(--size-target-min);
 }
 
+/* Pairing a phone and a big screen (docs/design/two-screen/README.md §4.1, §4.2). */
+.pair {
+  max-width: var(--space-measure);
+  margin-inline: auto;
+  width: 100%;
+}
+.pair-code {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: calc(var(--type-heading-size) * 3);
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+.pair-link {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pair-input {
+  min-height: var(--size-target-min);
+  max-width: calc(var(--size-target-min) * 5);
+  font-size: calc(var(--type-heading-size) * 1.5);
+  letter-spacing: 0.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pair-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pair-chip {
+  gap: var(--space-gap-tight);
+}
+
 /* ---------- PR flow: the floating merge button and its sheet ---------- */
 /* Modelled on Mission Control's floating "What's possible" pill; see MergeDock.tsx. */
 /* Under its open sheet the button stays mounted (focus returns to it) but is not drawn. */
