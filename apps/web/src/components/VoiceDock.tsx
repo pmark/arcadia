@@ -112,18 +112,11 @@ export function CaptionDock() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   if (!v) return null;
-  const live = (
-    // Screen readers already speak; only announce here when Arcadia isn't speaking itself.
-    <div className="sr-only" aria-live="polite" aria-atomic="true">
-      {v.readBack ? "" : v.announcement}
-    </div>
-  );
   const strip = v.listening || v.speaking || !!v.interim || !!v.pending || fresh;
   const shown = open ? v.captions : v.captions.slice(-1);
-  // The live region stays mounted in one place whatever shows, so no announcement is lost to a remount.
+  // What Arcadia says reaches screen readers through the app's one live region (client/announcer.tsx), not here.
   return (
     <>
-      {live}
       {(open || strip) && (
         <section className="caption-dock panel" aria-label="Voice and captions" data-open={open ? "" : undefined}>
           {open && (

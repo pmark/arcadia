@@ -8,6 +8,7 @@ import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type Operat
 
 type Params = Record<string, string>;
 
+const DIGEST_OFF = "This host can't keep the since-you-were-away digest yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -243,6 +244,24 @@ export const ROUTES = {
         startGit: body.startGit,
         github: optStr(b, "github", 200) ?? null
       });
+    }
+  },
+  digest: {
+    method: "GET",
+    path: "/digest",
+    call: (s) => {
+      if (!s.digest) throw new OperatorError("unavailable", DIGEST_OFF);
+      return s.digest();
+    }
+  },
+  seen: {
+    method: "POST",
+    path: "/seen",
+    call: (s, _pr, _q, b) => {
+      if (!s.seen) throw new OperatorError("unavailable", DIGEST_OFF);
+      const ack = (b as Record<string, unknown> | null)?.ack;
+      if (ack !== undefined && typeof ack !== "boolean") throw new OperatorError("invalid", "ack must be true or false");
+      return s.seen({ ack: ack === true });
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },

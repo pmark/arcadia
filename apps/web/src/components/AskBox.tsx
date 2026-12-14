@@ -19,6 +19,10 @@ import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask
 import { useTalk } from "../client/talk.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { useOverHttp } from "../client/data.tsx";
+import { useHoldToTalk } from "../voice/holdToTalk.ts";
+import { useVoice } from "../voice/VoiceProvider.tsx";
+import { earcon } from "../voice/speech.ts";
+import { MicGlyph } from "./VoiceDock.tsx";
 
 interface Tray {
   key: string;
@@ -141,9 +145,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
   const ready = tray.filter((p) => p.held).map((p) => p.held!.id);
   const hasSomething = !!text.trim() || ready.length > 0;
 
-  const deliver = async (to: string, what: About | undefined) => {
-    const words = text.trim() || "What do you make of this?";
-    const keep = text;
+  const deliver = async (to: string, what: About | undefined, said = text) => {
+    const words = said.trim() || "What do you make of this?";
+    const keep = said;
     setText("");
     setAsking(null);
     const ok = await send(to, words, { about: what ?? undefined, pictures: ready });
@@ -157,23 +161,35 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
     onSent?.(to);
   };
 
-  const submit = async () => {
-    if (!hasSomething || busy || uploading || routing) return;
+  /** `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard. */
+  const submit = async (said = text) => {
+    if (!(said.trim() || ready.length > 0) || busy || uploading || routing) return;
+    // On a failure the message goes back in the field; anything typed meanwhile stays after it.
+    const before = text;
+    const restore = () => setText((t) => (t === before ? said : t.startsWith(before) ? `${said}${t.slice(before.length)}` : t));
     setProblem(null);
     setWent(null);
-    if (slug) return deliver(slug, about ?? undefined);
+    if (slug) return deliver(slug, about ?? undefined, said);
     if (!status.route) {
+      // Spoken words aren't in the field yet; put them there so nothing said is lost.
+      restore();
       setProblem("Pick a Project first: this host can't work it out.");
       return;
     }
     setRouting(true);
     try {
-      const route = await routeAsk(text, ready);
+      const route = await routeAsk(said, ready);
       if (route.kind === "sure") {
         setAnnounce(`Sending to ${route.slug}. ${route.why}`);
-        await deliver(route.slug, route.about);
-      } else setAsking(route);
+        await deliver(route.slug, route.about, said);
+      } else {
+        // The question's choices send what is in the field, so the spoken words wait there.
+        setText(said);
+        setAsking(route);
+      }
     } catch (error) {
+      // Routing failed before anything was sent: the words wait in the field to send again.
+      restore();
       setProblem(error instanceof Error ? error.message : String(error));
     } finally {
       setRouting(false);
@@ -181,6 +197,38 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
   };
 
   const pick = (c: AskChoice) => void deliver(c.slug, c.about);
+
+  // Push-to-talk: hold Talk, speak, let go, and the words are sent like typed ones.
+  const voice = useVoice();
+  const tell = (message: string) => {
+    // With voice on, Arcadia says it (and captions it); otherwise the screen reader hears it.
+    if (voice) voice.say(message);
+    else setAnnounce(message);
+  };
+  const talk = useHoldToTalk(
+    (heard) => {
+      if (busy || uploading || routing) {
+        // Nothing is lost: the words wait in the field to send by hand.
+        setText((t) => [t.trim(), heard].filter(Boolean).join(" "));
+        return tell("Still sending the last message. Your words are in the box; send them when it's done.");
+      }
+      const message = [text.trim(), heard].filter(Boolean).join(" ");
+      earcon("heard", voice?.sounds ?? false);
+      tell(`Sending to ${name}: ${message}`);
+      void submit(message);
+    },
+    (why) => {
+      earcon("refused", voice?.sounds ?? false);
+      tell(why);
+    },
+    (heard) => {
+      // The mic failed mid-turn: what was heard waits in the field to send by hand.
+      setText((t) => [t.trim(), heard].filter(Boolean).join(" "));
+      tell("Your words are in the box; send them when you're ready.");
+    }
+  );
+  const lastPointer = useRef(0);
+  const talkLabel = !talk ? "" : talk.state === "held" ? "Listening. Let go to send" : talk.state === "latched" ? "Listening. Press again to send" : talk.state === "sending" ? "Sending what you said" : `Talk to ${name}. Hold to speak, let go to send`;
 
   return (
     <div className="ask-box stack">
@@ -307,6 +355,48 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
             }
           }}
         />
+        {talk && (
+          <button
+            type="button"
+            className="btn btn-quiet mic ask-talk"
+            data-state={talk.state === "idle" ? "ready" : talk.state === "sending" ? "working" : "listening"}
+            aria-pressed={talk.state === "held" || talk.state === "latched"}
+            aria-label={talkLabel}
+            title={talkLabel}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              // Keeps focus (and the phone's keyboard) where it was, and the press on this button.
+              e.preventDefault();
+              lastPointer.current = performance.now();
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              talk.controller.press();
+            }}
+            onPointerUp={() => talk.controller.release()}
+            onPointerCancel={() => talk.controller.cancel()}
+            onLostPointerCapture={() => talk.controller.lost()}
+            onBlur={() => talk.controller.lost()}
+            onKeyDown={(e) => {
+              if (e.key !== " " && e.key !== "Enter") return;
+              // Held Space or Enter talks like a held finger; the button's own click doesn't fire.
+              e.preventDefault();
+              if (!e.repeat) talk.controller.press();
+            }}
+            onKeyUp={(e) => {
+              if (e.key !== " " && e.key !== "Enter") return;
+              e.preventDefault();
+              talk.controller.release();
+            }}
+            onClick={(e) => {
+              // A screen reader or switch activates with a bare click: a tap, so it latches, and the next one sends.
+              if (e.detail !== 0 || performance.now() - lastPointer.current < 1000) return;
+              talk.controller.press();
+              talk.controller.release();
+            }}
+          >
+            <MicGlyph />
+            {talk.state !== "idle" && <span className="t-label">{talk.state === "sending" ? "Sending" : "Listening"}</span>}
+          </button>
+        )}
         <button type="submit" className="btn btn-primary" disabled={busy || routing || uploading || !hasSomething} aria-label={uploading ? "Send (waiting for pictures)" : "Send"}>
           <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
@@ -316,6 +406,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
       {canPicture && (
         <p id={hintId} className="sr-only">
           Paste or drop a screenshot here, or use Add a picture. Up to {MAX_PICTURES}.
+        </p>
+      )}
+      {talk && talk.state !== "idle" && (
+        // Shown, not announced: the screen reader would talk over the operator.
+        <p className="t-small ask-heard" style={{ margin: 0 }}>
+          {talk.heard ? `“${talk.heard}”` : "Listening…"}
         </p>
       )}
       {went && !routing && !asking && (

@@ -1969,6 +1969,27 @@ main[data-labs] {
 .notice-line {
   padding-block: var(--space-gap-tight);
 }
+/* The since-you-were-away line (docs/design/calm/README.md §4.3): one quiet disclosure, rows like the index's. */
+.digest-line {
+  padding-block: var(--space-gap-tight);
+}
+.digest-toggle,
+.digest-row {
+  min-height: var(--size-target-min);
+  flex-wrap: wrap;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.digest-row {
+  border-top: 1px solid var(--color-line-subtle);
+}
 .stage-foot {
   border-top: 1px solid var(--color-line-subtle);
   padding-top: var(--space-gap-tight);
@@ -2590,6 +2611,14 @@ main[data-labs] {
 }
 .ask-attach {
   flex: none;
+}
+/* Push-to-talk: a long press must not select text, open the phone's callout or scroll. */
+.ask-talk {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .ask-open {
   align-self: flex-start;
@@ -5245,4 +5274,20 @@ button.crew-persona {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Receipts under the operator's own messages (design/receipt.ts): Sent, Seen, Handed, Answered. */
+.receipt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: flex-end;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.receipt-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
 }

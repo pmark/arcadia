@@ -30,6 +30,8 @@ import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts"
 import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
+import { receiptHerald } from "../design/receipt.ts";
+import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
 
 export interface Caption {
@@ -60,8 +62,6 @@ export interface VoiceCtx {
   sounds: boolean;
   setSounds: (on: boolean) => void;
   captions: Caption[];
-  /** The last sentence for the polite live region. */
-  announcement: string;
   pending: Pending | null;
   focusCardId: string | null;
   setFocusCardId: (id: string | null) => void;
@@ -108,7 +108,8 @@ function Voice({ children }: { children: ReactNode }) {
   const [readBack, setReadBackState] = useState(() => pref("readBack", true));
   const [sounds, setSoundsState] = useState(() => pref("sounds", true));
   const [captions, setCaptions] = useState<Caption[]>([]);
-  const [announcement, setAnnouncement] = useState("");
+  // Screen readers hear Arcadia through the app's one live region, queued behind anything else being announced.
+  const announcer = useAnnouncer();
   const [pending, setPendingState] = useState<Pending | null>(null);
   const [focusCardId, setFocusCardIdState] = useState<string | null>(null);
 
@@ -143,12 +144,13 @@ function Voice({ children }: { children: ReactNode }) {
     (text: string, tone?: Earcon) => {
       lastSpoken.current = text;
       addCaption("arcadia", text);
-      setAnnouncement(text);
+      // When Arcadia speaks itself, the live region stays quiet, so nothing is said twice.
+      if (!readBackRef.current) announcer.say(text);
       session?.publishCaption("said", text);
       if (tone) earcon(tone, soundsRef.current);
       if (readBackRef.current) void speak(text, setSpeaking);
     },
-    [addCaption, session]
+    [addCaption, session, announcer]
   );
 
   // Captions from the other devices in the session: the sound-off test holds across devices.
@@ -203,17 +205,28 @@ function Voice({ children }: { children: ReactNode }) {
   const sendToCoordinator = async (slug: string, text: string, about?: About) => {
     const live = overHttp ? (await coordinatorStatus()).live : false;
     if (!live) {
-      await source.say(slug, about ? `${text}\n\n(${about.kind === "step" ? `About ${about.code}` : `About ${about.kind} ${about.id}`})` : text);
+      const stored = await source.say(slug, about ? `${text}\n\n(${about.kind === "step" ? `About ${about.code}` : `About ${about.kind} ${about.id}`})` : text);
+      // The sentence below says Sent: its receipt isn't said again (design/receipt.ts).
+      if (stored?.id) receiptHerald.mark(stored.id, "sent");
       refresh();
       say(`Sent to ${titleOf(slug)}. The coordinator isn't live on this host, so the message waits in the conversation.`, "done");
       return;
     }
     say("Sent. Waiting for the coordinator.", "heard");
     let reply = "";
+    let saidId: string | null = null;
     for await (const ev of streamTurn(slug, { text, ...(about ? { about } : {}) })) {
-      if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+      if (ev.kind === "said") receiptHerald.mark((saidId = ev.message.id), "sent");
+      if (ev.kind === "reply") {
+        reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+        // Spoken (or announced) just below as the result; the companion mustn't announce it again.
+        // Only its words are spoken, so its cards stay unclaimed for the card announcer to name.
+        announcer.claim(`message:${ev.message.id}`);
+      }
       if (ev.kind === "error") throw new Error(ev.message);
     }
+    // Reading the answer aloud is its receipt: Seen and Answered aren't said over it (design/receipt.ts).
+    if (saidId && reply) receiptHerald.mark(saidId, "seen", "answered");
     refresh();
     const plain = plainText(reply);
     const short = plain.length > 600 ? `${plain.slice(0, 600).replace(/\s\S*$/, "")}. The rest is on screen.` : plain;
@@ -567,7 +580,6 @@ function Voice({ children }: { children: ReactNode }) {
       setPref("sounds", on);
     },
     captions,
-    announcement,
     pending,
     focusCardId,
     setFocusCardId,

@@ -69,7 +69,7 @@ export const PORTFOLIO_BRAND: Brand = { name: "pmark's portfolio", accent: "#c43
 function ppn(): LoopProject {
   taskSeq = 0;
   const tasks: LoopTask[] = [
-    task("intake-v2", "Model the new intake form fields", "ellis", "done", ["Schema has every field in the spec", "Migration runs on a copy of prod data"]),
+    task("intake-v2", "Model the new intake form fields", "ellis", "done", ["Schema has every field in the spec", "Migration runs on a copy of prod data"], { mergedAt: t(1) }),
     task("intake-v2", "Build the client-facing intake page", "ellis", "running", ["Page loads under 1s on 4G", "Submits to the new schema", "Passes axe with no serious issues"]),
     task("intake-v2", "Send a confirmation email on submit", "ellis", "needs-you", ["Email sends within a minute", "Copy approved by the operator"], { openCardId: "card-ppn-email" }),
     task("intake-v2", "Verify intake end to end on staging", "quinn", "ready", ["A test client completes intake on staging", "Record appears in the practitioner view"]),
@@ -77,7 +77,7 @@ function ppn(): LoopProject {
     task("billing-sync", "Fix invoice idempotency", "ellis", "ready", ["Same webhook twice creates one invoice", "Existing invoices untouched"]),
     task("scheduling", "Show practitioner availability by week", "ellis", "done", ["Week view renders availability", "Timezone shown on every slot"]),
     task("scheduling", "Let clients book from the week view", "ellis", "done", ["Booking creates an appointment", "Double booking is refused"]),
-    task("scheduling", "Write the booking help article", "clara", "done", ["Article published in the help centre"]),
+    task("scheduling", "Write the booking help article", "clara", "done", ["Article published in the help centre"], { mergedAt: t(3) }),
     task("board", "PPN-3: Finish the favicons PR", "sage", "needs-you", ["The PR is review-clean and ready to merge"], { id: "board-ppn-3", openCardId: "card-ppn-icons" }),
     task("talk", "Use the practice's name in the confirmation email", "ellis", "running", ["The email shows the practice's own name, not ours", "A test sends one and checks the name"], {
       id: "talk-email",

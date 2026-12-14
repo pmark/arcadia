@@ -235,7 +235,7 @@ Never retry the denied write in the unchanged sandbox, disable restrictions, gue
 
 ## Lint or tests fail in an agent worktree but not in CI
 
-keys: lint, worktree, bridge, node_modules, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
+keys: lint, worktree, bridge, node_modules, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
 
 Bridge dependencies with the script, never with a hand-made symlink:
 
@@ -268,6 +268,12 @@ ln -s "$TMPDIR/deps/node_modules/<pkg>" <worktree>/node_modules/<pkg>
 checkout. The operator app's accessibility suite builds its DOM in
 `apps/web/src/a11y/dom.ts` instead, which resolves from the test's own path.
 Run it with `pnpm exec vitest run apps/web/src/a11y`.
+
+In a sandboxed agent session the operator app's HTTP suites
+(`apps/web/server/*.test.ts`, `apps/web/src/contract/routes.test.ts`) each
+time out at 120 s: the sandbox refuses local port binding, so the test server
+never answers. That is not a regression. Re-run those files outside the
+sandbox; on 2026-12-14 all 65 `apps/web` files passed there.
 
 When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint

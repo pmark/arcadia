@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
-import { useRead, useWrite } from "../client/data.tsx";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
+import { useRead, useSource, useWrite } from "../client/data.tsx";
+import { useAnnouncer } from "../client/announcer.tsx";
+import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { stepPrSentence } from "../design/prs.ts";
@@ -18,6 +20,7 @@ import { StepSheet } from "./StepSheet.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Clamp } from "../components/Clamp.tsx";
+import { useVoice } from "../voice/VoiceProvider.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -34,6 +37,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
+  const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
+  const calmSaid = useRef(false);
+  useSeen();
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
@@ -47,13 +53,18 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
-  const stage = stageFor(chosen, b, allOpen, pick);
+  // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
+  const cardsKnown = cards.state === "ready" && portfolio.state !== "error";
+  const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
   const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
   const open = allOpen.filter((c) => c.id !== stageCardId);
   const focusedStep = stage.kind === "step" ? stage.step.code : null;
+
+  // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
+  const calm = stage.kind === "calm" && b.steps.length > 0 && !cardsUnknown ? calmWords(b, pick) : null;
 
   return (
     <div className="stack-group focus">
@@ -71,6 +82,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <span className="grow" />
         <AsOf board={b} />
       </header>
+
+      <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
+      {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
 
       <Notices board={b} />
 
@@ -104,7 +118,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 }
 
 /** What the operator last put on the stage, kept while a step's sheet covers the board (the sheet's route doesn't carry it). */
-export const remembered: { focus: BoardFocus | null } = { focus: null };
+export const remembered: { focus: BoardFocus | null; spokenSince: string | null } = { focus: null, spokenSince: null };
 
 /** The board's own pick for the stage: a step waiting on an answer first, then the first step that isn't just running. */
 export function boardPick(board: Board): BoardStep | null {
@@ -116,10 +130,15 @@ type StageState =
   | { kind: "step"; step: BoardStep; card?: DecisionCard }
   | { kind: "card"; card: DecisionCard }
   | { kind: "gone"; what: string }
+  /** Nothing needs the operator (docs/design/calm/README.md §4.1): the default stage then. */
+  | { kind: "calm" }
   | { kind: "empty" };
 
-/** What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping. */
-export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null): StageState {
+/**
+ * What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping.
+ * With no choice, nothing needing the operator and the cards read (`cardsKnown`), the stage is calm.
+ */
+export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null, cardsKnown = true): StageState {
   const withCard = (step: BoardStep): StageState => {
     const card = step.task?.openCardId ? cards.find((c) => c.id === step.task?.openCardId) : undefined;
     return card ? { kind: "step", step, card } : { kind: "step", step };
@@ -132,7 +151,30 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
     const card = cards.find((c) => c.id === focus.id);
     return card ? { kind: "card", card } : { kind: "gone", what: "That card is answered." };
   }
+  if (cardsKnown && !cards.some(needsYouNow)) return { kind: "calm" };
   return pick ? withCard(pick) : { kind: "empty" };
+}
+
+/**
+ * The calm stage's words (docs/design/calm/README.md §4.2): the one plain
+ * sentence, and one line on what is moving. Pure, so the same words are
+ * tested, shown and spoken.
+ */
+export function calmWords(board: Board, pick: BoardStep | null): { sentence: string; line: string } {
+  const live = board.steps.filter((s) => !isStepDone(s));
+  const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
+  const running = live.filter((s) => s.task?.status === "running");
+  const stuck = live.filter((s) => s.task?.status === "failed");
+  const parts: string[] = [];
+  if (running.length > 0) {
+    const projects = new Set(running.map((s) => s.project)).size;
+    parts.push(`${running.length} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
+  } else {
+    parts.push(board.killed ? "Nothing is running. The loop is off." : "Nothing is running.");
+  }
+  if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
+  if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
 /** The order "n" walks: cards waiting, then each open step the operator can act on, board order. */
@@ -171,6 +213,194 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
     return () => window.removeEventListener("keydown", on);
   }, [board, cards, stage, chosen]);
   return null;
+}
+
+/**
+ * Nothing needs the operator: one plain sentence with the green check, one
+ * quiet line on what is moving, and no amber. With voice on, Focus says the
+ * sentence once per visit, the first time it is calm; Arcadia speaks only in answer to the
+ * operator (VoiceProvider), and opening Focus is the operator's ask.
+ */
+function CalmStage({
+  board,
+  pick,
+  heading,
+  nextButton,
+  foot
+}: {
+  board: Board;
+  pick: BoardStep | null;
+  heading: RefObject<HTMLHeadingElement | null>;
+  nextButton: ReactNode;
+  foot: ReactNode;
+}) {
+  const { sentence, line } = calmWords(board, pick);
+  return (
+    <section className="panel next-up stack calm-stage" aria-labelledby="stage-title">
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <StatusGlyph status="done" size="lg" />
+        <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
+          <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-title">
+            {sentence}
+          </h2>
+          <p className="t-small" style={{ margin: 0 }}>
+            {line}
+          </p>
+        </div>
+      </div>
+      {nextButton && <div className="row" style={{ justifyContent: "flex-end" }}>{nextButton}</div>}
+      {foot}
+    </section>
+  );
+}
+
+/**
+ * Arrival (docs/design/calm/README.md §4.3, §7): the digest line is said once
+ * per return and the calm sentence once per visit to Focus, in one utterance
+ * so neither cuts the other off. With voice on it is spoken (or captioned and
+ * announced, per read-back); with voice off the live region announces the
+ * digest line once. Draws nothing.
+ */
+function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; settled: boolean; calm: string | null; calmSaid: RefObject<boolean> }) {
+  const voice = useVoice();
+  const announcer = useAnnouncer();
+  const since = digest?.since ?? null;
+  const line = digest ? digestSentence(digest, new Date()) : null;
+  useEffect(() => {
+    if (!settled) return;
+    const fresh = line && since && since !== remembered.spokenSince ? line : null;
+    if (!voice) {
+      if (fresh) announcer.announce(`digest:${since}`, fresh);
+      return;
+    }
+    const parts: string[] = [];
+    if (fresh) {
+      remembered.spokenSince = since;
+      parts.push(fresh);
+    }
+    if (calm && !calmSaid.current) {
+      calmSaid.current = true;
+      parts.push(calm);
+    }
+    if (parts.length > 0) voice.say(parts.join(" "));
+  }, [settled, voice, announcer, since, line, calm]);
+  return null;
+}
+
+/** Seen marks: Focus visible for 10 seconds tells the host the operator is looking, then every 5 minutes while it stays visible. */
+const SEEN_AFTER_MS = 10_000;
+const SEEN_EVERY_MS = 5 * 60_000;
+function useSeen() {
+  const source = useSource();
+  useEffect(() => {
+    if (!source.seen) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.visibilityState !== "visible") return;
+        void source.seen?.().catch(() => undefined);
+        look(SEEN_EVERY_MS);
+      }, delay);
+    };
+    const onVisible = () => (document.visibilityState === "visible" ? look(SEEN_AFTER_MS) : clearTimeout(timer));
+    look(SEEN_AFTER_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [source]);
+}
+
+const DIGEST_WORD: Record<"needYou" | "stuck" | "merged", string> = { needYou: "Needs you", stuck: "Stuck", merged: "Merged" };
+
+/**
+ * The since-you-were-away line (docs/design/calm/README.md §4.3): one
+ * disclosure whose name is the whole sentence; open, one row per item (need
+ * you, then stuck, then merged, newest first), each opening its object.
+ * "Got it" folds it away until the next return.
+ */
+function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; brandOf: (slug: string) => Brand | null }) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const { run, busy } = useWrite();
+  const now = new Date();
+  const sentence = digestSentence(digest, now) ?? "";
+  const rows = digestRows(digest);
+  const shown = all ? rows : rows.slice(0, DIGEST_ROWS);
+  const group = (r: DigestRow) => (digest.needYou.includes(r) ? "needYou" : digest.stuck.includes(r) ? "stuck" : "merged");
+  const projectTitle = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? brandOf(slug)?.name ?? slug;
+  const link = (r: DigestRow): string => {
+    if (r.kind === "card") return href({ name: "board", step: null, focus: { kind: "card", id: r.id } });
+    const step = board.steps.find((s) => s.task?.id === r.id || s.taskId === r.id);
+    return step ? href({ name: "board", step: null, focus: { kind: "step", id: step.code } }) : href({ name: "project", slug: r.project, tab: "map", sheet: { kind: "task", id: r.id } });
+  };
+  const counts = [
+    { key: "merged", n: digest.merged.length, word: "merged", status: "done" as const },
+    { key: "stuck", n: digest.stuck.length, word: "stuck", status: "failed" as const },
+    { key: "needYou", n: digest.needYou.length, word: "need you", status: digest.needYou[0]?.status ?? ("idle" as const) }
+  ];
+  if (rows.length === 0) {
+    return (
+      <section className="panel row digest-line" aria-label="Since you were away">
+        <span className="grow">{sentence}</span>
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+          Got it
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section className="panel stack digest-line" aria-label="Since you were away" style={{ gap: "var(--space-gap-tight)" }}>
+      <button type="button" className="row digest-toggle" aria-expanded={open} aria-controls="digest-rows" aria-label={`${sentence} ${open ? "Hide each." : "Show each."}`} onClick={() => setOpen((o) => !o)}>
+        <span aria-hidden="true">{sentence.slice(0, sentence.indexOf(":") + 1)}</span>
+        {counts.map((c) => (
+          <span key={c.key} className="row-tight" aria-hidden="true">
+            <StatusGlyph status={c.status} size="sm" />
+            {c.n} {c.word}
+          </span>
+        ))}
+        <span className="grow" />
+        <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
+      </button>
+      {open && (
+        <div id="digest-rows" className="stack" style={{ gap: "var(--space-gap-tight)" }}>
+          <ul className="digest-rows" role="list" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {shown.map((r) => {
+              const at = r.at ? sinceClock(r.at, now) : null;
+              return (
+                <li key={`${r.kind}:${r.id}`}>
+                  <a className="row digest-row" href={link(r)} aria-label={`${DIGEST_WORD[group(r)]}: ${r.title}, ${projectTitle(r.project)}${at ? `, ${at}` : ""}${r.new ? ", new" : ""}.`}>
+                    <StatusGlyph status={r.status} size="sm" />
+                    <span className="t-small muted">{projectTitle(r.project)}</span>
+                    <span className="grow">{r.title}</span>
+                    {at && r.at && (
+                      <time className="t-small muted" dateTime={r.at} title={new Date(r.at).toString()}>
+                        {at}
+                      </time>
+                    )}
+                    {r.new && <span className="t-small">new</span>}
+                    <span aria-hidden="true">›</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            {!all && rows.length > DIGEST_ROWS && (
+              <button type="button" className="btn btn-quiet" onClick={() => setAll(true)}>
+                Show {rows.length - DIGEST_ROWS} more
+              </button>
+            )}
+            <button type="button" className="btn" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
 
 /** The off-switch and launching-off notices, folded to one line; the commands wait behind it. */
@@ -253,6 +483,8 @@ function Stage({
       )}
     </div>
   );
+
+  if (stage.kind === "calm") return <CalmStage board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
 
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (

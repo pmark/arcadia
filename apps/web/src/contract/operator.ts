@@ -772,6 +772,39 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
     : "Off. Nothing new starts by itself; press Start on a plan, or launch from the Focus Board.";
 }
 
+/**
+ * The since-you-were-away digest (docs/design/calm/README.md §3.3-3.4, §6):
+ * what merged since the operator's last visit, and what is stuck and what
+ * needs them now. `since` is null when they haven't been away 30 minutes,
+ * or folded it away with "Got it".
+ */
+export interface Digest {
+  since: string | null;
+  merged: DigestRow[];
+  stuck: DigestRow[];
+  needYou: DigestRow[];
+}
+
+/** One digest row: a card (needs you) or a task (stuck, merged). */
+export interface DigestRow {
+  kind: "card" | "task";
+  id: string;
+  project: string;
+  title: string;
+  status: Status;
+  /** When it merged, got stuck or was raised; null when the record doesn't say. */
+  at: string | null;
+  /** It happened after `since`. */
+  new: boolean;
+}
+
+/** When the operator last looked at Focus, kept on the host so the phone and the laptop share it. */
+export interface VisitMarks {
+  lastSeenAt: string | null;
+  /** The frozen start of this return's digest; null when there is none or it was folded away. */
+  digestSince: string | null;
+}
+
 /** The personas that take work from the conversation. */
 export const TASK_WORKERS: readonly PersonaId[] = ["ellis", "mira", "iris", "nadia", "clara", "quinn"];
 
@@ -940,6 +973,10 @@ export interface OperatorSource {
   resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
   /** Edits (text) or deletes (null) a note the running worker hasn't read yet. */
   changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
+  /** The since-you-were-away digest (src/design/digest.ts). Optional, so an older host still serves the rest. */
+  digest?(): Promise<Digest>;
+  /** The operator is looking (Focus in the foreground); `ack` folds the digest away ("Got it"). */
+  seen?(input?: { ack?: boolean }): Promise<VisitMarks>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */

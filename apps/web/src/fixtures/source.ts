@@ -25,8 +25,10 @@ import {
   type SessionEntry,
   type TaskNote,
   type TaskSession,
-  type TaskStatus
+  type TaskStatus,
+  type VisitMarks
 } from "../contract/operator.ts";
+import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { withCards } from "../contract/conversation.ts";
@@ -65,6 +67,8 @@ export interface FixtureSourceOptions {
   exposeLog?: (append: (message: ConversationMessage) => void) => void;
   /** Runs in the browser with no server: pictures are inlined as data URLs. */
   inBrowser?: boolean;
+  /** The operator's last look at Focus, to start from (default: never), so the digest can be seen. */
+  visits?: VisitMarks;
 }
 
 export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSource {
@@ -79,6 +83,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
   // The fixtures' loop is off, with no ticking host: the honest default.
   const loop = { enabled: false, killed: false, flag: false };
+  let visits: VisitMarks = opts.visits ?? { lastSeenAt: null, digestSince: null };
   const switchView = (): LoopSwitch => ({ ...loop, on: loop.enabled && !loop.killed, line: loopSwitchLine(loop) });
   const wait = async <T>(value: T): Promise<T> => {
     if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));
@@ -559,6 +564,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (entry) entry.title = name;
       return wait({ slug, title: name });
     },
+    digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
+    seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {
       loop.enabled = on;
