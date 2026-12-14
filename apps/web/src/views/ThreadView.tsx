@@ -14,6 +14,8 @@ import { EARLIER_EVENT, speakerOf, threadFold, threadGlyph } from "../design/thr
 import { Part } from "./Conversation.tsx";
 import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
+import { ReceiptLine } from "../components/Receipt.tsx";
+import type { Receipt } from "../design/receipt.ts";
 
 /**
  * One thread, opened over the room: the whole phone as a sheet, the right
@@ -34,6 +36,7 @@ export function ThreadView({
   messages,
   cards,
   coordinator,
+  receipts = null,
   onClose,
   now = Date.now()
 }: {
@@ -44,6 +47,8 @@ export function ThreadView({
   messages: ConversationMessage[];
   cards: Map<string, DecisionCard>;
   coordinator: PersonaId;
+  /** What has happened to each of the operator's messages (design/receipt.ts), by id. */
+  receipts?: Map<string, Receipt> | null;
   onClose: () => void;
   now?: number;
 }) {
@@ -73,7 +78,7 @@ export function ThreadView({
   const coordinatorName = nameOf(coordinator, people);
   const age = ageWords(t.lastAt, now);
   const glyph = threadGlyph(t);
-  const line = (m: ConversationMessage) => <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} />;
+  const line = (m: ConversationMessage) => <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} receipt={receipts?.get(m.id) ?? null} />;
 
   return (
     <>
@@ -135,13 +140,15 @@ export function ThreadLine({
   coordinator,
   project,
   people,
-  cards
+  cards,
+  receipt = null
 }: {
   message: ConversationMessage;
   coordinator: PersonaId;
   project: FullProject;
   people: Persona[];
   cards: Map<string, DecisionCard>;
+  receipt?: Receipt | null;
 }) {
   const speaker = speakerOf(message, coordinator);
   const text = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : []));
@@ -196,6 +203,7 @@ export function ThreadLine({
           {bubble}
           {extras}
           {time}
+          {receipt && <ReceiptLine receipt={receipt} people={people} coordinator={coordinator} className="tmsg-receipt" />}
         </div>
       </li>
     );
