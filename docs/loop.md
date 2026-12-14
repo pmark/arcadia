@@ -236,6 +236,8 @@ arcadia loop import ppn docs/plans/billing-v1.md --module billing
 arcadia loop propose ppn "Patient portal" --module scheduling --body "Let patients book online"
 arcadia loop promote ppn <proposalId>
 arcadia loop plan ppn <planId> approved
+arcadia loop size ppn <taskId> M          # T-shirt size: XS, S, M, L, XL or none
+arcadia loop velocity [ppn]               # planned and merged points, last 7 days
 arcadia loop status
 arcadia loop cards
 arcadia loop answer <cardId> <optionId> --note "…"
@@ -250,6 +252,12 @@ ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 arcadia loop serve  # the app with
 ```
 
 State lives in plain JSON under `<workspace>/loop/` (or `--state`, or `$ARCADIA_LOOP_STATE`): `projects/<slug>.json`, `cards.json`, `config.json`, `board.json`, `OFF`, and `runs/<worker>/` (brief, log, exit code, git worktree).
+
+## Sizes and velocity
+
+Each task, and each step of a plan, may carry a rough T-shirt size: XS, S, M, L or XL. The planner proposes it: Rowan sets it with `draft_plan`'s `sizes` field, and a governed plan sets it with an action's `size:` line. The operator may change it with `arcadia loop size <slug> <taskId> <size|none>` (`LoopApi.setTaskSize`), even while the task runs. A task's own worker never sizes it. A re-import keeps a size that is already set.
+
+The one points table is `SIZE_POINTS` in `src/loop/velocity.ts`: XS 1, S 2, M 3, L 5, XL 8. `arcadia loop velocity [slug] [--json]` (`LoopApi.projectVelocity` and `LoopApi.portfolioVelocity`) returns planned and merged points for each of the last 7 days, today included. It also gives this week against the 7 days before, and the unsized tasks it left out. It covers one Project, or every Project and their sum. Days are Pacific calendar days (`--time-zone` changes this). A task counts as planned on the later of its creation and its plan's approval. It counts as merged when its last pull request merges, or, if it has none, when it finishes done (`task.mergedAt`). An unsized task adds no points; it shows up only in task counts and in `unsizedTasks`. The view design is in [design/velocity/README.md](design/velocity/README.md).
 
 ## For the web app
 

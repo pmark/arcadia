@@ -26,11 +26,13 @@ import {
   pausePlan,
   planQueue,
   settlePlanIfComplete,
+  taskSize,
   type NewProjectInput,
   type PlanDraftInput,
   type NewTaskInput
 } from "./model.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
+import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
@@ -340,6 +342,35 @@ export class LoopApi {
       task.updatedAt = this.clock().toISOString();
       return task;
     });
+  }
+
+  /**
+   * Sets or clears (null, "none") a task's T-shirt size: the operator's
+   * change to what the planner proposed. Allowed in any status, running
+   * included: a size changes only the velocity count, never the work.
+   */
+  setTaskSize(slug: string, taskId: string, size: unknown): LoopTask {
+    const value = taskSize(size);
+    return this.mutate(slug, (project) => {
+      const task = requireTask(project, taskId);
+      if (value) task.size = value;
+      else delete task.size;
+      task.updatedAt = this.clock().toISOString();
+      return task;
+    });
+  }
+
+  // ---- velocity (read-only; docs/design/velocity/README.md) ----
+
+  /** Per-day planned and merged points for the last 7 days, this week against last, for one Project. */
+  projectVelocity(slug: string, options: VelocityOptions = {}): VelocityView {
+    return projectVelocity(this.store.requireProject(slug), this.clock(), options);
+  }
+
+  /** The same for the whole portfolio: every Project's view, and their sum. */
+  portfolioVelocity(options: VelocityOptions = {}): PortfolioVelocity {
+    const projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug));
+    return portfolioVelocity(projects, this.clock(), options);
   }
 
   /**

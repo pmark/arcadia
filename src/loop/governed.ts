@@ -13,7 +13,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { addPlan, addTask, requirePlan } from "./model.js";
 import { inferPersona } from "./personas.js";
-import type { LoopPlan, LoopProject, PersonaId, TaskStatus } from "./types.js";
+import { parseTaskSize, type LoopPlan, type LoopProject, type PersonaId, type TaskStatus } from "./types.js";
 
 /** Governed role ids (config/defaults/agent-roles.json) to personas. */
 const ROLE_PERSONA: Record<string, PersonaId> = {
@@ -34,6 +34,8 @@ interface GovernedAction {
   role?: unknown;
   acceptance_criteria?: unknown;
   depends_on?: unknown;
+  /** The planner's T-shirt size (XS, S, M, L, XL); optional. */
+  size?: unknown;
 }
 
 export interface ImportReport {
@@ -115,10 +117,14 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
       continue;
     }
     const persona = typeof action.role === "string" && ROLE_PERSONA[action.role] ? ROLE_PERSONA[action.role] : inferPersona(title, acceptance);
+    // A size the document gets wrong is left out (the task stays unsized), never a reason to drop the Action.
+    const size = parseTaskSize(action.size);
     const existingId = byAction.get(id);
     const existing = existingId ? project.tasks.find((task) => task.id === existingId) : undefined;
     if (existing) {
       existing.withdrawn = false;
+      // The document proposes a size; one already set (the operator's change, say) is kept.
+      if (size && !existing.size) existing.size = size;
       if (existing.status === "running" || existing.status === "needs-you") continue;
       const changed = existing.title !== title || existing.acceptance.join("\n") !== acceptance.join("\n") || (status === "done" && existing.status !== "done");
       existing.title = title;
@@ -129,7 +135,7 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
       existing.updatedAt = now.toISOString();
       if (changed) report.updated.push(id);
     } else {
-      const task = addTask(project, { planId, title, acceptance: acceptance.length > 0 ? acceptance : [`Done as described: ${title}`], persona, sourceId: id }, now);
+      const task = addTask(project, { planId, title, acceptance: acceptance.length > 0 ? acceptance : [`Done as described: ${title}`], persona, sourceId: id, size }, now);
       task.status = status;
       byAction.set(id, task.id);
       report.added.push(id);

@@ -148,6 +148,26 @@ export function unbullet(line: string): string {
   return line.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+|•)/u, "").trim();
 }
 
+const STEP_SIZES = ["XS", "S", "M", "L", "XL"] as const;
+type StepSize = (typeof STEP_SIZES)[number];
+
+/**
+ * draft_plan's sizes: one T-shirt size per step, comma- or space-separated,
+ * in step order. Absent or blank leaves every step unsized; "-" or "none"
+ * leaves that one step unsized. A wrong size or count is refused in words.
+ */
+export function parseStepSizes(text: unknown, steps: number): (StepSize | null)[] {
+  if (typeof text !== "string" || !text.trim()) return Array.from({ length: steps }, () => null);
+  const items = text.split(/[,\s]+/).filter(Boolean);
+  if (items.length !== steps) throw new Error(`sizes has ${items.length} ${items.length === 1 ? "size" : "sizes"} for ${steps} ${steps === 1 ? "step" : "steps"}; give one per step, in order.`);
+  return items.map((item, i) => {
+    if (/^(-|none|unsized)$/i.test(item)) return null;
+    const size = STEP_SIZES.find((s) => s === item.toUpperCase());
+    if (!size) throw new Error(`Step ${i + 1}'s size "${item}" isn't one of XS, S, M, L or XL.`);
+    return size;
+  });
+}
+
 /** One message as a line of a logged problem: who, then its words and the records it points to. */
 function excerptLine(m: ConversationMessage): string {
   const who = m.from.kind === "operator" ? "Operator" : m.from.kind === "persona" ? personaName(m.from.persona) : "Arcadia";
@@ -489,10 +509,15 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             type: "string",
             description:
               "One to twelve steps in order, one per line, as \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). Each step waits for the one before it."
+          },
+          sizes: {
+            type: "string",
+            description:
+              "Your rough T-shirt size for each step, in the same order, comma-separated: XS (a line or two), S, M, L or XL (several days). E.g. \"S, M, L\". Optional; the operator may change any of them, and a step left unsized isn't counted in velocity."
           }
         },
         run: async (args) => {
-          const { title, outcome, done_when, steps } = args;
+          const { title, outcome, done_when, steps, sizes } = args;
           const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0 } };
           try {
             if (!opts.source.draftPlan) throw new Error("This host can't draft plans yet.");
@@ -516,8 +541,9 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
               if (acceptance.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") needs at least one criterion after the second "|".`);
               return { title: stepTitle, acceptance, persona };
             });
+            const sized = parseStepSizes(sizes, parsed.length);
             record({ ...attempt, outcome: "attempt" });
-            const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed });
+            const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) });
             safeRecord({ ...attempt, outcome: "done", planId: plan.id });
             try {
               await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you press Start.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
