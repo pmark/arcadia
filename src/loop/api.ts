@@ -31,6 +31,7 @@ import {
   type PlanDraftInput,
   type NewTaskInput
 } from "./model.js";
+import { applyMomentumAnswer, isMomentumCard } from "./momentum.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
@@ -413,6 +414,8 @@ export class LoopApi {
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
     const at = this.clock();
     const card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    // The momentum keeper's card: the operator's answer approves the drafted plans it named.
+    if (isMomentumCard(card)) this.mutate(card.project, (project) => applyMomentumAnswer(project, card, at));
     if (card.taskId && card.kind !== "done") {
       this.mutate(card.project, (project) => {
         // Every task waiting on this card moves on, including tasks that asked the same question.
