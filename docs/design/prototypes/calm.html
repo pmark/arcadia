@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calm by design: sketch</title>
+<!-- Throwaway UX sketch of docs/design/calm/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Times are sample times in the operator's zone (Pacific). -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.laptop { width: 1280px; min-height: 640px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); display: grid; gap: var(--space-gap-related); align-content: start; }
+.phone { width: 360px; min-height: 740px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; gap: var(--space-gap-related); align-content: start; }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control); }
+.featured { background: var(--color-surface-featured); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.tight { gap: var(--space-gap-tight); }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.display { margin: 0; font: var(--type-display-weight) var(--type-display-size)/var(--type-display-line-height) var(--type-display-family); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+.btn-large { width: 100%; font-size: var(--type-body-size); }
+:is(a, button, summary):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+
+/* Glyphs: shape + colour role, never colour alone (DESIGN.md §3) */
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.g-lg { width: 28px; height: 28px; }
+
+/* Header */
+.head { display: flex; align-items: center; gap: var(--space-gap-related); }
+.seg { display: inline-flex; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); overflow: hidden; background: var(--color-surface-panel); }
+.seg a { min-height: var(--size-target-min); padding: 0 var(--space-inset-control); display: inline-flex; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-primary); text-decoration: none; font-size: var(--type-small-size); }
+.seg a[aria-current] { background: var(--color-surface-raised); font-weight: 600; }
+.badge { min-width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 600 12px/20px var(--font-mono); text-align: center; padding: 0 6px; }
+
+/* The digest line */
+details.digest { padding: 0; }
+details.digest > summary { list-style: none; cursor: pointer; min-height: var(--size-target-min); padding: 0 var(--space-inset-control); display: flex; align-items: center; gap: var(--space-gap-tight) var(--space-gap-group); flex-wrap: wrap; padding-block: var(--space-gap-tight); }
+details.digest > summary::-webkit-details-marker { display: none; }
+.since { font-weight: 600; }
+.count { display: inline-flex; align-items: center; gap: var(--space-gap-tight); font-size: var(--type-small-size); white-space: nowrap; }
+.chev { color: var(--color-ink-muted); margin-left: auto; }
+details[open] > summary .chev { transform: rotate(90deg); }
+.rows { list-style: none; margin: 0; padding: 0 var(--space-inset-control) var(--space-inset-control); border-top: 1px solid var(--color-line-subtle); display: grid; grid-template-columns: minmax(0, 1fr); }
+.rows li a { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); color: inherit; text-decoration: none; border-radius: var(--radius-control); padding: 0 var(--space-gap-tight); }
+.rows li a:hover { background: var(--color-surface-sunken); }
+.pmark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; background: var(--color-surface-sunken); flex: none; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new { font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-secondary); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); padding: 2px 6px; }
+.when { font-size: var(--type-small-size); color: var(--color-ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rows-foot { display: flex; justify-content: flex-end; padding-top: var(--space-gap-tight); }
+
+/* Card edge: amber is an edge, never a fill */
+.card-edge { border-left: 4px solid var(--color-status-attention); }
+
+/* Project index rows */
+.proj { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); }
+.route { display: inline-flex; gap: 3px; }
+.qcount { min-width: 20px; height: 20px; border-radius: var(--radius-round); border: 1px solid var(--color-line-subtle); color: var(--color-ink-secondary); font: 600 12px/18px var(--font-mono); text-align: center; padding: 0 6px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="att" viewBox="0 0 16 16"><path style="fill:var(--color-status-attention)" d="M8 1.5 15 14H1z"/></symbol>
+  <symbol id="fail" viewBox="0 0 16 16"><g style="stroke:var(--color-status-failed);fill:none;stroke-width:2.2"><circle cx="8" cy="8" r="6"/><path d="M5.5 5.5l5 5m0-5l-5 5"/></g></symbol>
+  <symbol id="blk" viewBox="0 0 16 16"><rect style="fill:var(--color-status-blocked)" x="2.5" y="2.5" width="11" height="11" rx="1"/></symbol>
+  <symbol id="work" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-working);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="26 12"/></symbol>
+  <symbol id="hollow" viewBox="0 0 16 16"><circle style="stroke:var(--color-ink-muted);fill:none;stroke-width:1.6" cx="8" cy="8" r="6"/></symbol>
+  <symbol id="unk" viewBox="0 0 16 16"><path style="stroke:var(--color-status-unknown);fill:none;stroke-width:1.8" d="M8 1.5 14.5 8 8 14.5 1.5 8z"/></symbol>
+</svg>
+
+<h1 class="sheet-title">Calm by design: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Laptop: nothing needs you, just back, digest open -->
+  <section class="frame">
+    <p class="caption">1 · Laptop · nothing needs you, back after two hours, digest open</p>
+    <div class="laptop" id="laptop-calm">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <svg class="g" role="img" aria-label="Everything is moving"><use href="#work"/></svg>
+      </div>
+      <div class="panel row small"><span class="sec">Autopilot on</span><span class="grow"></span><span class="muted">as of 9:41 AM</span></div>
+
+      <details class="panel digest" open>
+        <summary aria-label="Since 7:02 AM: 4 merged, 1 stuck, 0 need you. Show each.">
+          <span class="since">Since 7:02 AM:</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#done"/></svg>4 merged</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#fail"/></svg>1 stuck</span>
+          <span class="count muted"><svg class="g" aria-hidden="true"><use href="#hollow"/></svg>0 need you</span>
+          <span class="chev" aria-hidden="true">›</span>
+        </summary>
+        <ul class="rows">
+          <li><a href="#"><svg class="g" role="img" aria-label="Stuck"><use href="#fail"/></svg><span class="pmark" aria-hidden="true">🌱</span><span class="grow ellip">CSV import: retrying at 10:15 AM</span><span class="small muted">Garden Log</span><span class="new">new</span><span class="when">9:20 AM</span><span class="chev" aria-hidden="true">›</span></a></li>
+          <li><a href="#"><svg class="g" role="img" aria-label="Merged"><use href="#done"/></svg><span class="pmark" aria-hidden="true">🚀</span><span class="grow ellip">Level map</span><span class="small muted">Number Trek</span><span class="when">8:58 AM</span><span class="chev" aria-hidden="true">›</span></a></li>
+          <li><a href="#"><svg class="g" role="img" aria-label="Merged"><use href="#done"/></svg><span class="pmark" aria-hidden="true">🚀</span><span class="grow ellip">Score screen</span><span class="small muted">Number Trek</span><span class="when">8:31 AM</span><span class="chev" aria-hidden="true">›</span></a></li>
+          <li><a href="#"><svg class="g" role="img" aria-label="Merged"><use href="#done"/></svg><span class="pmark" aria-hidden="true">🌱</span><span class="grow ellip">Plant list</span><span class="small muted">Garden Log</span><span class="when">7:40 AM</span><span class="chev" aria-hidden="true">›</span></a></li>
+          <li><a href="#"><svg class="g" role="img" aria-label="Merged"><use href="#done"/></svg><span class="pmark" aria-hidden="true">🌱</span><span class="grow ellip">Watering reminders</span><span class="small muted">Garden Log</span><span class="when">7:12 AM</span><span class="chev" aria-hidden="true">›</span></a></li>
+        </ul>
+        <div class="rows-foot" style="padding: 0 var(--space-inset-control) var(--space-inset-control)"><button class="btn">Got it</button></div>
+      </details>
+
+      <section class="panel featured" aria-labelledby="calm-h">
+        <div class="row" style="align-items:flex-start">
+          <svg class="g g-lg" role="img" aria-label="Your queue is clear"><use href="#done"/></svg>
+          <div class="grow">
+            <h2 id="calm-h" class="title">Nothing needs you.</h2>
+            <p class="small sec" style="margin:4px 0 0">3 working on 2 projects. Next up: Number Trek's sound.</p>
+          </div>
+          <a class="btn btn-quiet" href="#">Today's brief ›</a>
+        </div>
+      </section>
+
+      <div class="panel proj"><span class="pmark" aria-hidden="true">🚀</span><b class="grow">Number Trek</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#work"/></svg><svg class="g"><use href="#hollow"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="small muted">4/6</span><span class="qcount" aria-label="2 working">2</span><span class="chev">›</span></div>
+      <div class="panel proj"><span class="pmark" aria-hidden="true">🌱</span><b class="grow">Garden Log</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#fail"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="small muted">2/4</span><span class="qcount" aria-label="1 working">1</span><span class="chev">›</span></div>
+    </div>
+  </section>
+
+  <!-- 2. Phone: something needs you -->
+  <section class="frame">
+    <p class="caption">2 · Phone · two things need you</p>
+    <div class="phone" id="phone-needs">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 need you">Focus <span class="badge" aria-hidden="true">2</span></a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <svg class="g" role="img" aria-label="2 cards wait for you"><use href="#att"/></svg>
+      </div>
+      <details class="panel digest">
+        <summary aria-label="Since 7:02 AM: 4 merged, 1 stuck, 2 need you. Show each.">
+          <span class="since">Since 7:02 AM:</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#done"/></svg>4 merged</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#fail"/></svg>1 stuck</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#att"/></svg>2 need you</span>
+          <span class="chev" aria-hidden="true">›</span>
+        </summary>
+      </details>
+      <section class="panel featured card-edge">
+        <div class="row tight"><span class="pmark" aria-hidden="true">🚀</span><span class="label">Number Trek</span></div>
+        <p class="title" style="margin:var(--space-gap-tight) 0">The builder wants to add a sound library.</p>
+        <p class="small sec" style="margin:0 0 var(--space-gap-related)">Adds one package. Easy to undo. Costs nothing.</p>
+        <div style="display:grid;gap:var(--space-gap-tight)">
+          <button class="btn btn-primary btn-large">Allow · Arcadia suggests</button>
+          <button class="btn btn-large">Don't allow</button>
+        </div>
+      </section>
+      <div class="panel row small"><svg class="g" role="img" aria-label="Failed"><use href="#fail"/></svg><span class="grow ellip">Garden Log · Export: Retry or Set aside?</span><span class="chev">›</span></div>
+    </div>
+  </section>
+
+  <!-- 3. Phone: morning brief -->
+  <section class="frame">
+    <p class="caption">3 · Phone · morning brief, 7:30 AM</p>
+    <div class="phone" id="phone-brief">
+      <div class="row small"><a class="btn btn-quiet" href="#">‹ Focus</a><span class="grow"></span><span class="muted">Mon Dec 14</span></div>
+      <div class="row" style="align-items:flex-start">
+        <svg class="g g-lg" role="img" aria-label="Needs you"><use href="#att"/></svg>
+        <div class="grow"><h2 class="display">Good morning.</h2><p class="title" style="margin:0">2 things need you.</p></div>
+      </div>
+      <div class="panel">
+        <p class="small sec" style="margin:0 0 var(--space-gap-tight)">Since 10:48 PM yesterday</p>
+        <div class="row wrap" style="gap:var(--space-gap-related)">
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#done"/></svg>6 merged</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#fail"/></svg>1 stuck</span>
+          <span class="count"><svg class="g" aria-hidden="true"><use href="#att"/></svg>2 need you</span>
+        </div>
+      </div>
+      <div class="panel small">
+        <p style="margin:0 0 var(--space-gap-tight)">Number Trek finished the level map and the score screen.</p>
+        <p style="margin:0 0 var(--space-gap-tight)">Garden Log's export is stuck: the checks failed twice.</p>
+        <p style="margin:0">Today: Number Trek's sound plan is next.</p>
+      </div>
+      <button class="btn btn-primary btn-large">Show me</button>
+      <div class="row"><button class="btn" autofocus>▶ Hear it</button><span class="grow"></span><a class="btn btn-quiet" href="#">Each change ›</a></div>
+    </div>
+  </section>
+
+  <!-- 4. Phone: the calm variants -->
+  <section class="frame">
+    <p class="caption">4 · Phone · the stage's headlines</p>
+    <div class="phone" id="phone-variants">
+      <section class="panel featured"><div class="row" style="align-items:flex-start"><svg class="g g-lg" role="img" aria-label="Your queue is clear"><use href="#done"/></svg><div class="grow"><p class="title">Nothing needs you.</p><p class="small sec" style="margin:4px 0 0">3 working on 2 projects.</p></div></div></section>
+      <section class="panel featured"><div class="row" style="align-items:flex-start"><svg class="g g-lg" role="img" aria-label="Your queue is clear"><use href="#done"/></svg><div class="grow"><p class="title">Nothing needs you.</p><p class="small sec" style="margin:4px 0 var(--space-gap-tight)">Nothing is running. Autopilot is off.</p><button class="btn">Turn on</button></div></div></section>
+      <section class="panel featured"><div class="row" style="align-items:flex-start"><svg class="g g-lg" role="img" aria-label="Your queue is clear"><use href="#done"/></svg><div class="grow"><p class="title">Nothing needs you.</p><p class="small sec" style="margin:4px 0 0">1 stuck: Garden Log's export, retrying at 10:15 AM.</p></div></div></section>
+      <section class="panel featured"><div class="row" style="align-items:flex-start"><svg class="g g-lg" role="img" aria-label="Unknown"><use href="#unk"/></svg><div class="grow"><p class="title">Can't tell what needs you.</p><p class="small sec" style="margin:4px 0 var(--space-gap-tight)">The host isn't answering. Last read 9:12 AM.</p><button class="btn">Refresh</button></div></div></section>
+      <details class="panel digest"><summary aria-label="Since 7:02 AM: no changes."><span class="since">Since 7:02 AM:</span><span class="small sec">no changes.</span></summary></details>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
