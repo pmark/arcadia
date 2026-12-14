@@ -177,10 +177,9 @@ Like every other new piece of the app, it ships behind an off-by-default switch.
 
 ## 8. Deferred, each with what would bring it back
 
-A proposed extension, a project's links to where it runs (live sites, previews, dev servers, tools) at the top of this view, is specified in [where-it-runs.md](where-it-runs.md).
-
 
 - **A grid view for Pictures.** Revive it when a Project has more than about 40 pictures and the operator scrolls for them.
 - **A portfolio-wide Library.** Revive it when the operator asks "what did we make this week?" across Projects.
 - **Importing existing `design/…` assets into the ledger.** Revive it if the operator wants the history from before this ships.
 - **Search on phones.** Revive it when a Project passes about 40 outputs.
+- **Links to where the Project runs** (live sites, previews, dev servers, tools) at the top of this view. Proposed in [where-it-runs.md](where-it-runs.md).

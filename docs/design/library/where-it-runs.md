@@ -39,7 +39,7 @@ What the reference lacks, and an operator needs, is places that keep running: a 
 
 ### 4.2 A link is one object (Beta)
 
-- R4. A link has: a **kind**, a **name** the operator chose ("Number Trek site"), a **URL**, and **where it opens**: anywhere, or "on the Mac only" for a `localhost` or `127.0.0.1` address. (Beta)
+- R4. A link has: a **kind**, a **name** the operator chose ("Number Trek site"), a **URL**, and **where it opens**: anywhere, or "on the Mac only" for a loopback address (`localhost`, `127.0.0.1` or `[::1]`). (Beta)
 - R5. Four kinds, each with one glyph, in this order: **Live** (production site, Worker, App Store or Play listing), **Preview** (PR preview, staging, TestFlight), **Dev** (a local dev server), **Tool** (repo, dashboards such as Cloudflare, App Store Connect, analytics). Rows group by kind in that order. No new design tokens. (Beta)
 - R6. A row shows glyph, name and the host only (`numbertrek.com`, `localhost:5173`). Tapping it opens the URL in a new tab. A long press or a ⋯ button offers Copy link, Edit and Remove. (Beta)
 - R7. A "Mac only" row on a phone says so in its line ("Opens on the Mac") instead of opening a page that can't load. (Beta)
@@ -47,7 +47,7 @@ What the reference lacks, and an operator needs, is places that keep running: a 
 
 ### 4.3 Where links come from (Beta: R9 to R12)
 
-- R9. **Arcadia's own links, never stored:** the project's GitHub repo (from the room's repository row), and for the Lab project its share address (`lab.json` `url`) and each open PR's preview. These show with a small "found" mark and can't be removed, only hidden. (Beta: repo; Lab rows Later if time is short)
+- R9. **Arcadia's own links, never stored:** the project's GitHub repo (from the room's repository row), and for the Lab project its share address (`lab.json` `url`) and its PR previews. A PR preview is listed only once the operator has pressed Preview on the Lab screen and that preview has pages: the hub lists what the Lab's preview step returned, and never makes a checkout itself. An open PR with no preview yet shows one row, "PR n · Preview on the Lab screen ›", and a preview that returned no pages shows "PR n · no experiment pages". These show with a small "found" mark and can't be removed, only hidden. (Beta: repo; Lab rows Later if time is short)
 - R10. **Operator links:** the Add form asks for name, URL and kind (kind guessed from the URL: `localhost` → Dev, `testflight.apple.com` or a `pr-`/`preview` host → Preview, `github.com` or a known dashboard host → Tool, else Live). (Beta)
 - R11. **By voice or chat:** a Rowan verb `add_link` (and `remove_link`) so "the PPN site is privatepracticenow.com" adds it. Like `rename_project`, it acts only on the operator's own words. (Beta)
 - R12. **Storage:** operator links live in the loop Project's settings (`settings.links`, at most 30), written through the existing `updateSettings` path. Not in the repo: nothing is written to the Mac's main checkout, and nothing private reaches a public repo. (Beta)
@@ -62,7 +62,7 @@ What the reference lacks, and an operator needs, is places that keep running: a 
 ### 4.5 The artifacts half (one Beta fix, the rest Later)
 
 - R17. Reports and designs (`.md` assets) preview in the Library's sheet as rendered Markdown. They are the most common output and today they don't open, which is the largest artifacts gap. This is already listed as unbuilt in the Library design. (Beta)
-- R18. Kind filters (Pictures, PRs, Designs, Reports, Links) as one segmented row. (Later. Revive at about 40 outputs in a project, the Library design's own trigger.)
+- R18. The Library design's kind filters (All, Pictures, PRs, Designs, Reports, Files), which are designed but not built yet. (Later. This spec defers them to after the beta. That is a new call made here, not a trigger from the Library design. Revive right after the beta, or sooner if a tester can't find an output.)
 - R19. Pin an output or a link to the top of the room. (Later. Revive when the operator asks for the same item twice in a week.)
 - R20. A portfolio-wide Library and "Where it runs" on Focus. (Later. Same trigger as the Library design §8.)
 
@@ -75,7 +75,7 @@ What the reference lacks, and an operator needs, is places that keep running: a 
 
 1. In Number Trek's room, Views › Library shows **Where it runs** with the GitHub repo already there.
 2. Saying "the Number Trek site is numbertrek.com" to Rowan adds a Live row; tapping it opens the site.
-3. Adding `http://localhost:5173` shows a Dev row that says "Opens on the Mac" on the phone.
+3. Adding `http://localhost:5173` (and, separately, `http://[::1]:5173`) shows a Dev row that says "Opens on the Mac" on the phone.
 4. The same links show and edit in the room's Settings › Where it runs.
 5. A worker's brief in that room lists the links.
 6. A `.md` report in the Library opens as rendered Markdown in the sheet.
