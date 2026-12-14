@@ -16,6 +16,7 @@ import { useAnnouncer } from "./announcer.tsx";
 import { plainText } from "../components/Markdown.tsx";
 import { replySentence } from "../voice/activity.ts";
 import { useHoldReload } from "./reloadHolds.ts";
+import { useVoice } from "../voice/VoiceProvider.tsx";
 
 export interface Pending {
   /** The operator's stored message, once the host confirms it. */
@@ -57,6 +58,10 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   const announcer = useAnnouncer();
   const people = useRead("personas", (s) => s.personas());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
+  // With voice on, a reply to the operator's own message is read aloud (and captioned) by the voice.
+  const voiceNow = useVoice();
+  const voice = useRef(voiceNow);
+  voice.current = voiceNow;
   const names = useRef({ people: people.data, portfolio: portfolio.data });
   names.current = { people: people.data, portfolio: portfolio.data };
   const announceReply = useCallback(
@@ -73,7 +78,15 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n"));
       // Only the message's own key: the sentence says its words, not its cards, so a card it raises
       // stays unclaimed and is still named aloud by the card announcer (Activity).
-      announcer.announce(`message:${m.id}`, replySentence(who, where, words));
+      const sentence = replySentence(who, where, words);
+      const v = voice.current;
+      if (v?.readBack && v.canSpeak) {
+        // Spoken by Arcadia, so the live region stays quiet and the reply isn't heard twice.
+        announcer.claim(`message:${m.id}`);
+        v.say(sentence, "done");
+        return;
+      }
+      announcer.announce(`message:${m.id}`, sentence);
     },
     [announcer]
   );

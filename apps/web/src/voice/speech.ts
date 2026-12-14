@@ -38,20 +38,29 @@ export function recognitionAvailable(): boolean {
 }
 
 export interface Listening {
+  /** Stops and keeps what was heard (the last results still arrive, then onEnd). */
   stop(): void;
+  /** Stops and drops what was heard; onEnd still follows. */
+  abort(): void;
 }
 
-/** One push-to-talk utterance. `onText` gets interim words, then the final ones once. */
+/**
+ * One push-to-talk utterance. `onText` gets interim words, then the final ones once.
+ * With `held`, listening lasts while the button is held (pauses don't end it):
+ * `onText` gets everything heard so far each time, never as final, and the
+ * caller sends the last words when listening ends.
+ */
 export function listenOnce(handlers: {
   onText: (text: string, final: boolean) => void;
   onEnd: () => void;
   onError: (message: string) => void;
+  held?: boolean;
 }): Listening | null {
   const Ctor = recognitionCtor();
   if (!Ctor) return null;
   const rec = new Ctor();
   rec.lang = navigator.language || "en-US";
-  rec.continuous = false;
+  rec.continuous = !!handlers.held;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
   let finalSent = false;
@@ -62,7 +71,9 @@ export function listenOnce(handlers: {
       text += e.results[i][0].transcript;
       if (e.results[i].isFinal) final = true;
     }
-    if (final && !finalSent) {
+    // Held, the results are phrases in order; some browsers start each with a space, some don't.
+    if (handlers.held) handlers.onText(Array.from(e.results, (r) => r[0].transcript.trim()).filter(Boolean).join(" "), false);
+    else if (final && !finalSent) {
       finalSent = true;
       handlers.onText(text.trim(), true);
     } else if (!final) handlers.onText(text.trim(), false);
@@ -84,7 +95,7 @@ export function listenOnce(handlers: {
     handlers.onError(error instanceof Error ? error.message : String(error));
     return null;
   }
-  return { stop: () => rec.stop() };
+  return { stop: () => rec.stop(), abort: () => rec.abort() };
 }
 
 export function speechAvailable(): boolean {

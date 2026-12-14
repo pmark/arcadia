@@ -35,6 +35,7 @@ Reading, summaries, navigation, "repeat", "help" and "stop" change nothing, so t
 | Pause, resume, seen, move message, new thread, undo | `VoiceProvider.tsx` | built, **act at once** with undo | **no**: they change things without a yes |
 | Pending "yes" | `VoiceProvider.tsx` | built, **never expires**, not re-checked | **no**: a stray "yes" minutes later still acts |
 | Talk trigger | Alt+V, the dock's Talk button | built, push-to-talk | **no** for hands-free: needs a hand on a key or the screen |
+| Push-to-talk message to the coordinator | the Talk button in every composer (`AskBox.tsx`, `holdToTalk.ts`) | built: hold to speak, let go to send; a tap, key press or VoiceOver double tap latches and the next press sends. The words are said back ("Sending to Rowan: …") as they go; like the Send button, it doesn't wait for yes. With voice on and read-aloud on, the reply is spoken (`talk.tsx`) | yes for talking to the coordinator; a message asks, it changes no record by itself |
 | Who speaks | the `readBack` setting; VoiceDock's polite live region speaks only when `readBack` is off | built | yes in mechanism; mislabelled for this use (§6) |
 | Earcons | `speech.ts` `earcon()` (heard, done, refused, notice) | built | yes; vibration is absent on iPhone Safari |
 | Start a plan, read a draft plan, ask for a new plan | — | **missing** | **no** |
