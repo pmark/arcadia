@@ -39,6 +39,9 @@ with a reason, the gaps, and a cheap observable test. Mark taste as taste.
 - With no reviewed guide, say so and give disclosed exploratory advice. Never
   refuse solely because no guide exists, and never claim expertise.
 
+To prove a UI design on phone and laptop, follow
+[references/design-screenshots.md](references/design-screenshots.md).
+
 Field guides live in [field-guides/](field-guides/). Their format is in
 [references/field-guide-format.md](references/field-guide-format.md). The field
 is a specialization; it never changes the record method.
