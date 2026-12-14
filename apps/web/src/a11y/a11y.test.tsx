@@ -81,7 +81,7 @@ async function key(k: string, opts: { shiftKey?: boolean; target?: Element } = {
 
 /**
  * Summary rows: one control that reads out a whole line of data (a project's
- * tile, a learning, a velocity line, the finished threads). axe's label-in-name
+ * tile, a learning, a velocity line, the finished threads, an output). axe's label-in-name
  * check treats every visible character as the label, so a count or arrow drawn
  * beside the title fails it. For these, `labelLeads` checks instead that the
  * name holds the row's title word for word, which is what "tap <title>" in
@@ -91,7 +91,8 @@ const SUMMARY_ROWS: [row: string, title: string][] = [
   ["a.tile", ".t-heading"],
   ["a.velocity-project", ".velocity-name"],
   ["button.learned-row", ".learned-text"],
-  [".room-shipped-row > button.thread-open", ".room-shipped-titles"]
+  [".room-shipped-row > button.thread-open", ".room-shipped-titles"],
+  ["a.output-row", ".output-name"]
 ];
 const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
