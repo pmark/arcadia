@@ -80,6 +80,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <p className="sr-only">{b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
         <span className="grow" />
+        <a className="t-small brief-link" href={href({ name: "brief" })}>
+          Today's brief ›
+        </a>
         <AsOf board={b} />
       </header>
 
@@ -290,7 +293,7 @@ function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; s
 /** Seen marks: Focus visible for 10 seconds tells the host the operator is looking, then every 5 minutes while it stays visible. */
 const SEEN_AFTER_MS = 10_000;
 const SEEN_EVERY_MS = 5 * 60_000;
-function useSeen() {
+export function useSeen() {
   const source = useSource();
   useEffect(() => {
     if (!source.seen) return;

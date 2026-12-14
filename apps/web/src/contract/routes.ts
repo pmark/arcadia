@@ -9,6 +9,7 @@ import { OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, TASK_WORKERS, type Operat
 type Params = Record<string, string>;
 
 const DIGEST_OFF = "This host can't keep the since-you-were-away digest yet; update the Arcadia checkout.";
+const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -30,6 +31,17 @@ function optStr(body: unknown, key: string, max = 4000): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string" || value.length > max) throw new OperatorError("invalid", `${key} is invalid`);
   return value;
+}
+
+/** An IANA time zone this runtime knows, such as America/Los_Angeles. */
+function validTimeZone(zone: string): boolean {
+  if (zone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function positiveInt(v: string | null): number | undefined {
@@ -252,6 +264,16 @@ export const ROUTES = {
     call: (s) => {
       if (!s.digest) throw new OperatorError("unavailable", DIGEST_OFF);
       return s.digest();
+    }
+  },
+  brief: {
+    method: "GET",
+    path: "/brief",
+    call: (s, _pr, q) => {
+      if (!s.brief) throw new OperatorError("unavailable", BRIEF_OFF);
+      const timeZone = q.get("tz") || undefined;
+      if (timeZone !== undefined && !validTimeZone(timeZone)) throw new OperatorError("invalid", "tz must be an IANA time zone");
+      return s.brief({ timeZone });
     }
   },
   seen: {
