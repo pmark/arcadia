@@ -550,7 +550,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             } catch {
               return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
             }
-            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; the operator is asked \"Start it?\" on a card, and nothing starts until they answer Start. Say so in one sentence.`;
+            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; the operator is asked "Start it?" on a card, and nothing starts until they answer Start. Say so in one sentence.`;
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             safeRecord({ ...attempt, outcome: "failed", reason });
