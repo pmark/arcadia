@@ -5229,3 +5229,19 @@ button.crew-persona {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Receipts under the operator's own messages (design/receipt.ts): Sent, Seen, Handed, Answered. */
+.receipt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: flex-end;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.receipt-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}

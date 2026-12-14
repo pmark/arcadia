@@ -6,6 +6,7 @@ import { moveRouted, newThreadFor, ROUTED_MORE_MS, type Moved } from "../client/
 import { Message, Streaming, type MarkOf } from "./Conversation.tsx";
 import type { Pending } from "../client/talk.tsx";
 import type { FullProject } from "./Project.tsx";
+import type { Receipt } from "../design/receipt.ts";
 
 /** How long a press is held before it opens Move and New. */
 const LONG_PRESS_MS = 500;
@@ -30,6 +31,7 @@ export function RoutedPair({
   coordinator,
   mark,
   replyMark,
+  receipt = null,
   onBusy,
   startMenu = "closed"
 }: {
@@ -44,6 +46,8 @@ export function RoutedPair({
   coordinator: PersonaId;
   mark: MarkOf | null;
   replyMark: MarkOf | null;
+  /** What has happened to the message so far (design/receipt.ts). */
+  receipt?: Receipt | null;
   /** True while a question or the menu waits on the operator: the pair doesn't fold then. */
   onBusy?: (busy: boolean) => void;
   /** The menu as first drawn (tests draw it open; a long-press or ··· opens it in use). */
@@ -118,7 +122,7 @@ export function RoutedPair({
         }}
       >
         <ol className="msgs" role="list">
-          <Message message={said} project={project} people={people} cards={cards} anchor={false} mark={mark} />
+          <Message message={said} project={project} people={people} cards={cards} anchor={false} mark={mark} receipt={receipt} coordinator={coordinator} />
           {reply && <Message message={reply} project={project} people={people} cards={cards} anchor={false} mark={replyMark} />}
           {pending && !pending.reply && pending.said?.id === said.id && <Streaming pending={pending} persona={coordinator} people={people} />}
         </ol>

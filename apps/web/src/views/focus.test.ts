@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { attentionWords, boardPick, focusOrder, stageFor } from "./Focus.tsx";
+import { attentionWords, boardPick, calmWords, focusOrder, stageFor } from "./Focus.tsx";
 import { isStepDone } from "../design/status.ts";
 
 const load = async () => {
@@ -47,5 +47,28 @@ describe("Focus Board, one focus", () => {
       const words = attentionWords(steps).join(" ");
       if (loud.length > 0) expect(words).toMatch(/needs you|failed/);
     }
+  });
+
+  it("is calm by default when no card needs the operator, but never while the cards are unread", async () => {
+    const { board, cards } = await load();
+    const pick = boardPick(board);
+    expect(stageFor(null, board, [], pick)).toEqual({ kind: "calm" });
+    // Notices and answered cards ask nothing.
+    const quiet = cards.map((c) => ({ ...c, options: [] }));
+    expect(stageFor(null, board, quiet, pick)).toEqual({ kind: "calm" });
+    expect(stageFor(null, board, [], pick, false).kind).toBe(pick ? "step" : "empty");
+    // A card that asks keeps the stage on the work, and a choice always wins.
+    expect(stageFor(null, board, cards, pick).kind).not.toBe("calm");
+    expect(stageFor({ kind: "step", id: pick!.code }, board, [], pick).kind).toBe("step");
+  });
+
+  it("says Nothing needs you plainly, with one line on what is moving", async () => {
+    const { board } = await load();
+    const words = calmWords(board, boardPick(board));
+    expect(words.sentence).toBe("Nothing needs you.");
+    expect(words.line).toMatch(/^(\d+ working on \d+ projects?\.|Nothing is running\.)/);
+    expect(words.line).not.toMatch(/\b0 /);
+    const idle = { ...board, killed: true, steps: board.steps.filter((s) => s.task?.status !== "running") };
+    expect(calmWords(idle, null).line).toMatch(/^Nothing is running\. The loop is off\./);
   });
 });
