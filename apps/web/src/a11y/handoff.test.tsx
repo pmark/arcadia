@@ -63,16 +63,20 @@ class TestEventSource {
 }
 
 type FocusEvent = Extract<SessionEvent, { kind: "focus" }>;
+type CaptionEvent = Extract<SessionEvent, { kind: "caption" }>;
 
 /** The other device: a raw stream that collects events, plain HTTP calls, and its own focus. */
 function otherDevice(device: string, role: "stage" | "remote") {
   const got: SessionEvent[] = [];
   const es = new TestEventSource(`/api/v1/session/stream?device=${device}&role=${role}`);
-  for (const kind of ["paired", "unpaired", "focus", "presence"]) es.addEventListener(kind, (e) => got.push(JSON.parse(e.data) as SessionEvent));
+  for (const kind of ["paired", "unpaired", "focus", "presence", "caption"]) es.addEventListener(kind, (e) => got.push(JSON.parse(e.data) as SessionEvent));
   const follows = () => got.filter((e): e is FocusEvent => e.kind === "focus" && e.follow && e.device === pairDeviceId());
   const focus = (hash: string, label: string, follow: boolean, held?: boolean) =>
     http("POST", "/session/events", { kind: "focus", device, role, focus: { hash, cardId: null, label }, follow, ...(held ? { held } : {}) });
-  return { got, follows, focus, close: () => es.close() };
+  const captions = () => got.filter((e): e is CaptionEvent => e.kind === "caption" && e.device === pairDeviceId());
+  const caption = (who: "heard" | "said", text: string, speak?: boolean) =>
+    http("POST", "/session/events", { kind: "caption", device, role, who, text, ...(speak ? { speak } : {}) });
+  return { got, follows, focus, captions, caption, close: () => es.close() };
 }
 
 async function http<T>(method: string, path: string, body?: unknown): Promise<{ status: number; json: T }> {
@@ -237,7 +241,7 @@ async function laptopPairedTo(phoneId: string) {
 /** The phone is the remote, with its main actions. */
 function expectRemote() {
   expect(window.location.hash).toBe("#/remote");
-  for (const name of ["Tap and talk", "What's new", "Read card", "Help", "Bring to phone ↓", "Focus", "Portfolio"]) expect(button(name), `the remote's ${name}`).toBeTruthy();
+  for (const name of ["Hold to talk", "What's new", "Read card", "Help", "Bring to phone ↓", "Focus", "Portfolio"]) expect(button(name), `the remote's ${name}`).toBeTruthy();
   expect(document.querySelector("section[aria-label='Show on the big screen']"), "the places the big screen can show").not.toBeNull();
 }
 
@@ -251,7 +255,7 @@ describe("show on big screen, and bring to phone", () => {
     await until(() => laptop.follows().length === 1, "the laptop to be sent the view");
     expect(laptop.follows()[0]).toMatchObject({ role: "remote", follow: true, focus: { hash: "#/p/ppn" } });
     expect(laptop.follows()[0].held).toBeUndefined();
-    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote");
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
     expectRemote();
 
     // The laptop now shows it, and says so on the session.
@@ -289,7 +293,7 @@ describe("show on big screen, and bring to phone", () => {
   it("the phone follows its laptop: the laptop's Bring to phone opens the view on the phone, Show here makes it the remote again", async () => {
     const laptop = await phonePairedTo("mac-c");
     // Once paired, the phone becomes the remote by itself, with its main actions.
-    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote on pairing");
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote on pairing");
     expectRemote();
     await laptop.focus("#/p/ppn", "Private Practice Now", true, true);
     await until(() => window.location.hash === "#/p/ppn", "the phone to open the laptop's view");
@@ -334,7 +338,7 @@ describe("show on big screen, and bring to phone", () => {
 
   it("on the remote, Bring to phone opens the view the laptop still holds for the phone", async () => {
     const laptop = await phonePairedTo("mac-d");
-    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote");
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
     // The laptop holds a view it gave the phone, and the phone has gone back to the remote on its own.
     await laptop.focus("#/p/ppn", "Private Practice Now", false, true);
     await until(() => !button("Bring to phone ↓")?.disabled && !!document.querySelector(".remote-status")?.textContent?.includes("Private Practice Now"), "Bring to phone to be offered");
@@ -346,7 +350,7 @@ describe("show on big screen, and bring to phone", () => {
 
   it("on the remote, Bring to phone refuses while the laptop hasn't said what it shows, and moves nothing", async () => {
     const laptop = await phonePairedTo("mac-e");
-    await until(() => window.location.hash === "#/remote" && !!button("Tap and talk"), "the phone to become the remote");
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
     expect(await talk("bring it to my phone")).toMatch(/^The big screen hasn't said what it shows yet/);
     await wait(100);
     expect(window.location.hash).toBe("#/remote");
@@ -370,4 +374,114 @@ describe("show on big screen, and bring to phone", () => {
     expect(button("Bring to phone")).toBeUndefined();
     expect(document.querySelector(".handoff-bar")).toBeNull();
   });
+});
+
+// ---------- the phone as the mic (two-screen §3.3 Sound, §3.4) ----------
+
+const pointer = (el: Element, type: "pointerdown" | "pointerup") =>
+  act(async () => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+    Object.assign(ev, { pointerId: 1, pointerType: "touch" });
+    el.dispatchEvent(ev);
+  });
+
+/** Push-to-talk on the remote: hold Talk, speak, let go. */
+async function holdAndSay(words: string) {
+  await until(() => !!button("Hold to talk"), "the Talk button");
+  const talkButton = button("Hold to talk")!;
+  await pointer(talkButton, "pointerdown");
+  const rec = FakeRecognition.last;
+  expect(rec, "the mic opens while Talk is held").not.toBeNull();
+  expect(talkButton.getAttribute("aria-pressed")).toBe("true");
+  FakeRecognition.last = null;
+  await act(async () => rec!.hear(words));
+  await wait(400);
+  await pointer(talkButton, "pointerup");
+}
+
+const radio = (name: string) =>
+  [...document.querySelectorAll<HTMLInputElement>(".remote-speak input[type=radio]")].find((r) => r.closest("label")?.textContent?.trim() === name);
+
+describe("the phone as the mic for the big screen", () => {
+  it("push-to-talk on the phone sends what it heard to the paired session, and a spoken go moves the laptop", async () => {
+    const laptop = await phonePairedTo("mac-mic-a");
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
+
+    const before = spoken.length;
+    await holdAndSay("show me private practice now");
+    await until(() => laptop.captions().some((c) => c.who === "heard"), "the laptop to hear what the phone heard");
+    expect(laptop.captions().find((c) => c.who === "heard")).toMatchObject({ role: "remote", text: "show me private practice now" });
+    await until(() => laptop.follows().length === 1, "the laptop to be sent the room");
+    expect(laptop.follows()[0]).toMatchObject({ role: "remote", follow: true, focus: { hash: "#/p/ppn", label: "Private Practice Now" } });
+    await until(() => spoken.length > before, "the phone's answer");
+    expect(spoken.slice(before).join(" ")).toMatch(/^Showing Private Practice Now on MacBook\./);
+    // The phone stays the remote: its mic and thumbs stay in hand.
+    expect(window.location.hash).toBe("#/remote");
+
+    // Commands about "here" mean the room on the big screen: open plans moves the laptop, not the phone.
+    await laptop.focus("#/p/ppn", "Private Practice Now", false);
+    await until(() => !!document.querySelector(".remote-status")?.textContent?.includes("On the big screen: Private Practice Now"), "the remote's status line");
+    await holdAndSay("open docs");
+    await until(() => laptop.follows().length === 2, "the laptop to be sent the tab");
+    expect(laptop.follows()[1].focus.hash).toBe("#/p/ppn/docs");
+    expect(window.location.hash).toBe("#/remote");
+    laptop.close();
+  }, 60_000);
+
+  it("replies are read aloud on the screen the operator chooses: the phone by default, the laptop when picked", async () => {
+    const laptop = await phonePairedTo("mac-mic-b");
+    await until(() => window.location.hash === "#/remote" && !!radio("This phone"), "the remote's choice of where replies are read");
+    expect(radio("This phone")!.checked, "the phone reads replies by default").toBe(true);
+
+    // On the phone: spoken here, and the laptop is only asked to caption it.
+    let before = spoken.length;
+    await holdAndSay("help");
+    await until(() => spoken.length > before, "the phone to read the reply");
+    await until(() => laptop.captions().some((c) => c.who === "said"), "the laptop's caption");
+    expect(laptop.captions().filter((c) => c.who === "said").every((c) => !c.speak), "the laptop isn't asked to speak").toBe(true);
+
+    // On the laptop: the phone stays quiet and asks the laptop to read it.
+    await act(async () => radio("MacBook")!.click());
+    expect(radio("MacBook")!.checked).toBe(true);
+    expect(localStorage.getItem("arcadia.speakOnStage"), "the choice is remembered on this phone").toBe("1");
+    const saidBefore = laptop.captions().length;
+    before = spoken.length;
+    await holdAndSay("what's new");
+    await until(() => laptop.captions().slice(saidBefore).some((c) => c.who === "said" && c.speak === true), "the laptop to be asked to read the reply");
+    await wait(200);
+    expect(spoken.length, "the phone itself says nothing").toBe(before);
+    const reply = laptop.captions().slice(saidBefore).find((c) => c.who === "said" && c.speak)!;
+    expect(reply.text).toMatch(/\S/);
+
+    // Back to the phone.
+    await act(async () => radio("This phone")!.click());
+    before = spoken.length;
+    await holdAndSay("help");
+    await until(() => spoken.length > before, "the phone to read the reply again");
+    laptop.close();
+  }, 60_000);
+
+  it("the phone reads replies itself while the chosen laptop isn't connected", async () => {
+    const laptop = await phonePairedTo("mac-mic-c");
+    await until(() => !!radio("MacBook"), "the choice");
+    await act(async () => radio("MacBook")!.click());
+    laptop.close();
+    await until(() => text().includes("MacBook isn't connected, so replies are read on this phone"), "the phone to say where replies go now");
+    const before = spoken.length;
+    await holdAndSay("help");
+    await until(() => spoken.length > before, "the phone to read the reply");
+  }, 60_000);
+
+  it("the laptop reads aloud a reply its paired phone sends it, and nothing from a device it isn't paired to", async () => {
+    const phone = await laptopPairedTo("phone-mic-a");
+    const stranger = otherDevice("phone-mic-stranger", "remote");
+    await stranger.caption("said", "Not yours to read.", true);
+    await phone.caption("said", "Captioned only.");
+    await phone.caption("said", "Showing Private Practice Now on MacBook.", true);
+    await until(() => spoken.includes("Showing Private Practice Now on MacBook."), "the laptop to read the phone's reply");
+    expect(spoken).not.toContain("Not yours to read.");
+    expect(spoken).not.toContain("Captioned only.");
+    stranger.close();
+    phone.close();
+  }, 60_000);
 });
