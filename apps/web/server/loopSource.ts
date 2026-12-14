@@ -53,6 +53,7 @@ import {
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
 import { composeDigest, markSeen, sinceOf } from "../src/design/digest.ts";
+import { briefSince, composeBrief } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
 import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
@@ -690,6 +691,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (since === null) return composeDigest([], [], null);
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
         return composeDigest(projects, guard(() => api.listCards({ open: true })), since);
+      }),
+    // The morning brief: read-only, composed on demand, so it is ready whenever the operator opens it.
+    // The greeting and clock times are in the operator's zone (sent by their device); the host's when absent.
+    brief: (opts) =>
+      Promise.resolve().then(() => {
+        const at = now();
+        const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
+        return composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
 

@@ -29,6 +29,7 @@ import {
   type VisitMarks
 } from "../contract/operator.ts";
 import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
+import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { withCards } from "../contract/conversation.ts";
@@ -565,6 +566,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       return wait({ slug, title: name });
     },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
+    brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {

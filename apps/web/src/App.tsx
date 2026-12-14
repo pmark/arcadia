@@ -26,6 +26,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { BriefView } from "./views/Brief.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -109,6 +110,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <Lab />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "brief" ? (
+              <BriefView />
             ) : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} />
             )}
@@ -504,6 +507,7 @@ function placeLabel(place: Place, portfolio: PortfolioT | null): string {
   if (place.name === "learned") return "what Arcadia has learned";
   if (place.name === "lab") return "the Lab";
   if (place.name === "velocity") return "the portfolio's velocity";
+  if (place.name === "brief") return "the morning brief";
   if (place.name === "board") return "the Focus Board";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;

@@ -313,6 +313,13 @@ function Voice({ children }: { children: ReactNode }) {
         }
         return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
       }
+      case "brief": {
+        // Reading changes nothing, so it never waits for a yes (docs/design/calm/README.md §3.6).
+        if (!source.brief) return say("This host can't compose the morning brief yet.", "refused");
+        const brief = await source.brief();
+        if (brief.needYou[0]) setFocusCardId(brief.needYou[0].id);
+        return say(brief.spoken + (brief.needYou.length ? " Say read the card to hear it." : ""));
+      }
       case "project-summary": {
         const slug = cmd.slug ?? currentSlug();
         if (!slug) return say("Which project? Say how is, then its name.", "refused");

@@ -798,6 +798,24 @@ export interface DigestRow {
   new: boolean;
 }
 
+/**
+ * The morning brief (docs/design/calm/README.md §3.6, src/design/brief.ts):
+ * what needs the operator and what happened since they last looked (or
+ * overnight). `spoken` is the headline and lines as one text, so the voice
+ * says exactly what the screen shows.
+ */
+export interface Brief {
+  /** When it was composed. */
+  at: string;
+  since: string;
+  headline: string;
+  lines: string[];
+  spoken: string;
+  needYou: DigestRow[];
+  merged: DigestRow[];
+  stuck: DigestRow[];
+}
+
 /** When the operator last looked at Focus, kept on the host so the phone and the laptop share it. */
 export interface VisitMarks {
   lastSeenAt: string | null;
@@ -975,6 +993,11 @@ export interface OperatorSource {
   changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
   /** The since-you-were-away digest (src/design/digest.ts). Optional, so an older host still serves the rest. */
   digest?(): Promise<Digest>;
+  /**
+   * The morning brief (src/design/brief.ts), composed on demand. Optional, so an older host still serves the rest.
+   * `timeZone` is the operator's device's IANA zone, so the greeting and clock times are theirs, not the host's.
+   */
+  brief?(opts?: { timeZone?: string }): Promise<Brief>;
   /** The operator is looking (Focus in the foreground); `ack` folds the digest away ("Got it"). */
   seen?(input?: { ack?: boolean }): Promise<VisitMarks>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
