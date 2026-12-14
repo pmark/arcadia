@@ -9,6 +9,7 @@ import type { Persona } from "../contract/operator.ts";
 import { OUTPUT_KIND_WORD, OUTPUTS_SHOWN, servedAsset, type Output, type OutputKind } from "../contract/outputs.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { safeHref } from "../design/links.ts";
+import { href } from "../client/router.ts";
 
 /** Where an output opens: its file in the workspace asset store, or its web link. Null when neither is safe or served. */
 export function outputHref(project: string, output: Output): string | null {
@@ -51,7 +52,11 @@ export function OutputsPart({ items, project, people }: { items: Output[]; proje
           </li>
         ))}
       </ul>
-      {more > 0 && <p className="outputs-more t-small">{more} more in the Library</p>}
+      {more > 0 && (
+        <a className="outputs-more t-small" href={href({ name: "project", slug: project, tab: "library", sheet: null })}>
+          {more} more in the Library
+        </a>
+      )}
     </section>
   );
 }

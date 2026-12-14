@@ -11,13 +11,13 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Output } from "../src/contract/outputs.ts";
+import type { LibraryItem, Output } from "../src/contract/outputs.ts";
 import { plainAssetKey } from "../src/contract/outputs.ts";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const LIBRARY_FILE = "library.jsonl";
 
-export type LibraryLine = Output & { message: string; thread?: string };
+export type LibraryLine = LibraryItem;
 
 export interface OutputLedger {
   /** Appends the outputs a message delivered; returns those that were new. */

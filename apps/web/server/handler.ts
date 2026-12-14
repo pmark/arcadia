@@ -23,6 +23,8 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
+import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
+import type { OutputLedger } from "./library.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -53,6 +55,8 @@ export interface OperatorHandlerOptions {
   learned?: LearnedStore;
   /** The Lab of quick experiments (lab.ts). Absent, GET /lab answers that it is off. */
   lab?: Lab;
+  /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
+  library?: Pick<OutputLedger, "read">;
   /** The Project that is Arcadia itself (its Learned view also shows Arcadia's problems). */
   selfSlug?: string;
 }
@@ -187,6 +191,13 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       }
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
+      const library = req.method === "GET" ? LIBRARY_ROUTE.exec(path) : null;
+      if (library) {
+        // The workspace asset store only: never git, never a model.
+        if (!opts.library) return send(res, 503, { error: "unavailable", message: "The Library is off on this host: it has no workspace asset store." });
+        const view: LibraryView = { items: newestFirst(opts.library.read(library[1])), at: new Date().toISOString() };
+        return send(res, 200, view);
+      }
       const picture = req.method === "GET" ? ARTIFACT_PATH.exec(path) : null;
       if (picture) return await sendArtifact(res, source, decodeURIComponent(picture[1]), decodeURIComponent(picture[2]));
       const hit = matchRoute(req.method ?? "GET", path);
