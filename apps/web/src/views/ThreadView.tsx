@@ -13,6 +13,7 @@ import { STATUS_WORD } from "../design/status.ts";
 import { EARLIER_EVENT, speakerOf, threadFold, threadGlyph } from "../design/thread.ts";
 import { Part } from "./Conversation.tsx";
 import type { FullProject } from "./Project.tsx";
+import { useSheetFocus } from "../components/useSheetFocus.ts";
 
 /**
  * One thread, opened over the room: the whole phone as a sheet, the right
@@ -51,11 +52,7 @@ export function ThreadView({
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   // Focus the thread when it opens; give focus back when it closes.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    return () => opener?.focus?.();
-  }, [t.key]);
+  useSheetFocus(ref, t.key);
   useEffect(() => {
     setEarlier(false);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && closeRef.current();

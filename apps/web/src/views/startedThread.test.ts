@@ -58,7 +58,8 @@ describe("a thread created by Rowan's work", () => {
     expect(first).toMatch(/aria-label="Ellis\b/);
     // Its live state: the task is running.
     expect(first).toMatch(/<svg class="glyph sz-xs" data-status="working"/);
-    expect(first).toMatch(/aria-label="Task: [^"]*, Ellis, Working, [^"]*unseen"/);
+    // The row reads what it shows first (title, age), then kind, who and state.
+    expect(first).toMatch(new RegExp(`aria-label="${TITLE}, [^"]*ago\\. Task, Ellis, Working, [^"]*unseen"`));
   });
 
   it("tapping it opens the thread, its messages and the composer scoped there", async () => {

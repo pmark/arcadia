@@ -76,7 +76,10 @@ export function Remote() {
 
   return (
     <div className="remote stack-group">
+      {/* The place's name for screen readers; the header shows Remote as the current place. */}
+      <h1 className="sr-only">Remote</h1>
       <section className="panel stack remote-talk" aria-label="Talk">
+        <h2 className="sr-only">Talk</h2>
         <p className="remote-status t-small" role="status">
           <StatusGlyph status={connection.status} size="sm" />
           <span className="clip-line" aria-hidden="true">
@@ -102,6 +105,8 @@ export function Remote() {
       </section>
 
       <section className="stack" aria-label="Card">
+        {/* Heading levels in order (the card's own question is an h3), and a rotor stop. */}
+        <h2 className="sr-only">Card</h2>
         {card ? (
           <>
             <div className="spread panel remote-pager">

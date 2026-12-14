@@ -31,6 +31,8 @@ export function Portfolio() {
 
   return (
     <div className="stack-group">
+      {/* The place's name for screen readers; the header already shows Projects as the current place. */}
+      <h1 className="sr-only">Projects</h1>
       <Stale read={portfolio} />
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
@@ -74,9 +76,9 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   const n = cards.length;
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
-      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`${n} ${n === 1 ? "card needs" : "cards need"} you. Answer them on Focus.`}>
+      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
-        <span className="t-heading grow">Needs you</span>
+        <span className="t-heading grow">Needs you</span>{" "}
         <span className="count" aria-hidden="true">{n}</span>
         <span className="chevron" aria-hidden="true" />
       </a>

@@ -235,7 +235,7 @@ Never retry the denied write in the unchanged sandbox, disable restrictions, gue
 
 ## Lint or tests fail in an agent worktree but not in CI
 
-keys: lint, worktree, bridge, node_modules, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api
+keys: lint, worktree, bridge, node_modules, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
 
 Bridge dependencies with the script, never with a hand-made symlink:
 
@@ -249,6 +249,25 @@ errors ("`Message` is an error type", "assertion is unnecessary") and those
 app tests fail to load, even in files you changed. The script skips a tree
 whose target already exists, so rerunning it is safe. CI does a clean install
 and is the source of truth.
+
+A **new** dependency isn't in the bridged tree, and `pnpm add` there fails
+with EPERM (and must not write into the main checkout's `node_modules/.pnpm`).
+Update only the manifest and lockfile, then put the packages on disk outside
+the repository:
+
+```sh
+pnpm add -D -w <pkg> --lockfile-only          # registry.npmjs.org; may EPERM after writing the lock
+# add the same specifier to package.json by hand if it didn't land, then check:
+pnpm install --lockfile-only --frozen-lockfile
+cd "$TMPDIR/deps" && npm install --cache "$TMPDIR/npmcache" <pkg>@<locked version>
+ln -s "$TMPDIR/deps/node_modules/<pkg>" <worktree>/node_modules/<pkg>
+```
+
+`// @vitest-environment jsdom` still fails there ("Cannot find package
+'jsdom'"): Vitest resolves an environment from its own real path in the main
+checkout. The operator app's accessibility suite builds its DOM in
+`apps/web/src/a11y/dom.ts` instead, which resolves from the test's own path.
+Run it with `pnpm exec vitest run apps/web/src/a11y`.
 
 When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint
