@@ -527,6 +527,8 @@ export interface Brand {
   tintAlpha?: number;
   /** A single emoji or an inline SVG path (24x24 viewBox, one colour). */
   mark: { kind: "emoji"; value: string } | { kind: "path"; d: string };
+  /** The room's sky (docs/design/themes/README.md), a name from design/rooms.ts; omit for the Mars sol. */
+  sky?: string;
 }
 
 export interface Portfolio {

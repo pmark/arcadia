@@ -1,0 +1,27 @@
+{
+  "$description": "Arcadia's room in Arcadia (docs/design/themes/README.md). Copy to the Project's docs/design/theme.json with marks/arcadia.svg beside it. Accent and tint are tokens; mark, name and sky are brand metadata (DESIGN.md §4).",
+  "$extensions": {
+    "com.arcadia.brand": {
+      "scope": "project",
+      "mark": "marks/arcadia.svg",
+      "name": "Arcadia",
+      "sky": "mars-sol"
+    }
+  },
+  "color": {
+    "$type": "color",
+    "brand": {
+      "accent": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.7686,
+            0.2471,
+            0.0863
+          ],
+          "hex": "#c43f16"
+        }
+      }
+    }
+  }
+}
