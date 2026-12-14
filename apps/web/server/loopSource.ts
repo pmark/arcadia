@@ -64,6 +64,7 @@ import { safePath } from "./safePath.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { checkThreadKey, foldMarks, noMarks, threadVerbs, withThreads } from "../src/contract/threads.ts";
 import { ThreadStore } from "./threads.ts";
+import { foundLinks } from "./places.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
 export { safePath };
@@ -350,7 +351,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     project: (slug) =>
       Promise.resolve().then(() => {
         const p = project(slug);
-        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p) };
+        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title) };
       }),
 
     personas: () =>

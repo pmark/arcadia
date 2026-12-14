@@ -5344,6 +5344,43 @@ button.crew-persona {
 .output-preview-none {
   color: var(--color-ink-secondary);
 }
+.output-markdown {
+  max-height: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Where it runs (components/Places.tsx): a project's links atop its Library and in Settings. Ink only. ---------- */
+.places {
+  align-items: stretch;
+  padding-bottom: var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+}
+.place-row {
+  text-decoration: none;
+}
+.place-edit {
+  gap: var(--space-gap-related);
+  align-items: center;
+}
+.places-add {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.places-kinds {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.places-kind {
+  min-height: var(--size-target-min);
+  align-items: center;
+  cursor: pointer;
+}
+.places-more {
+  align-self: flex-start;
+}
 .output-facts {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -14,6 +14,7 @@
  */
 import type { LearnedMark } from "./learned.ts";
 import type { Output } from "./outputs.ts";
+import type { FoundLink, PlaceLink } from "./places.ts";
 import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
@@ -43,6 +44,8 @@ export interface LoopSettings {
   instructions?: string;
   /** Which channels the project's cards ping through; unset follows the portfolio. */
   push?: RoomPush;
+  /** The operator's links to where the project runs (contract/places.ts); unset is none. */
+  links?: PlaceLink[];
 }
 
 /** Mirrors src/loop/types.ts PUSH_CHANNELS. */
@@ -53,7 +56,7 @@ export type RoomPush = "follow" | "quiet" | PushChannel[];
 export const INSTRUCTIONS_MAX = 2_000;
 
 /** What a project's Settings view may change in one save (LoopApi.updateSettings). */
-export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push"] as const;
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links"] as const;
 export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
 
 /** A room's look, changed from its Settings (LoopApi.setTheme): one accent and one emoji mark (empty: the name's first letter). */
@@ -372,6 +375,8 @@ export interface LoopProject {
   /** Repo-relative path of the docs index, normally docs/INDEX.md. */
   memoryIndex: string;
   settings: LoopSettings;
+  /** Links Arcadia found itself (its GitHub repo, the Lab's share address); never stored. Absent from older hosts. */
+  found?: FoundLink[];
   modules: LoopModule[];
   proposals: LoopProposal[];
   plans: LoopPlan[];

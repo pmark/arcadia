@@ -20,6 +20,7 @@ import { Scope } from "../components/Scope.tsx";
 import { useSource, useWrite } from "../client/data.tsx";
 import { fieldDomId, portfolioSettingsHref, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
 import type { FullProject } from "./Project.tsx";
+import { PlacesEditor, placesWords } from "../components/Places.tsx";
 
 /** How long Undo stays on a row after a save (DESIGN.md §6.7). */
 export const UNDO_MS = 5_000;
@@ -31,7 +32,8 @@ export const ROW_LABEL: Record<RoomRow, string> = {
   review: "Review skill",
   push: "Push channels",
   caps: "Autopilot caps",
-  look: "Look"
+  look: "Look",
+  links: "Where it runs"
 };
 
 const CHANNEL_WORD: Record<PushChannel, string> = { ntfy: "ntfy", pushover: "Pushover", discord: "Discord" };
@@ -59,6 +61,8 @@ export function rowLine(row: RoomRow, p: FullProject): { value: string; source: 
       return { value: capsWords(s), source: "set" };
     case "look":
       return p.brand ? { value: lookWords(lookOf(p.brand)), source: "set" } : { value: "Arcadia's own look: no theme yet", source: "follows" };
+    case "links":
+      return { value: placesWords(p), source: s.links?.length ? "set" : "follows" };
   }
 }
 
@@ -228,6 +232,8 @@ function RowEditor({ row, project, onSaved }: { row: RoomRow; project: FullProje
       return <CapsEditor project={project} onSaved={onSaved} />;
     case "look":
       return <LookEditor project={project} onSaved={onSaved} />;
+    case "links":
+      return <PlacesEditor project={project} onSaved={onSaved} />;
   }
 }
 

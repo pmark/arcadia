@@ -194,7 +194,15 @@ function numbertrek(): LoopProject {
     title: "NumberTrek",
     repoPath: "~/Dev/numbertrek",
     memoryIndex: "docs/INDEX.md",
-    settings: settings(),
+    settings: {
+      ...settings(),
+      links: [
+        { kind: "live", name: "NumberTrek site", url: "https://numbertrek.com/" },
+        { kind: "preview", name: "TestFlight build", url: "https://testflight.apple.com/join/EXAMPLE1" },
+        { kind: "dev", name: "Vite dev server", url: "http://localhost:5173/" }
+      ]
+    },
+    found: [{ kind: "tool", name: "GitHub repository", url: "https://github.com/example/numbertrek", found: true }],
     modules: [
       { id: "game", title: "Game" },
       { id: "store", title: "App Store" }

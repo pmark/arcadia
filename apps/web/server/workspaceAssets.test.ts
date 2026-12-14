@@ -14,6 +14,7 @@ function store() {
   mkdirSync(join(assets, "arcadia", "design", "x"), { recursive: true });
   writeFileSync(join(assets, "arcadia", "design", "x", "1-shot.png"), "PNGDATA");
   writeFileSync(join(assets, "arcadia", "design", "x", "notes.txt"), "text");
+  writeFileSync(join(assets, "arcadia", "design", "x", "README.md"), "# Look\n<script>alert(1)</script>");
   writeFileSync(join(root, "secret.png"), "SECRET");
   symlinkSync(join(root, "secret.png"), join(assets, "arcadia", "design", "x", "link.png"));
   mkdirSync(join(assets, "other"), { recursive: true });
@@ -35,6 +36,12 @@ function get(port: number, path: string, host?: string) {
 }
 
 describe("workspace assets", () => {
+  it("serves a Markdown report as plain text, which a browser shows and never runs", () => {
+    const found = workspaceAssetReader(store()).read("arcadia", "design/x/README.md");
+    expect(found?.type).toBe("text/plain; charset=utf-8");
+    expect(found?.bytes.toString()).toContain("# Look");
+  });
+
   it("reads only plain media files inside the store", () => {
     const reader = workspaceAssetReader(store());
     expect(reader.read("arcadia", "design/x/1-shot.png")?.bytes.toString()).toBe("PNGDATA");

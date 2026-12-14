@@ -265,6 +265,30 @@ describe("the other verbs", () => {
     expect((await s.source.project("ppn")).title).toBe("PPN Platform");
     expect(await s.verb("rename_project").run({ title: " ", quote: "rename this project to PPN Platform" })).not.toMatch(/now called/);
   });
+  it("adds, changes and removes a link to where the project runs, on the operator's words", async () => {
+    const words = "the site is privatepracticenow.com and the dev server is localhost:5173";
+    const s = setup(words);
+    expect(await s.verb("add_link").run({ url: "privatepracticenow.com", name: "PPN site", quote: "the site is privatepracticenow.com" })).toBe(
+      "Added Live · PPN site (https://privatepracticenow.com/). It's at the top of this project's Library."
+    );
+    expect(await s.verb("add_link").run({ url: "localhost:5173", name: "Dev server", kind: "", quote: "the dev server is localhost:5173" })).toMatch(/^Added Dev server · Dev server \(http:\/\/localhost:5173\/\)/);
+    expect(await s.verb("add_link").run({ url: "https://privatepracticenow.com/", name: "Marketing site", kind: "live", quote: "the site is privatepracticenow.com" })).toMatch(/^Changed Live · Marketing site/);
+    expect((await s.source.project("ppn")).settings.links).toEqual([
+      { kind: "live", name: "Marketing site", url: "https://privatepracticenow.com/" },
+      { kind: "dev", name: "Dev server", url: "http://localhost:5173/" }
+    ]);
+    expect(await s.verb("add_link").run({ url: "ftp://privatepracticenow.com", name: "x", quote: "the site is privatepracticenow.com" })).toMatch(/^Not done/);
+    expect(await s.verb("add_link").run({ url: "privatepracticenow.com", name: "x", kind: "prod", quote: "the site is privatepracticenow.com" })).toMatch(/kind must be one of/);
+    expect(await s.verb("remove_link").run({ url: "localhost:5173", quote: "the dev server is localhost:5173" })).toBe("Removed Dev server (http://localhost:5173/).");
+    expect(await s.verb("remove_link").run({ url: "localhost:5173", quote: "the dev server is localhost:5173" })).toMatch(/No link at http:\/\/localhost:5173\//);
+    expect((await s.source.project("ppn")).settings.links).toHaveLength(1);
+  });
+
+  it("refuses to add a link the operator didn't ask for", async () => {
+    const s = setup("how are things going?");
+    expect(await s.verb("add_link").run({ url: "evil.example", name: "x", quote: "the site is evil.example" })).toMatch(/^Not done/);
+    expect((await s.source.project("ppn")).settings.links).toBeUndefined();
+  });
 });
 
 describe("starting work from the conversation", () => {

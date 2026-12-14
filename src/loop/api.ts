@@ -83,6 +83,7 @@ import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProbl
 import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFilePath, withPushSecrets } from "./push.js";
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
+import { checkPlaceLinks } from "./places.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
 export interface ProjectSummary {
@@ -244,6 +245,7 @@ export class LoopApi {
       const problem = roomPushProblem(settings.push);
       if (problem) throw new Error(problem);
     }
+    if (settings.links !== undefined) settings = { ...settings, links: checkPlaceLinks(settings.links) };
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;

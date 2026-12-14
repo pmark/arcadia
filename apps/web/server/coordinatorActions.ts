@@ -28,6 +28,7 @@ import { execFile } from "node:child_process";
 import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
+import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -698,6 +699,52 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           if (typeof title !== "string" || !title.trim()) throw new Error("title must be the new name.");
           const renamed = await opts.source.renameProject(turn.slug, title);
           return { done: `Renamed. This project is now called “${renamed.title}”.`, noteText: `Renamed the project to “${renamed.title}”` };
+        })
+      },
+      {
+        name: "add_link",
+        description:
+          "Add one link to where this project runs (shown at the top of its Library and given to every worker), or change the name or kind of a link already listed at that address, when the operator's latest message names the address. kind: live (the production site, app or store listing), preview (a PR preview, staging, TestFlight), dev (a dev server on the Mac, like http://localhost:5173), tool (repo, dashboard, analytics). Listing a link deploys nothing.",
+        params: {
+          url: { type: "string", description: "The address as the operator gave it; a bare host like numbertrek.com is fine." },
+          name: { type: "string", description: "A short name for it, like 'Number Trek site' (at most 80 characters)." },
+          kind: { type: "string", optional: true, description: "live, preview, dev or tool. Leave it out to guess from the address." },
+          quote: QUOTE
+        },
+        run: gated("add_link", async ({ url, name, kind }) => {
+          if (typeof url !== "string" || !url.trim()) throw new Error("url must be the address.");
+          if (typeof name !== "string" || !name.trim()) throw new Error("name must be a short name for the link.");
+          const named = typeof kind === "string" && kind.trim() ? kind.trim().toLowerCase() : undefined;
+          if (named !== undefined && !(PLACE_KINDS as readonly string[]).includes(named)) throw new Error(`kind must be one of ${PLACE_KINDS.join(", ")}.`);
+          if (!opts.source.updateSettings) throw new Error("This host's loop can't save links yet; update the Arcadia checkout.");
+          const address = placeUrl(withScheme(url));
+          const link: PlaceLink = { kind: (named as PlaceKind | undefined) ?? guessKind(address), name: name.replace(/\s+/g, " ").trim(), url: address };
+          const own = (await opts.source.project(turn.slug)).settings.links ?? [];
+          const had = own.some((l) => l.url === address);
+          const links = had ? own.map((l) => (l.url === address ? link : l)) : [...own, link];
+          await opts.source.updateSettings(turn.slug, { links });
+          const words = `${PLACE_KIND_WORD[link.kind]} · ${link.name} (${address})`;
+          return { done: `${had ? "Changed" : "Added"} ${words}. It's at the top of this project's Library.`, noteText: `${had ? "Changed" : "Added"} the link ${words}` };
+        })
+      },
+      {
+        name: "remove_link",
+        description: "Remove one of this project's links (where it runs) when the operator's latest message asks for it. Links Arcadia found itself, like the GitHub repository, can't be removed.",
+        params: { url: { type: "string", description: "The address of the link to remove, as listed." }, quote: QUOTE },
+        run: gated("remove_link", async ({ url }) => {
+          if (typeof url !== "string" || !url.trim()) throw new Error("url must be the address of the link to remove.");
+          if (!opts.source.updateSettings) throw new Error("This host's loop can't change links yet; update the Arcadia checkout.");
+          const own = (await opts.source.project(turn.slug)).settings.links ?? [];
+          let address: string;
+          try {
+            address = placeUrl(withScheme(url));
+          } catch {
+            address = url.trim();
+          }
+          const gone = own.find((l) => l.url === address);
+          if (!gone) throw new Error(`No link at ${address}. The links are: ${own.map((l) => l.url).join(", ") || "none"}.`);
+          await opts.source.updateSettings(turn.slug, { links: own.filter((l) => l !== gone) });
+          return { done: `Removed ${gone.name} (${gone.url}).`, noteText: `Removed the link ${gone.name}` };
         })
       },
       {
