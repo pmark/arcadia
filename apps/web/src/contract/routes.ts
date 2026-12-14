@@ -33,6 +33,17 @@ function optStr(body: unknown, key: string, max = 4000): string | undefined {
   return value;
 }
 
+/** An IANA time zone this runtime knows, such as America/Los_Angeles. */
+function validTimeZone(zone: string): boolean {
+  if (zone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function positiveInt(v: string | null): number | undefined {
   if (v === null || v === "") return undefined;
   const n = Number(v);
@@ -258,9 +269,11 @@ export const ROUTES = {
   brief: {
     method: "GET",
     path: "/brief",
-    call: (s) => {
+    call: (s, _pr, q) => {
       if (!s.brief) throw new OperatorError("unavailable", BRIEF_OFF);
-      return s.brief();
+      const timeZone = q.get("tz") || undefined;
+      if (timeZone !== undefined && !validTimeZone(timeZone)) throw new OperatorError("invalid", "tz must be an IANA time zone");
+      return s.brief({ timeZone });
     }
   },
   seen: {

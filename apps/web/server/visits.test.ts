@@ -15,6 +15,7 @@ import { createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { VisitStore, visitsPath } from "./visits.ts";
 import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
 import { needsYouNow } from "../src/design/attention.ts";
+import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
 
 /** The read side of a LoopApi over the fixtures, with one task merged at a known time. */
 function fakeLoop(mergedAt: string): LoopApiLike {
@@ -106,6 +107,37 @@ describe("the morning brief over HTTP", () => {
       expect(brief.spoken).toBe([brief.headline, ...brief.lines].join(" "));
       // Reading it changes nothing: the last look is the host's, moved only by seen.
       expect(new VisitStore(file).read().lastSeenAt).toBe("2026-12-14T06:30:00.000Z");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("greets and tells the time in the operator's zone, sent by their device, not the host's", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-brief-"));
+    const file = visitsPath(join(dir, "operators"));
+    new VisitStore(file).write({ lastSeenAt: "2026-12-14T06:30:00.000Z", digestSince: null });
+    // 15:30 UTC is 7:30 AM in Los Angeles and 3:30 PM in London.
+    const clock = new Date("2026-12-14T15:30:00.000Z");
+    const handle = createOperatorHandler(
+      createLoopSource(fakeLoop("2026-12-14T10:00:00.000Z"), { conversationsDir: join(dir, "conversations"), visitsFile: file, now: () => clock })
+    );
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const phone = createHttpSource(base);
+      const pacific = await phone.brief!({ timeZone: "America/Los_Angeles" });
+      expect(pacific.headline).toMatch(/^Good morning\. /);
+      expect(pacific.lines[0]).toMatch(/^Since yesterday 10:30 PM: /);
+      const london = await phone.brief!({ timeZone: "Europe/London" });
+      expect(london.headline).toMatch(/^Good afternoon\. /);
+      expect(london.lines[0]).toMatch(/^Since 6:30 AM: /);
+      // With no zone given, the client sends this device's own.
+      const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      expect((await phone.brief!()).headline).toBe((await phone.brief!({ timeZone: device })).headline);
+      // An unknown zone is refused, not silently read as the host's.
+      const bad = await fetch(`${base}${OPERATOR_API_PREFIX}/brief?tz=Mars%2FOlympus`);
+      expect(bad.status).toBe(400);
     } finally {
       server.close();
     }

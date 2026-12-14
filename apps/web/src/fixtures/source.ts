@@ -537,7 +537,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       return wait({ slug, title: name });
     },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
-    brief: () => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()))),
+    brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
     loopSwitch: () => wait(switchView()),
     setLoop: (on) => {

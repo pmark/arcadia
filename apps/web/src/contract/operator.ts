@@ -991,8 +991,11 @@ export interface OperatorSource {
   changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
   /** The since-you-were-away digest (src/design/digest.ts). Optional, so an older host still serves the rest. */
   digest?(): Promise<Digest>;
-  /** The morning brief (src/design/brief.ts), composed on demand. Optional, so an older host still serves the rest. */
-  brief?(): Promise<Brief>;
+  /**
+   * The morning brief (src/design/brief.ts), composed on demand. Optional, so an older host still serves the rest.
+   * `timeZone` is the operator's device's IANA zone, so the greeting and clock times are theirs, not the host's.
+   */
+  brief?(opts?: { timeZone?: string }): Promise<Brief>;
   /** The operator is looking (Focus in the foreground); `ack` folds the digest away ("Got it"). */
   seen?(input?: { ack?: boolean }): Promise<VisitMarks>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */

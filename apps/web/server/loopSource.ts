@@ -681,11 +681,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return composeDigest(projects, guard(() => api.listCards({ open: true })), since);
       }),
     // The morning brief: read-only, composed on demand, so it is ready whenever the operator opens it.
-    brief: () =>
+    // The greeting and clock times are in the operator's zone (sent by their device); the host's when absent.
+    brief: (opts) =>
       Promise.resolve().then(() => {
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        return composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at);
+        return composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
 
