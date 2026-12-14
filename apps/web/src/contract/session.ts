@@ -49,8 +49,12 @@ export type SessionInput =
    * sent with follow by either side of a pair it is "Bring to phone"; without follow it is the held stage's own state.
    */
   | { kind: "focus"; device: string; role: SessionRole; focus: Focus; follow: boolean; held?: boolean }
-  /** What a device heard or said aloud, so every screen can caption it. */
-  | { kind: "caption"; device: string; role: SessionRole; who: "heard" | "said"; text: string }
+  /**
+   * What a device heard or said aloud, so every screen can caption it.
+   * speak: true, only on a "said" line from a paired phone, asks its big screen to read the line aloud:
+   * the operator chose to hear replies there (docs/design/two-screen/README.md §3.3 Sound).
+   */
+  | { kind: "caption"; device: string; role: SessionRole; who: "heard" | "said"; text: string; speak?: boolean }
   /** This device just changed something through the operator API; the others re-read now instead of at their next poll. */
   | { kind: "changed"; device: string; role: SessionRole };
 
@@ -161,7 +165,7 @@ export function checkSessionInput(body: unknown): SessionInput | string {
   if (b.kind === "caption") {
     if (b.who !== "heard" && b.who !== "said") return "who must be heard or said";
     if (typeof b.text !== "string" || !b.text.trim() || b.text.length > 1000) return "text is invalid";
-    return { kind: "caption", device: b.device, role: b.role, who: b.who, text: b.text };
+    return { kind: "caption", device: b.device, role: b.role, who: b.who, text: b.text, ...(b.speak === true && b.who === "said" ? { speak: true } : {}) };
   }
   if (b.kind === "changed") return { kind: "changed", device: b.device, role: b.role };
   return "kind must be focus, caption or changed";

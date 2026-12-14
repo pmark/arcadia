@@ -1785,6 +1785,27 @@ main[data-labs] {
 .remote-places {
   grid-template-columns: 1fr;
 }
+/* Where replies are read aloud: two large radio targets. */
+.remote-speak {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-group);
+}
+.remote-speak legend {
+  padding: 0;
+  margin-bottom: var(--space-gap-tight);
+  color: var(--color-ink-muted);
+}
+.remote-speak label {
+  min-height: var(--size-target-min);
+  align-items: center;
+}
+.remote-speak p {
+  flex-basis: 100%;
+}
 .remote-place {
   width: 100%;
   justify-content: flex-start;

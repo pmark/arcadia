@@ -36,7 +36,8 @@ export interface SessionCtx {
   onEvent: (fn: (ev: FocusEvent | CaptionEvent) => void) => () => void;
   /** held: the view is on the phone and the big screen holds (client/handoff.ts). */
   publishFocus: (focus: Focus, follow: boolean, held?: boolean) => void;
-  publishCaption: (who: "heard" | "said", text: string) => void;
+  /** speak: a paired phone asks its big screen to read this "said" line aloud (contract/session.ts). */
+  publishCaption: (who: "heard" | "said", text: string, speak?: boolean) => void;
 }
 
 const Ctx = createContext<SessionCtx | null>(null);
@@ -143,7 +144,7 @@ export function SessionProvider({ enabled, role, device, children }: { enabled: 
       return () => listeners.current.delete(fn);
     },
     publishFocus: (focus, follow, held) => post({ kind: "focus", device: me, role, focus, follow, ...(held ? { held: true } : {}) }),
-    publishCaption: (who, text) => post({ kind: "caption", device: me, role, who, text })
+    publishCaption: (who, text, speak) => post({ kind: "caption", device: me, role, who, text, ...(speak ? { speak: true } : {}) })
   };
   return <Ctx.Provider value={enabled ? value : null}>{children}</Ctx.Provider>;
 }

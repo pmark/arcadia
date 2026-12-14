@@ -21,12 +21,13 @@ import { readThreads } from "../client/threads.ts";
 import { EARLIER_EVENT, matchThread, threadOfCard } from "../design/thread.ts";
 import { notifyWrote, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
-import { go, usePlace, type Place } from "../client/router.ts";
+import { go, href, parse as parsePlace, usePlace, type Place } from "../client/router.ts";
 import { openCompanion } from "../client/talk.tsx";
 import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
 import { pref, setPref } from "../client/labs.ts";
 import { useSession } from "../client/session.tsx";
-import { useHandoff } from "../client/handoff.ts";
+import { placeLabel, useHandoff } from "../client/handoff.ts";
+import { rememberedPairs } from "../client/pairing.ts";
 import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
 import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { startRefusal } from "../design/plans.ts";
@@ -75,6 +76,20 @@ export interface VoiceCtx {
   say: (text: string, tone?: Earcon) => void;
   /** For the remote's buttons and the switcher. */
   exec: (command: Command) => Promise<void>;
+  /**
+   * Push-to-talk turns from a held button (voice/holdToTalk.ts): beginTurn when the mic opens,
+   * endTurn with the words heard, or null when it heard none (silence drops a waiting change).
+   */
+  beginTurn: () => void;
+  endTurn: (words: string | null) => void;
+  /**
+   * On a paired phone: the operator's choice of the screen that reads replies aloud
+   * (docs/design/two-screen/README.md §3.3 Sound). "stage" is kept while the big screen is away,
+   * but replies are read on the phone until it is back; `repliesOn` says where they are read now.
+   */
+  speakOn: "phone" | "stage";
+  setSpeakOn: (on: "phone" | "stage") => void;
+  repliesOn: "phone" | "stage";
 }
 
 const Ctx = createContext<VoiceCtx | null>(null);
@@ -123,6 +138,7 @@ function Voice({ children }: { children: ReactNode }) {
   const [working, setWorking] = useState(false);
   const [readBack, setReadBackState] = useState(() => pref("readBack", true));
   const [sounds, setSoundsState] = useState(() => pref("sounds", true));
+  const [speakOn, setSpeakOnState] = useState<"phone" | "stage">(() => (pref("speakOnStage", false) ? "stage" : "phone"));
   const [captions, setCaptions] = useState<Caption[]>([]);
   // Screen readers hear Arcadia through the app's one live region, queued behind anything else being announced.
   const announcer = useAnnouncer();
@@ -143,6 +159,13 @@ function Voice({ children }: { children: ReactNode }) {
   readBackRef.current = readBack;
   const soundsRef = useRef(sounds);
   soundsRef.current = sounds;
+  // A paired phone with its big screen here: replies are read aloud where the operator chose.
+  const stageHere = handoff.side === "remote" && !!session?.live && session.connected && !!handoff.other && session.devices.some((d) => d.id === handoff.other!.device);
+  const repliesOn: "phone" | "stage" = speakOn === "stage" && stageHere ? "stage" : "phone";
+  const repliesOnRef = useRef(repliesOn);
+  repliesOnRef.current = repliesOn;
+  const handoffRef = useRef(handoff);
+  handoffRef.current = handoff;
 
   const setPending = (p: Pending | null) => {
     if (yesTimer.current) clearTimeout(yesTimer.current);
@@ -164,11 +187,13 @@ function Voice({ children }: { children: ReactNode }) {
     (text: string, tone?: Earcon): Promise<void> => {
       lastSpoken.current = text;
       addCaption("arcadia", text);
+      // Read aloud on the big screen the operator chose: the phone stays quiet and asks it to (two-screen §3.3).
+      const onStage = readBackRef.current && repliesOnRef.current === "stage";
       // When Arcadia speaks itself, the live region stays quiet, so nothing is said twice.
-      if (!readBackRef.current) announcer.say(text);
-      session?.publishCaption("said", text);
+      if (!readBackRef.current || onStage) announcer.say(text);
+      session?.publishCaption("said", text, onStage);
       if (tone) earcon(tone, soundsRef.current);
-      return readBackRef.current ? speak(text, setSpeaking) : Promise.resolve();
+      return readBackRef.current && !onStage ? speak(text, setSpeaking) : Promise.resolve();
     },
     [addCaption, session, announcer]
   );
@@ -201,12 +226,39 @@ function Voice({ children }: { children: ReactNode }) {
     return session.onEvent((ev) => {
       if (ev.kind !== "caption") return;
       addCaption(ev.role === "remote" ? "phone" : "screen", ev.who === "heard" ? `“${ev.text}”` : ev.text);
+      // The big screen reads a reply aloud when its own paired phone asks: the operator chose to hear it here.
+      if (ev.speak && ev.who === "said" && rememberedPairs().some((p) => p.stage.device === session.me && p.remote.device === ev.device)) {
+        void speak(ev.text, setSpeaking);
+      }
     });
   }, [session, addCaption]);
 
   const projects = () => portfolio.data?.projects ?? [];
+  const placeLabelOf = (p: Place) => placeLabel(p, portfolio.data ?? null);
   const titleOf = (slug: string) => projects().find((p) => p.slug === slug)?.title ?? slug;
-  const currentSlug = () => (placeRef.current.name === "project" ? placeRef.current.slug : null);
+  /**
+   * The place commands are about. On a paired phone that is the remote, it is what the big screen shows:
+   * "open plans" or "tell Rowan" there mean the room on the stage (two-screen §3.4).
+   */
+  const contextPlace = (): Place => {
+    const h = handoffRef.current;
+    if (placeRef.current.name === "remote" && h.side === "remote" && h.stageView) return parsePlace(h.stageView.hash);
+    return placeRef.current;
+  };
+  const currentSlug = () => {
+    const p = contextPlace();
+    return p.name === "project" ? p.slug : null;
+  };
+  /**
+   * On a paired phone that is the remote, a spoken "go" moves the big screen and the phone stays the
+   * remote (two-screen §3.4 Go). Returns the big screen's name when it was sent, null to go here.
+   */
+  const goOnStage = (to: Place, label: string): string | null => {
+    const h = handoffRef.current;
+    if (placeRef.current.name !== "remote" || h.side !== "remote" || h.viewOn !== "stage" || !h.other || !session?.live) return null;
+    session.publishFocus({ hash: href(to), cardId: null, label }, true);
+    return h.other.name;
+  };
 
   /** Open questions, this room's first, in the order the screen shows them. */
   const openCards = async (): Promise<DecisionCard[]> => {
@@ -230,7 +282,7 @@ function Voice({ children }: { children: ReactNode }) {
 
   /** The thread open on screen (its own address, or a card's), with its summary. */
   const openThread = async (): Promise<{ slug: string; thread: ThreadSummary | null; key: string } | null> => {
-    const p = placeRef.current;
+    const p = contextPlace();
     if (p.name !== "project" || (p.sheet?.kind !== "thread" && p.sheet?.kind !== "card")) return null;
     const threads = await threadsOf(p.slug);
     const key = p.sheet.kind === "thread" ? p.sheet.id : threadOfCard(p.sheet.id, threads, (await source.cards({ project: p.slug })).find((c) => c.id === p.sheet!.id)?.taskId);
@@ -436,9 +488,10 @@ function Voice({ children }: { children: ReactNode }) {
       case "go": {
         const t = cmd.target;
         if (t.kind === "portfolio") {
-          go({ name: "portfolio" });
+          const stage = goOnStage({ name: "portfolio" }, "the portfolio");
+          if (!stage) go({ name: "portfolio" });
           const [p, list] = await Promise.all([source.portfolio(), openCards()]);
-          return say(`Portfolio. ${portfolioSummary(p, list)}`);
+          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, list)}`);
         }
         if (t.kind === "remote") {
           go({ name: "remote" });
@@ -449,12 +502,19 @@ function Voice({ children }: { children: ReactNode }) {
           return say("New project. First, pick the folder that holds it. You can type or paste its path.");
         }
         if (t.kind === "project") {
-          go({ name: "project", slug: t.slug, tab: "map", sheet: null });
+          const room: Place = { name: "project", slug: t.slug, tab: "map", sheet: null };
+          const stage = goOnStage(room, titleOf(t.slug));
+          if (!stage) go(room);
           const [p, cards] = await Promise.all([source.project(t.slug), source.cards({ project: t.slug, open: true })]);
-          return say(projectSentence(p, cards.filter(asking).length));
+          return say(`${stage ? `Showing ${titleOf(t.slug)} on ${stage}. ` : ""}${projectSentence(p, cards.filter(asking).length)}`);
         }
         const slug = currentSlug();
         if (!slug) return say("Open a project first.", "refused");
+        if (t.tab !== "talk") {
+          const tab: Place = { name: "project", slug, tab: t.tab, sheet: null };
+          const stage = goOnStage(tab, placeLabelOf(tab));
+          if (stage) return say(`Showing ${placeLabelOf(tab)} on ${stage}.`);
+        }
         if (t.tab === "talk") window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
         else {
           go({ name: "project", slug, tab: t.tab, sheet: null });
@@ -569,6 +629,25 @@ function Voice({ children }: { children: ReactNode }) {
     }
   };
 
+  /** A push-to-talk turn opens: a waiting change doesn't lapse while the operator answers. */
+  const beginTurn = () => {
+    stopSpeaking();
+    if (yesTimer.current) clearTimeout(yesTimer.current);
+    yesTimer.current = null;
+  };
+  /** A push-to-talk turn ends: its words run like any spoken command; none is silence. */
+  const endTurn = (words: string | null) => {
+    if (words?.trim()) {
+      // A turn that didn't settle a waiting change starts its window again.
+      void run(words, true).then(() => pendingRef.current && !yesTimer.current && armYes(pendingRef.current));
+      return;
+    }
+    if (pendingRef.current) {
+      setPending(null);
+      say("Nothing heard, so nothing changed.", "refused");
+    } else say("I didn't hear anything.", "refused");
+  };
+
   const run = async (text: string, spoken = false) => {
     const words = text.trim();
     if (!words) return;
@@ -676,7 +755,15 @@ function Voice({ children }: { children: ReactNode }) {
     confirm: () => execGuarded({ kind: "confirm" }),
     cancel: () => void execGuarded({ kind: "cancel" }),
     say,
-    exec: execGuarded
+    exec: execGuarded,
+    beginTurn,
+    endTurn,
+    speakOn,
+    setSpeakOn: (on) => {
+      setSpeakOnState(on);
+      setPref("speakOnStage", on === "stage");
+    },
+    repliesOn
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
