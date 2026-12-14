@@ -26,15 +26,18 @@ describe("Announcer", () => {
     expect(shown).toEqual(["Rowan replied in PPN: Done."]);
   });
 
-  it("skips an announcement when any of its keys was heard (a message raising a card already announced)", () => {
+  it("still announces a message whose card was heard first; only the message's own key decides", () => {
     const { a, shown } = region();
-    a.announce("card:c1", "New card in PPN: Pick the icon.");
-    expect(a.announce(["message:m2", "card:c1"], "New message from Rowan in PPN: Asks: Pick the icon")).toBe(false);
-    // ...and the other way round: the message claims its card, so the card isn't announced after it.
+    // Activity hears the card first (cards are read before the conversation)...
+    expect(a.claim("card:c1")).toBe(true);
+    // ...and the reply carrying words plus that card is still heard, once.
+    expect(a.announce(messageKeys({ id: "m2", parts: [{ kind: "text", text: "Done." }, { kind: "card", cardId: "c1" }] }), "Rowan replied in PPN: Done.")).toBe(true);
+    expect(a.announce(["message:m2", "card:c1"], "New message from Rowan in PPN: Done.")).toBe(false);
+    // The other way round: the message claims its card, so the card isn't announced after it.
     a.announce(["message:m3", "card:c2"], "New message from Rowan in PPN: Asks: Name it");
     expect(a.claim("card:c2")).toBe(false);
     vi.runAllTimers();
-    expect(shown).toEqual(["New card in PPN: Pick the icon.", "New message from Rowan in PPN: Asks: Name it"]);
+    expect(shown).toEqual(["Rowan replied in PPN: Done.", "New message from Rowan in PPN: Asks: Name it"]);
   });
 
   it("never interrupts: the next sentence waits until the one showing has had time to be said", () => {

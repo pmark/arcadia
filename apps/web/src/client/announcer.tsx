@@ -8,7 +8,8 @@
  * - Once: each announcement carries keys (`message:<id>`, `card:<id>`). A key
  *   already announced is never announced again, whichever part of the app
  *   noticed it first, so a reply streamed here and the same message landing
- *   in the companion are heard once.
+ *   in the companion are heard once. The first key decides; a message's card
+ *   keys only ride along, so a card heard first never silences the message.
  * - No interrupting: one sentence shows at a time, for about as long as it
  *   takes to say; the next waits in a queue. Streaming text never reaches
  *   the region, only the finished reply.
@@ -58,13 +59,17 @@ export class Announcer {
   ) {}
 
   /**
-   * Claims keys for one announcement. False when any was claimed before
-   * (it was heard already); otherwise every key is now claimed.
+   * Claims keys for one announcement. The first key is the announcement's
+   * own: false when it was claimed before (it was heard already). The rest
+   * ride along: they are claimed too, so what they name isn't heard again
+   * later, but one heard before doesn't silence this announcement (a reply
+   * with words and a card already announced is still heard for its words).
    */
   claim(keys: string | string[]): boolean {
     const all = typeof keys === "string" ? [keys] : keys;
-    if (all.some((k) => this.claimed.has(k))) return false;
+    if (all.length === 0 || this.claimed.has(all[0]!)) return false;
     for (const k of all) {
+      if (this.claimed.has(k)) continue;
       this.claimed.add(k);
       if (this.claimed.size > KEYS_KEPT) this.claimed.delete(this.claimed.values().next().value!);
     }
