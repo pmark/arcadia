@@ -137,7 +137,7 @@ describe("the since-you-were-away digest", () => {
 
   /** The fixtures, with the operator last seen four hours before the fixtures' now. */
   const awaySource = () => createFixtureSource({ now: () => FIXTURE_NOW, visits: { lastSeenAt: new Date(Date.parse(FIXTURE_NOW) - 4 * 3_600_000).toISOString(), digestSince: null } });
-  const click = (el: Element | null | undefined) => act(() => void (el as HTMLElement).click());
+  const click = (el: Element | null | undefined) => act(async () => { (el as HTMLElement).click(); });
 
   it("counts merged, stuck and needs-you since the last visit, and expands to one row per item", async () => {
     const source = awaySource();
