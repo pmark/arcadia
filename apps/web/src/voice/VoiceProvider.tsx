@@ -27,7 +27,7 @@ import { HELP_SENTENCE, parse, resolveOption, type Command } from "./grammar.ts"
 import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
-import { messageKeys, useAnnouncer } from "../client/announcer.tsx";
+import { useAnnouncer } from "../client/announcer.tsx";
 
 export interface Caption {
   id: number;
@@ -209,7 +209,8 @@ function Voice({ children }: { children: ReactNode }) {
       if (ev.kind === "reply") {
         reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
         // Spoken (or announced) just below as the result; the companion mustn't announce it again.
-        announcer.claim(messageKeys(ev.message));
+        // Only its words are spoken, so its cards stay unclaimed for the card announcer to name.
+        announcer.claim(`message:${ev.message.id}`);
       }
       if (ev.kind === "error") throw new Error(ev.message);
     }

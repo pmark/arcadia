@@ -12,8 +12,9 @@ import type { CoordinatorEvent } from "../contract/coordinator.ts";
 
 // The live coordinator, played by the fixtures: the turn stores the operator's words
 // (the fixture source adds its reply), then streams that reply in pieces before the stored one.
-// With `raise` set, the reply only raises a card with that question, as a coordinator's ask does.
-const live = vi.hoisted(() => ({ source: null as OperatorSource | null, raise: null as string | null }));
+// With `raise` set, the reply only raises a card with that question, as a coordinator's ask does;
+// with `keepWords` too, the reply keeps its words and carries the card after them.
+const live = vi.hoisted(() => ({ source: null as OperatorSource | null, raise: null as string | null, keepWords: false }));
 vi.mock("../client/coordinator.ts", () => ({
   coordinatorStatus: () => Promise.resolve({ live: true, persona: "rowan" }),
   useCoordinatorStatus: () => ({ live: true, persona: "rowan" }),
@@ -24,7 +25,8 @@ vi.mock("../client/coordinator.ts", () => ({
     yield { kind: "tool", name: "Read" };
     const stored = (await s.conversation(slug)).at(-1)!;
     const raised = live.raise ? await s.raiseCard(slug, { question: live.raise, body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] }) : null;
-    const reply = raised ? { ...stored, parts: [{ kind: "card" as const, cardId: raised.card.id }] } : stored;
+    const card = raised ? { kind: "card" as const, cardId: raised.card.id } : null;
+    const reply = card ? { ...stored, parts: live.keepWords ? [...stored.parts, card] : [card] } : stored;
     const words = reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("");
     for (const piece of [words.slice(0, 6), words.slice(6, 20), words.slice(20)]) {
       await new Promise((r) => setTimeout(r, 30));
@@ -49,6 +51,7 @@ afterEach(() => {
   root = null;
   viewport.phone = false;
   live.raise = null;
+  live.keepWords = false;
   document.body.innerHTML = "";
   localStorage.clear();
 });
@@ -219,5 +222,47 @@ describe("live announcements", () => {
     await until(() => heard.some((t) => t.includes("Ship the landing page")), heard);
     await wait(MIN_HOLD_MS * 2);
     expect(heard.filter((t) => /replied|Ship the landing page/.test(t)), heard.join(" | ")).toEqual(["New card in Private Practice Now: Ship the landing page."]);
+  }, 60_000);
+
+  it("hears both the words of a reply that raises a card and the card itself, each once", async () => {
+    window.location.hash = "#/";
+    const source = createFixtureSource();
+    live.source = source;
+    live.raise = "Pick the launch day";
+    live.keepWords = true;
+    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    function Sender() {
+      send = useTalk().send;
+      return null;
+    }
+    function Cards() {
+      useCardsHook();
+      return null;
+    }
+    function Corner() {
+      const portfolio = useRead("portfolio", (s) => s.portfolio());
+      return <Companion portfolio={portfolio.data ?? null} />;
+    }
+    const { useCardAnnouncements: useCardsHook } = await import("../components/Activity.tsx");
+    await mount(
+      <SourceProvider source={source} pollMs={60}>
+        <AnnouncerProvider>
+          <TalkProvider>
+            <Sender />
+            <Cards />
+            <Corner />
+          </TalkProvider>
+        </AnnouncerProvider>
+      </SourceProvider>
+    );
+    const heard = listen();
+
+    await act(async () => void (await send!("ppn", "When do we launch?")));
+    await until(() => heard.some((t) => t.includes("Pick the launch day")) && heard.some((t) => t.includes("Noted.")), heard);
+    await wait(MIN_HOLD_MS * 3);
+    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
+      "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    ]);
+    expect(heard.filter((t) => t.includes("Pick the launch day")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Pick the launch day."]);
   }, 60_000);
 });
