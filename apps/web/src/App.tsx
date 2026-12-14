@@ -5,7 +5,8 @@ import { useRead } from "./client/data.tsx";
 import { href, usePlace, type Place } from "./client/router.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
 import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
-import { ActivityTicker } from "./components/Activity.tsx";
+import { ActivityTicker, useCardAnnouncements } from "./components/Activity.tsx";
+import { AnnouncerProvider } from "./client/announcer.tsx";
 import { openSwitcher, SearchGlyph, Switcher } from "./components/Switcher.tsx";
 import { usePhone } from "./client/ui.ts";
 import { useMenu } from "./components/useMenu.ts";
@@ -40,13 +41,15 @@ import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 export function App({ labs = false }: { labs?: boolean }) {
   const place = usePlace();
   return (
-    <SessionProvider enabled={labs} role={place.name === "remote" ? "remote" : "stage"}>
-      <VoiceProvider enabled={labs}>
-        <TalkProvider>
-          <Shell labs={labs} />
-        </TalkProvider>
-      </VoiceProvider>
-    </SessionProvider>
+    <AnnouncerProvider>
+      <SessionProvider enabled={labs} role={place.name === "remote" ? "remote" : "stage"}>
+        <VoiceProvider enabled={labs}>
+          <TalkProvider>
+            <Shell labs={labs} />
+          </TalkProvider>
+        </VoiceProvider>
+      </SessionProvider>
+    </AnnouncerProvider>
   );
 }
 
@@ -64,6 +67,8 @@ function Shell({ labs }: { labs: boolean }) {
   const zenFull = useZenFull();
   // A link to one step or card opens that place, with the way back to calm in the header.
   const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
+  useCardAnnouncements();
 
   return (
     <>

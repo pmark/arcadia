@@ -29,6 +29,7 @@ import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
+import { messageKeys, useAnnouncer } from "../client/announcer.tsx";
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -175,6 +176,39 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   const asks = (cards.data ?? []).filter(asking).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cardTitle = (id: string) => cards.data?.find((c) => c.id === id)?.title;
 
+  // Every coordinator message that lands is heard once, wherever the operator is
+  // (a reply the live turn already announced is skipped by its key). A Project's
+  // thread first read counts as heard, so opening the app starts quiet.
+  const announcer = useAnnouncer();
+  const heard = useRef(new Map<string, Set<string>>());
+  const said = useRef({ crew, name, titleOf, cardTitle });
+  said.current = { crew, name, titleOf, cardTitle };
+  useEffect(() => {
+    if (!data) return;
+    const landed: { slug: string; message: ConversationMessage }[] = [];
+    for (const [s, msgs] of Object.entries(data)) {
+      const ids = msgs.filter((m) => m.from.kind === "persona").map((m) => m.id);
+      const known = heard.current.get(s);
+      if (!known) {
+        heard.current.set(s, new Set(ids));
+        continue;
+      }
+      for (const m of msgs) if (m.from.kind === "persona" && !known.has(m.id)) landed.push({ slug: s, message: m });
+      ids.forEach((id) => known.add(id));
+    }
+    const { crew: people, name: coordinatorName, titleOf: title, cardTitle: card } = said.current;
+    for (const { slug: s, message } of landed.sort((a, b) => a.message.at.localeCompare(b.message.at))) {
+      // A message that only raises a card is heard as the card itself (useCardAnnouncements), not as a message.
+      if (!message.parts.some((p) => p.kind === "text" && p.text.trim()) && message.parts.some((p) => p.kind === "card")) {
+        announcer.claim(`message:${message.id}`);
+        continue;
+      }
+      const from = message.from;
+      const who = (from.kind === "persona" && people.find((p) => p.id === from.persona)?.name) || coordinatorName;
+      announcer.announce(messageKeys(message), `New message from ${who} in ${title(s)}: ${plainText(messageWords(message, card))}`);
+    }
+  }, [data, announcer]);
+
   // One peek when a message lands while folded.
   const [peek, setPeek] = useState<{ slug: string; message: ConversationMessage } | null>(null);
   const lastNewest = useRef<string | null>(null);
@@ -257,10 +291,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
 
   return (
     <div className="companion">
-      {/* A polite announcement of what lands, for screen readers; the peek is its picture. */}
-      <p className="sr-only" role="status" aria-live="polite">
-        {peek ? `New message from ${name} in ${titleOf(peek.slug)}: ${plainText(messageWords(peek.message, cardTitle))}` : ""}
-      </p>
+      {/* What lands is announced through the app's one live region (client/announcer.tsx); the peek is its picture. */}
       {peek && !open && (
         <button type="button" className="companion-peek" onClick={() => show(true, peek.slug)} aria-hidden="true" tabIndex={-1}>
           <span className="t-label">

@@ -165,7 +165,9 @@ function Exchange({ slug, since, onSaid, people }: { slug: string; since: string
   const shown = (thread.data ?? []).filter((m) => since && m.at >= since && m.id !== turn?.said?.id && m.id !== turn?.reply?.id);
   if (!shown.length && !turn) return null;
   return (
-    <ol className="companion-thread" aria-label="This exchange" aria-live="polite">
+    // Not a live region: the reply streams in word by word, and only the finished
+    // reply is announced, once, by the app's announcer (client/announcer.tsx).
+    <ol className="companion-thread" aria-label="This exchange">
       {shown.map((m) => (
         <Line key={m.id} message={m} people={people} />
       ))}

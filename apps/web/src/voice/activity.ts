@@ -35,8 +35,7 @@ export function diffActivity(prev: Snapshot | null, next: Snapshot, at = new Dat
   for (const card of next.open) {
     if (before.has(card.id)) continue;
     const status: Status = card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
-    const lead = card.kind === "failed" ? "Failed" : card.kind === "done" ? "Done" : "New card";
-    out.push({ id: id(), at, status, text: `${lead} in ${title(card.project)}: ${card.title}`, project: card.project, cardId: card.id });
+    out.push({ id: id(), at, status, text: `${cardLead(card)} in ${title(card.project)}: ${card.title}`, project: card.project, cardId: card.id });
   }
   const after = new Set(next.open.map((c) => c.id));
   const answered = prev.open.filter((c) => !after.has(c.id));
@@ -73,4 +72,31 @@ export function coalesce(events: ActivityEvent[]): string {
   const cards = events.filter((e) => e.status === "attention").length;
   const lead = cards ? `${cards} new ${cards === 1 ? "card" : "cards"}. ` : "";
   return `${lead}${events.length} updates. Latest: ${events[events.length - 1].text}.`;
+}
+
+/** A card's lead word, the same on the activity list and in the live region. */
+function cardLead(card: Pick<DecisionCard, "kind">): string {
+  return card.kind === "failed" ? "Failed" : card.kind === "done" ? "Done" : "New card";
+}
+
+/**
+ * New open cards as one sentence for the live region, newest last. Up to
+ * three are each named; more are counted, with the newest named.
+ */
+export function newCardsSentence(cards: Pick<DecisionCard, "kind" | "title" | "project">[], titleOf: (slug: string) => string): string {
+  if (cards.length === 0) return "";
+  const one = (c: (typeof cards)[number]) => `${cardLead(c)} in ${titleOf(c.project)}: ${c.title}`;
+  if (cards.length <= 3) return cards.map(one).join(". ") + ".";
+  return `${cards.length} new cards. Latest: ${one(cards[cards.length - 1])}.`;
+}
+
+/** Longest reply read out whole; the rest stays on screen (as the voice's own read-back does). */
+export const REPLY_WORDS_MAX = 600;
+
+/** A finished reply as the live region says it: who, where, and the words (already plain text). */
+export function replySentence(who: string, project: string, words: string): string {
+  const w = words.trim();
+  if (!w) return `${who} replied in ${project}.`;
+  const short = w.length > REPLY_WORDS_MAX ? `${w.slice(0, REPLY_WORDS_MAX).replace(/\s\S*$/, "")}. The rest is on screen.` : w;
+  return `${who} replied in ${project}: ${short}`;
 }
