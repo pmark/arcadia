@@ -185,7 +185,7 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
         return value ? [{ term: f.term, value }] : [];
       })
     : [];
-  const words = zenWords(plain ? plain.sentence : card.title, projects);
+  const words = zenWords(plain ? plain.sentence : card.title, projects) ?? (isStartCard(card) ? startFallback(card, projects) : null);
   const safeId = plain?.safe.optionId ?? null;
   const safe = card.options.find((o) => o.id === safeId) ?? null;
   const labelsPlain = card.options.every((o) => zenWords(o.label, projects) !== null);
@@ -221,6 +221,17 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
     confirm: plain?.tier === "always-ask",
     exact
   };
+}
+
+/**
+ * A "Start it?" card whose plan title would leak (a slug, a persona name,
+ * loop jargon) still asks in plain words, so the operator can start the plan
+ * from Zen: its choices are always Zen's own "Start it" and "Not now".
+ */
+function startFallback(card: Pick<DecisionCard, "project">, projects: readonly Pick<ProjectSummary, "slug" | "title">[]): string {
+  const project = projects.find((p) => p.slug === card.project);
+  const name = project ? zenWords(project.title, projects) : null;
+  return name ? `Start the plan you asked for in ${name}?` : "Start the plan you asked for?";
 }
 
 /** The body's first line, when it is short enough to stand under the sentence; else "". */

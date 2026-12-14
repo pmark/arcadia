@@ -275,6 +275,45 @@ describe("start a plan (§4.4 to §4.8, §5.3)", () => {
   });
 });
 
+describe("a Start it? ask whose plan title would leak", () => {
+  const start = (title: string, project = "number-trek") =>
+    card("s1", {
+      project,
+      questionKey: "momentum:asked:plan-9",
+      title: `Start "${title}"?`,
+      body: "1 step. The first: Wire the worker into the repo.",
+      options: [
+        { id: "start-all", label: "Start it", consequence: `"${title}" is approved and its first step starts on the next tick.` },
+        { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }
+      ],
+      recommended: "start-all"
+    });
+
+  it.each(["Teach the worker to retry", "Clean up the repo", "Hand it to Rowan", "Rename number-trek", "Fix plan-3 ids"])("still offers Start in plain words: %s", (title) => {
+    const view = zenAskView(start(title), projects);
+    expect(view.sentence).toBe("Start the plan you asked for in Number Trek?");
+    expect(view.line).toBe("");
+    expect(view.lookCloser).toBe(false);
+    expect(view.big.map((b) => [b.optionId, b.label, b.suggested])).toEqual([
+      ["start-all", "Start it", true],
+      ["later", "Not now", false]
+    ]);
+    for (const said of [view.sentence, view.line, ...view.big.map((b) => b.label)]) expect(said === "" || zenWords(said, projects) !== null).toBe(true);
+    expect(zenResult(start(title), view.big[0], trek, projects)).toBe("Started. The builder takes the first step next.");
+  });
+
+  it("leaves out a project name that would leak too", () => {
+    const leaky = project("ops-x", "Worker ops");
+    expect(zenAskView(start("Hand it to Rowan", "ops-x"), [leaky]).sentence).toBe("Start the plan you asked for?");
+  });
+
+  it("an ordinary ask whose words leak still offers no one-tap answer", () => {
+    const view = zenAskView(card("o1", { title: "Let Rowan merge?", options: allowDeny, recommended: "allow" }), projects);
+    expect(view.sentence).toBe(ZEN_UNEXPLAINED);
+    expect(view.big).toEqual([]);
+  });
+});
+
 describe("hear status (§4.1, §5.4)", () => {
   const now = new Date(2026, 11, 13, 15, 0);
   const morning = new Date(2026, 11, 13, 8, 0);
