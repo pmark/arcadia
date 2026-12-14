@@ -10,6 +10,8 @@
 
 - [The eyes-free loop](eyes-free-loop/README.md): Iris's design for running the loop by voice, hands-free or with VoiceOver and eyes closed: hearing what needs you, answering a card, starting a plan and adding a task, each with its read-back and spoken yes; the yes contract (expiry, re-check, one pending), talk triggers without a wake word, earcon twins, build slices and the riskiest assumption (design, 2026-12-13; nothing built).
 
+- [Zen Mode as a complete layer](zen/README.md): Iris's design for Zen as a child-simple layer: every screen is one plain sentence, at most two big buttons and a quiet way back. It covers four walks, all without leaving Zen: see what needs you, answer it, start a plan ("Start something", then the draft comes back as a "Start it?" ask) and hear status ("Tell me"). It adds a plain-words guard with fallbacks, a table showing every Zen action uses an existing call and gate, and build slices (design, 2026-12-13; the calm home and one-at-a-time asks are built).
+
 - [Arcadia Design skill](../../.agents/skills/arcadia-design/SKILL.md) — the method for design help and large module designs, with its [record format](../../.agents/skills/arcadia-design/references/record-format.md). Sustained designs live here as `docs/design/<slug>/`. [Revision 8](agent-naming-and-design-help/arcadia-design-revision-8.md) records how it was filled in.
 
 - [Agent insignia and generation prompts](arcadia-agent-insignia-prompts.md) — Astra’s proposed visual language for identities, roles, skills and Behaviors, with reusable prompts and validation limits.
