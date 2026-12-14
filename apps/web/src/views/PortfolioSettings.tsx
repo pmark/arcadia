@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { DIGEST_MAX_MINUTES, type OperatorSource, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
+import { WayPanel } from "../components/WayPanel.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
@@ -173,6 +174,7 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
           );
         })}
       </ul>
+      <WayPanel />
       <p className="t-small">Each project's own settings (name, standing instructions, caps) are in its Views › Settings.</p>
     </section>
   );

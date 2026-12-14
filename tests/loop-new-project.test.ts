@@ -83,9 +83,15 @@ describe("new project: making it", () => {
       "Saved its colour and mark in docs/design/theme.json.",
       "Registered Kite Club with Arcadia.",
       "Started its memory index, docs/INDEX.md.",
+      "Set it up with the Arcadia Way (AGENTS.md, CLAUDE.md, CONSTITUTION.md and the agent guidance in docs/).",
       "Put it on the Focus Board."
     ]);
     expect(existsSync(path.join(folder, ".git"))).toBe(true);
+    // The Way files are in, and the one Way check (CLI and app alike) calls it current.
+    for (const file of ["AGENTS.md", "CLAUDE.md", "CONSTITUTION.md", "docs/agent-guidance/index.json"]) expect(existsSync(path.join(folder, file))).toBe(true);
+    const way = loop.wayStatus();
+    expect(way.projects).toEqual([expect.objectContaining({ projectId: "kite-club", projectName: "Kite Club", repoPath: folder, status: "current", arcadiaSource: false })]);
+    expect(way.totals).toEqual({ projects: 1, current: 1, stale: 0, unknown: 0 });
     expect(execFileSync("git", ["-C", folder, "remote", "get-url", "origin"], { encoding: "utf8" }).trim()).toBe("https://github.com/octocat/kite-club.git");
     const theme = JSON.parse(readFileSync(path.join(folder, "docs/design/theme.json"), "utf8"));
     expect(theme.color.brand.accent.$value.hex).toBe("#2f8f8a");

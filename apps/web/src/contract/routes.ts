@@ -49,6 +49,7 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
   return out;
 }
 
+const WAY_OFF = "This host's loop can't check the Arcadia Way yet; update the Arcadia checkout.";
 const PORTFOLIO_OFF = "This host's loop can't change shared settings from the app yet; update the Arcadia checkout.";
 
 /** One portfolio Settings row's save: known fields only, each of its own type. The loop's own checks (URLs, topic, keys) still run. */
@@ -462,6 +463,14 @@ export const ROUTES = {
     call: (s, _pr, _q, b) => {
       if (!s.updatePortfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OFF);
       return s.updatePortfolioSettings(checkPortfolioPatch(b));
+    }
+  },
+  way: {
+    method: "GET",
+    path: "/way",
+    call: (s) => {
+      if (!s.way) throw new OperatorError("unavailable", WAY_OFF);
+      return s.way();
     }
   },
   loopSwitch: { method: "GET", path: "/loop", call: (s) => s.loopSwitch() },

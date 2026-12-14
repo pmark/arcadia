@@ -243,9 +243,14 @@ The Operator app's **New project** (Projects → New project, `#/new`, or say "n
 2. runs `git init` if it isn't a repository and the operator left "Start a git repository" on, and adds `origin` as `https://github.com/<owner>/<name>.git` if the operator gave a GitHub repo and there is no origin yet (it never creates a GitHub repository);
 3. writes `docs/design/theme.json` (DESIGN.md §4: accent, tint, mark, name only);
 4. registers the Project, starts `docs/INDEX.md` if it is missing, and adds it to the Focus Board (making the board if there is none) with no steps;
-5. the app then leaves a first note in the Project's room. Nothing starts: no plan, no task, no commit.
+5. sets the folder up with the Arcadia Way, exactly as `arcadia setup-context` does (AGENTS.md region, CLAUDE.md wrapper, `CONSTITUTION.md`, the indexed agent guidance under `docs/`), keeping a repository's own text outside the managed regions. A refusal (an AGENTS.md too big to add to, say) is reported in the press's summary and the Project is still made;
+6. the app then leaves a first note in the Project's room. Nothing starts: no plan, no task, no commit.
 
 Everything is checked before the first write: a short name in use, a folder already registered, a new folder that already exists, a colour or mark that isn't one. Folders are browsed and picked only inside the host user's home folder, or `ARCADIA_PROJECTS_ROOT` if set, following links, so the app can't be walked out to the rest of the disk. The flow is on with `loop serve`; `ARCADIA_NEW_PROJECT=0` turns it off. `arcadia loop register` still works for scripts.
+
+## The Arcadia Way, one report
+
+`arcadia way` and the app's Settings › Arcadia Way show one report (`src/loop/way.ts` `wayReport`): every project the loop knows and every active engine Project, one per repository (the same folder in both is one project, named as the app names it), each checked by the same comparison (`src/projects/wayDrift.ts`). Arcadia's own checkout is the source the others copy, so it reads current. `arcadia way propagate` works over the same list, opening one reviewable pull request per stale repository; nothing writes into a project's primary checkout.
 
 ## Using it
 

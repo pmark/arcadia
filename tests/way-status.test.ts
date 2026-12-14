@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { reportWayDrift } from "../src/projects/wayDrift.js";
+import { reportWay, reportWayDrift } from "../src/projects/wayDrift.js";
+import { arcadiaRepoRoot } from "../src/projects/contextSetup.js";
+import { LoopApi } from "../src/loop/api.js";
+import { wayReport } from "../src/loop/way.js";
+import { renderWayStatusSuccess, runWayStatusCommand } from "../src/commands/way.js";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -196,3 +200,45 @@ function snapshot(repo: string): Record<string, string> {
   visit(repo);
   return entries;
 }
+
+describe("one Way report for the CLI and the Operator app", () => {
+  function loopProject(stateDir: string, slug: string, title: string, repoPath: string): void {
+    const api = new LoopApi(stateDir, {});
+    api.registerProject({ slug, title, repoPath });
+  }
+
+  it("lists the app's projects and the engine's, one per repository, and counts them the same way", () => {
+    const workspace = tempWorkspace();
+    const shared = tempRepo();
+    writeCurrentAdoption(shared);
+    const engineOnly = tempRepo();
+    const appOnly = tempRepo();
+    withDatabase(workspace, (db) => {
+      for (const [name, repoPath] of [["Shared Engine Name", shared], ["Engine Only", engineOnly]] as const) {
+        const project = upsertProject(db, { name, mission: "Ship it.", status: "active" });
+        upsertProjectMetadata(db, { projectId: project.id, aliases: [], repoPath, statusSummary: null, validationCommands: [] });
+      }
+    });
+    const stateDir = path.join(workspace, "loop");
+    loopProject(stateDir, "shared", "Shared", shared);
+    loopProject(stateDir, "app-only", "App Only", appOnly);
+
+    const report = wayReport({ workspace, stateDir });
+
+    expect(report.projects.map((p) => [p.projectName, p.status])).toEqual([
+      ["App Only", "stale"],
+      ["Shared", "current"],
+      ["Engine Only", "stale"]
+    ]);
+    expect(report.totals).toEqual({ projects: 3, current: 1, stale: 2, unknown: 0 });
+    // The CLI prints exactly this report.
+    const cli = runWayStatusCommand({ workspace });
+    expect(cli.data).toEqual(report);
+    expect(renderWayStatusSuccess(cli)[0]).toBe("Arcadia Way — 3 projects (1 current, 2 stale, 0 unknown)");
+  });
+
+  it("calls Arcadia's own repository current: it is the source the others copy", () => {
+    const [report] = reportWay([{ projectId: "arcadia", projectName: "Arcadia", repoPath: arcadiaRepoRoot() }]);
+    expect(report).toMatchObject({ status: "current", arcadiaSource: true });
+  });
+});

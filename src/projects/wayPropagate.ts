@@ -9,6 +9,7 @@ import { listMonitoredProjects } from "../commands/workMonitor.js";
 import { parseGithubSlug, resolveBaseBranch, sharesRepository } from "../git/worktrees.js";
 import { assertGuidanceTarget } from "./agentGuidance.js";
 import { arcadiaRepoRoot } from "./contextSetup.js";
+import type { WayProjectRef } from "./wayDrift.js";
 import { computeWayPropagationPlan, declinesAutomaticUpgrades, readUpgradePolicy, type WayPropagationPlan } from "./wayPropagation.js";
 
 /**
@@ -68,6 +69,8 @@ export type CommandRunner = (cwd: string, command: string, args: string[]) => Co
 
 export interface RunWayPropagationOptions {
   db: Database.Database;
+  /** The projects to consider; the engine database's active Projects otherwise. `arcadia way propagate` passes the list `arcadia way` shows. */
+  projects?: WayProjectRef[];
   /** Restrict the run to one project id or name; every reachable project otherwise. */
   projectIdentifier?: string;
   /** Compute and report what would happen without writing, committing, or pushing anything. */
@@ -90,12 +93,16 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
   const arcadiaRoot = safeRealpath(arcadiaRepoRoot());
 
   const identifier = options.projectIdentifier?.trim().toLowerCase();
-  const projects = listMonitoredProjects(options.db).filter(
+  const listed = options.projects
+    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath }))
+    : listMonitoredProjects(options.db);
+  const projects = listed.filter(
     (project) => !identifier || project.id.toLowerCase() === identifier || project.name.toLowerCase() === identifier
   );
 
   const results = projects.map((project) => {
-    const slug = getProject(options.db, project.id)?.slug ?? null;
+    // An engine Project's slug; a loop project's id is already its slug.
+    const slug = getProject(options.db, project.id)?.slug ?? (options.projects && /^[a-z0-9][a-z0-9-]*$/.test(project.id) ? project.id : null);
     return propagateOneProject(
       { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug },
       { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot }

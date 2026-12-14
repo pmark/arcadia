@@ -66,7 +66,7 @@ function watched() {
   const writes = () => calls.filter((name) => !READS.has(name));
   return { source: spied, raw: source, calls, writes };
 }
-const READS = new Set(["weather", "portfolio", "project", "personas", "conversation", "threads", "cards", "loopSwitch", "docs", "designs", "velocity", "portfolioVelocity", "doc", "board", "digest", "brief", "seen", "learned", "learnedCount", "library", "outputs", "taskSession", "threadCorrections", "markThreadSeen", "appUpdate", "coordinatorStatus", "folders", "lab", "labs"]);
+const READS = new Set(["weather", "portfolio", "project", "personas", "conversation", "threads", "cards", "loopSwitch", "docs", "designs", "velocity", "portfolioVelocity", "doc", "board", "digest", "brief", "seen", "learned", "learnedCount", "library", "outputs", "taskSession", "threadCorrections", "markThreadSeen", "appUpdate", "coordinatorStatus", "folders", "lab", "labs", "way"]);
 
 const row = (id: string) => document.getElementById(rowDomId(id))!;
 const line = (id: string) => row(id).querySelector<HTMLButtonElement>(".settings-line")!;

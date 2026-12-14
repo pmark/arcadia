@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setupArcadiaProjectContext } from "../projects/contextSetup.js";
 
 export const PROJECTS_ROOT_ENV = "ARCADIA_PROJECTS_ROOT";
 /** The most folders one listing returns. */
@@ -544,6 +545,23 @@ export function dropMadeFolder(folder: string): boolean {
   }
 }
 
+/**
+ * Give the folder the Arcadia Way files, exactly as `arcadia setup-context`
+ * does (AGENTS.md region, CLAUDE.md wrapper, Constitution, the indexed agent
+ * guidance), so `arcadia way` and the app see it current from the start. Text
+ * a repository already has outside the managed regions is kept. A refusal
+ * (say, an AGENTS.md too big to add to) is reported, never fatal: the Project
+ * is still made, and shows as stale until it is fixed.
+ */
+function setUpWay(folder: string): string {
+  try {
+    setupArcadiaProjectContext({ repoPath: folder });
+    return "Set it up with the Arcadia Way (AGENTS.md, CLAUDE.md, CONSTITUTION.md and the agent guidance in docs/).";
+  } catch (error) {
+    return `Couldn't set it up with the Arcadia Way: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: NodeJS.ProcessEnv): Promise<NewProjectReport> {
   check(req);
   const root = projectsRoot(env);
@@ -631,6 +649,8 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
 
   const index = loop.ensureMemoryIndex(slug);
   did.push(index.created ? "Started its memory index, docs/INDEX.md." : "Kept its memory index, docs/INDEX.md.");
+
+  did.push(setUpWay(folder));
 
   const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");

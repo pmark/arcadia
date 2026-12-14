@@ -84,6 +84,9 @@ import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFileP
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { checkPlaceLinks } from "./places.js";
+import { wayReport } from "./way.js";
+import type { WayStatus } from "../projects/wayDrift.js";
+import { resolveWorkspace } from "../workspace/resolve.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
 export interface ProjectSummary {
@@ -729,6 +732,20 @@ export class LoopApi {
     }
     this.store.writeConfig(next);
     return this.portfolioSettings();
+  }
+
+  /**
+   * The Arcadia Way state of every project: the same report `arcadia way`
+   * prints (src/loop/way.ts), over this loop's projects and the engine's.
+   */
+  wayStatus(): WayStatus {
+    let workspace: string | null;
+    try {
+      workspace = resolveWorkspace({ env: this.env }).workspacePath ?? null;
+    } catch {
+      workspace = null;
+    }
+    return wayReport({ workspace, stateDir: this.store.stateDir });
   }
 
   /** The OFF switch. Running workers finish; nothing new starts. */

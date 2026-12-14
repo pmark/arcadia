@@ -34,6 +34,7 @@ import {
   type LoopSettings,
   type LoopSwitch,
   type PortfolioSettings,
+  type WayStatus,
   type PortfolioSettingsPatch,
   loopSwitchLine,
   type LoopTask,
@@ -116,6 +117,8 @@ export interface LoopApiLike {
   /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
+  /** The Arcadia Way report `arcadia way` prints (src/loop/way.ts). Optional, so an older loop still serves the rest. */
+  wayStatus?(): WayStatus;
   /** The loop's On/Off (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   switches?(): { enabled: boolean; killed: boolean; flag: boolean };
   setLoopOn?(on: boolean): { enabled: boolean; killed: boolean; flag: boolean };
@@ -537,6 +540,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         if (!api.updatePortfolioSettings) throw new OperatorError("unavailable", PORTFOLIO_OLD);
         return portfolioView(guard(() => api.updatePortfolioSettings!(patch)));
+      }),
+    way: () =>
+      Promise.resolve().then(() => {
+        if (!api.wayStatus) throw new OperatorError("unavailable", "This host's loop can't check the Arcadia Way yet; update the Arcadia checkout.");
+        return guard(() => api.wayStatus!());
       }),
     loopSwitch: () =>
       Promise.resolve().then(() => {

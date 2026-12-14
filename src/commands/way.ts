@@ -2,36 +2,21 @@ import type { CommandSuccess } from "../cli/response.js";
 import { createSuccess } from "../cli/response.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withDatabase } from "../db/connection.js";
-import { reportWayDrift, type WayDriftReport } from "../projects/wayDrift.js";
+import type { WayDriftReport, WayStatus } from "../projects/wayDrift.js";
+import { allWayProjects, loopStateDirFor, wayReport } from "../loop/way.js";
 import { runWayPropagation, type WayPropagationSummary } from "../projects/wayPropagate.js";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { validationError } from "../cli/errors.js";
 
-export interface WayStatusCommandData {
-  projects: WayDriftReport[];
-  totals: {
-    projects: number;
-    current: number;
-    stale: number;
-    unknown: number;
-  };
-}
+export type WayStatusCommandData = WayStatus;
 
+/** The same report the Operator app shows (src/loop/way.ts): the engine's projects and the app's, one per repository. */
 export function runWayStatusCommand(options: { workspace: string }): CommandSuccess<WayStatusCommandData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
-  const projects = withDatabase(workspacePath, (db) => reportWayDrift(db));
-
-  const totals = {
-    projects: projects.length,
-    current: projects.filter((project) => project.status === "current").length,
-    stale: projects.filter((project) => project.status === "stale").length,
-    unknown: projects.filter((project) => project.status === "unknown").length
-  };
-
   return createSuccess({
     command: "way",
     workspace: workspacePath,
-    data: { projects, totals }
+    data: wayReport({ workspace: workspacePath, stateDir: loopStateDirFor(workspacePath) })
   });
 }
 
@@ -57,7 +42,7 @@ export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommand
   ];
 
   for (const project of projects) {
-    lines.push(`${project.projectName}  [${project.status}]`);
+    lines.push(`${project.projectName}  [${project.status}${project.arcadiaSource ? ", the source" : ""}]`);
 
     if (!project.repoPath) {
       lines.push("  Repository path is not configured.");
@@ -69,6 +54,10 @@ export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommand
     }
 
     lines.push(`  Repo: ${project.repoPath}`);
+    if (project.arcadiaSource) {
+      lines.push("  Arcadia's own repository: every other project copies its Way from here.");
+      continue;
+    }
     if (project.status === "stale") {
       const drifted = (Object.keys(project.files) as Array<keyof WayDriftReport["files"]>)
         .filter((key) => project.files[key] !== "match")
@@ -98,8 +87,10 @@ export function runWayPropagateCommand(options: {
     throw validationError("Way propagation apply requires --agent and --tier so commits never inherit the operator identity.");
   }
   const gitEnv = options.dryRun ? undefined : agentIdentityEnvironment(resolveAgentIdentity(options.agent!, options.tier!, "builder"));
+  // The same projects `arcadia way` lists, so every stale one it shows can be brought current.
+  const projects = allWayProjects({ workspace: workspacePath, stateDir: loopStateDirFor(workspacePath) });
   const summary = withDatabase(workspacePath, (db) =>
-    runWayPropagation({ db, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv })
+    runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv })
   );
 
   return createSuccess({
