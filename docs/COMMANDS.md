@@ -2686,16 +2686,77 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `off [reason...]` | Start no new loop task; running workers finish. |
 | `on` | Let the loop start tasks again. |
 | `dry-run` | Show what the next ticks would do on a scratch copy of the state; starts no worker and never writes the state. |
-| `run` | Run a tick every few minutes until stopped (`--every <minutes>`, `--provider`, `--worker`). |
+| `run` | Run a tick every few minutes until stopped (`--every <minutes>`, `--harness`, `--provider`, `--worker`; see [Loop workers](#loop-workers-a-harness-or-a-custom-command)). |
 | `discord <on\|off>` | Send each digest as one short Discord ping with one link (`--channel`, `--app-url`). |
 | `notify [status]` | Show which phone notification backends (ntfy, Pushover) are on; all are off by default. |
 | `notify ntfy <on\|off>` | Send pings to the ntfy app; on picks a private random topic unless you name one (`--topic`, `--new-topic`, `--server`, `--token`, `--app-url`). |
 | `notify pushover <on\|off>` | Send pings to the Pushover app (`--user`, `--token`, `--app-url`). |
 | `notify test` | Send one test ping through every backend that is on (`--message`). |
-| `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--provider`, `--worker`). |
+| `tick` | Run one pass: record finished workers, start the next ready tasks, batch cards (`--harness`, `--provider`, `--worker`; see [Loop workers](#loop-workers-a-harness-or-a-custom-command)). |
 | `board [show]` | List the Focus Board's steps and their status. |
 | `board import <file>` | Load a board JSON file, keeping launches and ticks for steps whose codes survive. |
 | `board refresh` | Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done. |
 | `board done <code>` | Mark a board step done (`--undo` marks it not done). |
-| `launch <code>` | Launch one Focus Board agent step now; the loop's stop, caps and spend guard still hold (`--provider`, `--worker`). |
+| `launch <code>` | Launch one Focus Board agent step now; the loop's stop, caps and spend guard still hold (`--harness`, `--provider`, `--worker`; see [Loop workers](#loop-workers-a-harness-or-a-custom-command)). |
 | `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; the coordinator chat also needs `ARCADIA_COORDINATOR_CHAT`, the phone-and-screen session `ARCADIA_OPERATOR_SESSION=1`; `--port`, `--allow-host`). |
+
+### Loop workers: a harness or a custom command
+
+`loop tick`, `loop run` and `loop launch` start workers. Two flags choose what
+runs.
+
+| Flag | What runs | Guard | Use it when |
+| --- | --- | --- | --- |
+| `--harness claude\|codex` | A coding agent Arcadia knows how to drive: Claude Code (`claude -p`) or Codex (`codex exec`). | Arcadia's worker guard: an allow list, a deny list no task can lift (no merges, no force pushes, no `git config`) and deploys and publishes that always come to you as a card. | Always, for real work. |
+| `--worker "<shell command>"` | Any shell command. The brief arrives on its standard input; its output is read for the outcome line. | None: Arcadia passes it no allow or deny list, and it has no way to ask you before a risky step. | Testing the loop with a stand-in worker, or trying an agent Arcadia has no harness for. |
+
+Without either flag the harness is `$ARCADIA_WORKER_HARNESS`, else Claude
+Code. `loop serve` has no flag: its Launch buttons use
+`$ARCADIA_WORKER_HARNESS`. If you pass both flags, `--worker` wins.
+
+`--worker` refuses to start unless `ARCADIA_ALLOW_UNGUARDED_WORKER=1` is set,
+because nothing stops that command merging, force-pushing or deploying:
+
+```sh
+ARCADIA_ALLOW_UNGUARDED_WORKER=1 arcadia loop tick --worker "cat > /dev/null; echo '{\"kind\":\"done\",\"summary\":\"stub\"}'"
+```
+
+The spend guard checks the harness's own provider (`claude` or `codex`), and
+`--provider` overrides it. With `--worker` it checks `claude`, so name the
+provider your command actually spends with `--provider`.
+
+#### Setting up Codex workers
+
+1. Install Codex 0.173.0 or later, so `codex` is on the `PATH` the loop runs
+   with. Older versions are refused: before 0.173.0 a failed hook lets the
+   call through instead of blocking it. Check with `codex --version`.
+2. Sign Codex in as you normally would. Arcadia doesn't check this before it
+   launches a worker.
+3. Make sure no managed policy sets `allow_managed_hooks_only = true`
+   (`/etc/codex/requirements.toml`, `$CODEX_HOME/requirements.toml`, or the
+   `com.openai.codex` managed preferences on macOS). That setting would drop
+   Arcadia's guard, so Arcadia refuses to start Codex workers on that host.
+4. Choose Codex for one command or for the host:
+
+   ```sh
+   arcadia loop tick --harness codex
+   arcadia loop run --harness codex
+   export ARCADIA_WORKER_HARNESS=codex   # also used by loop serve
+   ```
+
+Arcadia changes nothing in your `~/.codex`. Each worker runs
+`codex exec --json` in Codex's `workspace-write` sandbox with network on and
+approvals set to `never`. Its guard is a PreToolUse hook
+(`scripts/loop-guard-hook.mjs`), passed as session config and set to block the
+call if the hook fails. `ARCADIA_CODEX_SANDBOX=off` turns Codex's own sandbox
+off; the hook still applies.
+
+Codex has no permission classifier, so auto mode works differently. The
+guard puts each call that isn't on the allow list in the run's asks folder.
+The loop approves routine ones without a card while the hook waits, and the
+hook itself still refuses anything on the deny list. If a Codex worker runs a
+tool call that its guard didn't see, the loop stops it. Asks, notes, resume,
+the stall check and commit authors (Cody Atlas for Codex, Claudia Atlas for
+Claude Code) work the same way on both harnesses. For more detail, see
+[loop.md](loop.md) ("Auto mode") and
+[design/harness-adapters.md](design/harness-adapters.md).
