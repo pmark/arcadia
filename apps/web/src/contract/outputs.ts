@@ -134,9 +134,18 @@ export function outputsFromLinks(links: readonly string[], source: OutputSource)
       continue;
     }
     if (url.hostname === "github.com" && /\/(issues|actions|commit|compare)\b/.test(url.pathname)) continue;
-    push({ kind: "file", title: nameOf(decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? url.hostname)) || url.hostname, url: url.href }, url.href);
+    push({ kind: "file", title: nameOf(safeDecode(url.pathname.split("/").filter(Boolean).at(-1) ?? url.hostname)) || url.hostname, url: url.href }, url.href);
   }
   return out;
+}
+
+/** Decodes a URL path segment; malformed percent-encoding (a stray `%E0%A4%A`) stays as written. */
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /** The asset keys of this Project cited as `asset:<project>/<key>` in a text, each once. */

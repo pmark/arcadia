@@ -61,6 +61,15 @@ describe("outputs from what a worker names", () => {
     expect(outputsFromLinks([PR], { project: "ppn", by: "ellis", at: "later", task: "t1" })[0].id).toBe(outputs[0].id);
   });
 
+  it("keeps a link with malformed percent-encoding instead of throwing", () => {
+    const outputs = outputsFromLinks(["https://example.com/files/%E0%A4%A", "https://example.com/files/r%C3%A9sum%C3%A9.pdf"], { project: "ppn", by: "ellis", at: AT, task: "t1" });
+    expect(outputs.map((o) => [o.kind, o.url])).toEqual([
+      ["file", "https://example.com/files/%E0%A4%A"],
+      ["file", "https://example.com/files/r%C3%A9sum%C3%A9.pdf"]
+    ]);
+    expect(outputs[1].title).toContain("résumé");
+  });
+
   it("finds asset refs in words, trailing punctuation aside", () => {
     expect(assetRefsIn("Here it is: asset:ppn/qa/shot.png. And asset:ppn/qa/shot.png again, and asset:lab/x.png.", "ppn")).toEqual(["qa/shot.png"]);
   });
