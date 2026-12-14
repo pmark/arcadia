@@ -5,7 +5,7 @@
  */
 import { viewport } from "./dom.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, useState } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { OperatorSource } from "../contract/operator.ts";
 import type { CoordinatorEvent } from "../contract/coordinator.ts";
@@ -40,7 +40,7 @@ const { App } = await import("../App.tsx");
 const { SourceProvider, useRead } = await import("../client/data.tsx");
 const { AnnouncerProvider, MIN_HOLD_MS } = await import("../client/announcer.tsx");
 const { TalkProvider, useTalk } = await import("../client/talk.tsx");
-const { Companion } = await import("../components/Companion.tsx");
+const { useMessageAnnouncements } = await import("../components/Companion.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 
 let root: Root | null = null;
@@ -125,8 +125,8 @@ describe("live announcements", () => {
     }
     function Corner() {
       const portfolio = useRead("portfolio", (s) => s.portfolio());
-      const [shown] = useState(true);
-      return shown ? <Companion portfolio={portfolio.data ?? null} /> : null;
+      useMessageAnnouncements(portfolio.data ?? null);
+      return null;
     }
     await mount(
       <SourceProvider source={source} pollMs={60}>
@@ -241,7 +241,8 @@ describe("live announcements", () => {
     }
     function Corner() {
       const portfolio = useRead("portfolio", (s) => s.portfolio());
-      return <Companion portfolio={portfolio.data ?? null} />;
+      useMessageAnnouncements(portfolio.data ?? null);
+      return null;
     }
     const { useCardAnnouncements: useCardsHook } = await import("../components/Activity.tsx");
     await mount(
@@ -286,7 +287,8 @@ describe("live announcements", () => {
     }
     function Corner() {
       const portfolio = useRead("portfolio", (s) => s.portfolio());
-      return <Companion portfolio={portfolio.data ?? null} />;
+      useMessageAnnouncements(portfolio.data ?? null);
+      return null;
     }
     const { useCardAnnouncements: useCardsHook } = await import("../components/Activity.tsx");
     await mount(
@@ -309,5 +311,25 @@ describe("live announcements", () => {
       "New message from Rowan in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
     ]);
     expect(heard.filter((t) => t.includes("Choose the launch city")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Choose the launch city."]);
+  }, 60_000);
+
+  it("announces a coordinator message on the remote, where the companion isn't drawn", async () => {
+    window.location.hash = "#/remote";
+    const source = createFixtureSource();
+    await mount(
+      <SourceProvider source={source} pollMs={250}>
+        <App labs />
+      </SourceProvider>
+    );
+    expect(document.querySelector(".companion-fab, .companion"), "no companion on the remote").toBeNull();
+    const heard = listen();
+    // Let the first reads count as heard, then a reply lands.
+    await wait(1000);
+    await source.say("ppn", "Is the site live?");
+    await until(() => heard.some((t) => t.includes("Noted.")), heard);
+    await wait(MIN_HOLD_MS * 2);
+    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
+      "New message from Rowan in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    ]);
   }, 60_000);
 });

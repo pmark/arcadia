@@ -25,7 +25,7 @@ import { NewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
-import { Companion } from "./components/Companion.tsx";
+import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
 import { ZEN } from "./client/labs.ts";
 import { setZenFull, useZenFull } from "./client/zen.ts";
@@ -70,6 +70,8 @@ function Shell({ labs }: { labs: boolean }) {
   const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
+  // Each coordinator message too, on every place: not only where the companion is drawn.
+  useMessageAnnouncements(portfolio.data ?? null);
 
   return (
     <>

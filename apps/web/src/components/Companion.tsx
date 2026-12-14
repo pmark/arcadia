@@ -103,6 +103,66 @@ export function unreadOf(messages: ConversationMessage[], seenAt: string | undef
 
 const asking = needsYouNow;
 
+/**
+ * Every coordinator message that lands is heard once, wherever the operator is
+ * (a reply the live turn already announced is skipped by its key). Drawn by the
+ * app shell on every place, the remote and calm home included, so it doesn't
+ * depend on the companion being on screen. A Project's thread first read counts
+ * as heard, so opening the app starts quiet; a thread whose read failed is left
+ * for the next read rather than taken as empty.
+ */
+export function useMessageAnnouncements(portfolio: Portfolio | null): void {
+  const slugs = (portfolio?.projects ?? []).map((p) => p.slug);
+  const people = useRead("personas", (s) => s.personas());
+  const coordinator = useCoordinatorStatus(useOverHttp());
+  const threads = useRead(`announce:${slugs.join(",")}`, async (s) => {
+    const all = await Promise.all(slugs.map(async (slug) => [slug, await s.conversation(slug).catch(() => null)] as const));
+    return Object.fromEntries(all);
+  });
+  const cards = useRead("announce:cards", (s) => s.cards({ open: true }));
+  const announcer = useAnnouncer();
+  const heard = useRef(new Map<string, Set<string>>());
+  const crew: Persona[] = people.data ?? [];
+  const said = useRef({ crew, coordinatorName: "Coordinator", projects: portfolio?.projects ?? [], cards: cards.data ?? [] });
+  said.current = {
+    crew,
+    coordinatorName: crew.find((p) => p.id === (coordinator.persona ?? "rowan"))?.name ?? "Coordinator",
+    projects: portfolio?.projects ?? [],
+    cards: cards.data ?? []
+  };
+  const data = threads.data;
+  useEffect(() => {
+    if (!data) return;
+    const landed: { slug: string; message: ConversationMessage }[] = [];
+    for (const [s, msgs] of Object.entries(data)) {
+      if (!msgs) continue;
+      const ids = msgs.filter((m) => m.from.kind === "persona").map((m) => m.id);
+      const known = heard.current.get(s);
+      if (!known) {
+        heard.current.set(s, new Set(ids));
+        continue;
+      }
+      for (const m of msgs) if (m.from.kind === "persona" && !known.has(m.id)) landed.push({ slug: s, message: m });
+      ids.forEach((id) => known.add(id));
+    }
+    const { crew: people, coordinatorName, projects, cards: open } = said.current;
+    const title = (slug: string) => projects.find((p) => p.slug === slug)?.title ?? slug;
+    const card = (id: string) => open.find((c) => c.id === id)?.title;
+    for (const { slug: s, message } of landed.sort((a, b) => a.message.at.localeCompare(b.message.at))) {
+      // A message that only raises a card is heard as the card itself (useCardAnnouncements), not as a message.
+      if (!message.parts.some((p) => p.kind === "text" && p.text.trim()) && message.parts.some((p) => p.kind === "card")) {
+        announcer.claim(`message:${message.id}`);
+        continue;
+      }
+      const from = message.from;
+      const who = (from.kind === "persona" && people.find((p) => p.id === from.persona)?.name) || coordinatorName;
+      // Only the message's own key: the sentence says its words, not its cards, so a card it raises
+      // stays unclaimed and is still named aloud by the card announcer (useCardAnnouncements).
+      announcer.announce(`message:${message.id}`, `New message from ${who} in ${title(s)}: ${plainText(messageWords(message, card))}`);
+    }
+  }, [data, announcer]);
+}
+
 export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   const place = usePlace();
   const here = place.name === "project" ? place.slug : null;
@@ -176,41 +236,6 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   }, [data, seen]);
   const asks = (cards.data ?? []).filter(asking).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cardTitle = (id: string) => cards.data?.find((c) => c.id === id)?.title;
-
-  // Every coordinator message that lands is heard once, wherever the operator is
-  // (a reply the live turn already announced is skipped by its key). A Project's
-  // thread first read counts as heard, so opening the app starts quiet.
-  const announcer = useAnnouncer();
-  const heard = useRef(new Map<string, Set<string>>());
-  const said = useRef({ crew, name, titleOf, cardTitle });
-  said.current = { crew, name, titleOf, cardTitle };
-  useEffect(() => {
-    if (!data) return;
-    const landed: { slug: string; message: ConversationMessage }[] = [];
-    for (const [s, msgs] of Object.entries(data)) {
-      const ids = msgs.filter((m) => m.from.kind === "persona").map((m) => m.id);
-      const known = heard.current.get(s);
-      if (!known) {
-        heard.current.set(s, new Set(ids));
-        continue;
-      }
-      for (const m of msgs) if (m.from.kind === "persona" && !known.has(m.id)) landed.push({ slug: s, message: m });
-      ids.forEach((id) => known.add(id));
-    }
-    const { crew: people, name: coordinatorName, titleOf: title, cardTitle: card } = said.current;
-    for (const { slug: s, message } of landed.sort((a, b) => a.message.at.localeCompare(b.message.at))) {
-      // A message that only raises a card is heard as the card itself (useCardAnnouncements), not as a message.
-      if (!message.parts.some((p) => p.kind === "text" && p.text.trim()) && message.parts.some((p) => p.kind === "card")) {
-        announcer.claim(`message:${message.id}`);
-        continue;
-      }
-      const from = message.from;
-      const who = (from.kind === "persona" && people.find((p) => p.id === from.persona)?.name) || coordinatorName;
-      // Only the message's own key: the sentence says its words, not its cards, so a card it raises
-      // stays unclaimed and is still named aloud by the card announcer (useCardAnnouncements).
-      announcer.announce(`message:${message.id}`, `New message from ${who} in ${title(s)}: ${plainText(messageWords(message, card))}`);
-    }
-  }, [data, announcer]);
 
   // One peek when a message lands while folded.
   const [peek, setPeek] = useState<{ slug: string; message: ConversationMessage } | null>(null);
