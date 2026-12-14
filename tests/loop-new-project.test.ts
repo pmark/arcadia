@@ -17,11 +17,12 @@ function temp(prefix: string): string {
   return dir;
 }
 
-/** A loop whose projects root is a fresh folder, so nothing outside it is touched. */
+/** A loop whose projects root and workspace are fresh folders, so nothing outside them is touched or read. */
 function setup() {
   const state = temp("loop-new-state-");
   const root = temp("loop-new-root-");
-  const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root });
+  // An empty workspace, so the Way report never falls back to this machine's configured one.
+  const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: temp("loop-new-ws-") });
   return { loop, root, state };
 }
 
