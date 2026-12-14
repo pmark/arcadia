@@ -124,6 +124,13 @@ describe("the momentum keeper", () => {
     await off.tick();
     expect(off.momentumCards()).toHaveLength(0);
 
+    // A draft with a step lacking criteria can't be approved, so it is never offered.
+    const bare = setup();
+    const plan = bare.draft("Half written");
+    bare.api.addTask("arc", { planId: plan.id, title: "No criteria yet", acceptance: [] });
+    await bare.tick();
+    expect(bare.momentumCards()).toHaveLength(0);
+
     const empty = setup();
     empty.api.addPlan("arc", { title: "No steps yet", outcome: "x" });
     await empty.tick();
