@@ -1,7 +1,7 @@
 {
-  "revision": "79779d091c616dc876e190004737ed5968393478",
+  "revision": "cf6559d305c3fa82624af89c40c7c91a226fd021",
   "files": {
-    ".agents/skills/arcadia-design/SKILL.md": "37fed7099f77d43fef3f1a69f3ea1ce8a8448593b10495ab913d5a789e4d27e6",
+    ".agents/skills/arcadia-design/SKILL.md": "a9d881af3a4f642642c5210882482bbd5ec4b14f43989965e01b7f8e5239eee7",
     ".agents/skills/arcadia-hacker/SKILL.md": "b91ec2dd3d0870d36ef7b66679605de3948a9337a1fc9692997032126fcc6d1f",
     ".agents/skills/arcadia-process-critic/SKILL.md": "d83b74e771791a463062a374227190bd41d2d39b7f47c247008c482d4ed9d2e8",
     ".agents/skills/arcadia-relay/SKILL.md": "51d81c050a995a939ab919e927e0f6ff243fea8fce5494a1e60c50437db9f9aa",
