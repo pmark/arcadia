@@ -5,7 +5,7 @@
  * Lab is deployed, and makes one a project of its own when it earns it.
  */
 import { useState, type FormEvent } from "react";
-import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabReport, type LabView } from "../contract/lab.ts";
+import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
 import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
@@ -49,6 +49,7 @@ export function Lab() {
       {view.lab ? (
         <>
           <NewExperiment client={client} names={view.experiments.map((e) => e.name)} onDone={reload} />
+          {view.pulls.length > 0 && <Pulls view={view} client={client} />}
           <Experiments view={view} client={client} onDone={reload} />
         </>
       ) : (
@@ -311,6 +312,50 @@ function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: L
           <Report report={action.report} error={action.error} />
         </form>
       )}
+    </li>
+  );
+}
+
+/** The Lab's open pull requests: each one can be tried before it is merged. */
+function Pulls({ view, client }: { view: LabView; client: LabClient }) {
+  return (
+    <section className="panel stack lab-list" aria-labelledby="lab-pulls-head">
+      <h2 className="t-heading" id="lab-pulls-head">
+        Waiting to merge
+      </h2>
+      <ul className="stack lab-rows">
+        {view.pulls.map((p) => (
+          <PullRow key={p.number} pull={p} client={client} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
+  // Nothing in the Lab's view changes with a preview, so there is nothing to read again.
+  const action = useAction(() => client.preview({ pr: pull.number }), () => undefined);
+  return (
+    <li className="panel-sunken stack lab-row">
+      <div className="row">
+        <a className="grow lab-title" href={pull.url} target="_blank" rel="noopener">
+          #{pull.number} {pull.title}
+        </a>
+        <button type="button" className="btn btn-quiet" onClick={() => void action.go()} disabled={action.busy}>
+          {action.busy ? "Getting it…" : action.report ? "Preview again" : "Preview"}
+        </button>
+      </div>
+      {/* Old links would open a stale checkout while a new preview runs or after one fails. */}
+      {!action.busy && !action.error && action.report?.links && action.report.links.length > 0 && (
+        <div className="row lab-links">
+          {action.report.links.map((l) => (
+            <a key={l.href} className="btn btn-primary" href={l.href} target="_blank" rel="noopener">
+              Open {l.title}
+            </a>
+          ))}
+        </div>
+      )}
+      <Report report={action.report} error={action.error} />
     </li>
   );
 }

@@ -10,6 +10,7 @@ export const LAB_PATH = "/lab";
 export const LAB_SET_UP_PATH = "/lab/set-up";
 export const LAB_EXPERIMENTS_PATH = "/lab/experiments";
 export const LAB_GRADUATE_PATH = "/lab/graduate";
+export const LAB_PREVIEW_PATH = "/lab/preview";
 /** Where the host serves experiments, outside the API: /lab/<name>/. */
 export const LAB_PAGES_PREFIX = "/lab/";
 
@@ -50,6 +51,19 @@ export interface LabView {
   githubLogin: string | null;
   /** Why the Lab's folder didn't take GitHub's latest on the last check, or null. */
   notice: string | null;
+  /** The Lab's open pull requests on GitHub, to preview before merging. Empty off GitHub. */
+  pulls: LabPull[];
+}
+
+export interface LabPull {
+  number: number;
+  title: string;
+  /** The pull request on GitHub. */
+  url: string;
+}
+
+export interface PreviewRequest {
+  pr: number;
 }
 
 export interface LabSetUpRequest {
@@ -81,6 +95,8 @@ export interface LabReport {
   did: string[];
   /** Where to go next: the experiment's page, or the new Project. */
   href: string | null;
+  /** Pages to open, for a preview: one per experiment the pull request changes. */
+  links?: { title: string; href: string }[];
 }
 
 /** "Mood Rings!" → "mood-rings". */
@@ -151,4 +167,9 @@ export function checkGraduate(input: unknown): GraduateRequest | string {
   } catch (error) {
     return (error as Error).message;
   }
+}
+
+export function checkPreview(input: unknown): PreviewRequest | string {
+  const pr = (input as { pr?: unknown } | null)?.pr;
+  return typeof pr === "number" && Number.isInteger(pr) && pr > 0 && pr < 10_000_000 ? { pr } : "Say which pull request (its number).";
 }

@@ -1,7 +1,7 @@
 /** Browser side of the Lab (src/contract/lab.ts, server/lab.ts). */
 import { useCallback, useEffect, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_SET_UP_PATH, type GraduateRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest } from "../contract/lab.ts";
+import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, type GraduateRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
 import { useOverHttp } from "./data.tsx";
 
 export interface LabClient {
@@ -10,6 +10,7 @@ export interface LabClient {
   setUp(input: LabSetUpRequest): Promise<LabReport>;
   newExperiment(input: NewExperimentRequest): Promise<LabReport>;
   graduate(input: GraduateRequest): Promise<LabReport>;
+  preview(input: PreviewRequest): Promise<LabReport>;
 }
 
 export function httpLab(base = ""): LabClient {
@@ -28,7 +29,8 @@ export function httpLab(base = ""): LabClient {
     },
     setUp: (input) => post(LAB_SET_UP_PATH, input),
     newExperiment: (input) => post(LAB_EXPERIMENTS_PATH, input),
-    graduate: (input) => post(LAB_GRADUATE_PATH, input)
+    graduate: (input) => post(LAB_GRADUATE_PATH, input),
+    preview: (input) => post(LAB_PREVIEW_PATH, input)
   };
 }
 
@@ -42,7 +44,8 @@ export function fixtureLab(): LabClient {
     ],
     suggestedFolder: "~/Dev",
     githubLogin: "octocat",
-    notice: null
+    notice: null,
+    pulls: [{ number: 3, title: "Build the Tide clock experiment", url: "https://github.com/octocat/lab/pull/3" }]
   };
   return {
     view: async () => view,
@@ -51,7 +54,8 @@ export function fixtureLab(): LabClient {
       view = { ...view, experiments: [...view.experiments, { name: input.name, title: input.title, about: input.idea, href: `/lab/${input.name}/`, share: null, graduated: null }] };
       return { did: [`Made experiments/${input.name}/ (on fixtures, only in this page).`], href: null };
     },
-    graduate: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null })
+    graduate: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null }),
+    preview: async (input) => ({ did: [`Pull request #${input.pr} (on fixtures, the merged page stands in).`], href: null, links: [{ title: "Tide clock", href: "/lab/tide-clock/" }] })
   };
 }
 
