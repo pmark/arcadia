@@ -163,3 +163,30 @@ export function assetRefsIn(text: string, project: string): string[] {
 export function outputsPart(items: Output[]): { kind: "outputs"; items: Output[] }[] {
   return items.length ? [{ kind: "outputs", items }] : [];
 }
+
+/* ---------- The Library (docs/design/library/README.md §4) ---------- */
+
+/** A Library row: an output and the message (and thread) it came in. */
+export type LibraryItem = Output & { message: string; thread?: string };
+
+/** GET <api>/projects/<slug>/library: every output of a Project, newest first, read from the workspace asset store only. */
+export const LIBRARY_ROUTE = /^\/projects\/([a-z0-9][a-z0-9-]{0,63})\/library$/;
+export const libraryPath = (slug: string) => `/projects/${encodeURIComponent(slug)}/library`;
+
+export interface LibraryView {
+  items: LibraryItem[];
+  at: string;
+}
+
+const time = (at: string) => {
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? -Infinity : t;
+};
+
+/** Newest first; an output recorded later wins a tie, so the list reads as the ledger grew. */
+export function newestFirst<T extends { at: string }>(items: readonly T[]): T[] {
+  return items
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => time(b.item.at) - time(a.item.at) || b.i - a.i)
+    .map(({ item }) => item);
+}

@@ -5129,3 +5129,91 @@ button.crew-persona {
   margin: 0;
   color: var(--color-ink-secondary);
 }
+
+/* ---------- Library (views/Library.tsx): every output of a Project, newest first by day; tap previews. Ink only. ---------- */
+.library-title {
+  margin: 0;
+}
+.library-empty {
+  color: var(--color-ink-secondary);
+}
+.library-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.library-day-title {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-tight) 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.library-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.library-row-top {
+  display: flex;
+  gap: var(--space-gap-related);
+}
+.library-when,
+.library-who {
+  color: var(--color-ink-secondary);
+}
+.library-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.output-sheet-title {
+  margin: 0;
+}
+.output-preview {
+  margin: 0;
+  max-width: 100%;
+}
+.output-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+}
+.output-preview-none {
+  color: var(--color-ink-secondary);
+}
+.output-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+}
+.output-facts dt {
+  color: var(--color-ink-secondary);
+}
+.output-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
