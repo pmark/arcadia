@@ -180,7 +180,9 @@ export function PlacesEditor({ project, onSaved }: { project: FullProject; onSav
       save={save}
       onPropose={proposeAdd}
       onConfirm={() =>
-        void save.confirm(write).then(() => {
+        void save.confirm(write).then((saved) => {
+          // A refused save keeps what was typed, so it can be fixed and tried again.
+          if (!saved) return;
           setUrl("");
           setName("");
           setKind(null);

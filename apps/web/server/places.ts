@@ -33,8 +33,21 @@ const read = (file: string): string | null => {
   }
 };
 
-/** The links found for a project folder, each once. */
-export function foundLinks(repoPath: string, title: string): FoundLink[] {
+const FOUND_TTL_MS = 30_000;
+const cache = new Map<string, { at: number; links: FoundLink[] }>();
+
+/** The links found for a project folder, each once. Kept for 30 seconds per folder, so a busy room doesn't re-read the files on every project read. */
+export function foundLinks(repoPath: string, title: string, now = Date.now()): FoundLink[] {
+  const key = `${repoPath}\u0000${title}`;
+  const hit = cache.get(key);
+  if (hit && now - hit.at < FOUND_TTL_MS) return hit.links;
+  const links = readFoundLinks(repoPath, title);
+  if (cache.size > 200) cache.clear();
+  cache.set(key, { at: now, links });
+  return links;
+}
+
+function readFoundLinks(repoPath: string, title: string): FoundLink[] {
   const out: FoundLink[] = [];
   const origin = originOf(read(join(repoPath, ".git", "config")) ?? "");
   const repo = origin ? githubOf(origin) : null;
@@ -44,7 +57,10 @@ export function foundLinks(repoPath: string, title: string): FoundLink[] {
     try {
       const json = JSON.parse(lab) as { kind?: unknown; url?: unknown };
       if (json.kind === LAB_KIND && typeof json.url === "string" && /^https:\/\/[^\s"<>]+$/.test(json.url)) {
-        out.push({ kind: "live", name: `${title} share address`, url: new URL(json.url.replace(/\/?$/, "/")).href, found: true });
+        const share = new URL(json.url);
+        // Experiments live under the share address, so its path ends in "/"; a query or fragment stays as it was.
+        if (!share.pathname.endsWith("/")) share.pathname += "/";
+        out.push({ kind: "live", name: `${title} share address`, url: share.href, found: true });
       }
     } catch {
       // A lab.json that isn't JSON has no share address.
