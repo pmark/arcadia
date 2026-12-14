@@ -62,6 +62,11 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   const announceReply = useCallback(
     (slug: string, m: ConversationMessage) => {
       if (m.from.kind === "operator") return;
+      // A reply that only raises a card is heard as the card itself (useCardAnnouncements), not as a reply.
+      if (!m.parts.some((p) => p.kind === "text" && p.text.trim()) && m.parts.some((p) => p.kind === "card")) {
+        announcer.claim(`message:${m.id}`);
+        return;
+      }
       const from = m.from;
       const who = from.kind === "persona" ? (names.current.people?.find((p) => p.id === from.persona)?.name ?? from.persona.charAt(0).toUpperCase() + from.persona.slice(1)) : "Arcadia";
       const where = names.current.portfolio?.projects.find((p) => p.slug === slug)?.title ?? slug;

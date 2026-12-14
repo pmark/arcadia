@@ -12,7 +12,8 @@ import type { CoordinatorEvent } from "../contract/coordinator.ts";
 
 // The live coordinator, played by the fixtures: the turn stores the operator's words
 // (the fixture source adds its reply), then streams that reply in pieces before the stored one.
-const live = vi.hoisted(() => ({ source: null as OperatorSource | null }));
+// With `raise` set, the reply only raises a card with that question, as a coordinator's ask does.
+const live = vi.hoisted(() => ({ source: null as OperatorSource | null, raise: null as string | null }));
 vi.mock("../client/coordinator.ts", () => ({
   coordinatorStatus: () => Promise.resolve({ live: true, persona: "rowan" }),
   useCoordinatorStatus: () => ({ live: true, persona: "rowan" }),
@@ -21,7 +22,9 @@ vi.mock("../client/coordinator.ts", () => ({
     const said = await s.say(slug, input.text);
     yield { kind: "said", message: said };
     yield { kind: "tool", name: "Read" };
-    const reply = (await s.conversation(slug)).at(-1)!;
+    const stored = (await s.conversation(slug)).at(-1)!;
+    const raised = live.raise ? await s.raiseCard(slug, { question: live.raise, body: "", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] }) : null;
+    const reply = raised ? { ...stored, parts: [{ kind: "card" as const, cardId: raised.card.id }] } : stored;
     const words = reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("");
     for (const piece of [words.slice(0, 6), words.slice(6, 20), words.slice(20)]) {
       await new Promise((r) => setTimeout(r, 30));
@@ -45,6 +48,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   viewport.phone = false;
+  live.raise = null;
   document.body.innerHTML = "";
   localStorage.clear();
 });
@@ -182,5 +186,38 @@ describe("live announcements", () => {
       "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)",
       "New card in Private Practice Now: Approve the copy."
     ]);
+  }, 60_000);
+
+  it("a streamed reply that only raises a card is heard as the card, by its title, once", async () => {
+    window.location.hash = "#/";
+    const source = createFixtureSource();
+    live.source = source;
+    live.raise = "Ship the landing page";
+    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    function Sender() {
+      send = useTalk().send;
+      return null;
+    }
+    function Cards() {
+      useCardsHook();
+      return null;
+    }
+    const { useCardAnnouncements: useCardsHook } = await import("../components/Activity.tsx");
+    await mount(
+      <SourceProvider source={source} pollMs={60}>
+        <AnnouncerProvider>
+          <TalkProvider>
+            <Sender />
+            <Cards />
+          </TalkProvider>
+        </AnnouncerProvider>
+      </SourceProvider>
+    );
+    const heard = listen();
+
+    await act(async () => void (await send!("ppn", "What's next?")));
+    await until(() => heard.some((t) => t.includes("Ship the landing page")), heard);
+    await wait(MIN_HOLD_MS * 2);
+    expect(heard.filter((t) => /replied|Ship the landing page/.test(t)), heard.join(" | ")).toEqual(["New card in Private Practice Now: Ship the landing page."]);
   }, 60_000);
 });
