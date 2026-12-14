@@ -28,6 +28,7 @@ import { cardSentence, confirmSentence, earlierSentence, portfolioSummary, proje
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { plainText } from "../components/Markdown.tsx";
 import { receiptHerald } from "../design/receipt.ts";
+import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
 
 export interface Caption {
@@ -56,8 +57,6 @@ export interface VoiceCtx {
   sounds: boolean;
   setSounds: (on: boolean) => void;
   captions: Caption[];
-  /** The last sentence for the polite live region. */
-  announcement: string;
   pending: Pending | null;
   focusCardId: string | null;
   setFocusCardId: (id: string | null) => void;
@@ -104,7 +103,8 @@ function Voice({ children }: { children: ReactNode }) {
   const [readBack, setReadBackState] = useState(() => pref("readBack", true));
   const [sounds, setSoundsState] = useState(() => pref("sounds", true));
   const [captions, setCaptions] = useState<Caption[]>([]);
-  const [announcement, setAnnouncement] = useState("");
+  // Screen readers hear Arcadia through the app's one live region, queued behind anything else being announced.
+  const announcer = useAnnouncer();
   const [pending, setPendingState] = useState<Pending | null>(null);
   const [focusCardId, setFocusCardIdState] = useState<string | null>(null);
 
@@ -139,12 +139,13 @@ function Voice({ children }: { children: ReactNode }) {
     (text: string, tone?: Earcon) => {
       lastSpoken.current = text;
       addCaption("arcadia", text);
-      setAnnouncement(text);
+      // When Arcadia speaks itself, the live region stays quiet, so nothing is said twice.
+      if (!readBackRef.current) announcer.say(text);
       session?.publishCaption("said", text);
       if (tone) earcon(tone, soundsRef.current);
       if (readBackRef.current) void speak(text, setSpeaking);
     },
-    [addCaption, session]
+    [addCaption, session, announcer]
   );
 
   // Captions from the other devices in the session: the sound-off test holds across devices.
@@ -211,7 +212,12 @@ function Voice({ children }: { children: ReactNode }) {
     let saidId: string | null = null;
     for await (const ev of streamTurn(slug, { text, ...(about ? { about } : {}) })) {
       if (ev.kind === "said") receiptHerald.mark((saidId = ev.message.id), "sent");
-      if (ev.kind === "reply") reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+      if (ev.kind === "reply") {
+        reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+        // Spoken (or announced) just below as the result; the companion mustn't announce it again.
+        // Only its words are spoken, so its cards stay unclaimed for the card announcer to name.
+        announcer.claim(`message:${ev.message.id}`);
+      }
       if (ev.kind === "error") throw new Error(ev.message);
     }
     // Reading the answer aloud is its receipt: Seen and Answered aren't said over it (design/receipt.ts).
@@ -549,7 +555,6 @@ function Voice({ children }: { children: ReactNode }) {
       setPref("sounds", on);
     },
     captions,
-    announcement,
     pending,
     focusCardId,
     setFocusCardId,

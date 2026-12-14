@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { coalesce, diffActivity, type ActivityEvent, type Snapshot } from "../voice/activity.ts";
+import { coalesce, diffActivity, newCardsSentence, type ActivityEvent, type Snapshot } from "../voice/activity.ts";
 import { earcon } from "../voice/speech.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
+import { useAnnouncer } from "../client/announcer.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 /**
  * Activity in the chrome (UX-VISION.md §4, "Watch"): how many tasks are being
  * worked on right now, drawn as the working glyph, and the latest change
  * landing with an arrival pulse. The full list opens on request. Changes are
- * announced politely, ten at a time as one sentence, and a new Card gets one
- * soft earcon: never unprompted speech.
+ * announced politely through the app's announcer, ten at a time as one
+ * sentence, and a new Card gets one soft earcon: never unprompted speech. New
+ * cards themselves are announced by `useCardAnnouncements`, once.
  */
 export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const voice = useVoice();
   const [events, setEvents] = useState<ActivityEvent[]>([]);
-  const [announce, setAnnounce] = useState("");
+  const announcer = useAnnouncer();
   const last = useRef<Snapshot | null>(null);
   const soundsRef = useRef(voice?.sounds ?? false);
   soundsRef.current = voice?.sounds ?? false;
@@ -30,25 +32,19 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
     last.current = next;
     if (fresh.length === 0) return;
     setEvents((e) => [...e, ...fresh].slice(-20));
-    setAnnounce(coalesce(fresh));
+    // New cards are announced on their own (useCardAnnouncements), so they aren't heard twice.
+    announcer.say(coalesce(fresh.filter((e) => !e.cardId)));
     if (fresh.some((e) => e.status === "attention")) earcon("notice", soundsRef.current);
-  }, [portfolio.data, cards.data]);
+  }, [portfolio.data, cards.data, announcer]);
 
   const working = (portfolio.data?.projects ?? []).reduce((n, p) => n + (p.paused ? 0 : (p.counts.running ?? 0)), 0);
   const latest = events[events.length - 1];
   const crewLine = working ? `${working} ${working === 1 ? "task" : "tasks"} being worked on` : "No work running";
 
-  const politely = (
-    <div className="sr-only" aria-live="polite" aria-atomic="true">
-      {announce}
-    </div>
-  );
-  // Zero is never drawn: with nothing running and nothing new, only the live region stays.
-  // `quiet` (a phone header) keeps the announcements and earcons and leaves the drawing to the menu.
+  // Zero is never drawn. `quiet` (a phone header) keeps the announcements and earcons and leaves the drawing to the menu.
   const drawn = !quiet && (working > 0 || !!latest);
   return (
     <>
-      {politely}
       {drawn && (
         <details className="activity">
           <summary className="btn btn-quiet" aria-label={`Activity. ${crewLine}.${latest ? ` Latest: ${latest.text}.` : ""}`}>
@@ -91,4 +87,33 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
       )}
     </>
   );
+}
+
+/**
+ * Each new open card, announced once in the app's live region, voice preview
+ * or not. The cards open when the app is first read are what the chrome's
+ * count already shows, so they are not announced. A card a message already
+ * announced (the coordinator raising it) is skipped by its key.
+ */
+export function useCardAnnouncements(): void {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const announcer = useAnnouncer();
+  const known = useRef<Set<string> | null>(null);
+  const projects = useRef(portfolio.data?.projects ?? []);
+  projects.current = portfolio.data?.projects ?? projects.current;
+  useEffect(() => {
+    if (!cards.data) return;
+    if (!known.current) {
+      known.current = new Set(cards.data.map((c) => c.id));
+      return;
+    }
+    const seen = known.current;
+    // Oldest first, so the sentence ends on the newest.
+    const fresh = cards.data.filter((c) => !seen.has(c.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    fresh.forEach((c) => seen.add(c.id));
+    const unheard = fresh.filter((c) => announcer.claim(`card:${c.id}`));
+    const title = (slug: string) => projects.current.find((p) => p.slug === slug)?.title ?? slug;
+    announcer.say(newCardsSentence(unheard, title));
+  }, [cards.data, announcer]);
 }
