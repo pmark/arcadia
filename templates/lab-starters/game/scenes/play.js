@@ -32,7 +32,9 @@ export class PlayScene extends Phaser.Scene {
     };
     this.input.on(Phaser.Input.Events.POINTER_DOWN, follow);
     this.input.on(Phaser.Input.Events.POINTER_MOVE, follow);
-    this.input.on(Phaser.Input.Events.POINTER_UP, () => (this.targetX = null));
+    const stop = () => (this.targetX = null);
+    this.input.on(Phaser.Input.Events.POINTER_UP, stop);
+    this.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, stop);
 
     this.dropper = this.time.addEvent({ delay: S.DROP_EVERY, loop: true, paused: true, callback: () => this.drop() });
 
@@ -95,8 +97,10 @@ export class PlayScene extends Phaser.Scene {
     this.playing = false;
     this.dropper.paused = true;
     play(S.SOUND_GAME_OVER);
-    void saveBest(store.get().score);
+    // Show "Game over" first: while the screen still says "play", any change would start a new round.
+    const score = store.get().score;
     store.set({ screen: "over" });
+    void saveBest(score);
   }
 
   update(_time, delta) {

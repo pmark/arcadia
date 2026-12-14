@@ -47,6 +47,8 @@ line. Three.js r187 only draws the background, on its own canvas behind a
 see-through Phaser canvas, at low resolution and about 30 frames a second to
 spare iPad batteries; turn it off and the game is one engine. Preact + htm
 gives React's components and hooks with no build step. To use React itself,
-map `react` and `react-dom/client` to `https://esm.sh/react@19.3.1` and
-`https://esm.sh/react-dom@19.3.1/client` and change the imports in
-`overlay.js`.
+map `react` to `https://esm.sh/react@19.3.1` and `react-dom/client` to
+`https://esm.sh/react-dom@19.3.1/client?deps=react@19.3.1` in the import map;
+then in `overlay.js` import `{ createElement as h, useEffect, useState }` from
+`react`, bind htm to that `h`, and mount with
+``createRoot(holder).render(html`<${Overlay} />`)`` from `react-dom/client`.

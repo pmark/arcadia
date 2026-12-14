@@ -37,7 +37,11 @@ export async function saveBest(score) {
     if (!window.lab) return;
     // Check the saved best first, in case it didn't load when the game began.
     const saved = await window.lab.get("best");
-    if (typeof saved === "number" && saved >= score) return store.set({ best: saved, newBest: false });
+    if (typeof saved === "number" && saved >= score) {
+      // Never lower the best, and only take back this round's "new best" if no later round has finished since.
+      store.set({ best: Math.max(saved, store.get().best), ...(store.get().screen === "over" && store.get().score === score ? { newBest: false } : {}) });
+      return;
+    }
     await window.lab.set("best", score);
   } catch {
     // Keep playing even if it couldn't be saved.

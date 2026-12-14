@@ -11,7 +11,12 @@ const html = htm.bind(h);
 
 function useStore() {
   const [state, setState] = useState(store.get());
-  useEffect(() => store.subscribe(setState), []);
+  useEffect(() => {
+    const unsubscribe = store.subscribe(setState);
+    // Catch up on anything that changed before this subscribed.
+    setState(store.get());
+    return unsubscribe;
+  }, []);
   return state;
 }
 
