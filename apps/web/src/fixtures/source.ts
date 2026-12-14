@@ -28,6 +28,7 @@ import {
   type TaskStatus
 } from "../contract/operator.ts";
 import { projectHealth } from "../design/status.ts";
+import { needsYouNow } from "../design/attention.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -208,7 +209,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 } as Record<TaskStatus, number>;
     for (const task of p.tasks) counts[task.status] += 1;
     const open = cards.filter((c) => c.project === p.slug && isOpenCard(c));
-    const health = open.some((c) => c.kind === "needs-you") ? "attention" : projectHealth(p);
+    const health = open.some(needsYouNow) ? "attention" : projectHealth(p);
     const active = p.plans.find((pl) => pl.status === "approved");
     const times = p.tasks.flatMap((t) => t.attempts.map((a) => a.endedAt ?? a.startedAt));
     return {
@@ -227,7 +228,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
   return {
     weather: () => {
-      const open = cards.filter((c) => isOpenCard(c) && c.kind === "needs-you");
+      const open = cards.filter(needsYouNow);
       const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed").length;
       return wait({
         health: open.length ? ("attention" as const) : failed ? ("failed" as const) : ("working" as const),
