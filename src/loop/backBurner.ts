@@ -57,25 +57,57 @@ export interface ParkTask {
   status: string;
 }
 
+/** What a park needs to know about the board's live state. */
+export interface ParkFacts<S> {
+  /** A step counts as done: its own mark, or its task finished with nothing to merge. */
+  done: (s: S) => boolean;
+  /** A step's task is at work or waiting on the operator. */
+  busy: (s: S) => boolean;
+}
+
+/** Group mates that park with a step: the same Project and group, open, unparked and not busy. */
+export function groupMatesOf<S extends ParkableStep & { group: string }>(step: S, steps: S[], facts: ParkFacts<S>): S[] {
+  return steps.filter((s) => s !== step && s.project === step.project && s.group === step.group && !s.parked && !facts.done(s) && !facts.busy(s));
+}
+
+/** A Project is quiet: nothing busy and at most QUIET_OPEN open, unparked steps (not counting `except`). */
+export function projectQuiet<S extends ParkableStep>(project: string, steps: S[], facts: ParkFacts<S>, except: S[] = []): boolean {
+  const open = steps.filter((s) => s.project === project && !except.includes(s) && !s.parked && !facts.done(s));
+  return !open.some((s) => facts.busy(s)) && open.length <= QUIET_OPEN;
+}
+
 /**
- * Checks a park request. Returns the reason it can't be parked, or null.
- * A running step, or one waiting on the operator's answer, can't be parked:
- * its card would be hidden while it still asks.
+ * Checks a park request and says which steps it parks: the step, and with
+ * `group` its group mates. Returns the reason it can't be parked, or the
+ * steps. Nothing is written until every step passes. A busy step can't be
+ * parked: its card would be hidden while it still asks.
  */
-export function parkRefusal<S extends ParkableStep>(step: S, wake: unknown, steps: S[], task: ParkTask | undefined): string | null {
-  if (step.doneAt) return `${step.code} is done; there's nothing to park.`;
-  if (task?.status === "running") return `${step.code} is running. Park it once its worker stops.`;
-  if (task?.status === "needs-you") return `${step.code} is waiting on your answer. Answer its card first.`;
+export function planPark<S extends ParkableStep & { group: string }>(step: S, wake: unknown, group: boolean, steps: S[], facts: ParkFacts<S>, task: ParkTask | undefined): { refusal: string } | { steps: S[] } {
+  if (step.doneAt || facts.done(step)) return { refusal: `${step.code} is done; there's nothing to park.` };
+  if (task?.status === "running") return { refusal: `${step.code} is running. Park it once its worker stops.` };
+  if (task?.status === "needs-you") return { refusal: `${step.code} is waiting on your answer. Answer its card first.` };
   const shape = wakeRefusal(wake);
-  if (shape) return shape;
+  if (shape) return { refusal: shape };
+  const parking = [step, ...(group ? groupMatesOf(step, steps, facts) : [])];
   const w = wake as ParkWake;
   if (w.kind === "after") {
-    if (w.step.toUpperCase() === step.code.toUpperCase()) return "A step can't wait on itself.";
     const target = steps.find((s) => s.code.toUpperCase() === w.step.toUpperCase());
-    if (!target) return `There's no step ${w.step} on the board to wait for.`;
-    if (target.doneAt) return `${target.code} is already done; choose another way back.`;
+    if (!target) return { refusal: `There's no step ${w.step} on the board to wait for.` };
+    if (parking.includes(target)) return { refusal: parking.length > 1 ? `${target.code} is in the group being parked; choose a step outside it.` : "A step can't wait on itself." };
+    if (facts.done(target)) return { refusal: `${target.code} is already done; choose another way back.` };
+    // Two parked steps waiting on each other would never come back.
+    if (target.parked) return { refusal: `${target.code} is on the back burner itself; choose a step that's moving.` };
   }
-  return null;
+  if (w.kind === "room" && projectQuiet(step.project, steps, facts, parking)) {
+    return { refusal: "Its project is already quiet, so it would come back at once. Choose another way back." };
+  }
+  return { steps: parking };
+}
+
+/** The single-step check, for callers without group or live facts. */
+export function parkRefusal<S extends ParkableStep & { group: string }>(step: S, wake: unknown, steps: S[], task: ParkTask | undefined, facts: ParkFacts<S> = { done: (s) => !!s.doneAt, busy: () => false }): string | null {
+  const plan = planPark(step, wake, false, steps, facts, task);
+  return "refusal" in plan ? plan.refusal : null;
 }
 
 /** Checks a wake's shape (it comes from a request body). Returns the reason it's wrong, or null. */
@@ -158,6 +190,8 @@ export function wakeReason<S extends ParkableStep>(step: S, steps: S[], now: Dat
 export function wakeParked<S extends ParkableStep>(steps: S[], now: Date, done: (s: S) => boolean, running: (s: S) => boolean): string[] {
   const at = now.toISOString();
   // Decide from one picture of the board, so the order of the steps doesn't change who wakes.
+  // A parked step that got done meanwhile (its pull request merged) just leaves the shelf: it's in Done now.
+  for (const step of steps) if (step.parked && done(step)) delete step.parked;
   const due = steps.map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
   for (const [step, why] of due) {
     delete step.parked;

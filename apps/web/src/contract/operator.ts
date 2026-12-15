@@ -617,7 +617,8 @@ import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/
 export interface StepPatch {
   done?: boolean;
   checked?: number[];
-  park?: { wake: ParkWake; why?: string } | null;
+  /** `group` parks the step's open group mates too, all or none. */
+  park?: { wake: ParkWake; why?: string; group?: boolean } | null;
   letGo?: { why?: string };
 }
 

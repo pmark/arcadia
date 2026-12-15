@@ -83,6 +83,43 @@ describe("parking a step", () => {
   });
 });
 
+describe("what a park refuses", () => {
+  it("a whole group parks together, or not at all", () => {
+    const { api } = setup();
+    expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "A-3" }, group: true } })).toThrow(/in the group being parked/);
+    expect(api.board().steps.filter((s) => s.parked)).toHaveLength(0);
+    api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "A-1" }, group: true } });
+    expect(api.board().steps.filter((s) => s.parked).map((s) => s.code)).toEqual(["A-2", "A-3"]);
+  });
+
+  it("waiting on a parked step, or on a quiet project", () => {
+    const { api } = setup();
+    api.markBoardStep("A-3", { park: { wake: { kind: "someday" } } });
+    expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "A-3" } } })).toThrow(/on the back burner itself/);
+    // Acme has one other open step: it's already quiet, so "when there's room" would bring A-2 back at once.
+    expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "room" } } })).toThrow(/already quiet/);
+  });
+
+  it("letting go of a step that's already done", () => {
+    const { api } = setup();
+    api.markBoardStep("A-1", { done: true });
+    expect(() => api.markBoardStep("A-1", { letGo: {} })).toThrow(/already done/);
+    expect(api.board().steps.find((s) => s.code === "A-1")?.doneBy).toBe("operator");
+  });
+
+  it("a parked step that gets done leaves the shelf for Done", () => {
+    const { api, state } = setup();
+    api.markBoardStep("A-2", { park: { wake: { kind: "someday" } } });
+    // As a refresh does when its pull requests merge.
+    const board = readBoard(state)!;
+    Object.assign(board.steps.find((s) => s.code === "A-2")!, { doneAt: "2026-12-15T13:00:00Z", doneBy: "merged" });
+    writeBoard(state, board);
+    const step = api.board().steps.find((s) => s.code === "A-2")!;
+    expect(step.parked).toBeUndefined();
+    expect(step.cameBack).toBeUndefined();
+  });
+});
+
 describe("coming back by itself", () => {
   it("on its date, read on the next look at the board", () => {
     const { api, advance } = setup();

@@ -5,7 +5,7 @@ import { go, href } from "../client/router.ts";
 import { isStepDone } from "../design/status.ts";
 import { Mark } from "./Mark.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
-import { ageDays, cameBackRecently, PARK_WAKE_KINDS, shelfOrder, STIR_DAYS, wakeWords } from "../../../../src/loop/backBurner.ts";
+import { ageDays, cameBackRecently, groupMatesOf, PARK_WAKE_KINDS, projectQuiet, shelfOrder, STIR_DAYS, wakeWords, type ParkFacts } from "../../../../src/loop/backBurner.ts";
 
 /**
  * The back burner (docs/design/back-burner/README.md): parked steps leave
@@ -194,7 +194,7 @@ function ShelfRow({ entry, brand, projectTitle, now }: { entry: ShelfEntry; bran
   const name = group ? `${first.group}, ${entry.steps.length} steps` : `${first.code}, ${first.title}`;
   return (
     <li data-aged={aged ? "" : undefined}>
-      <a className="shelf-row" href={href({ name: "board", step: first.code })} aria-label={`${name}, ${projectTitle}, ${wakeSentence(first, now)}${aged ? ", due a look" : ""}${parked.why ? `. ${parked.why}` : ""}`}>
+      <a className="shelf-row" href={href({ name: "board", step: first.code })} aria-label={`${name}, ${projectTitle}, ${wakeWords(parked, now)}${aged ? ", stir" : ""}: ${wakeSentence(first, now)}${parked.why ? `. ${parked.why}` : ""}`}>
         <Mark brand={brand} size="sm" fallback={projectTitle} decorative />
         {!group && <span className="t-label step-code">{first.code}</span>}
         <span className="grow shelf-row-title">
@@ -232,16 +232,25 @@ export function dateChoices(now: Date): { label: string; on: Date }[] {
   ];
 }
 
-/** Steps a step may wait for: its project's open, unparked steps, other than itself. */
-export function afterChoices(step: BoardStep, board: Board): BoardStep[] {
-  return board.steps.filter((s) => s.project === step.project && s.code !== step.code && !s.parked && !isStepDone(s));
+/** The board's live facts the park rules read: a step's own mark or task. */
+export const STEP_FACTS: ParkFacts<BoardStep> = {
+  done: (s) => !!s.doneAt || isStepDone(s),
+  busy: (s) => s.task?.status === "running" || s.task?.status === "needs-you"
+};
+
+/** Steps a step may wait for: its project's open, unparked steps, other than itself and `parking`. */
+export function afterChoices(step: BoardStep, board: Board, parking: BoardStep[] = []): BoardStep[] {
+  return board.steps.filter((s) => s.project === step.project && s.code !== step.code && !parking.includes(s) && !s.parked && !STEP_FACTS.done(s));
 }
 
 /** Other open steps of the step's group that could be parked with it (not running, not waiting on the operator). */
 export function groupMates(step: BoardStep, board: Board): BoardStep[] {
-  return board.steps.filter(
-    (s) => s.project === step.project && s.group === step.group && s.code !== step.code && !s.parked && !isStepDone(s) && s.task?.status !== "running" && s.task?.status !== "needs-you"
-  );
+  return groupMatesOf(step, board.steps, STEP_FACTS);
+}
+
+/** Whether "when there's room" makes sense: false when the project is already quiet without these steps. */
+export function roomWaits(step: BoardStep, board: Board, parking: BoardStep[]): boolean {
+  return !projectQuiet(step.project, board.steps, STEP_FACTS, [step, ...parking]);
 }
 
 /** Why a step can't be parked right now, or null. */
@@ -328,22 +337,27 @@ function Problem({ error }: { error: Error }) {
 function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
   const { run, busy, error } = useWrite();
   const dates = dateChoices(now);
-  const afters = afterChoices(step, board);
   const mates = groupMates(step, board);
   const projectTitle = board.projects.find((p) => p.slug === step.project)?.title ?? step.project;
   const [wake, setWake] = useState<ParkWake | null>(null);
   const [picked, setPicked] = useState("");
   const [why, setWhy] = useState("");
   const [whole, setWhole] = useState(false);
+  const parking = whole ? mates : [];
+  const afters = afterChoices(step, board, parking);
+  const room = roomWaits(step, board, parking);
+  // A choice the group box just ruled out is dropped, so the button never offers it.
+  const shown: ParkWake | null =
+    wake && ((wake.kind === "after" && !afters.some((s) => s.code === wake.step)) || (wake.kind === "room" && !room)) ? null : wake;
 
-  const isDate = (on: Date) => wake?.kind === "date" && Date.parse(wake.on) === on.getTime();
+  const isDate = (on: Date) => shown?.kind === "date" && Date.parse(shown.on) === on.getTime();
   const confirm = (() => {
-    if (!wake) return "Park it";
-    switch (wake.kind) {
+    if (!shown) return "Park it";
+    switch (shown.kind) {
       case "date":
-        return `Park until ${new Date(wake.on).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}`;
+        return `Park until ${new Date(shown.on).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}`;
       case "after":
-        return `Park until ${wake.step} is done`;
+        return `Park until ${shown.step} is done`;
       case "room":
         return `Park until ${projectTitle} is quiet`;
       case "someday":
@@ -352,14 +366,10 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
   })();
 
   const submit = () => {
-    if (!wake) return;
-    const codes = whole ? [step.code, ...mates.map((m) => m.code)] : [step.code];
+    if (!shown) return;
     const reason = why.trim() || undefined;
-    void run(async (s) => {
-      let last: BoardStep | undefined;
-      for (const code of codes) last = await s.markStep(code, { park: { wake, ...(reason ? { why: reason } : {}) } });
-      return last;
-    }).then((done) => {
+    // One request: the whole group parks, or none of it does.
+    void run((s) => s.markStep(step.code, { park: { wake: shown, ...(reason ? { why: reason } : {}), ...(whole ? { group: true } : {}) } })).then((done) => {
       if (done) {
         onDone();
         go({ name: "board", step: null });
@@ -387,7 +397,7 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
           </span>
           <span className="park-chips">
             {dates.map((d) => choice(d.label, { kind: "date", on: d.on.toISOString() }, isDate(d.on), d.label))}
-            <label className="park-chip park-pick" data-checked={wake?.kind === "date" && !dates.some((d) => isDate(d.on)) ? "" : undefined}>
+            <label className="park-chip park-pick" data-checked={shown?.kind === "date" && !dates.some((d) => isDate(d.on)) ? "" : undefined}>
               <span className="sr-only">Pick a date</span>
               <input
                 type="date"
@@ -409,11 +419,11 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
               After another step is done
             </span>
             <span className="park-chips">
-              {afters.slice(0, 3).map((s) => choice(`${s.code}`, { kind: "after", step: s.code }, wake?.kind === "after" && wake.step === s.code, s.code))}
+              {afters.slice(0, 3).map((s) => choice(`${s.code}`, { kind: "after", step: s.code }, shown?.kind === "after" && shown.step === s.code, s.code))}
               {afters.length > 3 && (
                 <label className="park-chip park-pick">
                   <span className="sr-only">Pick a step</span>
-                  <select value={wake?.kind === "after" && !afters.slice(0, 3).some((s) => s.code === wake.step) ? wake.step : ""} onChange={(e) => e.target.value && setWake({ kind: "after", step: e.target.value })}>
+                  <select value={shown?.kind === "after" && !afters.slice(0, 3).some((s) => s.code === shown.step) ? shown.step : ""} onChange={(e) => e.target.value && setWake({ kind: "after", step: e.target.value })}>
                     <option value="">More…</option>
                     {afters.slice(3).map((s) => (
                       <option key={s.code} value={s.code}>
@@ -424,19 +434,20 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
                 </label>
               )}
             </span>
-            {wake?.kind === "after" && <span className="t-small">{afters.find((s) => s.code === wake.step)?.title}</span>}
+            {shown?.kind === "after" && <span className="t-small">{afters.find((s) => s.code === shown.step)?.title}</span>}
           </div>
         )}
-        {choice(
-          <>
-            <WakeGlyph kind="room" />
-            When {projectTitle} is quiet
-          </>,
-          { kind: "room" },
-          wake?.kind === "room",
-          "room",
-          true
-        )}
+        {room &&
+          choice(
+            <>
+              <WakeGlyph kind="room" />
+              When {projectTitle} is quiet
+            </>,
+            { kind: "room" },
+            shown?.kind === "room",
+            "room",
+            true
+          )}
         {choice(
           <>
             <WakeGlyph kind="someday" />
@@ -444,7 +455,7 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
             <span className="t-small park-note">asked again in {STIR_DAYS} days</span>
           </>,
           { kind: "someday" },
-          wake?.kind === "someday",
+          shown?.kind === "someday",
           "someday",
           true
         )}
@@ -462,7 +473,7 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
         </label>
       )}
       <div className="row">
-        <button type="button" className="btn btn-primary grow" disabled={!wake || busy} onClick={submit}>
+        <button type="button" className="btn btn-primary grow" disabled={!shown || busy} onClick={submit}>
           {confirm}
         </button>
         <button type="button" className="btn btn-quiet" onClick={onDone}>

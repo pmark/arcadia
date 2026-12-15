@@ -38,7 +38,7 @@ import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { bringBack, letGo, park, parkRefusal, wakeParked } from "../../../../src/loop/backBurner.ts";
+import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -211,13 +211,17 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     };
   }
 
+  const parkFacts: ParkFacts<Omit<BoardStep, "task">> = {
+    done: (s) => !!s.doneAt || stepView(s).task?.status === "done",
+    busy: (s) => {
+      const status = stepView(s).task?.status;
+      return status === "running" || status === "needs-you";
+    },
+  };
+
   function boardView(): Board {
     // The back burner: bring back what's due, as the loop does on each read (src/loop/backBurner.ts).
-    const taskOf = (s: Omit<BoardStep, "task">) => stepView(s).task;
-    wakeParked(board.steps, new Date(now()), (s) => !!s.doneAt || (taskOf(s)?.status === "done"), (s) => {
-      const status = taskOf(s)?.status;
-      return status === "running" || status === "needs-you";
-    });
+    wakeParked(board.steps, new Date(now()), parkFacts.done, parkFacts.busy);
     return {
       ...board,
       updatedAt: board.asOf,
@@ -926,11 +930,15 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     markStep: (code, patch) => {
       const step = findStep(code);
       if (patch.park) {
-        const refusal = parkRefusal(step, patch.park.wake, board.steps, stepView(step).task ?? undefined);
-        if (refusal) throw new OperatorError("conflict", refusal);
-        park(step, patch.park.wake, patch.park.why, "operator", now());
+        const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined);
+        if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
+        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
       } else if (patch.park === null) bringBack(step);
-      if (patch.letGo) letGo(step, patch.letGo.why, now());
+      if (patch.letGo) {
+        if (step.doneAt) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
+        if (parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
+        letGo(step, patch.letGo.why, now());
+      }
       if (patch.checked !== undefined) {
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         const count = step.instructions?.length ?? 0;

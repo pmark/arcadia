@@ -508,7 +508,8 @@ export const ROUTES = {
           const wrong = wakeRefusal(park.wake);
           if (wrong) throw new OperatorError("invalid", wrong);
           if (park.why !== undefined && (typeof park.why !== "string" || park.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
-          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}) };
+          if (park.group !== undefined && typeof park.group !== "boolean") throw new OperatorError("invalid", "group must be true or false");
+          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}) };
         }
       }
       if (body.letGo !== undefined) {

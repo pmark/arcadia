@@ -62,7 +62,7 @@ import {
   type PrReader
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
-import { bringBack, letGo, park, parkRefusal, wakeParked, type ParkWake } from "./backBurner.js";
+import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -868,11 +868,14 @@ export class LoopApi {
    */
   wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true): string[] {
     if (!board || !board.steps.some((step) => step.parked)) return [];
+    const parkedBefore = board.steps.filter((step) => step.parked).length;
     const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step), (step) => {
       const status = this.boardTaskOf(step)?.status;
       return status === "running" || status === "needs-you";
     });
-    if (woke.length > 0 && write) {
+    // A parked step that got done also leaves the shelf, without a "came back".
+    const changed = board.steps.filter((step) => step.parked).length !== parkedBefore;
+    if (changed && write) {
       board.updatedAt = this.clock().toISOString();
       writeBoard(this.store.stateDir, board);
     }
@@ -945,18 +948,24 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string } | null; letGo?: { why?: string } }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
     const board = readBoard(this.store.stateDir);
     const step = findStep(board, code);
     const at = this.clock().toISOString();
     if (patch.park) {
-      const refusal = parkRefusal(step, patch.park.wake, board!.steps, this.boardTaskOf(step));
-      if (refusal) throw new Error(refusal);
-      park(step, patch.park.wake, patch.park.why, "operator", at);
+      const busy = (s: BoardStep) => {
+        const status = this.boardTaskOf(s)?.status;
+        return status === "running" || status === "needs-you";
+      };
+      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step));
+      if ("refusal" in plan) throw new Error(plan.refusal);
+      // One write for the whole group: every step passed before any is parked.
+      for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
     } else if (patch.park === null) {
       bringBack(step);
     }
     if (patch.letGo) {
+      if (step.doneAt) throw new Error(`${step.code} is already done; there's nothing to let go.`);
       const status = this.boardTaskOf(step)?.status;
       if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
       letGo(step, patch.letGo.why, at);
