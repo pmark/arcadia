@@ -255,14 +255,14 @@ Everything is checked before the first write: a short name in use, a folder alre
 One shared draft per Project (`src/loop/drafts.ts`, `LoopApi.drafts`) holds what a conversation is keeping: attributed **choices**, **constraints**, **suggestions**, **artifacts** (a repo-relative path, an https URL, `asset:<this project>/<key>` or this Project's `prop_`/`plan_`/`task_` id, with an optional exact `refRevision`) and **steps**. It is one evolving Design; once it has a step it also shows a linked draft Plan (always `draft`). The Operator app and coding agents use the same service:
 
 ```sh
-arcadia loop draft consent number-trek agents on          # the operator, once per Project and scope (operator or agents)
+arcadia loop draft consent number-trek agents on          # the operator, in their own terminal, once per Project and scope (operator or agents)
 arcadia loop draft show --since 3 --json                  # in the Project's checkout or any of its worktrees
 arcadia loop draft submit --request-id <id> --base 3 --by claude --ops '[{"op":"add","kind":"choice","text":"One continuous journey"}]'
 ```
 
 The app: `GET /api/v1/drafts?project=<slug>[&since=<n>]`, `POST /api/v1/drafts/submit` (always written as the operator) and `POST /api/v1/drafts/consent`.
 
-- **Consent first.** Nothing is kept until the operator turns capture on for that Project and scope; `off` excludes it. Unknown or ambiguous folders and Projects, and `--private` turns, persist nothing.
+- **Consent first.** Nothing is kept until the operator turns capture on for that Project and scope; `off` excludes it. Only the operator turns it on: from the Operator app or the CLI in an interactive terminal (a coding agent's shell has none, so it can't consent for itself). Anyone may turn it off. The CLI writes only as a coding agent (`--by claude|codex|opencode`); the operator's changes come from the app. Unknown or ambiguous folders and Projects, and `--private` turns, persist nothing.
 - **Revisions.** Each change is stored as its ops, base revision and author; the Design is their fold, so a restart reproduces it. `--since <n>` returns every change after `n` for an author that missed updates.
 - **Request ids** follow Agent Ask's rule: the same id and content replays the same typed receipt; the same id with other content is refused. A request that changes nothing records no revision.
 - **Merging, no model.** Adds always apply; edits merge per field; a field someone else changed after your base keeps its value and preserves yours as an attributed conflict; a removal of an item changed after your base is refused as stale. An edit from a base that has seen a conflict settles it.

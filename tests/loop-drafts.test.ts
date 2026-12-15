@@ -348,9 +348,24 @@ describe("the CLI", () => {
     }
   }
 
+  async function asTerminal<T>(fn: () => Promise<T>, tty = true): Promise<T> {
+    const saved = [Object.getOwnPropertyDescriptor(process.stdin, "isTTY"), Object.getOwnPropertyDescriptor(process.stdout, "isTTY")] as const;
+    Object.defineProperty(process.stdin, "isTTY", { value: tty, configurable: true });
+    Object.defineProperty(process.stdout, "isTTY", { value: tty, configurable: true });
+    try {
+      return await fn();
+    } finally {
+      for (const [stream, d] of [[process.stdin, saved[0]], [process.stdout, saved[1]]] as const) {
+        if (d) Object.defineProperty(stream, "isTTY", d);
+        else delete (stream as { isTTY?: boolean }).isTTY;
+      }
+    }
+  }
+
   it("resolves the worktree's Project, submits with a typed receipt and shows the draft", async () => {
     const { stateDir, worktree } = setUp();
-    const consent = await cli(["draft", "consent", "number-trek", "agents", "on", "--state", stateDir, "--json"]);
+    // The operator's own terminal: interactive stdin and stdout.
+    const consent = await asTerminal(() => cli(["draft", "consent", "number-trek", "agents", "on", "--state", stateDir, "--json"]));
     expect(JSON.parse(consent.out)).toEqual({ operator: null, agents: "on" });
     const ops = JSON.stringify([{ op: "add", kind: "choice", text: "One continuous journey" }]);
     const submitted = await cli(["draft", "submit", "--request-id", "req-cli-0001", "--base", "0", "--by", "claude", "--ops", ops, "--state", stateDir, "--json"], worktree);
@@ -362,6 +377,27 @@ describe("the CLI", () => {
     expect(JSON.parse(shown.out)).toMatchObject({ project: "number-trek", revision: 1, changes: [{ revision: 1 }] });
     const text = await cli(["draft", "--project", "number-trek", "--state", stateDir]);
     expect(text.out).toContain("number-trek draft, revision 1");
+  });
+
+  it("never lets a coding agent write as the operator or consent for itself", async () => {
+    const { stateDir, worktree } = setUp();
+    // No interactive terminal, as when a coding agent runs the command.
+    const selfConsent = await asTerminal(() => cli(["draft", "consent", "number-trek", "agents", "on", "--state", stateDir, "--json"]), false);
+    expect(selfConsent.code).toBe(1);
+    expect(selfConsent.err).toContain("can't consent for itself");
+    const asOperator = await asTerminal(() => cli(["draft", "consent", "number-trek", "operator", "on", "--state", stateDir, "--json"]), false);
+    expect(asOperator.code).toBe(1);
+    expect(JSON.parse((await cli(["draft", "show", "--project", "number-trek", "--state", stateDir, "--json"])).out).consent).toEqual({ operator: null, agents: null });
+
+    await asTerminal(() => cli(["draft", "consent", "number-trek", "operator", "on", "--state", stateDir, "--json"]));
+    const ops = JSON.stringify([{ op: "add", kind: "choice", text: "Posing as the operator" }]);
+    const posing = await cli(["draft", "submit", "--request-id", "req-cli-pose1", "--base", "0", "--by", "operator", "--ops", ops, "--state", stateDir, "--json"], worktree);
+    expect(posing.code).toBe(1);
+    expect(posing.err).toContain("--by must be one of claude, codex, opencode");
+
+    // Turning capture off needs no terminal: anyone may stop capture.
+    const off = await asTerminal(() => cli(["draft", "consent", "number-trek", "operator", "off", "--state", stateDir, "--json"]), false);
+    expect(JSON.parse(off.out)).toEqual({ operator: "off", agents: null });
   });
 
   it("refuses outside a registered Project and keeps existing loop commands", async () => {

@@ -737,6 +737,8 @@ function operatorAppServeModule(): string {
  * checkout or worktree; the folder names the Project. Nothing here approves
  * or starts work.
  */
+const CLI_DRAFT_SURFACES: readonly string[] = ["claude", "codex", "opencode"];
+
 function registerDraftCommands(loop: Command, common: (command: Command) => Command): void {
   const draft = loop.command("draft").description("A Project's shared draft Design and draft Plan, for the Operator app and coding agents (never approves or starts anything)");
   const where = (command: Command) => common(command)
@@ -762,12 +764,15 @@ function registerDraftCommands(loop: Command, common: (command: Command) => Comm
   where(draft.command("submit").description("Change the draft: ops is a JSON list of {op:add,kind,text,ref?,refRevision?}, {op:edit,id,…}, {op:remove,id} or {op:title,text}")
     .requiredOption("--request-id <id>", "Retry-safe id: the same id and content replays; new content needs a new id")
     .requiredOption("--base <revision>", "The draft revision you last read")
-    .requiredOption("--by <surface>", "operator, claude, codex or opencode")
+    .requiredOption("--by <surface>", "claude, codex or opencode (the operator writes through the Operator app)")
     .option("--name <label>", "A short label for who changed it")
     .option("--ops <json>", "The ops, as JSON")
     .option("--ops-file <file>", "Read the ops from a JSON file")
     .option("--private", "A private turn: checked, never stored"))
     .action((options: Where & { requestId: string; base: string; by: string; name?: string; ops?: string; opsFile?: string; private?: boolean }) => run(() => {
+      // The CLI is the coding agents' surface: writing as the operator (and so
+      // under the operator's consent) happens only in the Operator app.
+      if (!CLI_DRAFT_SURFACES.includes(options.by)) throw new Error(`--by must be one of ${CLI_DRAFT_SURFACES.join(", ")}; the operator changes the draft in the Operator app.`);
       if ((options.ops === undefined) === (options.opsFile === undefined)) throw new Error("Give the ops with --ops or --ops-file (one of them).");
       const ops = JSON.parse(options.ops ?? readFileSync(path.resolve(options.opsFile as string), "utf8")) as unknown;
       const { slug } = resolve(options);
@@ -786,8 +791,13 @@ function registerDraftCommands(loop: Command, common: (command: Command) => Comm
       ]);
     })());
 
-  common(draft.command("consent <slug> <scope> <state>").description("The operator turns draft capture on or off for a Project: scope operator (the Operator app) or agents (coding agents); off keeps nothing new"))
+  common(draft.command("consent <slug> <scope> <state>").description("The operator turns draft capture on or off for a Project: scope operator (the Operator app) or agents (coding agents); off keeps nothing new. Turning it on takes the operator's own terminal or the Operator app"))
     .action((slug: string, scope: string, state: string, options: Opts) => run(() => {
+      // Anyone may turn capture off. Turning it on is the operator's choice, so a
+      // coding agent (no interactive terminal) can't consent for itself.
+      if (state === "on" && !(process.stdin.isTTY && process.stdout.isTTY)) {
+        throw new Error("Turning draft capture on takes the operator's own terminal or the Operator app (POST /api/v1/drafts/consent); a coding agent can't consent for itself.");
+      }
       const view = api(options).drafts.setConsent(slug, scope as never, state as never, "cli");
       print(options, view.consent, () => [`${slug}: capture from the Operator app ${view.consent.operator ?? "not asked"}, from coding agents ${view.consent.agents ?? "not asked"}.`]);
     })());
