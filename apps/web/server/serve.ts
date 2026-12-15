@@ -211,7 +211,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")) });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

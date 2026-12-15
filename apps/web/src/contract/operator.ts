@@ -874,6 +874,22 @@ export interface DocEntry {
   /** Grouping from the index's headings. */
   section: string;
   updatedAt: string | null;
+  /** A draft report kept in the workspace (src/assets/reportRevisions.ts); its path is report:<name>. Absent for a repository doc. */
+  report?: DocReport;
+}
+
+/**
+ * A draft report's state, from the workspace store's own evidence: pending
+ * (a delivery not verified yet), available (bytes match their hash) or
+ * missing (the store lost them). Only available opens.
+ */
+export interface DocReport {
+  state: "pending" | "available" | "missing";
+  /** The latest available revision, or null when none has been. */
+  revision: { number: number; sha256: string } | null;
+  revisions: number;
+  /** Why the state is what it is, in one plain line. */
+  reason: string;
 }
 
 export interface DocsIndex {
@@ -886,6 +902,8 @@ export interface DocBody {
   path: string;
   title: string;
   markdown: string;
+  /** For a draft report: the revision these exact bytes are, verified against their hash. */
+  revision?: { number: number; sha256: string; superseded: boolean };
 }
 
 /** System weather for the sky and status line (DESIGN.md §5, "Health overall"). */

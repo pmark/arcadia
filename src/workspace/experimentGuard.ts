@@ -129,6 +129,15 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
       )
     ])
   ),
+  ...Object.fromEntries(
+    ["report deliver", "report open", "report list", "report history", "report check"].map((verb) => [
+      verb,
+      guarded(
+        "Reads and writes draft report revisions in the workspace asset store under the resolved workspace (<workspace>/assets).",
+        "Pass --workspace <disposable workspace> to keep draft reports inside the experiment."
+      )
+    ])
+  ),
   "loop dry-run": guarded(
     "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
     "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",
