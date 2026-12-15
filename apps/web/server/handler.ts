@@ -40,6 +40,9 @@ import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LA
 import type { Lab } from "./lab.ts";
 import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
 import type { OutputLedger } from "./library.ts";
+import { DRAFTS_CONSENT_PATH, DRAFTS_PATH, DRAFTS_STREAM_PATH, DRAFTS_SUBMIT_PATH, DRAFTS_WHY_PATH, checkDraftConsent, checkDraftSubmit } from "../src/contract/drafts.ts";
+import { DraftRefusal, type ProjectDrafts } from "../../../src/loop/drafts.ts";
+import { createDraftStreams, draftWhy, type DraftStreams } from "./draftStream.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -72,6 +75,10 @@ export interface OperatorHandlerOptions {
   lab?: Lab;
   /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
   library?: Pick<OutputLedger, "read">;
+  /** Each Project's shared draft (src/loop/drafts.ts). Absent, the /drafts routes answer that drafts are off. */
+  drafts?: Pick<ProjectDrafts, "context" | "submit" | "setConsent" | "stamp">;
+  /** How often a live draft stream looks for a change (draftStream.ts); 100 ms by default. */
+  draftStreamIntervalMs?: number;
   /** The Project that is Arcadia itself (its Learned view also shows Arcadia's problems). */
   selfSlug?: string;
 }
@@ -87,6 +94,7 @@ const MAX_SAY = 4000;
  */
 export function createOperatorHandler(source: OperatorSource, opts: OperatorHandlerOptions = {}) {
   const hosts = new Set([...LOOPBACK, ...(opts.allowedHosts ?? []).map((h) => h.toLowerCase())]);
+  let draftStreams: DraftStreams | null = null;
   return async function handle(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> {
     try {
       await route(req, res, next);
@@ -217,6 +225,48 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
             const code = /^No learning/.test(message) ? "not_found" : /locked by another process|isn't a learned file|JSON|EACCES|ENOSPC/.test(message) ? "unavailable" : "invalid";
             throw new OperatorError(code, message);
           }
+        }
+        return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+      }
+      if (path === DRAFTS_PATH || path === DRAFTS_SUBMIT_PATH || path === DRAFTS_CONSENT_PATH || path === DRAFTS_STREAM_PATH || path === DRAFTS_WHY_PATH) {
+        if (!opts.drafts) return send(res, 503, { error: "unavailable", message: "Drafts are off on this host" });
+        const drafts = opts.drafts;
+        try {
+          if (req.method === "GET" && path === DRAFTS_STREAM_PATH) {
+            const project = url.searchParams.get("project") ?? "";
+            const last = req.headers["last-event-id"] ?? url.searchParams.get("since");
+            const lastId = typeof last === "string" && /^\d+$/.test(last) ? Number(last) : null;
+            draftStreams ??= createDraftStreams(drafts, { intervalMs: opts.draftStreamIntervalMs });
+            return draftStreams.serve(project, lastId, req, res);
+          }
+          if (req.method === "GET" && path === DRAFTS_WHY_PATH) {
+            const project = url.searchParams.get("project") ?? "";
+            const item = url.searchParams.get("item") ?? "";
+            return send(res, 200, await draftWhy(drafts, source, project, item));
+          }
+          if (req.method === "GET" && path === DRAFTS_PATH) {
+            const project = url.searchParams.get("project") ?? "";
+            const since = url.searchParams.get("since");
+            if (since !== null && !/^\d+$/.test(since)) throw new OperatorError("invalid", "since must be a revision number");
+            return send(res, 200, drafts.context(project, since === null ? null : Number(since)));
+          }
+          if (req.method === "POST" && path === DRAFTS_SUBMIT_PATH) {
+            const input = checkDraftSubmit(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, drafts.submit(input.project, input.input));
+          }
+          if (req.method === "POST" && path === DRAFTS_CONSENT_PATH) {
+            const input = checkDraftConsent(await readJson(req));
+            if (typeof input === "string") throw new OperatorError("invalid", input);
+            return send(res, 200, drafts.setConsent(input.project, input.scope, input.state, "operator-app"));
+          }
+        } catch (error) {
+          if (error instanceof DraftRefusal) {
+            const code = error.code === "unknown-project" ? "not_found" : error.code === "invalid" || error.code === "ambiguous-project" ? "invalid" : "conflict";
+            return send(res, { not_found: 404, invalid: 400, conflict: 409 }[code], { error: code, refusal: error.code, message: error.message });
+          }
+          if (error instanceof Error && /^Invalid project slug/.test(error.message)) throw new OperatorError("invalid", error.message);
+          throw error;
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       }

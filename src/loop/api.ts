@@ -64,6 +64,7 @@ import { foldDeploySteps } from "./deployStep.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
+import { ProjectDrafts } from "./drafts.js";
 import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, taskActiveAt, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
@@ -152,7 +153,11 @@ export class LoopApi {
 
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
     this.store = new LoopStore(stateDir);
+    this.drafts = new ProjectDrafts(this.store, clock);
   }
+
+  /** Each Project's draft Design and draft Plan, shared by Operator and coding agents (drafts.ts). Never approves or starts anything. */
+  readonly drafts: ProjectDrafts;
 
   // ---- Arcadia Local: the LiteLLM proxy (Issue #2376). The Operator app calls these; nobody edits its YAML. ----
 

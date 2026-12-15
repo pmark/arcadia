@@ -312,13 +312,18 @@ describe("the loop and a worker's questions", () => {
     // Going live and anything Arcadia can't read still come to the operator.
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
     expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c"]);
+    // Each card says how risky it is and why auto mode left it to the operator.
+    for (const card of cards) {
+      expect(card.plain?.risk, card.questionKey).toMatch(/^(Medium|High|Unknown): /);
+      expect(card.plain?.why, card.questionKey).toMatch(/auto mode/i);
+    }
 
     // Off for this project: every ask is a card again.
     api.updateSettings("ppn", { autoMode: false });
     ask(asks, "ask_d", "pnpm test");
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
-    expect(api.listCards({ project: "ppn" }).some((card) => card.questionKey === "permit:w1:ask_d")).toBe(true);
+    expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:ask_d")?.plain?.why).toBe("Auto mode is off for this project, so everything outside the builder's allow list asks you.");
   });
 
   it("auto mode is on unless the project or the host turns it off", () => {

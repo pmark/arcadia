@@ -23,6 +23,7 @@ A document cites one by its ref, `asset:<project>/<folder>/<file>`, for example
 | Design mockups and screenshots (Iris, design briefs) | `design/<slug>/` |
 | QA and end-to-end captures | `qa/<topic>/` |
 | Report and investigation evidence | `reports/<report>/` |
+| Draft Markdown reports, as verified revisions (`arcadia report deliver`) | `drafts/<name>/` |
 | Pictures pasted into the operator app's companion (kept when sent) | `chat/<yyyy-mm-dd>/` |
 | Anything else | `evidence/` |
 
@@ -55,6 +56,41 @@ In a document, write the description and the ref, not an image link:
 
 Readers without the workspace still get the description; the operator and
 the Project's agents can open the file.
+
+## Draft reports
+
+A Markdown report an agent writes in a worktree (a draft Design, a draft
+Plan, an investigation) is not media, but it is often private and not ready
+to commit, and the worktree it sits in is disposable. `arcadia report
+deliver <file>` keeps it in the asset store as a revision of its Project:
+
+```
+<workspace>/assets/<project>/drafts/<name>/ledger.jsonl
+<workspace>/assets/<project>/drafts/<name>/<sha256>.md
+```
+
+- **Permitted:** a plain `.md` file inside the checkout, valid UTF-8, up to
+  1 MiB, delivered to the checkout's own Project. Refused: anything on the
+  repository's `denied_context_paths` (`.arcadia/context-policy.json`) and
+  always `.git/`, `node_modules/`, `.env*`; `..` traversal; links, and
+  folders that lead out of the checkout through one.
+- **Verified:** a delivery writes a `pending` line, then the bytes (fsynced,
+  renamed, read back), and only when their SHA-256 matches an `available`
+  line. Cut off between the two, it stays pending; delivering again
+  completes it. The same bytes again are the same revision, so a retry adds
+  nothing. Different bytes are a correction: a new revision that supersedes
+  the last; every earlier one stays and opens with `--revision`.
+- **States, from evidence only:** `local` (in a checkout, never delivered),
+  `pending` (not verified yet: nobody can open it), `available` (bytes match
+  their hash), `stale` (available, but the local file has changed since),
+  `missing` (the store lost or altered the bytes; they are never served).
+  Only the store is read, never the worktree path, so saying a report is
+  available is the delivery evidence.
+- **Opening:** `arcadia report open <name>` from any checkout of the Project,
+  and the operator app's Docs view, under "Draft reports" (path
+  `report:<name>`, with its revision and hash). Both give the same bytes. The
+  `/api/v1/assets/` route never serves Markdown, and another Project can't
+  see the report.
 
 ## What stays committed
 

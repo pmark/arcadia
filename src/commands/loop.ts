@@ -259,6 +259,8 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`Draft plan ${plan.id}: ${plan.title}`]);
     })());
 
+  registerDraftCommands(loop, common);
+
   common(loop.command("plan <slug> <planId> <status>").description("Set a plan's status: draft, approved, paused or done"))
     .action((slug: string, planId: string, status: string, options: Opts) => run(() => {
       if (!["draft", "approved", "paused", "done"].includes(status)) throw new Error(`Unknown plan status ${status}.`);
@@ -727,4 +729,76 @@ function operatorAppServeModule(): string {
     if (existsSync(file)) return file;
   }
   throw new Error("apps/web/server/serve.ts not found next to this checkout");
+}
+
+/**
+ * `arcadia loop draft …`: a Project's shared draft (src/loop/drafts.ts), the
+ * same one the Operator app shows. A coding agent runs these in the Project's
+ * checkout or worktree; the folder names the Project. Nothing here approves
+ * or starts work.
+ */
+const CLI_DRAFT_SURFACES: readonly string[] = ["claude", "codex", "opencode"];
+
+function registerDraftCommands(loop: Command, common: (command: Command) => Command): void {
+  const draft = loop.command("draft").description("A Project's shared draft Design and draft Plan, for the Operator app and coding agents (never approves or starts anything)");
+  const where = (command: Command) => common(command)
+    .option("--project <slug>", "The Project (default: the one whose repository or worktree holds --cwd)")
+    .option("--cwd <dir>", "Folder that names the Project (default: this folder)");
+  type Where = Opts & { project?: string; cwd?: string };
+  const resolve = (options: Where) => api(options).drafts.resolve({ project: options.project ?? null, cwd: options.project && !options.cwd ? null : options.cwd ?? process.cwd() });
+
+  where(draft.command("show", { isDefault: true }).description("Show the current Design, its draft Plan and, with --since, every change after that revision")
+    .option("--since <revision>", "Also list the changes after this revision (to catch up after missed updates)"))
+    .action((options: Where & { since?: string }) => run(() => {
+      const { slug } = resolve(options);
+      const view = api(options).drafts.context(slug, options.since === undefined ? null : Number(options.since));
+      print(options, view, () => [
+        `${slug} draft, revision ${view.revision}${view.design.title ? `: ${view.design.title}` : ""}`,
+        `Capture: Operator ${view.consent.operator ?? "not asked"}, coding agents ${view.consent.agents ?? "not asked"}`,
+        ...view.design.items.map((item) => `  ${item.id} ${item.kind}: ${item.text}${item.ref ? ` [${item.ref}${item.refRevision ? `@${item.refRevision}` : ""}]` : ""} (${item.by.surface})${item.conflicts ? ` ⚠ ${item.conflicts.length} conflicting value(s)` : ""}`),
+        ...(view.plan ? [`Draft Plan ${view.plan.id}: ${view.plan.steps.length} step(s); still a draft, nothing starts from here`] : []),
+        ...(view.changes ? [`${view.changes.length} change(s) since revision ${options.since}`] : [])
+      ]);
+    })());
+
+  where(draft.command("submit").description("Change the draft: ops is a JSON list of {op:add,kind,text,ref?,refRevision?}, {op:edit,id,…}, {op:remove,id} or {op:title,text}")
+    .requiredOption("--request-id <id>", "Retry-safe id: the same id and content replays; new content needs a new id")
+    .requiredOption("--base <revision>", "The draft revision you last read")
+    .requiredOption("--by <surface>", "claude, codex or opencode (the operator writes through the Operator app)")
+    .option("--name <label>", "A short label for who changed it")
+    .option("--ops <json>", "The ops, as JSON")
+    .option("--ops-file <file>", "Read the ops from a JSON file")
+    .option("--private", "A private turn: checked, never stored"))
+    .action((options: Where & { requestId: string; base: string; by: string; name?: string; ops?: string; opsFile?: string; private?: boolean }) => run(() => {
+      // The CLI is the coding agents' surface: writing as the operator (and so
+      // under the operator's consent) happens only in the Operator app.
+      if (!CLI_DRAFT_SURFACES.includes(options.by)) throw new Error(`--by must be one of ${CLI_DRAFT_SURFACES.join(", ")}; the operator changes the draft in the Operator app.`);
+      if ((options.ops === undefined) === (options.opsFile === undefined)) throw new Error("Give the ops with --ops or --ops-file (one of them).");
+      const ops = JSON.parse(options.ops ?? readFileSync(path.resolve(options.opsFile as string), "utf8")) as unknown;
+      const { slug } = resolve(options);
+      const receipt = api(options).drafts.submit(slug, {
+        requestId: options.requestId,
+        baseRevision: Number(options.base),
+        by: { surface: options.by as never, ...(options.name ? { name: options.name } : {}) },
+        ops: ops as never,
+        private: options.private === true
+      });
+      print(options, receipt, () => [
+        `${receipt.outcome}${receipt.replayed ? " (replayed)" : ""}: ${slug} draft ${receipt.revision === null ? `unchanged at revision ${receipt.headRevision}` : `revision ${receipt.revision}`}`,
+        ...receipt.itemIds.filter((id): id is string => id !== null).map((id) => `  ${id}`),
+        ...receipt.conflicts.map((c) => `  kept "${c.kept}", preserved "${c.preserved}" (${c.itemId ?? "title"} ${c.field})`),
+        ...receipt.nonActions
+      ]);
+    })());
+
+  common(draft.command("consent <slug> <scope> <state>").description("The operator turns draft capture on or off for a Project: scope operator (the Operator app) or agents (coding agents); off keeps nothing new. Turning it on takes the operator's own terminal or the Operator app"))
+    .action((slug: string, scope: string, state: string, options: Opts) => run(() => {
+      // Anyone may turn capture off. Turning it on is the operator's choice, so a
+      // coding agent (no interactive terminal) can't consent for itself.
+      if (state === "on" && !(process.stdin.isTTY && process.stdout.isTTY)) {
+        throw new Error("Turning draft capture on takes the operator's own terminal or the Operator app (POST /api/v1/drafts/consent); a coding agent can't consent for itself.");
+      }
+      const view = api(options).drafts.setConsent(slug, scope as never, state as never, "cli");
+      print(options, view.consent, () => [`${slug}: capture from the Operator app ${view.consent.operator ?? "not asked"}, from coding agents ${view.consent.agents ?? "not asked"}.`]);
+    })());
 }

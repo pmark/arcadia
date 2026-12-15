@@ -59,9 +59,12 @@ changing global configuration.
   `~/.claude/skills/arcadia-go -> ~/.codex/skills/arcadia-go`.
 - `arcadia-agent-ask`: draft, edit, and preview isolated
   `.arcadia/asks/agent-ask-<request_id>.yaml` inputs without an approval
-  pause; Codex and Claude Code share it through
-  `~/.claude/skills/arcadia-agent-ask ->
-  ~/.codex/skills/arcadia-agent-ask`.
+  pause, and keep a Project's shared draft Design and draft Plan in step with
+  the conversation (`arcadia loop draft show|submit`, see
+  [loop.md](loop.md#coding-agents-in-the-pilot)). Its source is
+  `src/agentSetup/arcadia-agent-ask.SKILL.md`; `go-broker install` renders it
+  to `~/.codex/skills/arcadia-agent-ask` (Codex) and links
+  `~/.claude/skills/arcadia-agent-ask` to it (Claude Code and OpenCode).
 
 Codex should still prefer deterministic Arcadia CLI commands over inference.
 

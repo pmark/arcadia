@@ -5,7 +5,7 @@
  * Lab is deployed, and makes one a project of its own when it earns it.
  */
 import { useState, type FormEvent } from "react";
-import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
+import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabStarter, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
 import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
@@ -195,10 +195,11 @@ function PutOnGithub({ client, owner, onDone }: { client: LabClient; owner: stri
 function NewExperiment({ client, names, onDone }: { client: LabClient; names: string[]; onDone: () => void }) {
   const [idea, setIdea] = useState("");
   const [title, setTitle] = useState("");
+  const [starter, setStarter] = useState<LabStarter>("page");
   const name = experimentName(title);
   const taken = !!title.trim() && names.includes(name);
   const action = useAction(async () => {
-    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim() });
+    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter });
     setIdea("");
     setTitle("");
     return report;
@@ -208,9 +209,21 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
       <h2 className="t-heading" id="lab-new-head">
         Try something new
       </h2>
+      <div className="stack" role="group" aria-labelledby="lab-starter-label">
+        <span className="t-label" id="lab-starter-label">
+          Start from
+        </span>
+        <span className="seg">
+          {(["page", "game"] as const).map((s) => (
+            <button key={s} type="button" aria-pressed={starter === s} onClick={() => setStarter(s)} disabled={action.busy}>
+              {s === "page" ? "A page" : "A game 🎮"}
+            </button>
+          ))}
+        </span>
+      </div>
       <label className="stack">
         <span className="t-label">What do you want to try?</span>
-        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="A page that…" readOnly={action.busy} />
+        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder={starter === "game" ? "A game where…" : "A page that…"} readOnly={action.busy} />
       </label>
       <label className="stack">
         <span className="t-label">Call it</span>
@@ -218,7 +231,15 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
       </label>
       {title.trim() && (
         <p className="t-small lab-note" role={taken ? "alert" : undefined}>
-          {taken ? `There's already an experiment called ${name}.` : `It goes in experiments/${name}/. ${idea.trim() ? "Rowan's crew builds it from your words; a starter page opens at once." : "With no idea yet, it starts as a blank page."}`}
+          {taken
+            ? `There's already an experiment called ${name}.`
+            : `It goes in experiments/${name}/. ${
+                starter === "game"
+                  ? `A little game you can play opens at once${idea.trim() ? ", and Rowan's crew changes it to match your words" : ""}. Its game-settings.js is the file to tweak together.`
+                  : idea.trim()
+                    ? "Rowan's crew builds it from your words; a starter page opens at once."
+                    : "With no idea yet, it starts as a blank page."
+              }`}
         </p>
       )}
       <div className="row">

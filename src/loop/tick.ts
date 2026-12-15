@@ -243,10 +243,13 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, { project: projectTitle(deps, slug), workspace: worktreeFor(deps, workerId) }, options));
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-        if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && workerAutoMode(deps.store.readProject(slug)?.settings, deps.env)) {
+        const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+        if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && auto) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
+        // The card says why it reached the operator: with auto mode off, that is the reason, whatever the tier.
+        if (plain && !auto) plain.why = "Auto mode is off for this project, so everything outside the builder's allow list asks you.";
         // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
         // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
         const offered = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;

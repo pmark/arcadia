@@ -16,6 +16,12 @@ up when you need it.
   app, signs you in, registers your projects and sets up phone notifications
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
+- **Trying a quick idea, or making a game with a child.** In the Operator app,
+  open menu → **Lab** and use **Try something new**. Choose **A page** for a
+  plain experiment, or **A game 🎮** for a small game that plays at once. In the
+  game's folder, `game-settings.js` holds the emoji, speeds, colours and
+  sounds, so it's the file to change together. Describe your idea in the box
+  and Rowan's crew builds it from there (details in the Lab's README).
 - **Adding a Project (including a client's).** In the Operator app, press
   Projects → **New project**: pick the folder, give it a name, a colour and a
   mark, say what it's for, and press Make (details in

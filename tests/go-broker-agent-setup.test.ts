@@ -178,6 +178,28 @@ describe("go broker agent setup", () => {
     expect(second).toMatchObject({ changed: [], backups: [], status: { ready: true } });
   });
 
+  it("updates an earlier managed Agent Ask install to the shared-draft template through its existing paths", () => {
+    const fixture = createFixture();
+    const paths = resolveAgentSetupPaths(fixture.home);
+    const options = { home: fixture.home, executables: fixture.executables, skillTemplate: template, now: new Date("2026-12-15T12:00:00.000Z") };
+    // An install from before the shared-draft section: the same managed marker, older text.
+    const earlier = agentAskTemplate.replace(/## The Project's shared draft[\s\S]*?(?=## Boundaries)/, "");
+    expect(earlier).not.toContain("arcadia loop draft");
+    configureGoBrokerAgents({ ...options, agentAskSkillTemplate: earlier });
+    const otherSkill = path.join(fixture.home, ".claude", "skills", "someone-else", "SKILL.md");
+    write(otherSkill, "an unrelated personal skill\n");
+    expect(inspectGoBrokerAgentSetup({ ...options, agentAskSkillTemplate: agentAskTemplate }).checks.managedAgentAskSkill).toBe(false);
+
+    const updated = configureGoBrokerAgents({ ...options, agentAskSkillTemplate: agentAskTemplate });
+    expect(updated.status.ready).toBe(true);
+    expect(updated.status.checks).toMatchObject({ managedAgentAskSkill: true, sharedClaudeAgentAskSkill: true });
+    // Codex reads ~/.codex/skills; Claude Code and OpenCode read the ~/.claude/skills link to that same folder.
+    expect(readFileSync(paths.codexAgentAskSkill, "utf8")).toBe(agentAskTemplate);
+    expect(readFileSync(path.join(paths.claudeAgentAskSkill, "SKILL.md"), "utf8")).toBe(agentAskTemplate);
+    expect(realpathSync(paths.claudeAgentAskSkill)).toBe(realpathSync(paths.codexAgentAskSkillDirectory));
+    expect(readFileSync(otherSkill, "utf8")).toBe("an unrelated personal skill\n");
+  });
+
   it("preserves exact semantic no-op config bytes across reordered tables, quotes, comments and repeated installs", () => {
     const fixture = createFixture();
     const repository = createRepository(fixture.home, "project");

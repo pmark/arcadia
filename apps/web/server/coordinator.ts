@@ -434,7 +434,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           signal: abort.signal,
           actions: skin
             ? undefined
-            : opts.actions?.({ slug, operatorWords: text, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.task ??= taskId) }),
+            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.task ??= taskId) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,

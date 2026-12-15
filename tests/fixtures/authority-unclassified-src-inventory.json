@@ -29,6 +29,10 @@
       "reason": "Activity feed projection; read-only.",
       "gateScanPatterns": []
     },
+    "src/assets/reportRevisions.ts": {
+      "reason": "Draft report revisions: copies a local Markdown report into <workspace>/assets as verified revisions and reads them back; no authority, gate or production effect.",
+      "gateScanPatterns": []
+    },
     "src/assets/workspaceAssets.ts": {
       "reason": "Workspace asset store: copies development media into <workspace>/assets and reads them back; no authority, gate or production effect.",
       "gateScanPatterns": []
@@ -101,6 +105,10 @@
     },
     "src/commands/docket.ts": {
       "reason": "CLI command wrapper judged read-only, reporting or capture; state changes and gates run in classified modules (src/ask, src/decisions, src/sessions, src/dispatch, src/spend).",
+      "gateScanPatterns": []
+    },
+    "src/commands/draftReport.ts": {
+      "reason": "CLI for draft report revisions (report deliver/open/list/history/check); no authority, gate or production effect.",
       "gateScanPatterns": []
     },
     "src/commands/feedback.ts": {
