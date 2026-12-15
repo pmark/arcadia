@@ -405,11 +405,14 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
 
 /** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */
 function PlainFacts({ plain }: { plain: PlainAsk }) {
+  // Risk and the reason it reached you lead: they are what decides a tap (older cards have neither).
   const rows: [string, string][] = [
+    ...(plain.risk ? [["Risk", plain.risk] as [string, string]] : []),
     ["Happens", plain.happens],
     ["Undo", plain.undo],
     ["Costs", plain.cost],
-    ["Seen by", plain.seenBy]
+    ["Seen by", plain.seenBy],
+    ...(plain.why ? [["Why you're asked", plain.why] as [string, string]] : [])
   ];
   return (
     <dl className="plain-facts t-small">

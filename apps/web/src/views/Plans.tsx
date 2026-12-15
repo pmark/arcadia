@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
+import { DraftPanel } from "../components/DraftPanel.tsx";
 import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, PlanMove, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
@@ -79,7 +80,8 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   return (
     <div className="stack-group plans">
       {areas}
-      {empty && <p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
+      <DraftPanel project={project.slug} place="plans" />
+      {empty &&<p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
       {/* Designs are their own read: say when they are loading, failed, or only last read. Plans and ideas stay visible. */}
       {designs.state === "reading" && designs.data === undefined && <Reading what="designs" />}
       {designs.state === "error" && designs.data === undefined && <Failed error={designs.error} />}

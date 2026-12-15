@@ -589,6 +589,27 @@ one. `artifact create --path <vault path> --work-item <id>` registers that
 memo as the Action's real output, so `artifact list` and the Dashboard
 reflect what actually happened instead of showing the Action as artifact-less.
 
+### Keep a draft report past its worktree: `arcadia report deliver`
+
+A draft Design, Plan or write-up an agent leaves untracked in a worktree is
+lost when the worktree is cleaned. Deliver it into the workspace instead: it
+is kept as a content-verified revision of the Project, never committed or
+published, and any checkout of that Project (or the app's Docs view) opens it
+afterwards.
+
+```sh
+pnpm arcadia report deliver docs/drafts/number-trek-design.md   # revision 1; again: "nothing new"
+pnpm arcadia report check docs/drafts/number-trek-design.md     # local, pending, available, stale or missing
+pnpm arcadia report list                                        # this Project's reports and their states
+pnpm arcadia report open number-trek-design > copy.md           # exact bytes; revision and hash on stderr
+pnpm arcadia report open number-trek-design --revision 1        # an earlier, superseded revision
+pnpm arcadia report history number-trek-design
+```
+
+The Project is PROJECT.md's slug in the checkout (or `--project`); the
+workspace resolves as for every command (or `--workspace`). Details and the
+states: [assets.md](assets.md#draft-reports).
+
 ## Clarify Actions
 
 Capture is not clarify. `capture` routes an Action into a queue and writes a

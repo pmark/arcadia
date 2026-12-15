@@ -9,7 +9,7 @@
  */
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   OperatorError,
   artifactPath,
@@ -24,6 +24,7 @@ import {
   type FolderListing,
   type NewProjectReport,
   type NewProjectRequest,
+  type DocBody,
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
@@ -62,6 +63,7 @@ import { VisitStore } from "./visits.ts";
 import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
 import { safePath } from "./safePath.ts";
+import { REPORT_DOC_PREFIX, ReportError, listReports, openReport, safeReportName } from "../../../src/assets/reportRevisions.ts";
 import { withCards } from "../src/contract/conversation.ts";
 import { checkThreadKey, foldMarks, noMarks, threadVerbs, withThreads } from "../src/contract/threads.ts";
 import { ThreadStore } from "./threads.ts";
@@ -193,6 +195,8 @@ export interface LoopSourceOptions {
   newProjects?: boolean;
   /** Where the operator's last visit is kept (server/visits.ts). Absent: in memory, lost on restart. */
   visitsFile?: string;
+  /** The workspace asset store (<workspace>/assets). Present: Docs lists and opens the Project's draft reports kept there. */
+  assetsDir?: string;
 }
 
 export const NEW_PROJECT_OFF_REASON = "Making projects is off on this host. Restart the app without ARCADIA_NEW_PROJECT=0 to turn it on.";
@@ -245,6 +249,38 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       /* the row stays as it was */
     }
     return out;
+  };
+  // Draft reports (src/assets/reportRevisions.ts): read from the workspace store only, never a checkout.
+  const workspaceOfAssets = opts.assetsDir ? dirname(resolve(opts.assetsDir)) : null;
+  const reportEntries = (slug: string): DocEntry[] => {
+    if (!workspaceOfAssets) return [];
+    return listReports(workspaceOfAssets, slug).map((r) => ({
+      path: `${REPORT_DOC_PREFIX}${r.name}`,
+      title: r.title,
+      description: r.reason,
+      section: "Draft reports",
+      updatedAt: r.latest?.deliveredAt ?? null,
+      report: {
+        // The store alone can't see a checkout, so it never says local or stale.
+        state: r.state === "pending" ? "pending" : r.state === "missing" ? "missing" : "available",
+        revision: r.latest ? { number: r.latest.number, sha256: r.latest.sha256 } : null,
+        revisions: r.revisions,
+        reason: r.reason
+      }
+    }));
+  };
+  const reportDoc = (slug: string, path: string): DocBody => {
+    if (!workspaceOfAssets) throw new OperatorError("unavailable", "Draft reports are off on this host: it has no workspace asset store.");
+    const name = safeReportName(path.slice(REPORT_DOC_PREFIX.length));
+    if (!name) throw new OperatorError("not_found", `No doc ${path}`);
+    try {
+      const opened = openReport(workspaceOfAssets, slug, name);
+      const title = /^#\s+(.+)$/m.exec(opened.markdown)?.[1]?.trim() ?? name;
+      return { path, title, markdown: opened.markdown, revision: { number: opened.revision.number, sha256: opened.revision.sha256, superseded: opened.superseded } };
+    } catch (error) {
+      if (error instanceof ReportError) throw new OperatorError(error.code === "not_found" ? "not_found" : "conflict", error.message);
+      throw error;
+    }
   };
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
@@ -734,7 +770,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const p = project(slug);
         const file = safePath(p.repoPath, p.memoryIndex);
         const markdown = file && existsSync(file) ? readFileSync(file, "utf8") : "";
-        return { project: slug, indexPath: p.memoryIndex, entries: parseIndex(markdown, p.memoryIndex) };
+        return { project: slug, indexPath: p.memoryIndex, entries: [...parseIndex(markdown, p.memoryIndex), ...reportEntries(slug)] };
       }),
 
     designs: (slug) => Promise.resolve().then(() => listDesigns(project(slug).repoPath, slug)),
@@ -768,6 +804,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     doc: (slug, path) =>
       Promise.resolve().then(() => {
         const p = project(slug);
+        if (path.startsWith(REPORT_DOC_PREFIX)) return reportDoc(slug, path);
         const file = safePath(p.repoPath, path);
         if (!file || !existsSync(file)) throw new OperatorError("not_found", `No doc ${path}`);
         const markdown = readFileSync(file, "utf8");

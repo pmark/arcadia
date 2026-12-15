@@ -335,6 +335,11 @@ function DocSheet({ slug, path }: { slug: string; path: string }) {
       <div>
         <span className="t-label">{doc.data.path}</span>
         <h2 className="t-title">{doc.data.title}</h2>
+        {doc.data.revision && (
+          <p className="t-small" style={{ margin: 0 }}>
+            {`Revision ${doc.data.revision.number}, sha256:${doc.data.revision.sha256.slice(0, 12)}${doc.data.revision.superseded ? ", superseded by a later revision" : ", the latest"}. Kept in the workspace, not in git.`}
+          </p>
+        )}
       </div>
       <Markdown text={doc.data.markdown.replace(/^#[ \t]+\S[^\n]*(?:\r?\n)+/, "")} />
     </>
