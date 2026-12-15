@@ -262,6 +262,46 @@ describe("the coordinator's draft verbs (Operator only, no coding agent)", () =>
     expect(await verb("keep_in_draft").run({ kind: "choice", text: "One continuous journey" })).toMatch(/turned the shared draft off/);
   });
 
+  it("uses the coordinator's observed revision for corrections, removals and title replacements", async () => {
+    const f = fixture();
+    const project = "number-trek";
+    f.appDrafts.setConsent(project, "operator", "on", "operator-app");
+    f.agentDrafts.setConsent(project, "agents", "on", "cli");
+    const verb = verbs(f, "Correct the draft.", "m1");
+    const kept = await verb("keep_in_draft").run({ kind: "step", text: "Map the route", title: "First title", base_revision: "0" });
+    const id = /itm_[0-9a-f]{12}/.exec(kept)![0];
+    expect(await verb("read_draft").run({})).toContain("revision 1");
+    const agent = { surface: "claude" as const, name: "Ellis" };
+    f.agentDrafts.submit(project, { requestId: rid(), baseRevision: 1, by: agent, ops: [
+      { op: "edit", id, text: "Map the new route" }, { op: "title", text: "Agent title" }
+    ] });
+    for (const base_revision of [undefined, "", "bad", "-1", "1.5", "99"]) {
+      expect(await verb("correct_draft").run({ id, text: "Coordinator route", base_revision })).toMatch(/^Not changed:/);
+      expect(await verb("correct_draft").run({ id, remove: true, base_revision })).toMatch(/^Not changed:/);
+      expect(await verb("keep_in_draft").run({ kind: "choice", text: "Keep this", title: "Coordinator title", base_revision })).toMatch(/^Not changed:/);
+    }
+    expect(f.appDrafts.context(project)).toMatchObject({ revision: 2, design: { title: "Agent title", items: [{ id, text: "Map the new route" }] } });
+    expect(await verb("correct_draft").run({ id, remove: true, base_revision: "1" })).toMatch(/^Not changed:/);
+    expect(await verb("correct_draft").run({ id, text: "Coordinator route", base_revision: "1" })).toMatch(/both versions are kept/);
+    expect(await verb("keep_in_draft").run({ kind: "choice", text: "Keep this", title: "Coordinator title", base_revision: "1" })).toMatch(/title conflict/i);
+    expect(f.appDrafts.context(project)).toMatchObject({
+      design: { title: "Agent title", items: [{
+        id, text: "Map the new route", source: "msg:m1",
+        by: { surface: "operator", name: "Rowan" }, lastBy: { surface: "operator", name: "Rowan" },
+        conflicts: [{ value: "Coordinator route", by: { surface: "operator", name: "Rowan" } }]
+      }, { text: "Keep this", source: "msg:m1" }] },
+      plan: { status: "draft" },
+      authority: { approves: false, starts: false, writesPlans: false, writesGovernedDocuments: false }
+    });
+    const before = f.appDrafts.context(project);
+    expect(await verb("keep_in_draft").run({ kind: "choice", text: "Another choice", title: "Unseen title conflict", base_revision: "2" })).toMatch(/^Not changed:/);
+    expect(f.appDrafts.context(project)).toEqual(before);
+    expect(await verb("keep_in_draft").run({ kind: "choice", text: "Plain addition" })).toMatch(/^Kept as choice/);
+    const current = String(f.appDrafts.context(project).revision);
+    expect(await verb("correct_draft").run({ id, text: "Final route", base_revision: current })).toMatch(/^Corrected/);
+    expect(f.appDrafts.context(project).design.items[0]?.text).toBe("Final route");
+  });
+
   it("collects choices, proposes steps, corrects and resumes from the draft alone", async () => {
     const f = fixture();
     f.appDrafts.setConsent("number-trek", "operator", "on", "operator-app");
@@ -277,8 +317,8 @@ describe("the coordinator's draft verbs (Operator only, no coding agent)", () =>
     expect(read).toContain("Number Trek journey");
     expect(read).toContain(`${id} choice: One continuous journey, no levels`);
     expect(read).toContain("draft Plan has 1 step");
-    expect(await turn2("correct_draft").run({ id, text: "Two chapters, one journey" })).toMatch(/^Corrected/);
-    expect(await turn2("correct_draft").run({ id: "itm_000000000000", remove: true })).toMatch(/^Not kept: No item/);
+    expect(await turn2("correct_draft").run({ id, text: "Two chapters, one journey", base_revision: "2" })).toMatch(/^Corrected/);
+    expect(await turn2("correct_draft").run({ id: "itm_000000000000", remove: true, base_revision: "2" })).toMatch(/^Not kept: No item/);
     const after = f.appDrafts.context("number-trek");
     expect(after.design.items.find((i) => i.id === id)?.text).toBe("Two chapters, one journey");
     expect(after.plan?.status).toBe("draft");

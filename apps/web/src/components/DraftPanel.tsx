@@ -60,7 +60,7 @@ function author(item: Pick<DraftItem, "by">): string {
 /** Text of the refusal, in the panel's plain words. */
 function refusalWords(error: unknown): string {
   if (error instanceof DraftWriteError) {
-    if (error.refusal === "stale") return "Someone changed it just now. It's shown as it is now; try again.";
+    if (error.refusal === "stale") return "Someone changed it just now. Review the latest draft before you try again.";
     if (error.refusal === "excluded") return "Keeping is off for this Project. Turn it on under Sharing to keep things again.";
     return error.message;
   }
@@ -77,7 +77,7 @@ export function DraftPanel({ project, place }: { project: string; place: DraftPl
 
 function DraftBody({ project, place, view, link, pushed, accept, live }: { project: string; place: DraftPlace; view: DraftView; link: DraftLink; pushed: boolean; accept: (v: DraftView) => void; live: boolean }) {
   const announcer = useAnnouncer();
-  const [pending, setPending] = useState<DraftOp[] | null>(null);
+  const [pending, setPending] = useState<{ ops: DraftOp[]; base: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
@@ -123,11 +123,11 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
       return true;
     } catch (error) {
       if (error instanceof DraftWriteError && error.refusal === "no-consent") {
-        setPending(ops);
+        setPending({ ops, base });
         return false;
       }
       setNote(refusalWords(error));
-      if (!live) {
+      if (!live || (error instanceof DraftWriteError && error.refusal === "stale")) {
         const again = await draftClient.read(project).catch(() => null);
         if (again) accept(again);
       }
@@ -138,7 +138,7 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
   /** Something meaningful to keep: asked first when the Project hasn't answered yet. */
   const keep = async (ops: DraftOp[]): Promise<boolean> => {
     if (consent === null) {
-      setPending(ops);
+      setPending({ ops, base: view.revision });
       return false;
     }
     return write(ops);
@@ -148,9 +148,8 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
     setNote(null);
     try {
       accept(await draftClient.consent(project, "operator", yes ? "on" : "off"));
-      const ops = pending;
       setPending(null);
-      if (yes && ops) await write(ops, view.revision);
+      if (yes && pending) await write(pending.ops, pending.base);
       if (!yes) setNote("Nothing from here is kept for this Project. You can change that under Sharing.");
     } catch (error) {
       setNote(refusalWords(error));

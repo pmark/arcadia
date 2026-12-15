@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { DraftRefusal, ProjectDrafts, mainCheckoutOf, type DraftOp, type DraftReceipt } from "../src/loop/drafts.js";
+import { DraftRefusal, ProjectDrafts, mainCheckoutOf, type DraftChange, type DraftOp, type DraftReceipt, type DraftSubmitInput } from "../src/loop/drafts.js";
 import { LoopStore } from "../src/loop/store.js";
 import { registerLoopCommands } from "../src/commands/loop.js";
 import { operatorAppHandler } from "../apps/web/server/host.ts";
@@ -490,6 +490,44 @@ describe("live Operator use: sources, settling conflicts, change stamps", () => 
     const item = api.drafts.context("number-trek").design.items.find((i) => i.id === id)!;
     expect(item.text).toBe("One journey");
     expect(item.conflicts).toBeUndefined();
+  });
+
+  it("refuses unseen conflict removal atomically without changing legacy revision replay", () => {
+    const { api, stateDir } = consented();
+    const slug = "number-trek";
+    const made = api.drafts.submit(slug, { requestId: "req-race-add", baseRevision: 0, by: operator, ops: [
+      { op: "add", kind: "artifact", text: "Report", ref: "docs/report.md", source: "msg:original" }
+    ] });
+    const id = made.itemIds[0]!;
+    api.drafts.submit(slug, { requestId: "req-race-keep", baseRevision: 1, by: operator, ops: [{ op: "edit", id, text: "Kept report" }] });
+    api.drafts.submit(slug, { requestId: "req-race-first", baseRevision: 1, by: claude, ops: [{ op: "edit", id, text: "First proposal" }] });
+    api.drafts.submit(slug, { requestId: "req-race-next", baseRevision: 1, by: claude, ops: [{ op: "edit", id, text: "Unseen proposal" }] });
+    const file = draftFile(stateDir, slug);
+    const before = readFileSync(file, "utf8");
+    const pick: DraftSubmitInput = { requestId: "req-race-pick", baseRevision: 3, by: operator, ops: [{ op: "edit", id, text: "First proposal" }] };
+    expect(refusal(() => api.drafts.submit(slug, { ...pick, ops: [
+      { op: "add", kind: "choice", text: "Would otherwise be added" }, ...pick.ops
+    ] })).code).toBe("stale");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(api.drafts.submit(slug, { requestId: "req-race-ref", baseRevision: 3, by: claude, ops: [{ op: "edit", id, ref: "docs/other.md" }] }).outcome).toBe("merged");
+    const freshPick = { ...pick, baseRevision: 4 };
+    const receipt = api.drafts.submit(slug, freshPick);
+    expect(receipt).toMatchObject({ revision: 6, writes: { plans: false, tasks: false, cards: false, governedDocuments: false } });
+    const latest = api.drafts.context(slug);
+    expect(latest.design.items[0]).toMatchObject({ text: "First proposal", ref: "docs/other.md", source: "msg:original", by: operator, lastBy: operator });
+    expect(latest.design.items[0]?.conflicts).toBeUndefined();
+    const restarted = new ProjectDrafts(new LoopStore(stateDir));
+    expect(restarted.context(slug)).toEqual(latest);
+    expect(restarted.submit(slug, freshPick)).toEqual({ ...receipt, replayed: true });
+
+    // An old accepted change that used to drop a proposal must still fold as it did then.
+    const legacy = JSON.parse(before) as { changes: DraftChange[] };
+    legacy.changes.push({ ...pick, revision: 5, at: AT.toISOString() });
+    writeFileSync(file, JSON.stringify(legacy));
+    const oldView = restarted.context(slug, 3);
+    expect(oldView.changes?.map((change) => change.revision)).toEqual([4, 5]);
+    expect(oldView.design.items[0]?.text).toBe("First proposal");
+    expect(oldView.design.items[0]?.conflicts).toBeUndefined();
   });
 
   it("changes its stamp on every write, and says when the head was durably written", () => {

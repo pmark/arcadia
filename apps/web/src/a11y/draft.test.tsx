@@ -237,6 +237,37 @@ describe("Operator alone", () => {
     await until(() => agentDrafts.context(slug).consent.operator === "on", "consent back on from Sharing");
   });
 
+  it.each(["Edit", "Remove"])("keeps the observed revision when Keep retries %s after a live update", async (operation) => {
+    const slug = project();
+    agentDrafts.setConsent(slug, "agents", "on", "cli");
+    const by = { surface: "claude" as const, name: "Ellis" };
+    const made = agentDrafts.submit(slug, { requestId: `consent-add-${slug}`, baseRevision: 0, by, ops: [{ op: "add", kind: "choice", text: "Original choice" }] });
+    const id = made.itemIds[0]!;
+    show([slug, "plans"]);
+    await live();
+    const p = pane("plans");
+    await click(button(p, new RegExp(`^${operation}: Original choice$`)));
+    if (operation === "Edit") {
+      const box = p.querySelector<HTMLInputElement>(".draft-edit input")!;
+      type(box, "Operator correction");
+      await act(async () => box.form!.requestSubmit());
+    }
+    await until(() => p.querySelector(".draft-ask"), "the pending write's consent question");
+    expect(agentDrafts.context(slug)).toMatchObject({ revision: 1, consent: { operator: null, agents: "on" } });
+    agentDrafts.submit(slug, { requestId: `consent-race-${slug}`, baseRevision: 1, by, ops: [{ op: "edit", id, text: "Agent correction" }] });
+    await until(() => items(p).includes("Agent correction"), "the agent's intervening edit");
+    await click(button(p, "Keep"));
+    const answer = operation === "Edit" ? /both versions are shown/ : /Someone changed it just now/;
+    await until(() => answer.test(p.textContent ?? ""), "the pending write's result");
+    const view = agentDrafts.context(slug, 2);
+    expect(view.consent).toEqual({ operator: "on", agents: "on" });
+    expect(view.design.items[0]).toMatchObject({ id, text: "Agent correction", by });
+    expect(view.changes).toMatchObject(operation === "Edit" ? [{ baseRevision: 1, by: { surface: "operator" } }] : []);
+    if (operation === "Edit") {
+      expect(view.design.items[0]?.conflicts).toMatchObject([{ value: "Operator correction", by: { surface: "operator" } }]);
+    }
+  });
+
   it("corrects, excludes and revokes in place, by keyboard, with focus where the operator put it", async () => {
     const slug = project();
     agentDrafts.setConsent(slug, "operator", "on", "operator-app");
@@ -351,6 +382,38 @@ describe("conflicts and Why", () => {
     await until(() => items(p).includes("Calm sounds"), "an unrelated add");
     await click(button(conflict, "Use this"));
     await until(() => items(p).includes("Two chapters") && !p.querySelector(".draft-conflict"), "the conflict settled");
+  });
+
+  it("refreshes the choices when a second conflict arrives during Use this", async () => {
+    const slug = project();
+    const operator = { surface: "operator" as const };
+    const by = { surface: "claude" as const, name: "Ellis" };
+    agentDrafts.setConsent(slug, "operator", "on", "operator-app");
+    agentDrafts.setConsent(slug, "agents", "on", "cli");
+    const made = agentDrafts.submit(slug, { requestId: `resolve-add-${slug}`, baseRevision: 0, by, ops: [{ op: "add", kind: "choice", text: "Levels" }] });
+    const id = made.itemIds[0]!;
+    agentDrafts.submit(slug, { requestId: `resolve-keep-${slug}`, baseRevision: 1, by: operator, ops: [{ op: "edit", id, text: "One journey" }] });
+    agentDrafts.submit(slug, { requestId: `resolve-first-${slug}`, baseRevision: 1, by, ops: [{ op: "edit", id, text: "Two chapters" }] });
+    show([slug, "plans"]);
+    await live();
+    const p = pane("plans");
+    await until(() => p.querySelector(".draft-conflict")?.textContent?.includes("Two chapters"), "the first conflict");
+    const fetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input).endsWith("/drafts/submit")) {
+        spy.mockRestore();
+        agentDrafts.submit(slug, { requestId: `resolve-second-${slug}`, baseRevision: 1, by, ops: [{ op: "edit", id, text: "Three chapters" }] });
+      }
+      return fetch(input, init);
+    });
+    await click(button(p, "Use this"));
+    await until(() => /Someone changed it just now/.test(p.textContent ?? ""), "the stale-choice refusal");
+    await until(() => p.querySelector(".draft-conflict")?.textContent?.includes("Three chapters"), "the refreshed conflict choices");
+    expect(agentDrafts.context(slug)).toMatchObject({
+      revision: 4, design: { items: [{ text: "One journey", conflicts: [{ value: "Two chapters" }, { value: "Three chapters" }] }] }
+    });
+    await click(button(p, "Use this"));
+    await until(() => items(p).includes("Two chapters") && !p.querySelector(".draft-conflict"), "the fresh choice");
   });
 
   it("reads only the item's own exchange on demand, apart from intent and evidence, and says when it can't", async () => {

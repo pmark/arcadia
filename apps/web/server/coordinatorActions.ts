@@ -866,9 +866,16 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
     }
     return `Not kept: ${error instanceof Error ? error.message : String(error)}`;
   };
-  const base = (raw: unknown, view: DraftView): number => {
-    const n = typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
-    return Number.isInteger(n) && n <= view.revision ? n : view.revision;
+  const observedBase = (raw: unknown): number => {
+    const revision = typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+    if (!Number.isSafeInteger(revision)) {
+      throw new DraftRefusal("stale", "Give the revision you saw when you read the draft.");
+    }
+    return revision;
+  };
+  const baseRevisionParam: ParamSpec = {
+    type: "string",
+    description: "The draft revision you read from read_draft."
   };
   const submit = (ops: DraftOp[], baseRevision: number) =>
     drafts.submit(turn.slug, { requestId: `coord-${randomUUID()}`, baseRevision, by, ops });
@@ -894,14 +901,17 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
         kind: { type: "string", description: "choice, constraint, suggestion, artifact or step." },
         text: { type: "string", description: "The item, one short sentence (600 characters or fewer)." },
         ref: { type: "string", description: "For an artifact: a repo-relative path, an https URL or asset:<project>/<key>.", optional: true },
-        title: { type: "string", description: "A title for the whole Design, when it has none yet or the operator renamed it.", optional: true }
+        title: { type: "string", description: "A title for the whole Design, when it has none yet or the operator renamed it. Supply base_revision to replace a title.", optional: true },
+        base_revision: { ...baseRevisionParam, optional: true }
       },
-      run: async ({ kind, text, ref, title }) => {
+      run: async ({ kind, text, ref, title, base_revision }) => {
         try {
           if (typeof kind !== "string" || !KEEPABLE.includes(kind as DraftItemKind)) return `Not kept: kind must be one of ${KEEPABLE.join(", ")}.`;
           const view = drafts.context(turn.slug);
+          const nextTitle = typeof title === "string" ? title.trim() : "";
+          const at = nextTitle && (view.design.title || base_revision !== undefined) ? observedBase(base_revision) : view.revision;
           const ops: DraftOp[] = [];
-          if (typeof title === "string" && title.trim()) ops.push({ op: "title", text: title.trim() });
+          if (nextTitle) ops.push({ op: "title", text: nextTitle });
           ops.push({
             op: "add",
             kind: kind as DraftItemKind,
@@ -909,9 +919,12 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
             ...(typeof ref === "string" && ref.trim() ? { ref: ref.trim() } : {}),
             ...(turn.messageId ? { source: `msg:${turn.messageId}` } : {})
           });
-          const receipt = submit(ops, view.revision);
+          const receipt = submit(ops, at);
           const id = receipt.itemIds.at(-1);
-          return `Kept as ${kind} ${id} (draft revision ${receipt.headRevision}). The operator sees it in the draft now; nothing was started or approved.`;
+          const kept = `Kept as ${kind} ${id} (draft revision ${receipt.headRevision}).`;
+          return receipt.conflicts.some((conflict) => conflict.field === "title")
+            ? `${kept} Title conflict: the draft kept its newer title. Read the draft again before renaming it.`
+            : `${kept} The operator sees it in the draft now; nothing was started or approved.`;
         } catch (error) {
           return refused(error);
         }
@@ -925,13 +938,12 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
         id: { type: "string", description: "The item's id (itm_…) from read_draft." },
         text: { type: "string", description: "The corrected words.", optional: true },
         remove: { type: "boolean", description: "True to drop the item from the draft.", optional: true },
-        base_revision: { type: "string", description: "The draft revision you last read (from read_draft); defaults to the newest.", optional: true }
+        base_revision: baseRevisionParam
       },
       run: async ({ id, text, remove, base_revision }) => {
         try {
           if (typeof id !== "string" || !id.trim()) return "Not changed: id is required (itm_… from read_draft).";
-          const view = drafts.context(turn.slug);
-          const at = base(base_revision, view);
+          const at = observedBase(base_revision);
           if (remove === true) {
             const receipt = submit([{ op: "remove", id: id.trim() }], at);
             return `Removed ${id.trim()} from the draft (revision ${receipt.headRevision}).`;
