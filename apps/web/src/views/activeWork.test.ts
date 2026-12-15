@@ -1,0 +1,40 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import { ActiveWork } from "../components/ActiveWork.tsx";
+import { activeTasks } from "../design/activeTasks.ts";
+import { createFixtureSource } from "../fixtures/source.ts";
+import { calmWords } from "./Focus.tsx";
+
+it("lists work across projects even when the board has no corresponding steps", async () => {
+  const source = createFixtureSource();
+  const portfolio = await source.portfolio();
+  const board = await source.board();
+  const projects = portfolio.projects.slice(0, 2);
+  for (const p of projects) {
+    const project = await source.project(p.slug);
+    expect(p.activeTasks).toEqual(activeTasks(project.tasks));
+    p.activeTasks = activeTasks([{ ...project.tasks[0], status: "running", activeAt: new Date().toISOString(), id: "shared", title: "Check " + p.slug }]);
+    p.counts.running = 1;
+  }
+  expect(calmWords({ ...board, steps: [] }, null, { ...portfolio, projects }).line).toContain("2 working on 2 projects");
+  const html = renderToStaticMarkup(createElement(ActiveWork, { projects, people: [] }));
+  expect(html).toContain("2 running");
+  for (const p of projects) {
+    expect(html).toContain(p.title);
+    expect(html).toContain(`#/p/${p.slug}/task/shared`);
+  }
+});
+
+it("separates pending PRs from running tasks and drops settled or withdrawn rows", async () => {
+  const s = createFixtureSource();
+  const p = await s.project((await s.portfolio()).projects[0].slug);
+  const url = "https://github.com/example/example/pull/22";
+  const done = { ...p.tasks[0], status: "done" as const, pendingMerges: [url], mergedAt: null };
+  const items = activeTasks([done, { ...done, mergedAt: "2026-12-15" }, { ...done, withdrawn: true }, { ...done, pendingMerges: [] }]);
+  expect(items).toHaveLength(1);
+  const render = (tasks: typeof items) => renderToStaticMarkup(createElement(ActiveWork, { single: true, projects: [{ ...p, activeTasks: tasks }], people: [] }));
+  expect(render(items)).toContain("1 awaiting merge");
+  expect(render(items)).toContain(url);
+  expect(render([])).toBe("");
+});

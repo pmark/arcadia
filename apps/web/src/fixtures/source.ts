@@ -3,6 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
+import { activeTasks } from "../design/activeTasks.ts";
 import { checkPlaceLinks } from "../contract/places.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
@@ -81,6 +82,8 @@ export interface FixtureSourceOptions {
 
 export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSource {
   const projects = new Map(fixtureProjects().map((p) => [p.slug, p]));
+  // Seed attempts describe a snapshot. Only attempts started in this preview run on its clock.
+  const seeded = new Set([...projects.values()].flatMap((p) => p.tasks.flatMap((task) => task.attempts)));
   const cards = fixtureCards();
   const conversations = new Map<string, ConversationMessage[]>();
   const now = opts.now ?? (() => new Date().toISOString());
@@ -132,7 +135,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     for (const p of projects.values()) {
       for (const task of p.tasks) {
         const last = task.attempts.at(-1);
-        if (task.status !== "running" || !last || last.endedAt || Date.now() - Date.parse(last.startedAt) < FIXTURE_WORK_MS) continue;
+        if (task.status !== "running" || !last || seeded.has(last) || last.endedAt || Date.now() - Date.parse(last.startedAt) < FIXTURE_WORK_MS) continue;
         task.status = "done";
         last.endedAt = now();
         last.outcome = "done";
@@ -241,6 +244,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     return step;
   }
 
+  function withActivity(p: LoopProject) {
+    const recent = new Date(Date.now() - 2 * 60_000).toISOString();
+    return p.tasks.map((x) => (x.status === "running" && !x.activeAt ? { ...x, activeAt: recent } : x));
+  }
+
   function summary(p: LoopProject): ProjectSummary {
     const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 } as Record<TaskStatus, number>;
     for (const task of p.tasks) counts[task.status] += 1;
@@ -258,6 +266,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       counts,
       paused: p.settings.paused,
       lastActivityAt: times.sort().at(-1) ?? null,
+      activeTasks: activeTasks(withActivity(p), p.settings),
       plans: planCounts(p),
       lastDone: lastFinished(p.tasks)
     };
@@ -279,8 +288,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
     project: (slug) => {
       const p = get(slug);
-      const recent = new Date(Date.now() - 2 * 60_000).toISOString();
-      return wait({ ...p, tasks: p.tasks.map((x) => (x.status === "running" && !x.activeAt ? { ...x, activeAt: recent } : x)), brand: brand(slug) });
+      return wait({ ...p, tasks: withActivity(p), brand: brand(slug) });
     },
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {

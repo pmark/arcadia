@@ -1,3 +1,5 @@
+import { ActiveWork } from "../components/ActiveWork.tsx";
+import { activeTasks } from "../design/activeTasks.ts";
 import { useEffect, useRef, useState } from "react";
 import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
 import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
@@ -116,6 +118,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
         </button>
         <ViewsMenu slug={slug} onOpen={() => show("map")} />
       </header>
+      <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single />
       {pauseError && <Failed error={pauseError} />}
 
       <section aria-label="Room" className="pane-talk">
