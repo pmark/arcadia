@@ -69,7 +69,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const focusedStep = stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
-  const calm = stage.kind === "calm" && b.steps.length > 0 && !cardsUnknown ? calmWords(b, pick, portfolio.data) : null;
+  const empty = !hasFocusWork(b, portfolio.data);
+  const calm = stage.kind === "calm" && !empty && !cardsUnknown ? calmWords(b, pick, portfolio.data) : null;
 
   return (
     <div className="stack-group focus">
@@ -82,7 +83,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {/* One quiet line, not a big panel (text never sits on the bare sky): the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
       <header className="panel row focus-header">
         <h1 className="sr-only">Focus</h1>
-        <p className="sr-only">{b.steps.length === 0 ? "Nothing is on the board yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
+        <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
@@ -97,7 +98,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       <Notices board={b} />
 
-      {b.steps.length === 0 ? (
+      {empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
@@ -166,6 +167,11 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
   return pick ? withCard(pick) : { kind: "empty" };
 }
 
+/** A conversation task can be running before the first board import. */
+export function hasFocusWork(board: Board, portfolio?: PortfolioT | null): boolean {
+  return board.steps.length > 0 || !!portfolio?.projects.some((p) => (p.activeTasks?.length ?? p.counts.running) > 0);
+}
+
 /**
  * The calm stage's words (docs/design/calm/README.md §4.2): the one plain
  * sentence, and one line on what is moving. Pure, so the same words are
@@ -179,14 +185,17 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const parts: string[] = [];
   const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
   const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
-  const stalled = portfolio?.projects.flatMap((p) => p.activeTasks ?? []).filter((t) => t.state === "stuck").length ?? 0;
+  const active = portfolio?.projects.flatMap((p) => p.activeTasks ?? []) ?? [];
+  const stalled = active.filter((t) => t.state === "stuck").length;
   if (count > 0) {
     const projects = counts?.filter(Boolean).length ?? new Set(running.map((s) => s.project)).size;
     parts.push(`${count} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
-  } else {
+  } else if (!stalled) {
     parts.push(board.killed ? "Nothing is running. The loop is off." : "Nothing is running.");
   }
-  if (stalled) parts.push(`${stalled} stalled.`);
+  if (stalled) parts.push(`${stalled} ${stalled === 1 ? "worker is" : "workers are"} stuck.`);
+  const pending = active.filter((t) => t.state === "review").length;
+  if (pending) parts.push(`${pending} awaiting merge.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
   if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };

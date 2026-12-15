@@ -804,7 +804,6 @@ export interface NewProjectReport {
   did: string[];
 }
 
-/** Derived, cheap to list. The app never computes status from raw records. */
 /** A small projection for Focus, without transcripts, prompts or attempt history. */
 export interface ActiveTask {
   id: string;
@@ -816,6 +815,7 @@ export interface ActiveTask {
   progress?: TaskProgress;
 }
 
+/** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
   activeTasks?: ActiveTask[];
   slug: string;
