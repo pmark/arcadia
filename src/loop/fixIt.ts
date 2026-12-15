@@ -150,9 +150,9 @@ export function syncFixIts(file: CardsFile, home: string, results: readonly FixI
     if (result.ok === null) continue;
     if (result.ok) {
       // A pass ends a "this check is wrong" silence: the check works again, so its next failure counts.
-      // Only a pass seen after the operator said so: a result that waited through their answer is older news.
+      // Only a pass whose check started after the operator said so (the same millisecond is too close to call): older news never ends it.
       for (const disputed of openDisputes(file, result.check)) {
-        if (disputed.fixIt && Date.parse(disputed.answer!.answeredAt) <= observedAt.getTime()) disputed.fixIt.passedAt = at;
+        if (disputed.fixIt && Date.parse(disputed.answer!.answeredAt) < observedAt.getTime()) disputed.fixIt.passedAt = at;
       }
       if (!open) continue;
       if (open.fixIt) open.fixIt.checkedAt = at;

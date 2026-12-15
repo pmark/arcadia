@@ -161,6 +161,9 @@ describe("fix-it cards", () => {
     // Observed before the answer, applied after it: older news.
     api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], new Date(answeredAt + 60_000), new Date(answeredAt - 60_000)));
     expect(fixIts()[0].fixIt!.passedAt).toBeUndefined();
+    // Started the same millisecond as the answer: too close to call.
+    api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], new Date(answeredAt + 60_000), new Date(answeredAt)));
+    expect(fixIts()[0].fixIt!.passedAt).toBeUndefined();
     api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], new Date(answeredAt + 120_000), new Date(answeredAt + 90_000)));
     expect(fixIts()[0].fixIt!.passedAt).toBeDefined();
   });
