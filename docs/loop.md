@@ -250,6 +250,24 @@ The Operator app's **New project** (Projects → New project, `#/new`, or say "n
 
 Everything is checked before the first write: a short name in use, a folder already registered, a new folder that already exists, a colour or mark that isn't one. Folders are browsed and picked only inside the host user's home folder, or `ARCADIA_PROJECTS_ROOT` if set, following links, so the app can't be walked out to the rest of the disk. The flow is on with `loop serve`; `ARCADIA_NEW_PROJECT=0` turns it off. `arcadia loop register` still works for scripts.
 
+## A Project's draft (Design and draft Plan)
+
+One shared draft per Project (`src/loop/drafts.ts`, `LoopApi.drafts`) holds what a conversation is keeping: attributed **choices**, **constraints**, **suggestions**, **artifacts** (a repo-relative path, an https URL, `asset:<this project>/<key>` or this Project's `prop_`/`plan_`/`task_` id, with an optional exact `refRevision`) and **steps**. It is one evolving Design; once it has a step it also shows a linked draft Plan (always `draft`). The Operator app and coding agents use the same service:
+
+```sh
+arcadia loop draft consent number-trek agents on          # the operator, in their own terminal, once per Project and scope (operator or agents)
+arcadia loop draft show --since 3 --json                  # in the Project's checkout or any of its worktrees
+arcadia loop draft submit --request-id <id> --base 3 --by claude --ops '[{"op":"add","kind":"choice","text":"One continuous journey"}]'
+```
+
+The app: `GET /api/v1/drafts?project=<slug>[&since=<n>]`, `POST /api/v1/drafts/submit` (always written as the operator) and `POST /api/v1/drafts/consent`.
+
+- **Consent first.** Nothing is kept until the operator turns capture on for that Project and scope; `off` excludes it. Only the operator turns it on: from the Operator app or the CLI in an interactive terminal (a coding agent's shell has none, so it can't consent for itself). Anyone may turn it off. The CLI writes only as a coding agent (`--by claude|codex|opencode`); the operator's changes come from the app. Unknown or ambiguous folders and Projects, and `--private` turns, persist nothing.
+- **Revisions.** Each change is stored as its ops, base revision and author; the Design is their fold, so a restart reproduces it. `--since <n>` returns every change after `n` for an author that missed updates.
+- **Request ids** follow Agent Ask's rule: the same id and content replays the same typed receipt; the same id with other content is refused. A request that changes nothing records no revision.
+- **Merging, no model.** Adds always apply; edits merge per field; a field someone else changed after your base keeps its value and preserves yours as an attributed conflict; a removal of an item changed after your base is refused as stale. An edit from a base that has seen a conflict settles it.
+- **No authority.** A draft never writes a Plan, task, card, Agent Ask or governed document, and has no op to approve or start anything. Making it a loop Plan is a separate, explicit act (`propose`, `promote`, `plan … approved`).
+
 ## The Arcadia Way, one report
 
 `arcadia way` and the app's Settings › Arcadia Way show one report (`src/loop/way.ts` `wayReport`): every project the loop knows and every active engine Project, one per repository (the same folder in both is one project, named as the app names it), each checked by the same comparison (`src/projects/wayDrift.ts`). Arcadia's own checkout is the source the others copy, so it reads current. `arcadia way propagate` works over the same list, opening one reviewable pull request per stale repository; nothing writes into a project's primary checkout.
