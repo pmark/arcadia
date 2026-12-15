@@ -813,7 +813,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
               {project.title}
             </span>
             <span className="project-route" aria-hidden="true">
-              <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${s.code} ${s.title}` }))} label={project.title} />
+              <Route stops={steps.map((s) => ({ status: isStepDone(s) ? "done" : boardStepStatus(s).status, title: `${codeWord(s.code)}${s.title}` }))} label={project.title} />
             </span>
             <span className="t-small project-sum" aria-hidden="true">
               {steps.length === 0 ? "–" : `${done.length}/${steps.length}`}
@@ -883,14 +883,14 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
 }
 
 /**
- * A step code worth showing: a short human one like PPN-3. Machine codes
- * (DEPLOY-9CD0DA9035) stay in the accessible name and the address, not on screen.
+ * A step code worth showing: any but the loop's own machine codes
+ * (DEPLOY-9CD0DA9035), which stay in the accessible name and the address.
  */
 export function shownCode(code: string): boolean {
-  return /^[A-Za-z]{1,6}-\d{1,4}$/.test(code);
+  return !/^DEPLOY-/i.test(code);
 }
 
-function codeWord(code: string): string {
+export function codeWord(code: string): string {
   return shownCode(code) ? `${code} ` : "";
 }
 
@@ -909,9 +909,12 @@ function StepGroup({ group, steps, board, people, focused }: { group: string; st
       <h3 className="t-label" style={{ margin: 0 }}>
         {group}
         {steps.length > GROUP_SHOWN + 1 && (
-          <span className="count group-count" data-tone="quiet">
-            {steps.length}
-          </span>
+          <>
+            <span className="count group-count" data-tone="quiet" aria-hidden="true">
+              {steps.length}
+            </span>
+            <span className="sr-only">, {steps.length} steps</span>
+          </>
         )}
       </h3>
       <ol className="steps">

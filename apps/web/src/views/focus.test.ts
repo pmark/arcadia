@@ -77,6 +77,7 @@ describe("step codes on screen", () => {
   it("shows short human codes and keeps machine codes off the row", () => {
     expect(shownCode("PPN-3")).toBe(true);
     expect(shownCode("AR-12")).toBe(true);
+    expect(shownCode("MOMENTUM-1")).toBe(true);
     expect(shownCode("DEPLOY-9CD0DA9035")).toBe(false);
   });
 });
