@@ -79,6 +79,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
   const reports: ProjectTickReport[] = [];
   // The checks run commands (seconds each), so they run before the lock; their results are applied under it.
+  const checkedFrom = now();
   const setup = await setupChecks(deps);
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
@@ -102,7 +103,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
-    applySetupChecks(deps, setup, now());
+    applySetupChecks(deps, setup, now(), checkedFrom);
     batch = takeDigest(deps, now);
   } finally {
     release();
@@ -895,10 +896,10 @@ async function setupChecks(deps: TickDeps): Promise<FixItResult[]> {
 }
 
 /** Fix-it cards follow the checks. A new one is filed under the first project: setup is the whole host's. */
-function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date): void {
+function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date, checkedFrom: Date): void {
   const home = deps.store.listProjectSlugs()[0];
   if (!results.length || !home) return;
-  deps.store.updateCards((file) => syncFixIts(file, home, results, at));
+  deps.store.updateCards((file) => syncFixIts(file, home, results, at, checkedFrom));
 }
 
 /**

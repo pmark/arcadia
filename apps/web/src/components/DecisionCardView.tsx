@@ -332,7 +332,8 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
   // "This check is wrong" asks for one optional line of what is really true, then stops the warning.
   const [disputing, setDisputing] = useState(false);
   const [note, setNote] = useState("");
-  const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: note.trim() || undefined }));
+  // Only a dispute carries the operator's words; a note typed and then cancelled never rides on "It's fixed".
+  const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: optionId === "check-wrong" ? note.trim() || undefined : undefined }));
   const byYou = card.answer?.by === "operator";
   const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const sealedTitle = !byYou ? card.answer?.note ?? card.title : card.answer?.optionId === "check-wrong" ? `You said this check is wrong: ${card.title}` : `You said it's fixed: ${card.title}`;
@@ -437,7 +438,7 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
             {card.answer.note && <> Your words: “{card.answer.note}”</>}
           </>
         ) : sealed && byYou ? (
-          <>Closed by you · <time dateTime={card.answer!.answeredAt}>{time(card.answer!.answeredAt)}</time>. Arcadia checked again; if it still failed, a new card says so.</>
+          <>Closed by you · <time dateTime={card.answer!.answeredAt}>{time(card.answer!.answeredAt)}</time>. If the check still fails, a new card says so.</>
         ) : sealed ? (
           <>Closed by Arcadia: its check passed · <time dateTime={card.answer!.answeredAt}>{time(card.answer!.answeredAt)}</time></>
         ) : (

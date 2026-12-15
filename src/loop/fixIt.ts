@@ -114,16 +114,19 @@ function lastFixIt(file: CardsFile, check: FixItCheckId): DecisionCard | null {
 /** How long after "It's fixed" a failing check says so on its new card. */
 const SAID_FIXED_WINDOW_MS = 30 * 60_000;
 
+/** Every "this check is wrong" for a check that no pass has ended yet. */
+function openDisputes(file: CardsFile, check: FixItCheckId): DecisionCard[] {
+  const key = `${FIX_IT_KEY}${check}`;
+  return file.cards.filter((card) => card.kind === "fix-it" && card.questionKey === key && card.answer?.by === "operator" && card.answer.optionId === FIX_IT_CHECK_WRONG && !card.fixIt?.passedAt);
+}
+
 /**
  * The operator said this check is wrong, for this cause, and it hasn't passed
- * since: a failure the same way raises nothing. A different cause, or a pass,
- * ends the silence.
+ * since: a failure the same way raises nothing (and doesn't take over a card
+ * open for another cause). A different cause is news; a pass ends the silence.
  */
 export function silencedBy(file: CardsFile, result: Extract<FixItResult, { ok: false }>): DecisionCard | null {
-  const last = lastFixIt(file, result.check);
-  if (!last || last.answer?.optionId !== FIX_IT_CHECK_WRONG || last.answer.by !== "operator") return null;
-  if (last.fixIt?.passedAt || last.fixIt?.cause !== result.cause) return null;
-  return last;
+  return openDisputes(file, result.check).find((card) => card.fixIt?.cause === result.cause) ?? null;
 }
 
 export interface FixItSync {
@@ -139,30 +142,28 @@ export interface FixItSync {
  * open one; a pass closes the open one. `home` is the project a new card is
  * filed under (setup belongs to the whole host; a card needs a project).
  */
-export function syncFixIts(file: CardsFile, home: string, results: readonly FixItResult[], now: Date = new Date()): FixItSync {
+export function syncFixIts(file: CardsFile, home: string, results: readonly FixItResult[], now: Date = new Date(), observedAt: Date = now): FixItSync {
   const at = now.toISOString();
   const out: FixItSync = { raised: [], updated: [], closed: [], silenced: [] };
   for (const result of results) {
     const open = openFixIt(file, result.check);
     if (result.ok === null) continue;
     if (result.ok) {
-      if (!open) {
-        // A pass ends a "this check is wrong" silence: the check works again, so its next failure counts.
-        const last = lastFixIt(file, result.check);
-        if (last?.answer?.optionId === FIX_IT_CHECK_WRONG && last.fixIt && !last.fixIt.passedAt) last.fixIt.passedAt = at;
-        continue;
+      // A pass ends a "this check is wrong" silence: the check works again, so its next failure counts.
+      // Only a pass seen after the operator said so: a result that waited through their answer is older news.
+      for (const disputed of openDisputes(file, result.check)) {
+        if (disputed.fixIt && Date.parse(disputed.answer!.answeredAt) <= observedAt.getTime()) disputed.fixIt.passedAt = at;
       }
+      if (!open) continue;
       if (open.fixIt) open.fixIt.checkedAt = at;
       open.answer = { optionId: "fixed", note: FIXED[result.check], answeredAt: at, by: "arcadia" };
       out.closed.push(open.id);
       continue;
     }
-    if (!open) {
-      const silent = silencedBy(file, result);
-      if (silent) {
-        out.silenced.push(silent.id);
-        continue;
-      }
+    const silent = silencedBy(file, result);
+    if (silent) {
+      out.silenced.push(silent.id);
+      continue;
     }
     const words = fixItWords(result);
     const last = open ? null : lastFixIt(file, result.check);
@@ -338,7 +339,8 @@ export async function checkTailnet(appUrl: string | null, run: Runner = runComma
   const serve = await run(bin, ["serve", "status", "--json"]);
   if (serve.code === null) return { check: "tailnet", ok: null, output: serve.output };
   // Tailscale prints nothing (or "{}") when it serves nothing.
-  const served = (serve.stdout ?? serve.output).trim() === "" ? {} : tailscaleJson<{ Web?: Record<string, unknown> }>(serve);
+  // Empty means "serves nothing" only after a clean exit; a failed read can't tell.
+  const served = (serve.stdout ?? serve.output).trim() === "" ? (serve.code === 0 ? {} : null) : tailscaleJson<{ Web?: Record<string, unknown> }>(serve);
   if (!served) return { check: "tailnet", ok: null, output: serve.output };
   if (Object.keys(served.Web ?? {}).some((key) => key.endsWith(`:${target.port}`))) return { check: "tailnet", ok: true };
   const https = Array.isArray(parsed.CertDomains) && parsed.CertDomains.length > 0;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { checkClaude, checkGitHub, checkNtfy, checkTailnet, FIX_IT_KEY, readNtfyHealth, type FixItResult, type Runner } from "../src/loop/fixIt.js";
+import { checkClaude, checkGitHub, checkNtfy, checkTailnet, FIX_IT_KEY, syncFixIts, readNtfyHealth, type FixItResult, type Runner } from "../src/loop/fixIt.js";
 import { DEFAULT_PUSH_CONFIG, guardedBackends, type PushBackend } from "../src/loop/push.js";
 import type { CardBatch, DecisionCard, FixItCheckId, WorkerHandle, WorkerLauncher, WorkerOutcome } from "../src/loop/types.js";
 
@@ -141,10 +141,28 @@ describe("fix-it cards", () => {
     // Another way of breaking is news: it raises a card.
     await tick([fail("tailnet", "not-serving", { port: 443, bin: "tailscale" })]);
     expect(api.listCards({ open: true })).toHaveLength(1);
+    // The disputed cause doesn't take that card over.
+    await tick([signedOut]);
+    expect(api.listCards({ open: true }).map((c) => c.fixIt!.cause)).toEqual(["not-serving"]);
     await tick([pass("tailnet")]);
     // A pass ends the silence: the same failure counts again.
     await tick([signedOut]);
     expect(api.listCards({ open: true }).map((c) => c.fixIt!.cause)).toEqual(["signed-out"]);
+  });
+
+  it("a pass seen before the operator called the check wrong doesn't end the silence", async () => {
+    const { api, fixIts } = setup();
+    const signedOut = fail("tailnet", "signed-out", { port: 443, bin: "tailscale" });
+    const t0 = new Date("2026-12-14T18:00:00Z");
+    api.store.updateCards((file) => syncFixIts(file, "arc", [signedOut], t0));
+    const [card] = fixIts();
+    api.answerCard(card.id, { optionId: "check-wrong" });
+    const answeredAt = Date.parse(fixIts()[0].answer!.answeredAt);
+    // Observed before the answer, applied after it: older news.
+    api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], new Date(answeredAt + 60_000), new Date(answeredAt - 60_000)));
+    expect(fixIts()[0].fixIt!.passedAt).toBeUndefined();
+    api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], new Date(answeredAt + 120_000), new Date(answeredAt + 90_000)));
+    expect(fixIts()[0].fixIt!.passedAt).toBeDefined();
   });
 
   it("checks again at once when asked (recheckSetup)", async () => {
@@ -231,5 +249,6 @@ describe("the setup checks", () => {
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: JSON.stringify({ BackendState: "Starting" }) } }), "ts")).toMatchObject({ ok: null });
     // An unreadable serve answer can't tell either: it never claims HTTPS is off.
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: json }, "ts serve status --json": { code: 0, output: "garbled" } }), "ts")).toMatchObject({ ok: null });
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: json }, "ts serve status --json": { code: 1, output: "serve: permission denied", stdout: "" } }), "ts")).toMatchObject({ ok: null });
   });
 });

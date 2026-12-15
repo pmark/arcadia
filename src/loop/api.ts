@@ -531,11 +531,12 @@ export class LoopApi {
    * fails comes back at once with their word on it instead of a tick later.
    */
   async recheckSetup(run?: Runner): Promise<FixItSync> {
+    const checkedFrom = this.clock();
     const results = await hostFixItChecks(() => this.store.readConfig(), this.store.stateDir, run)();
     const home = this.store.listProjectSlugs()[0];
     if (!home) return { raised: [], updated: [], closed: [], silenced: [] };
     const at = this.clock();
-    return this.store.updateCards((file) => syncFixIts(file, home, results, at));
+    return this.store.updateCards((file) => syncFixIts(file, home, results, at, checkedFrom));
   }
 
   /**
