@@ -22,6 +22,7 @@ import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
+import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -47,7 +48,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const chosen = step === null ? focus : remembered.focus;
 
   if (!board.data) return board.state === "error" ? <Failed error={board.error} /> : <Reading what="the Focus Board" />;
-  const b = board.data;
+  // Parked steps live on the shelf alone: the stage, the counts, the routes and "n" never see them (docs/design/back-burner).
+  const full = board.data;
+  const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const allOpen = (cards.data ?? []).filter(needsYouNow);
   const live = b.steps.filter((s) => !isStepDone(s));
@@ -108,6 +111,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
 
+      <Shelf board={full} brandOf={brandOf} />
+
       <div className="row">
         <a className="btn" href={href({ name: "new" })}>
           + New project
@@ -116,7 +121,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
 
-      {step && <StepSheet code={step} board={b} brand={brandOf(b.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
+      {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
     </div>
   );
 }
@@ -552,6 +557,7 @@ function Stage({
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
               {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
               <KindTag step={step} />
+              <BackMark step={step} />
               <span className="t-small">{card ? "Waiting for your answer." : latestLine(step, board, people)}</span>
             </span>
           </div>
@@ -943,6 +949,7 @@ function StepRow({ step, board, people, focused }: { step: BoardStep; board: Boa
           {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
           <KindTag step={step} />
           <span className="step-title">{step.title}</span>
+          <BackMark step={step} />
           {loud && <span className="t-small step-word" data-status={status}>{word}</span>}
           {focused && <span className="t-small step-word">In focus</span>}
           <span className="t-small step-latest">{latestLine(step, board, people)}</span>
@@ -1036,6 +1043,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
 
 /** The one line under a step: its latest news, in plain words. */
 export function latestLine(step: BoardStep, board: Board, people: Persona[]): string {
+  if (step.letGo && step.doneAt) return `Let go ${ago(step.doneAt)}${step.letGo.why ? `: ${step.letGo.why}` : "."}`;
   if (step.kind === "you") {
     const total = step.instructions?.length ?? 0;
     const ticked = step.checked?.length ?? 0;

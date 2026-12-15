@@ -54,6 +54,7 @@ import {
   stepBusyReason,
   trackedPrs,
   writeBoard,
+  type BoardFile,
   type BoardImportReport,
   type BoardInstruction,
   type BoardRefreshReport,
@@ -62,6 +63,7 @@ import {
   type PrReader
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
+import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -858,7 +860,41 @@ export class LoopApi {
   // ---- the Focus Board ----
 
   board(): BoardView {
+    this.wakeBoard();
     return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** A board step's task, when it was launched. */
+  private boardTaskOf(step: BoardStep): LoopTask | undefined {
+    return step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined;
+  }
+
+  /** Whether a board step counts as done for the back burner: marked done, or its task finished with nothing left to merge. */
+  private boardStepDone(step: BoardStep): boolean {
+    if (step.doneAt) return true;
+    const task = this.boardTaskOf(step);
+    return task?.status === "done" && (task.pendingMerges ?? []).length === 0;
+  }
+
+  /**
+   * Brings back parked steps whose time came (src/loop/backBurner.ts). Runs on
+   * every read of the board and every refresh, so a date or a finished step
+   * needs nobody to remember it. Writes only when something came back.
+   */
+  wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true): string[] {
+    if (!board || !board.steps.some((step) => step.parked)) return [];
+    const parkedBefore = board.steps.filter((step) => step.parked).length;
+    const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step), (step) => {
+      const status = this.boardTaskOf(step)?.status;
+      return status === "running" || status === "needs-you";
+    });
+    // A parked step that got done also leaves the shelf, without a "came back".
+    const changed = board.steps.filter((step) => step.parked).length !== parkedBefore;
+    if (changed && write) {
+      board.updatedAt = this.clock().toISOString();
+      writeBoard(this.store.stateDir, board);
+    }
+    return woke;
   }
 
   /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
@@ -927,10 +963,30 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[] }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
     const board = readBoard(this.store.stateDir);
     const step = findStep(board, code);
     const at = this.clock().toISOString();
+    const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
+    if (moves > 1) throw new Error("Park, let go and done are separate changes; send one at a time.");
+    if (patch.park) {
+      const busy = (s: BoardStep) => {
+        const status = this.boardTaskOf(s)?.status;
+        return status === "running" || status === "needs-you";
+      };
+      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
+      if ("refusal" in plan) throw new Error(plan.refusal);
+      // One write for the whole group: every step passed before any is parked.
+      for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
+    } else if (patch.park === null) {
+      bringBack(step);
+    }
+    if (patch.letGo) {
+      if (this.boardStepDone(step)) throw new Error(`${step.code} is already done; there's nothing to let go.`);
+      const status = this.boardTaskOf(step)?.status;
+      if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
+      letGo(step, patch.letGo.why, at);
+    }
     if (patch.checked !== undefined) {
       if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
       const count = step.instructions?.length ?? 0;
@@ -945,6 +1001,7 @@ export class LoopApi {
       if (step.doneBy === "merged") step.keepOpen = true;
       step.doneAt = null;
       step.doneBy = null;
+      delete step.letGo;
     }
     board!.updatedAt = at;
     writeBoard(this.store.stateDir, board!);
@@ -978,6 +1035,8 @@ export class LoopApi {
     const report = applyRefresh(board, read, taskOf, this.clock());
     // Boards written before deploys were folded had one step per task; fold them on the next refresh.
     foldDeploySteps(board);
+    // A step that merged just now can bring back what was parked after it.
+    this.wakeBoard(board, false);
     writeBoard(this.store.stateDir, board);
     return report;
   }
@@ -993,6 +1052,7 @@ export class LoopApi {
       const board = readBoard(this.store.stateDir);
       const step = findStep(board, code);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
+      if (step.parked) throw new Error(`${step.code} is on the back burner. Bring it back first to launch it.`);
       let project = this.store.readProject(step.project);
       if (!project) {
         // Not set up yet: find its checkout and set it up now, so the press still starts the step.

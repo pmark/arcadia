@@ -6,7 +6,8 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
-import { DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch } from "./operator.ts";
+import { DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
+import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
 type Params = Record<string, string>;
 
@@ -498,7 +499,25 @@ export const ROUTES = {
     path: "/board/:code/mark",
     call: (s, pr, _q, b) => {
       const body = (b ?? {}) as Record<string, unknown>;
-      const patch: { done?: boolean; checked?: number[] } = {};
+      const patch: StepPatch = {};
+      if (body.park !== undefined) {
+        if (body.park === null) patch.park = null;
+        else {
+          const park = body.park as Record<string, unknown>;
+          if (typeof park !== "object" || Array.isArray(park)) throw new OperatorError("invalid", "park must be an object or null");
+          const wrong = wakeRefusal(park.wake);
+          if (wrong) throw new OperatorError("invalid", wrong);
+          if (park.why !== undefined && (typeof park.why !== "string" || park.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
+          if (park.group !== undefined && typeof park.group !== "boolean") throw new OperatorError("invalid", "group must be true or false");
+          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}) };
+        }
+      }
+      if (body.letGo !== undefined) {
+        const go = body.letGo as Record<string, unknown> | null;
+        if (typeof go !== "object" || go === null || Array.isArray(go)) throw new OperatorError("invalid", "letGo must be an object");
+        if (go.why !== undefined && (typeof go.why !== "string" || go.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
+        patch.letGo = typeof go.why === "string" ? { why: go.why } : {};
+      }
       if (body.done !== undefined) {
         if (typeof body.done !== "boolean") throw new OperatorError("invalid", "done must be true or false");
         patch.done = body.done;
@@ -509,7 +528,7 @@ export const ROUTES = {
         }
         patch.checked = body.checked as number[];
       }
-      if (patch.done === undefined && patch.checked === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (patch.done === undefined && patch.checked === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },

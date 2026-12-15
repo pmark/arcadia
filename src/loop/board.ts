@@ -11,6 +11,7 @@
  * Its status is then the task's status, read live; nothing is copied.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
@@ -67,8 +68,8 @@ export interface BoardStep {
    * one merged) a refresh marks the step done.
    */
   prs?: string[];
-  /** Who marked it done: the operator, or a refresh that saw its pull requests merge. */
-  doneBy?: "operator" | "merged" | null;
+  /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
+  doneBy?: "operator" | "merged" | "let-go" | null;
   /** The operator took a merge-marked step back to not done: refreshes leave it open. */
   keepOpen?: boolean;
   /** What the last refresh read about this step's pull requests (its own and its task's). */
@@ -77,6 +78,14 @@ export interface BoardStep {
   revisions?: BoardStepRevision[];
   /** Deploy steps: the merged changes this one deploy ships (src/loop/deployStep.ts), oldest first. */
   deploys?: BoardDeploy[];
+  /** On the back burner, and how it comes back (src/loop/backBurner.ts). */
+  parked?: BoardParked | null;
+  /** How many times it has been parked. */
+  parkedTimes?: number;
+  /** When and why it last came back by itself; the board marks it "Back" for a day. */
+  cameBack?: BoardCameBack | null;
+  /** The operator let it go: it sits in Done as "let go". */
+  letGo?: { at: string; why?: string } | null;
 }
 
 /** One finished task whose change ships only once deployed. */
@@ -407,6 +416,11 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
+    // The back burner is the operator's, not the board file's: an import never unparks or forgets.
+    if (old.parked) kept.parked = old.parked;
+    if (old.parkedTimes) kept.parkedTimes = old.parkedTimes;
+    if (old.cameBack) kept.cameBack = old.cameBack;
+    if (old.letGo) kept.letGo = old.letGo;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));

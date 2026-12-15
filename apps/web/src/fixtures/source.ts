@@ -38,6 +38,7 @@ import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -210,7 +211,20 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     };
   }
 
+  const parkFacts: ParkFacts<Omit<BoardStep, "task">> = {
+    done: (s) => {
+      const task = stepView(s).task;
+      return !!s.doneAt || (task?.status === "done" && task.pendingMerges.length === 0);
+    },
+    busy: (s) => {
+      const status = stepView(s).task?.status;
+      return status === "running" || status === "needs-you";
+    },
+  };
+
   function boardView(): Board {
+    // The back burner: bring back what's due, as the loop does on each read (src/loop/backBurner.ts).
+    wakeParked(board.steps, new Date(now()), parkFacts.done, parkFacts.busy);
     return {
       ...board,
       updatedAt: board.asOf,
@@ -790,6 +804,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const step = findStep(code);
       if (step.kind === "you") throw new OperatorError("invalid", `${step.code} is yours to do; only agent steps launch.`);
       if (step.doneAt) throw new OperatorError("conflict", `${step.code} is marked done.`);
+      if (step.parked) throw new OperatorError("conflict", `${step.code} is on the back burner. Bring it back first.`);
       const p = get(step.project);
       let task = step.taskId ? p.tasks.find((t) => t.id === step.taskId) : undefined;
       if (task && task.status !== "ready" && task.status !== "skipped" && task.status !== "failed") {
@@ -923,13 +938,24 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     markStep: (code, patch) => {
       const step = findStep(code);
+      if ([patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length > 1) throw new OperatorError("invalid", "Park, let go and done are separate changes; send one at a time.");
+      if (patch.park) {
+        const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
+        if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
+        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
+      } else if (patch.park === null) bringBack(step);
+      if (patch.letGo) {
+        if (parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
+        if (parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
+        letGo(step, patch.letGo.why, now());
+      }
       if (patch.checked !== undefined) {
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
       }
       if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined });
-      else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null });
+      else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
       return wait(stepView(step));
     },
     reviseStep: (code, revision) => {
