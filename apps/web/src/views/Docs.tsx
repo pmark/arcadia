@@ -20,15 +20,28 @@ export function DocsList({ slug }: { slug: string }) {
           </h3>
           {docs.data!.entries
             .filter((e) => e.section === section)
-            .map((e) => (
-              <a key={e.path} className="node" href={href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: e.path } })} title={e.path}>
-                <DocGlyph />
-                <span className="grow stack" style={{ gap: 0 }}>
-                  <span>{e.title}</span>
-                  <span className="t-small clip-line" title={e.description}>{e.description}</span>
-                </span>
-              </a>
-            ))}
+            .map((e) =>
+              e.report && (e.report.state === "missing" || !e.report.revision) ? (
+                // Nothing verified to open yet (a first delivery pending) or any more (missing): say so, and offer no link.
+                <div key={e.path} className="node" title={e.path}>
+                  <DocGlyph />
+                  <span className="grow stack" style={{ gap: 0 }}>
+                    <span>{e.title}</span>
+                    <span className="t-small clip-line" title={e.description}>{e.description}</span>
+                  </span>
+                  <span className="t-label">{e.report.state}</span>
+                </div>
+              ) : (
+                <a key={e.path} className="node" href={href({ name: "project", slug, tab: "docs", sheet: { kind: "doc", id: e.path } })} title={e.path}>
+                  <DocGlyph />
+                  <span className="grow stack" style={{ gap: 0 }}>
+                    <span>{e.title}</span>
+                    <span className="t-small clip-line" title={e.description}>{e.description}</span>
+                  </span>
+                  {e.report?.revision && <span className="t-label">{`revision ${e.report.revision.number}${e.report.state === "pending" ? ", next pending" : ""}`}</span>}
+                </a>
+              )
+            )}
         </section>
       ))}
     </div>

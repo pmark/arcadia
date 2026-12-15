@@ -2,6 +2,7 @@
 import { runSpendCheckCommand } from "./commands/spend.js";
 import { registerLoopCommands } from "./commands/loop.js";
 import { registerAssetCommands } from "./commands/asset.js";
+import { registerDraftReportCommands } from "./commands/draftReport.js";
 import { registerBugCommand } from "./commands/bug.js";
 import { registerLocalCommands } from "./commands/local.js";
 import { spendExitCode } from "./spend/spendCheck.js";
@@ -4296,6 +4297,7 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
   ).action((options: { workspace: string; json?: boolean }) =>
     runCliAction("report.status", options, () => runReportStatusCommand(options), renderReportStatusSuccess)
   );
+  registerDraftReportCommands(report);
 
   const memory = program.command("memory").description("Persist accepted Arcadia memory projections");
   addJsonOption(
