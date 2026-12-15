@@ -106,6 +106,12 @@ describe("what a park refuses", () => {
     expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "T-1" } } })).toThrow(/no step T-1 in this project/);
   });
 
+  it("two moves in one change", () => {
+    const { api } = setup();
+    expect(() => api.markBoardStep("A-2", { done: true, park: { wake: { kind: "someday" } } })).toThrow(/one at a time/);
+    expect(api.board().steps.find((s) => s.code === "A-2")?.doneAt).toBeFalsy();
+  });
+
   it("letting go of a step that's already done", () => {
     const { api } = setup();
     api.markBoardStep("A-1", { done: true });

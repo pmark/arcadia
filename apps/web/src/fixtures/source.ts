@@ -933,13 +933,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     markStep: (code, patch) => {
       const step = findStep(code);
+      if ([patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length > 1) throw new OperatorError("invalid", "Park, let go and done are separate changes; send one at a time.");
       if (patch.park) {
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
         for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
       } else if (patch.park === null) bringBack(step);
       if (patch.letGo) {
-        if (step.doneAt) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
+        if (parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
         if (parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
         letGo(step, patch.letGo.why, now());
       }

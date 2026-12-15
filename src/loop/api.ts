@@ -952,6 +952,8 @@ export class LoopApi {
     const board = readBoard(this.store.stateDir);
     const step = findStep(board, code);
     const at = this.clock().toISOString();
+    const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
+    if (moves > 1) throw new Error("Park, let go and done are separate changes; send one at a time.");
     if (patch.park) {
       const busy = (s: BoardStep) => {
         const status = this.boardTaskOf(s)?.status;

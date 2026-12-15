@@ -214,6 +214,11 @@ function ShelfRow({ entry, brand, projectTitle, now }: { entry: ShelfEntry; bran
   );
 }
 
+/** A local day as YYYY-MM-DD, for a date input (toISOString would give the UTC day). */
+function localDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 /** Midnight at the start of a local day, as an instant. */
 function dayStart(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -402,7 +407,7 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
               <span className="sr-only">Pick a date</span>
               <input
                 type="date"
-                min={new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10)}
+                min={localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))}
                 value={picked}
                 onChange={(e) => {
                   setPicked(e.target.value);
