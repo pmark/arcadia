@@ -156,10 +156,12 @@ describe("DecisionCardView for a fix-it card", () => {
     expect(html).toContain("the coordinator");
     expect(html).toContain('aria-label="Copy claude auth login"');
     expect(html).toContain("Closes itself when Claude says you&#x27;re signed in");
-    // No options, no Answer, no Seen: only the check closes it.
+    // No options and no Seen: the check closes it, or the operator's own word that it's fixed or the check is wrong.
     expect(html).not.toContain("btn-answer");
     expect(html).not.toContain('class="options"');
     expect(html).not.toContain("Seen");
+    expect(html).toContain("It&#x27;s fixed");
+    expect(html).toContain("This check is wrong");
   });
 
   it("links to the matching Settings row when there is one", () => {
@@ -180,5 +182,26 @@ describe("DecisionCardView for a fix-it card", () => {
     const html = render(card);
     expect(html).toMatch(/<h3[^>]*>Fixed: Claude is signed in<\/h3>/);
     expect(html).not.toContain("Copy claude auth login");
+  });
+
+  it("says when the operator called it fixed but the check still fails", () => {
+    const card = fixIt({ check: "tailnet", title: "Tailscale is signed out on this Mac", action: { kind: "copy", lead: "On your Mac, in Terminal, then sign in:", text: "open -a Tailscale" } });
+    card.fixIt!.saidFixedAt = "2026-12-14T17:00:30Z";
+    expect(render(card)).toContain("but the check still fails");
+  });
+
+  it("once the operator calls the check wrong, keeps their words and says it stays quiet", () => {
+    const card = fixIt({
+      check: "tailnet",
+      title: "Tailscale is signed out on this Mac",
+      action: { kind: "copy", lead: "On your Mac, in Terminal, then sign in:", text: "open -a Tailscale" },
+      answer: { optionId: "check-wrong", note: "Tailscale is running and connected", answeredAt: "2026-12-14T17:05:00Z", by: "operator" }
+    });
+    expect(needsYouNow(card)).toBe(false);
+    const html = render(card);
+    expect(html).toMatch(/<h3[^>]*>You said this check is wrong: Tailscale is signed out on this Mac<\/h3>/);
+    expect(html).toContain("stays quiet about this until its check passes once");
+    expect(html).toContain("Tailscale is running and connected");
+    expect(html).not.toContain("This check is wrong<");
   });
 });

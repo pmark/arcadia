@@ -142,3 +142,19 @@ That a copyable step is enough for a non-technical operator. Test: hand the 360 
 
 - Whether "Open Tailscale" is worth being a button at all, since it only helps when the operator is at the Mac. The alternative is the copyable `open -a Tailscale`. This design keeps the button because the operator must be at the Mac to read that card anyway (the phone can't reach the app).
 - Whether a fix-it card should also hold the room's own cards back from pinging while it is open (they can't move until it's fixed). This design doesn't; it only sorts the fix-it card first.
+
+## 9. The operator's word (added 2026-12-15)
+
+The first real card was wrong: "Tailscale is signed out on this Mac" while Tailscale was running and connected, and the card gave no way to say so. Two changes follow.
+
+**The check only claims what it read.** The tailnet check parses stdout alone (a version-mismatch warning on stderr used to break the JSON), skips a stray line before the JSON, and treats a timeout, an unreadable answer, a CLI that can't reach Tailscale from a background job, or a state it doesn't know ("Starting") as *couldn't tell*, which opens nothing. It claims "signed out" only for `NeedsLogin`/`NeedsMachineAuth`, and a separate "Tailscale isn't running on this Mac" only for `Stopped`/`NoState` or the CLI's own "Tailscale is stopped." An unreadable `serve status` no longer claims HTTPS is off.
+
+**Two quiet buttons on every open fix-it card** (under the one action, never competing with it):
+
+| Button | What happens |
+|---|---|
+| **It's fixed** | The card closes as the operator's (`optionId "fixed"`, `by "operator"`) and Arcadia runs every setup check at once (`LoopApi.recheckSetup`). If the check still fails, a new card opens saying "You said this was fixed at 9:12, but the check still fails. If it works for you, tell Arcadia the check is wrong." |
+| **This check is wrong** | Asks for one optional line of what is really true, then closes the card (`optionId "check-wrong"`) with those words on it. No card opens for that check *and that cause* until the check next passes; a different cause is news and opens a card. The closed card is the record a fix to the check starts from. |
+
+This replaces §3.1 C's "Only Arcadia answers it": the check still closes it by itself, but the operator is never stuck with a card he knows is wrong.
+

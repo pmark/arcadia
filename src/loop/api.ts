@@ -33,6 +33,7 @@ import {
   revisePlan,
   type NewTaskInput
 } from "./model.js";
+import { hostFixItChecks, syncFixIts, type FixItSync, type Runner } from "./fixIt.js";
 import { applyMomentumAnswer, askedCard, isMomentumCard, MOMENTUM_ENV } from "./momentum.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
@@ -523,6 +524,20 @@ export class LoopApi {
   }
 
   // ---- cards ----
+
+  /**
+   * Runs the host's setup checks now, as a tick would, and applies them to the
+   * fix-it cards: what the operator's "It's fixed" calls, so a card that still
+   * fails comes back at once with their word on it instead of a tick later.
+   */
+  async recheckSetup(run?: Runner): Promise<FixItSync> {
+    const checkedFrom = this.clock();
+    const results = await hostFixItChecks(() => this.store.readConfig(), this.store.stateDir, run)();
+    const home = this.store.listProjectSlugs()[0];
+    if (!home) return { raised: [], updated: [], closed: [], silenced: [] };
+    const at = this.clock();
+    return this.store.updateCards((file) => syncFixIts(file, home, results, at, checkedFrom));
+  }
 
   /**
    * Records the operator's answer and moves the task on. A needs-you answer

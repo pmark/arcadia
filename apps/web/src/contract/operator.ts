@@ -422,7 +422,7 @@ export interface LoopProject {
   tasks: LoopTask[];
 }
 
-/** fix-it: a broken setup; no options, closed only by Arcadia when its check passes (mirror src/loop/types.ts). */
+/** fix-it: a broken setup; no options. Arcadia closes it when its check passes; the operator may answer "fixed" (checked again at once) or "check-wrong" (mirror src/loop/types.ts). */
 export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
 
 export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
@@ -444,6 +444,10 @@ export interface FixIt {
   output: string;
   firstSeenAt: string;
   checkedAt: string;
+  /** On a card raised again soon after the operator said it was fixed: when they said so. */
+  saidFixedAt?: string;
+  /** On a card the operator called a wrong check: when the check next passed. */
+  passedAt?: string;
 }
 
 export interface CardOption {

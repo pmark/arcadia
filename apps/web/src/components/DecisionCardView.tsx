@@ -328,6 +328,15 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
 export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
   const qid = `card-q-${card.id}`;
   const sealed = !!card.answer;
+  const { run, busy, error } = useWrite();
+  // "This check is wrong" asks for one optional line of what is really true, then stops the warning.
+  const [disputing, setDisputing] = useState(false);
+  const [note, setNote] = useState("");
+  // Only a dispute carries the operator's words; a note typed and then cancelled never rides on "It's fixed".
+  const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: optionId === "check-wrong" ? note.trim() || undefined : undefined }));
+  const byYou = card.answer?.by === "operator";
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const sealedTitle = !byYou ? card.answer?.note ?? card.title : card.answer?.optionId === "check-wrong" ? `You said this check is wrong: ${card.title}` : `You said it's fixed: ${card.title}`;
   const action = fixIt.action;
   const checked = new Date(fixIt.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const sentence = `Fix-it. ${card.title}. Blocks ${fixIt.blocks.join(", ")}. ${
@@ -347,7 +356,7 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
         <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
         <h3 id={qid} className="t-heading grow">
-          {sealed ? card.answer?.note ?? card.title : card.title}
+          {sealed ? sealedTitle : card.title}
         </h3>
         <span className="t-label">Fix-it · setup</span>
       </div>
@@ -379,11 +388,59 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
               {action.label} ›
             </a>
           )}
+          {fixIt.saidFixedAt && (
+            <p className="t-small fix-it-said">
+              You said this was fixed at <time dateTime={fixIt.saidFixedAt}>{time(fixIt.saidFixedAt)}</time>, but the check still fails. If it works for you, tell Arcadia the check is wrong.
+            </p>
+          )}
+          {disputing ? (
+            <div className="stack fix-it-dispute">
+              <textarea
+                className="field"
+                rows={2}
+                placeholder="What's really true? (optional, e.g. Tailscale is on and connected)"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                aria-label="What's really true"
+              />
+              <div className="row-tight">
+                <button type="button" className="btn btn-answer" disabled={busy} onClick={() => answer("check-wrong")}>
+                  Stop this warning
+                </button>
+                <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => setDisputing(false)}>
+                  Cancel
+                </button>
+              </div>
+              <p className="t-small">Arcadia keeps your words on the card and stays quiet about this until its check passes once.</p>
+            </div>
+          ) : (
+            <div className="row-tight fix-it-answers">
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => answer("fixed")}>
+                {busy ? "Checking…" : "It's fixed"}
+              </button>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => setDisputing(true)}>
+                This check is wrong
+              </button>
+            </div>
+          )}
+          {error && (
+            <p className="t-small" role="alert">
+              <StatusGlyph status="failed" size="sm" /> {error.message}
+            </p>
+          )}
         </>
       )}
       <p className="t-small fix-it-footer">
-        {sealed ? (
-          <>Closed by Arcadia: its check passed · <time dateTime={card.answer!.answeredAt}>{new Date(card.answer!.answeredAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time></>
+        {sealed && byYou && card.answer?.optionId === "check-wrong" ? (
+          <>
+            Closed by you · <time dateTime={card.answer.answeredAt}>{time(card.answer.answeredAt)}</time>. Arcadia stays quiet about this until its check passes once
+            {fixIt.passedAt ? <> (it passed at <time dateTime={fixIt.passedAt}>{time(fixIt.passedAt)}</time>)</> : null}.
+            {card.answer.note && <> Your words: “{card.answer.note}”</>}
+          </>
+        ) : sealed && byYou ? (
+          <>Closed by you · <time dateTime={card.answer!.answeredAt}>{time(card.answer!.answeredAt)}</time>. If the check still fails, a new card says so.</>
+        ) : sealed ? (
+          <>Closed by Arcadia: its check passed · <time dateTime={card.answer!.answeredAt}>{time(card.answer!.answeredAt)}</time></>
         ) : (
           <>
             Closes itself when {fixIt.closesWhen} · checked <time dateTime={fixIt.checkedAt}>{checked}</time>

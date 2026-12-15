@@ -82,12 +82,24 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
   return { kind: "raised", card };
 }
 
+/** The operator's two answers on a fix-it card: "it's fixed" (check again now) and "this check is wrong". */
+export const FIX_IT_FIXED = "fixed";
+export const FIX_IT_CHECK_WRONG = "check-wrong";
+
 export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null }, now: Date = new Date()): DecisionCard {
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
   if (card.answer) throw new Error(`Card ${cardId} was already answered at ${card.answer.answeredAt}.`);
-  if (card.kind === "fix-it") throw new Error(`Card ${cardId} closes itself when ${card.fixIt?.closesWhen ?? "its check passes"}; nobody answers it.`);
   const optionId = input.optionId ?? null;
+  if (card.kind === "fix-it") {
+    // Arcadia closes it when its check passes. The operator may also say it's fixed (Arcadia checks again at once)
+    // or that the check itself is wrong (it stays quiet for this cause until the check next passes).
+    if (optionId !== FIX_IT_FIXED && optionId !== FIX_IT_CHECK_WRONG) {
+      throw new Error(`Card ${cardId} closes itself when ${card.fixIt?.closesWhen ?? "its check passes"}; you can also answer ${FIX_IT_FIXED} or ${FIX_IT_CHECK_WRONG}.`);
+    }
+    card.answer = { optionId, note: input.note?.trim() || null, answeredAt: now.toISOString(), by: "operator" };
+    return card;
+  }
   if (card.options.length > 0) {
     if (optionId === null) throw new Error(`Card ${cardId} needs an option: ${card.options.map((option) => option.id).join(", ")}.`);
     if (!card.options.some((option) => option.id === optionId)) throw new Error(`Option ${optionId} is not on card ${cardId}.`);

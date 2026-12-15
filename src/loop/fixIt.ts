@@ -14,7 +14,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { raiseCard } from "./cards.js";
+import { FIX_IT_CHECK_WRONG, FIX_IT_FIXED, raiseCard } from "./cards.js";
 import { withFileLock, writeJsonAtomic, type CardsFile, type LoopConfig } from "./store.js";
 import type { DecisionCard, FixIt, FixItAction, FixItCheckId } from "./types.js";
 
@@ -71,6 +71,9 @@ export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWor
       const bin = result.bin ?? TAILSCALE_APP;
       const port = result.port ?? 443;
       const command = `${bin} status --json; ${bin} serve status --json`;
+      if (result.cause === "stopped") {
+        return { title: "Tailscale isn't running on this Mac", blocks: TAILNET_BLOCKS, action: { kind: "copy", lead: "On your Mac, in Terminal, then turn it on:", text: "open -a Tailscale" }, closesWhen: TAILNET_CLOSES, command };
+      }
       if (result.cause === "signed-out") {
         // Signing in is the operator's own step: Arcadia never sees the password.
         return { title: "Tailscale is signed out on this Mac", blocks: TAILNET_BLOCKS, action: { kind: "copy", lead: "On your Mac, in Terminal, then sign in:", text: "open -a Tailscale" }, closesWhen: TAILNET_CLOSES, command };
@@ -102,10 +105,36 @@ export function openFixIt(file: CardsFile, check: FixItCheckId): DecisionCard | 
   return file.cards.find((card) => card.kind === "fix-it" && card.answer === null && card.questionKey === `${FIX_IT_KEY}${check}`) ?? null;
 }
 
+/** The newest card for a check, open or closed. */
+function lastFixIt(file: CardsFile, check: FixItCheckId): DecisionCard | null {
+  const key = `${FIX_IT_KEY}${check}`;
+  return file.cards.filter((card) => card.kind === "fix-it" && card.questionKey === key).at(-1) ?? null;
+}
+
+/** How long after "It's fixed" a failing check says so on its new card. */
+const SAID_FIXED_WINDOW_MS = 30 * 60_000;
+
+/** Every "this check is wrong" for a check that no pass has ended yet. */
+function openDisputes(file: CardsFile, check: FixItCheckId): DecisionCard[] {
+  const key = `${FIX_IT_KEY}${check}`;
+  return file.cards.filter((card) => card.kind === "fix-it" && card.questionKey === key && card.answer?.by === "operator" && card.answer.optionId === FIX_IT_CHECK_WRONG && !card.fixIt?.passedAt);
+}
+
+/**
+ * The operator said this check is wrong, for this cause, and it hasn't passed
+ * since: a failure the same way raises nothing (and doesn't take over a card
+ * open for another cause). A different cause is news; a pass ends the silence.
+ */
+export function silencedBy(file: CardsFile, result: Extract<FixItResult, { ok: false }>): DecisionCard | null {
+  return openDisputes(file, result.check).find((card) => card.fixIt?.cause === result.cause) ?? null;
+}
+
 export interface FixItSync {
   raised: string[];
   updated: string[];
   closed: string[];
+  /** Failing checks the operator called wrong: no card. */
+  silenced: string[];
 }
 
 /**
@@ -113,20 +142,32 @@ export interface FixItSync {
  * open one; a pass closes the open one. `home` is the project a new card is
  * filed under (setup belongs to the whole host; a card needs a project).
  */
-export function syncFixIts(file: CardsFile, home: string, results: readonly FixItResult[], now: Date = new Date()): FixItSync {
+export function syncFixIts(file: CardsFile, home: string, results: readonly FixItResult[], now: Date = new Date(), observedAt: Date = now): FixItSync {
   const at = now.toISOString();
-  const out: FixItSync = { raised: [], updated: [], closed: [] };
+  const out: FixItSync = { raised: [], updated: [], closed: [], silenced: [] };
   for (const result of results) {
     const open = openFixIt(file, result.check);
     if (result.ok === null) continue;
     if (result.ok) {
+      // A pass ends a "this check is wrong" silence: the check works again, so its next failure counts.
+      // Only a pass whose check started after the operator said so (the same millisecond is too close to call): older news never ends it.
+      for (const disputed of openDisputes(file, result.check)) {
+        if (disputed.fixIt && Date.parse(disputed.answer!.answeredAt) < observedAt.getTime()) disputed.fixIt.passedAt = at;
+      }
       if (!open) continue;
       if (open.fixIt) open.fixIt.checkedAt = at;
       open.answer = { optionId: "fixed", note: FIXED[result.check], answeredAt: at, by: "arcadia" };
       out.closed.push(open.id);
       continue;
     }
+    const silent = silencedBy(file, result);
+    if (silent) {
+      out.silenced.push(silent.id);
+      continue;
+    }
     const words = fixItWords(result);
+    const last = open ? null : lastFixIt(file, result.check);
+    const saidFixed = last?.answer?.by === "operator" && last.answer.optionId === FIX_IT_FIXED && now.getTime() - Date.parse(last.answer.answeredAt) < SAID_FIXED_WINDOW_MS ? last.answer.answeredAt : undefined;
     const fixIt: FixIt = {
       check: result.check,
       cause: result.cause,
@@ -136,7 +177,8 @@ export function syncFixIts(file: CardsFile, home: string, results: readonly FixI
       command: words.command,
       output: clip(result.output),
       firstSeenAt: open?.fixIt?.firstSeenAt ?? at,
-      checkedAt: at
+      checkedAt: at,
+      ...(open?.fixIt?.saidFixedAt ? { saidFixedAt: open.fixIt.saidFixedAt } : saidFixed ? { saidFixedAt: saidFixed } : {})
     };
     if (open) {
       open.title = words.title;
@@ -167,7 +209,10 @@ function clip(text: string): string {
 export interface RunResult {
   /** null when the program isn't installed or didn't finish in time. */
   code: number | null;
+  /** stdout and stderr together, for Details. */
   output: string;
+  /** stdout alone, where a check parses it. Absent from older runners: output stands in. */
+  stdout?: string;
 }
 
 export type Runner = (file: string, args: string[]) => Promise<RunResult>;
@@ -178,10 +223,12 @@ export const runCommand: Runner = (file, args) =>
   new Promise((resolve) => {
     execFile(file, args, { timeout: CHECK_TIMEOUT_MS, encoding: "utf8", env: process.env }, (error, stdout, stderr) => {
       const output = `${stdout ?? ""}${stderr ? `\n${stderr}` : ""}`.trim();
-      if (!error) return resolve({ code: 0, output });
-      const code = (error as NodeJS.ErrnoException & { code?: unknown }).code;
-      if (typeof code === "number") return resolve({ code, output });
-      resolve({ code: null, output: output || error.message });
+      const out = (stdout ?? "").trim();
+      if (!error) return resolve({ code: 0, output, stdout: out });
+      const failure = error as NodeJS.ErrnoException & { code?: unknown; killed?: boolean };
+      // Killed (the timeout) is "didn't finish", never an exit code: it can't tell.
+      if (typeof failure.code === "number" && !failure.killed) return resolve({ code: failure.code, output, stdout: out });
+      resolve({ code: null, output: output || error.message, stdout: out });
     });
   });
 
@@ -243,29 +290,61 @@ export function tailnetTarget(appUrl: string | null): { host: string; port: numb
   }
 }
 
+/**
+ * The JSON a Tailscale command printed, or null when it printed none. Only
+ * stdout is read: a warning on stderr (a client/daemon version mismatch, say)
+ * must never turn a working tailnet into a broken one. A stray line before the
+ * JSON is skipped the same way.
+ */
+export function tailscaleJson<T>(result: RunResult): T | null {
+  const text = (result.stdout ?? result.output).trim();
+  for (const candidate of [text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
+    if (!candidate.startsWith("{")) continue;
+    try {
+      return JSON.parse(candidate) as T;
+    } catch {
+      // try the next shape
+    }
+  }
+  return null;
+}
+
+/** Tailscale's backend states that mean nobody is signed in, and that mean it's switched off. */
+const TS_SIGNED_OUT = new Set(["NeedsLogin", "NeedsMachineAuth"]);
+const TS_STOPPED = new Set(["Stopped", "NoState"]);
+/**
+ * The CLI's own words, without JSON, when Tailscale is switched off. "Can't
+ * reach tailscaled" is not among them: a CLI run from a background job can
+ * fail that way while the app is up and connected.
+ */
+const TS_NOT_RUNNING = /Tailscale is stopped/i;
+
 export async function checkTailnet(appUrl: string | null, run: Runner = runCommand, bin: string = existsSync(TAILSCALE_APP) ? TAILSCALE_APP : "tailscale"): Promise<FixItResult | null> {
   const target = tailnetTarget(appUrl);
   if (!target) return null;
   const status = await run(bin, ["status", "--json"]);
-  if (status.code === null && /ENOENT|not found/i.test(status.output)) return { check: "tailnet", ok: null, output: status.output };
-  let parsed: { BackendState?: string; Self?: { DNSName?: string; Online?: boolean }; CertDomains?: string[] | null };
-  try {
-    parsed = status.code === 0 ? JSON.parse(status.output) : {};
-  } catch {
-    parsed = {};
+  // Not installed, timed out or killed: it couldn't tell, so nothing opens or closes.
+  if (status.code === null) return { check: "tailnet", ok: null, output: status.output };
+  const parsed = tailscaleJson<{ BackendState?: string; Self?: { DNSName?: string }; CertDomains?: string[] | null }>(status);
+  const broken = (cause: string, output: string): FixItResult => ({ check: "tailnet", ok: false, cause, output, port: target.port, bin });
+  if (!parsed) {
+    // Only words that plainly say Tailscale isn't running count; anything else (a sandbox refusal, an odd build) can't tell.
+    return TS_NOT_RUNNING.test(status.output) ? broken("stopped", status.output) : { check: "tailnet", ok: null, output: status.output };
   }
-  if (parsed.BackendState !== "Running" || !parsed.Self?.DNSName) return { check: "tailnet", ok: false, cause: "signed-out", output: status.output, port: target.port, bin };
+  const state = parsed.BackendState ?? "";
+  if (TS_SIGNED_OUT.has(state)) return broken("signed-out", status.output);
+  if (TS_STOPPED.has(state)) return broken("stopped", status.output);
+  // Starting, or a state this check doesn't know: it can't tell yet.
+  if (state !== "Running") return { check: "tailnet", ok: null, output: status.output };
   const serve = await run(bin, ["serve", "status", "--json"]);
   if (serve.code === null) return { check: "tailnet", ok: null, output: serve.output };
-  let web: Record<string, unknown>;
-  try {
-    web = (JSON.parse(serve.output || "{}") as { Web?: Record<string, unknown> }).Web ?? {};
-  } catch {
-    web = {};
-  }
-  if (Object.keys(web).some((key) => key.endsWith(`:${target.port}`))) return { check: "tailnet", ok: true };
+  // Tailscale prints nothing (or "{}") when it serves nothing.
+  // Empty means "serves nothing" only after a clean exit; a failed read can't tell.
+  const served = (serve.stdout ?? serve.output).trim() === "" ? (serve.code === 0 ? {} : null) : tailscaleJson<{ Web?: Record<string, unknown> }>(serve);
+  if (!served) return { check: "tailnet", ok: null, output: serve.output };
+  if (Object.keys(served.Web ?? {}).some((key) => key.endsWith(`:${target.port}`))) return { check: "tailnet", ok: true };
   const https = Array.isArray(parsed.CertDomains) && parsed.CertDomains.length > 0;
-  return { check: "tailnet", ok: false, cause: https ? "not-serving" : "https-off", output: serve.output || "Tailscale serves nothing.", port: target.port, bin };
+  return broken(https ? "not-serving" : "https-off", serve.output || "Tailscale serves nothing.");
 }
 
 /** Every setup check this host applies, run together. */

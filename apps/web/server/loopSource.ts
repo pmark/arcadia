@@ -86,6 +86,8 @@ export interface LoopApiLike {
   personas(): { id: PersonaId; name: string; role: string; stance: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
+  recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
   raiseCoordinatorCard?(slug: string, input: CoordinatorCardInput): { kind: RaisedCard["status"]; card: DecisionCard };
   addQuickTask(slug: string, line: string): { task: LoopTask };
@@ -453,6 +455,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const card = api.listCards().find((c) => c.id === cardId);
         if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
         if (card.answer) throw new OperatorError("conflict", "Card already answered");
+        if (card.kind === "fix-it") {
+          // Its two answers: "It's fixed" (checked again at once) and "This check is wrong" (quiet until it next passes).
+          if (input.optionId !== "fixed" && input.optionId !== "check-wrong") throw new OperatorError("invalid", "A fix-it card takes fixed or check-wrong");
+          const answered = guard(() => api.answerCard(cardId, { optionId: input.optionId, note: input.note ?? null }));
+          if (input.optionId !== "fixed" || !api.recheckSetup) return answered;
+          return api.recheckSetup().then(
+            () => answered,
+            () => answered
+          );
+        }
         const optionId = card.options.length ? input.optionId : null;
         if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
         return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
