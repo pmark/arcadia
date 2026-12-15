@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { attentionWords, boardPick, calmWords, focusOrder, stageFor } from "./Focus.tsx";
+import { attentionWords, boardPick, calmWords, focusOrder, shownCode, stageFor } from "./Focus.tsx";
 import { isStepDone } from "../design/status.ts";
 
 const load = async () => {
@@ -70,5 +70,14 @@ describe("Focus Board, one focus", () => {
     expect(words.line).not.toMatch(/\b0 /);
     const idle = { ...board, killed: true, steps: board.steps.filter((s) => s.task?.status !== "running") };
     expect(calmWords(idle, null).line).toMatch(/^Nothing is running\. The loop is off\./);
+  });
+});
+
+describe("step codes on screen", () => {
+  it("shows short human codes and keeps machine codes off the row", () => {
+    expect(shownCode("PPN-3")).toBe(true);
+    expect(shownCode("AR-12")).toBe(true);
+    expect(shownCode("MOMENTUM-1")).toBe(true);
+    expect(shownCode("DEPLOY-9CD0DA9035")).toBe(false);
   });
 });

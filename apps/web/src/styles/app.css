@@ -5591,6 +5591,14 @@ button.crew-persona {
   }
 }
 
+/* A long group on the Focus Board: its count beside the heading, then "N more" (Focus.tsx StepGroup). */
+.group-count {
+  margin-left: var(--space-gap-tight);
+}
+.more-steps {
+  justify-self: start;
+}
+
 /* ---------- Shared draft (components/DraftPanel.tsx) ---------- */
 /* Quiet and fluid: every row wraps, nothing has a fixed width, and an arrival
    is marked by a soft edge, never by movement or scrolling. */

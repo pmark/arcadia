@@ -75,6 +75,19 @@ export interface BoardStep {
   live?: BoardStepLive | null;
   /** Earlier wordings, newest last, each kept when the coordinator rewrote the step (reviseStep). */
   revisions?: BoardStepRevision[];
+  /** Deploy steps: the merged changes this one deploy ships (src/loop/deployStep.ts), oldest first. */
+  deploys?: BoardDeploy[];
+}
+
+/** One finished task whose change ships only once deployed. */
+export interface BoardDeploy {
+  taskId: string;
+  /** The task's title. */
+  title: string;
+  /** What the worker said ships it: the command and environment. */
+  ship: string;
+  /** The task's pull requests. */
+  prs: string[];
 }
 
 /** A step's words before a rewrite, and who rewrote them and why. */
@@ -394,6 +407,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
+    // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
+    if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
     return kept;
   });
