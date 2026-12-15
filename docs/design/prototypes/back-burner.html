@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Back burner: sketch</title>
+<!-- Throwaway UX sketch of docs/design/back-burner/README.md. Sample data only (invented projects); it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Times are sample times in the operator's zone (Pacific). -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); max-width: 360px; }
+.laptop { width: 1280px; min-height: 720px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); }
+.laptop .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: var(--space-gap-group); align-items: start; }
+.col { display: grid; gap: var(--space-gap-related); align-content: start; }
+.phone { width: 360px; min-height: 760px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; gap: var(--space-gap-related); align-content: start; position: relative; }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control); }
+.featured { background: var(--color-surface-featured); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.tight { gap: var(--space-gap-tight); }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.heading { margin: 0; font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+.btn-large { width: 100%; font-size: var(--type-body-size); }
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.g-lg { width: 24px; height: 24px; }
+.head { display: flex; align-items: center; gap: var(--space-gap-related); }
+.seg { display: inline-flex; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); overflow: hidden; background: var(--color-surface-panel); }
+.seg a { min-height: var(--size-target-min); padding: 0 var(--space-inset-control); display: inline-flex; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-primary); text-decoration: none; font-size: var(--type-small-size); }
+.seg a[aria-current] { background: var(--color-surface-raised); font-weight: 600; }
+.badge { min-width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 600 12px/20px var(--font-mono); text-align: center; padding: 0 6px; }
+.pmark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; background: var(--color-surface-sunken); flex: none; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chev { color: var(--color-ink-muted); }
+.code { font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); color: var(--color-ink-muted); flex: none; }
+.proj { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); padding-block: 0; }
+.route { display: inline-flex; gap: 3px; }
+.qcount { min-width: 20px; height: 20px; border-radius: var(--radius-round); border: 1px solid var(--color-line-subtle); color: var(--color-ink-secondary); font: 600 12px/18px var(--font-mono); text-align: center; padding: 0 6px; }
+.acount { min-width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 600 12px/20px var(--font-mono); text-align: center; padding: 0 6px; }
+
+/* The back burner */
+.shelf > summary, .shelf-head { list-style: none; display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); cursor: pointer; }
+.shelf > summary::-webkit-details-marker { display: none; }
+.shelf { padding-block: 0; }
+.shelf-sec { margin: var(--space-gap-related) 0 var(--space-gap-tight); display: flex; align-items: center; gap: var(--space-gap-tight); }
+.shelf ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.shelf li > a { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); color: inherit; text-decoration: none; border-radius: var(--radius-control); padding: 0 var(--space-gap-tight); }
+.shelf li > a:hover { background: var(--color-surface-sunken); }
+.shelf .body { border-top: 1px solid var(--color-line-subtle); padding-bottom: var(--space-inset-control); }
+/* The wake chip: how it comes back. Ink only: a parked step is not a status. */
+.wake { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-small-size); color: var(--color-ink-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+.wake .g { width: 14px; height: 14px; }
+.parked-title { color: var(--color-ink-secondary); }
+.aged .parked-title { color: var(--color-ink-muted); }
+.aged .wake { color: var(--color-ink-muted); }
+.ember { font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-secondary); border: 1px dashed var(--color-line-strong); border-radius: var(--radius-round); padding: 3px 6px; flex: none; }
+.back { font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-brand-accent-text); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); padding: 3px 6px; display: inline-flex; gap: 3px; align-items: center; flex: none; }
+.stack { display: grid; gap: var(--space-gap-related); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.steps li { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); }
+
+/* The park picker (a sheet over the step) */
+.scrim { position: absolute; inset: 0; background: var(--color-surface-scrim); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--color-surface-raised); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; padding: var(--space-gap-group) var(--space-gap-related) var(--space-gap-group); display: grid; gap: var(--space-gap-related); border-top: 1px solid var(--color-line-subtle); }
+.grab { width: 40px; height: 4px; border-radius: 2px; background: var(--color-line-strong); justify-self: center; margin-top: -8px; }
+.picks { display: grid; gap: var(--space-gap-tight); }
+.pick { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-control); padding: 0 var(--space-inset-control); background: var(--color-surface-panel); font-size: var(--type-small-size); }
+.pick[aria-checked="true"] { border: 2px solid var(--color-line-focus); }
+.pick .g { width: 18px; height: 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-gap-tight); }
+.chip { min-height: 36px; padding: 0 12px; border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-panel); font-size: var(--type-small-size); display: inline-flex; align-items: center; }
+.chip[aria-checked="true"] { background: var(--color-surface-sunken); border: 2px solid var(--color-line-focus); font-weight: 600; }
+.field { min-height: var(--size-target-min); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); padding: 0 var(--space-inset-control); display: flex; align-items: center; gap: var(--space-gap-tight); background: var(--color-surface-panel); font-size: var(--type-small-size); }
+.later-tag { font: var(--type-label-weight) var(--type-label-size)/1 var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.stir-dots { display: inline-flex; gap: 4px; }
+.stir-dots i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--color-line-strong); }
+.stir-dots i.on { background: var(--color-ink-secondary); border-color: transparent; }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-gap-tight); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="att" viewBox="0 0 16 16"><path style="fill:var(--color-status-attention)" d="M8 1.5 15 14H1z"/></symbol>
+  <symbol id="work" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-working);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="26 12"/></symbol>
+  <symbol id="hollow" viewBox="0 0 16 16"><circle style="stroke:var(--color-ink-muted);fill:none;stroke-width:1.6" cx="8" cy="8" r="6"/></symbol>
+  <!-- The back burner's own mark: a stove ring. Ink, never a status colour. -->
+  <symbol id="burner" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="3"/></g><circle style="fill:var(--color-ink-secondary)" cx="8" cy="8" r="1"/></symbol>
+  <!-- The four wake tags -->
+  <symbol id="w-date" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5"><rect x="2" y="3.5" width="12" height="10.5" rx="1.5"/><path d="M2 7h12M5.5 1.8v3M10.5 1.8v3"/></g></symbol>
+  <symbol id="w-after" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.6;stroke-linecap:round"><path d="M2 8h8.5M7.5 4.5 11 8l-3.5 3.5"/><path d="M13.5 3v10"/></g></symbol>
+  <symbol id="w-room" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5"><path d="M2 5.5v7h12v-7"/><path d="M5.5 9.5h5" stroke-dasharray="1.6 1.6"/></g></symbol>
+  <symbol id="w-someday" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5"><path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7.5a2.5 2.5 0 0 0 .2 5z"/></g></symbol>
+  <symbol id="w-back" viewBox="0 0 16 16"><g style="stroke:var(--color-brand-accent-text);fill:none;stroke-width:1.7;stroke-linecap:round"><path d="M6 3.5 2.5 7 6 10.5"/><path d="M2.8 7H10a3.5 3.5 0 0 1 0 7H7.5"/></g></symbol>
+  <symbol id="mic" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5;stroke-linecap:round"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></g></symbol>
+</svg>
+
+<h1 class="sheet-title">Back burner: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Phone: the board, lighter, with the shelf folded to one row -->
+  <section class="frame">
+    <p class="caption">1 · Phone · the board with 11 parked: one shelf row at the foot, one step just came back</p>
+    <div class="phone" id="phone-board">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 1 needs you">Focus <span class="badge" aria-hidden="true">1</span></a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <svg class="g" role="img" aria-label="Everything is moving"><use href="#work"/></svg>
+      </div>
+      <div class="panel row small" style="flex-wrap:wrap;gap:var(--space-gap-tight) var(--space-gap-related)">
+        <span style="font-weight:600">Since 7:02 AM:</span>
+        <span class="row tight"><svg class="g" aria-hidden="true"><use href="#done"/></svg>3 merged</span>
+        <span class="row tight"><svg class="g" aria-hidden="true"><use href="#w-back"/></svg>1 back</span>
+      </div>
+      <section class="panel featured">
+        <div class="row tight"><span class="pmark" aria-hidden="true">🚀</span><span class="label">Number Trek · NT-6</span><span class="grow"></span><span class="back" title="Back from the back burner: PR #31 merged"><svg class="g" style="width:12px;height:12px" aria-hidden="true"><use href="#w-back"/></svg>Back</span></div>
+        <p class="heading" style="margin:var(--space-gap-tight) 0">Add the Paddle webhook secret</p>
+        <p class="small sec" style="margin:0 0 var(--space-gap-related)">Came back because checkout merged.</p>
+        <div class="row"><button class="btn btn-primary grow">Start</button><button class="btn" aria-label="Put on the back burner"><svg class="g" aria-hidden="true"><use href="#burner"/></svg></button></div>
+      </section>
+      <div class="panel proj"><span class="pmark" aria-hidden="true">🌱</span><b class="grow ellip">Garden Log</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#att"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="acount" aria-label="1 needs you">1</span><span class="chev">›</span></div>
+      <div class="panel proj"><span class="pmark" aria-hidden="true">🚀</span><b class="grow ellip">Number Trek</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#work"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="qcount" aria-label="1 working">1</span><span class="chev">›</span></div>
+      <div class="panel proj"><span class="pmark" aria-hidden="true">⏱</span><b class="grow ellip">Tide Clock</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="chev">›</span></div>
+      <div class="panel proj"><span class="pmark" aria-hidden="true">◐</span><b class="grow ellip">Arcadia</b>
+        <span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#work"/></svg><svg class="g"><use href="#hollow"/></svg></span>
+        <span class="qcount" aria-label="1 working">1</span><span class="chev">›</span></div>
+      <!-- The shelf, folded: glyph + count. Never drawn when empty. -->
+      <div class="panel shelf-head" role="button" aria-expanded="false" aria-label="Back burner: 11 parked, 2 come back this week. Show them." style="padding-block:0">
+        <svg class="g" aria-hidden="true"><use href="#burner"/></svg>
+        <span class="grow">Back burner</span>
+        <span class="wake" aria-hidden="true"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg>2 this week</span>
+        <span class="qcount" aria-hidden="true">11</span><span class="chev">›</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Phone: the shelf open, ordered by how each comes back -->
+  <section class="frame">
+    <p class="caption">2 · Phone · the shelf open: ordered by when each comes back, never by when it was parked</p>
+    <div class="phone" id="phone-shelf">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#">Focus <span class="badge" aria-hidden="true">1</span></a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+      </div>
+      <section class="panel shelf" aria-labelledby="sh2">
+        <div class="shelf-head"><svg class="g" aria-hidden="true"><use href="#burner"/></svg><span id="sh2" class="grow" style="font-weight:600">Back burner</span><span class="qcount" aria-hidden="true">11</span><span class="chev" style="transform:rotate(90deg)">›</span></div>
+        <div class="body">
+          <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg>On a date</p>
+          <ul>
+            <li><a href="#"><span class="pmark" aria-hidden="true">🌱</span><span class="code">GL-4</span><span class="grow ellip parked-title">Seed catalog import</span><span class="wake">Thu</span></a></li>
+            <li><a href="#"><span class="pmark" aria-hidden="true">⏱</span><span class="code">TC-2</span><span class="grow ellip parked-title">Widget for the lock screen</span><span class="wake">Sat 19</span></a></li>
+            <li><a href="#"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-9</span><span class="grow ellip parked-title">Theme picker</span><span class="wake">Jan 5</span></a></li>
+          </ul>
+          <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-after"/></svg>After something else</p>
+          <ul>
+            <li><a href="#"><span class="pmark" aria-hidden="true">🚀</span><span class="grow ellip parked-title">Native apps <span class="muted">· 4 steps</span></span><span class="wake">after NT-8</span></a></li>
+            <li><a href="#"><span class="pmark" aria-hidden="true">🌱</span><span class="code">GL-7</span><span class="grow ellip parked-title">Share a garden plan</span><span class="wake">after beta</span></a></li>
+          </ul>
+          <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-room"/></svg>When there's room</p>
+          <ul>
+            <li><a href="#"><span class="pmark" aria-hidden="true">⏱</span><span class="code">TC-5</span><span class="grow ellip parked-title">Tide alerts by push</span><span class="wake">when quiet</span></a></li>
+          </ul>
+          <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-someday"/></svg>Someday</p>
+          <ul>
+            <li><a href="#"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-12</span><span class="grow ellip parked-title">Watch face</span><span class="wake">9d</span></a></li>
+            <li class="aged"><a href="#" aria-label="AR-4, Two-screen layout, someday, parked 34 days, up at the next stir"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-4</span><span class="grow ellip parked-title">Two-screen layout</span><span class="ember">stir</span><span class="wake">34d</span></a></li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 3. Phone: parking a step: one question, how does it come back -->
+  <section class="frame">
+    <p class="caption">3 · Phone · parking a step asks one thing: how it comes back. No answer, no park</p>
+    <div class="phone" id="phone-park">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Projects</a></span>
+      </div>
+      <section class="panel featured">
+        <div class="row tight"><span class="pmark" aria-hidden="true">🌱</span><span class="label">Garden Log · GL-7</span></div>
+        <p class="heading" style="margin:var(--space-gap-tight) 0">Share a garden plan</p>
+      </section>
+      <div class="scrim"></div>
+      <div class="sheet" role="dialog" aria-labelledby="pk">
+        <div class="grab" aria-hidden="true"></div>
+        <div class="row"><svg class="g g-lg" aria-hidden="true"><use href="#burner"/></svg><p id="pk" class="heading grow">When should it come back?</p><button class="btn btn-quiet" aria-label="Close">✕</button></div>
+        <div class="picks" role="radiogroup" aria-label="How it comes back">
+          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg><span class="grow">On a date</span></div>
+          <div class="chips" style="padding-left:var(--space-gap-tight)">
+            <span class="chip">Mon 21</span><span class="chip">In a month</span><span class="chip">Pick…</span>
+          </div>
+          <div class="pick" role="radio" aria-checked="true"><svg class="g" aria-hidden="true"><use href="#w-after"/></svg><span class="grow">After something else</span></div>
+          <div class="chips" style="padding-left:var(--space-gap-tight)">
+            <span class="chip" aria-checked="true">Beta ships</span><span class="chip">GL-6 merges</span><span class="chip">Pick…</span>
+          </div>
+          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-room"/></svg><span class="grow">When Garden Log is quiet</span></div>
+          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-someday"/></svg><span class="grow">Someday</span><span class="small muted">asked again in 30 days</span></div>
+        </div>
+        <div class="field"><span class="grow muted">Why, in a few words (optional)</span><svg class="g" aria-hidden="true"><use href="#mic"/></svg></div>
+        <button class="btn btn-primary btn-large">Park until beta ships</button>
+        <p class="small muted" style="margin:0;text-align:center">Undo for 5 seconds. Bring it back any time.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Phone: the stir (later): one at a time, three answers -->
+  <section class="frame">
+    <p class="caption">4 · Phone · later: the weekly stir. One card, then one item at a time: back, keep, or let go</p>
+    <div class="phone" id="phone-stir">
+      <div class="head">
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Projects</a></span>
+      </div>
+      <section class="panel featured">
+        <div class="row tight"><svg class="g" aria-hidden="true"><use href="#burner"/></svg><span class="label grow">Stir the back burner</span><span class="stir-dots" aria-label="2 of 4"><i class="on"></i><i class="on"></i><i></i><i></i></span></div>
+        <div class="row tight" style="margin-top:var(--space-gap-related)"><span class="pmark" aria-hidden="true">◐</span><span class="label">Arcadia · AR-4</span></div>
+        <p class="heading" style="margin:var(--space-gap-tight) 0">Two-screen layout</p>
+        <p class="small sec" style="margin:0">Someday for 34 days. Parked twice. "Wait until voice is solid."</p>
+        <p class="small sec" style="margin:var(--space-gap-tight) 0 var(--space-gap-related)">Voice shipped Dec 13.</p>
+        <div class="trio">
+          <button class="btn">Bring back</button>
+          <button class="btn">Keep…</button>
+          <button class="btn">Let go</button>
+        </div>
+        <p class="small muted" style="margin:var(--space-gap-related) 0 0">Let go keeps it in Done as "let go", with the reason. Nothing is deleted.</p>
+      </section>
+      <div class="panel shelf-head" style="padding-block:0"><svg class="g" aria-hidden="true"><use href="#burner"/></svg><span class="grow">Back burner</span><span class="qcount" aria-hidden="true">9</span><span class="chev">›</span></div>
+    </div>
+  </section>
+
+  <!-- 5. Laptop: the board with the shelf open beside it -->
+  <section class="frame">
+    <p class="caption">5 · Laptop · the shelf open in the second column; a project's group parked as one row</p>
+    <div class="laptop" id="desk">
+      <div class="head" style="margin-bottom:var(--space-gap-related)">
+        <span class="seg"><a aria-current="page" href="#">Focus <span class="badge" aria-hidden="true">1</span></a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <span class="small muted">as of 9:41 AM</span>
+      </div>
+      <div class="cols">
+        <div class="col">
+          <div class="panel row small" style="gap:var(--space-gap-group)">
+            <span style="font-weight:600">Since 7:02 AM:</span>
+            <span class="row tight"><svg class="g" aria-hidden="true"><use href="#done"/></svg>3 merged</span>
+            <span class="row tight"><svg class="g" aria-hidden="true"><use href="#w-back"/></svg>1 back from the back burner</span>
+          </div>
+          <section class="panel featured">
+            <div class="row tight"><span class="pmark" aria-hidden="true">🌱</span><span class="label">Garden Log · GL-5</span><span class="grow"></span></div>
+            <p class="title" style="margin:var(--space-gap-tight) 0">Choose the photo storage plan</p>
+            <p class="small sec" style="margin:0 0 var(--space-gap-related)">Ellis compared two plans. The cheaper one keeps 6 months of photos.</p>
+            <div class="row"><button class="btn btn-primary">Keep 6 months · Arcadia suggests</button><button class="btn">Keep everything</button><span class="grow"></span><button class="btn btn-quiet"><svg class="g" aria-hidden="true"><use href="#burner"/></svg>Back burner</button></div>
+          </section>
+          <section class="panel stack">
+            <div class="row"><span class="pmark" aria-hidden="true">🚀</span><b class="grow">Number Trek</b><span class="small muted">2/4</span><span class="chev" style="transform:rotate(90deg)">›</span></div>
+            <p class="label" style="margin:0">Sandbox payments</p>
+            <ul class="steps">
+              <li><svg class="g" aria-hidden="true"><use href="#work"/></svg><span class="code">NT-5</span><span class="grow ellip">Checkout end to end in the sandbox</span><span class="small muted">Ellis · PR #31</span></li>
+              <li><svg class="g" aria-hidden="true"><use href="#hollow"/></svg><span class="code">NT-6</span><span class="grow ellip">Add the Paddle webhook secret</span><span class="back"><svg class="g" style="width:12px;height:12px" aria-hidden="true"><use href="#w-back"/></svg>Back</span><button class="btn btn-quiet" aria-label="Put NT-6 on the back burner"><svg class="g" aria-hidden="true"><use href="#burner"/></svg></button></li>
+            </ul>
+            <div class="row small muted"><svg class="g" aria-hidden="true"><use href="#burner"/></svg>Native apps · 4 steps parked after NT-8</div>
+          </section>
+          <div class="panel proj"><span class="pmark" aria-hidden="true">🌱</span><b class="grow">Garden Log</b><span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#att"/></svg><svg class="g"><use href="#hollow"/></svg></span><span class="acount">1</span><span class="chev">›</span></div>
+          <div class="panel proj"><span class="pmark" aria-hidden="true">⏱</span><b class="grow">Tide Clock</b><span class="route" aria-hidden="true"><svg class="g"><use href="#done"/></svg><svg class="g"><use href="#hollow"/></svg></span><span class="chev">›</span></div>
+        </div>
+        <div class="col">
+          <section class="panel shelf" aria-labelledby="sh5">
+            <div class="shelf-head"><svg class="g" aria-hidden="true"><use href="#burner"/></svg><span id="sh5" class="grow" style="font-weight:600">Back burner</span><span class="qcount" aria-hidden="true">11</span></div>
+            <div class="body">
+              <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg>On a date</p>
+              <ul>
+                <li><a href="#"><span class="pmark" aria-hidden="true">🌱</span><span class="code">GL-4</span><span class="grow ellip parked-title">Seed catalog import</span><span class="wake">Thu</span></a></li>
+                <li><a href="#"><span class="pmark" aria-hidden="true">⏱</span><span class="code">TC-2</span><span class="grow ellip parked-title">Widget for the lock screen</span><span class="wake">Sat 19</span></a></li>
+                <li><a href="#"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-9</span><span class="grow ellip parked-title">Theme picker</span><span class="wake">Jan 5</span></a></li>
+              </ul>
+              <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-after"/></svg>After something else</p>
+              <ul>
+                <li><a href="#"><span class="pmark" aria-hidden="true">🚀</span><span class="grow ellip parked-title">Native apps <span class="muted">· 4 steps</span></span><span class="wake">after NT-8</span></a></li>
+                <li><a href="#"><span class="pmark" aria-hidden="true">🌱</span><span class="code">GL-7</span><span class="grow ellip parked-title">Share a garden plan</span><span class="wake">after beta</span></a></li>
+              </ul>
+              <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-room"/></svg>When there's room</p>
+              <ul>
+                <li><a href="#"><span class="pmark" aria-hidden="true">⏱</span><span class="code">TC-5</span><span class="grow ellip parked-title">Tide alerts by push</span><span class="wake">when quiet</span></a></li>
+              </ul>
+              <p class="shelf-sec label"><svg class="g" aria-hidden="true"><use href="#w-someday"/></svg>Someday</p>
+              <ul>
+                <li><a href="#"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-12</span><span class="grow ellip parked-title">Watch face</span><span class="wake">9d</span></a></li>
+                <li class="aged"><a href="#"><span class="pmark" aria-hidden="true">◐</span><span class="code">AR-4</span><span class="grow ellip parked-title">Two-screen layout</span><span class="ember">stir</span><span class="wake">34d</span></a></li>
+              </ul>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
