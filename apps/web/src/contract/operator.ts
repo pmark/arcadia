@@ -587,15 +587,38 @@ export interface BoardStep {
   checked?: number[];
   /** Pull request URLs this step is about. */
   prs?: string[];
-  /** Who marked it done: the operator, or a refresh that saw its pull requests merge. */
-  doneBy?: "operator" | "merged" | null;
+  /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
+  doneBy?: "operator" | "merged" | "let-go" | null;
   keepOpen?: boolean;
   /** What the last refresh read about the step's pull requests (its own and its task's). */
   live?: { prs: BoardPrState[]; readAt: string } | null;
+  /** On the back burner, and how it comes back (docs/design/back-burner/README.md). */
+  parked?: BoardParked | null;
+  /** How many times it has been parked. */
+  parkedTimes?: number;
+  /** When and why it last came back by itself. */
+  cameBack?: BoardCameBack | null;
+  /** Let go: it sits in Done as "let go". */
+  letGo?: { at: string; why?: string } | null;
   /** Earlier wordings, newest last, kept when the coordinator rewrote the step. */
   revisions?: { at: string; by: string; why: string; title: string; detail: string; instructions?: BoardInstruction[] }[];
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
+}
+
+/** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
+export type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
+import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
+
+/**
+ * What markStep changes on a step. `park` puts it on the back burner with how
+ * it comes back (null brings it back); `letGo` moves it to Done as "let go".
+ */
+export interface StepPatch {
+  done?: boolean;
+  checked?: number[];
+  park?: { wake: ParkWake; why?: string } | null;
+  letGo?: { why?: string };
 }
 
 /** New words for a board step (OperatorSource.reviseStep); fields left out stay as they are. */
@@ -1141,7 +1164,7 @@ export interface OperatorSource {
    */
   setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
-  markStep(code: string, patch: { done?: boolean; checked?: number[] }): Promise<BoardStep>;
+  markStep(code: string, patch: StepPatch): Promise<BoardStep>;
   /**
    * Server side only, for the coordinator: rewrites a board step's words
    * (title, detail, instructions), keeping the earlier version on the step so

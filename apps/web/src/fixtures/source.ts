@@ -38,6 +38,7 @@ import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { bringBack, letGo, park, parkRefusal, wakeParked } from "../../../../src/loop/backBurner.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -211,6 +212,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   }
 
   function boardView(): Board {
+    // The back burner: bring back what's due, as the loop does on each read (src/loop/backBurner.ts).
+    const taskOf = (s: Omit<BoardStep, "task">) => stepView(s).task;
+    wakeParked(board.steps, new Date(now()), (s) => !!s.doneAt || (taskOf(s)?.status === "done"), (s) => {
+      const status = taskOf(s)?.status;
+      return status === "running" || status === "needs-you";
+    });
     return {
       ...board,
       updatedAt: board.asOf,
@@ -918,13 +925,19 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     markStep: (code, patch) => {
       const step = findStep(code);
+      if (patch.park) {
+        const refusal = parkRefusal(step, patch.park.wake, board.steps, stepView(step).task ?? undefined);
+        if (refusal) throw new OperatorError("conflict", refusal);
+        park(step, patch.park.wake, patch.park.why, "operator", now());
+      } else if (patch.park === null) bringBack(step);
+      if (patch.letGo) letGo(step, patch.letGo.why, now());
       if (patch.checked !== undefined) {
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
       }
       if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined });
-      else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null });
+      else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
       return wait(stepView(step));
     },
     reviseStep: (code, revision) => {

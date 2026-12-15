@@ -53,7 +53,8 @@ import {
   type TaskStatus,
   type PortfolioVelocity,
   type VelocityView,
-  type StepRevisionInput
+  type StepRevisionInput,
+  type StepPatch
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
@@ -109,7 +110,7 @@ export interface LoopApiLike {
   setTheme?(slug: string, input: { accent: string; mark: string }): { accent: string; mark: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
-  markBoardStep?(code: string, patch: { done?: boolean; checked?: number[] }): unknown;
+  markBoardStep?(code: string, patch: StepPatch): unknown;
   /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
   setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
   autoSetUpBoard?(): unknown;

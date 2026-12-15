@@ -1,0 +1,210 @@
+/**
+ * The Focus Board's back burner (docs/design/back-burner/README.md): a
+ * parked step carries how it comes back, and Arcadia brings it back.
+ *
+ * Pure: no files, no clock, no Node. The loop (board refresh, the mark verb)
+ * and the Operator app's sample source share these rules, so both behave the
+ * same way.
+ */
+
+/** How a parked step comes back. A closed set: no free-form tags. */
+export type ParkWake =
+  /** On a date: `on` is the instant that day starts in the operator's zone (ISO 8601). */
+  | { kind: "date"; on: string }
+  /** After another step of the board is done (or removed, or let go). */
+  | { kind: "after"; step: string }
+  /** When its Project is quiet: nothing running or waiting on the operator, and at most QUIET_OPEN open steps. */
+  | { kind: "room" }
+  /** Never by itself; its age shows, and the stir (later) asks about it. */
+  | { kind: "someday" };
+
+export const PARK_WAKE_KINDS = ["date", "after", "room", "someday"] as const;
+
+export interface BoardParked {
+  at: string;
+  by: "operator" | "arcadia";
+  wake: ParkWake;
+  /** One line on why, optional. */
+  why?: string;
+}
+
+/** Why a step came back, shown for a day after it does. */
+export interface BoardCameBack {
+  at: string;
+  why: string;
+}
+
+/** A Project is quiet with this many open (unparked) steps or fewer. */
+export const QUIET_OPEN = 2;
+/** The longest a why may be. */
+export const MAX_PARK_WHY = 200;
+
+/** The step fields these rules read and write. */
+export interface ParkableStep {
+  code: string;
+  project: string;
+  title: string;
+  doneAt?: string | null;
+  doneBy?: string | null;
+  parked?: BoardParked | null;
+  parkedTimes?: number;
+  cameBack?: BoardCameBack | null;
+  letGo?: { at: string; why?: string } | null;
+}
+
+/** The task facts these rules need, when a step has been launched. */
+export interface ParkTask {
+  status: string;
+}
+
+/**
+ * Checks a park request. Returns the reason it can't be parked, or null.
+ * A running step, or one waiting on the operator's answer, can't be parked:
+ * its card would be hidden while it still asks.
+ */
+export function parkRefusal<S extends ParkableStep>(step: S, wake: unknown, steps: S[], task: ParkTask | undefined): string | null {
+  if (step.doneAt) return `${step.code} is done; there's nothing to park.`;
+  if (task?.status === "running") return `${step.code} is running. Park it once its worker stops.`;
+  if (task?.status === "needs-you") return `${step.code} is waiting on your answer. Answer its card first.`;
+  const shape = wakeRefusal(wake);
+  if (shape) return shape;
+  const w = wake as ParkWake;
+  if (w.kind === "after") {
+    if (w.step.toUpperCase() === step.code.toUpperCase()) return "A step can't wait on itself.";
+    const target = steps.find((s) => s.code.toUpperCase() === w.step.toUpperCase());
+    if (!target) return `There's no step ${w.step} on the board to wait for.`;
+    if (target.doneAt) return `${target.code} is already done; choose another way back.`;
+  }
+  return null;
+}
+
+/** Checks a wake's shape (it comes from a request body). Returns the reason it's wrong, or null. */
+export function wakeRefusal(wake: unknown): string | null {
+  if (typeof wake !== "object" || wake === null) return "Choose how it comes back: on a date, after another step, when there's room, or someday.";
+  const w = wake as Record<string, unknown>;
+  switch (w.kind) {
+    case "date":
+      return typeof w.on === "string" && w.on.length <= 40 && !Number.isNaN(Date.parse(w.on)) ? null : "The date to bring it back on isn't a date.";
+    case "after":
+      return typeof w.step === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/.test(w.step) ? null : "Name the step it waits for.";
+    case "room":
+    case "someday":
+      return null;
+    default:
+      return "Choose how it comes back: on a date, after another step, when there's room, or someday.";
+  }
+}
+
+/** Parks a step. Mutates it. */
+export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: string | undefined, by: "operator" | "arcadia", at: string): S {
+  const clean: ParkWake = wake.kind === "date" ? { kind: "date", on: new Date(wake.on).toISOString() } : wake.kind === "after" ? { kind: "after", step: wake.step } : { kind: wake.kind };
+  const line = why?.replace(/\s+/g, " ").trim().slice(0, MAX_PARK_WHY);
+  step.parked = { at, by, wake: clean, ...(line ? { why: line } : {}) };
+  step.parkedTimes = (step.parkedTimes ?? 0) + 1;
+  delete step.cameBack;
+  return step;
+}
+
+/** Brings a parked step back by hand. Mutates it. */
+export function bringBack<S extends ParkableStep>(step: S): S {
+  delete step.parked;
+  delete step.cameBack;
+  return step;
+}
+
+/** Lets a step go: it moves to Done as "let go", with its reason. Undone by marking it not done. Mutates it. */
+export function letGo<S extends ParkableStep>(step: S, why: string | undefined, at: string): S {
+  const line = why?.replace(/\s+/g, " ").trim().slice(0, MAX_PARK_WHY);
+  delete step.parked;
+  delete step.cameBack;
+  step.letGo = { at, ...(line ? { why: line } : {}) };
+  step.doneAt = at;
+  step.doneBy = "let-go";
+  return step;
+}
+
+/**
+ * Why a parked step should come back now, or null while it waits.
+ * `done` says whether another step counts as done (its own mark, or its task's).
+ */
+export function wakeReason<S extends ParkableStep>(step: S, steps: S[], now: Date, done: (s: S) => boolean, running: (s: S) => boolean): string | null {
+  const parked = step.parked;
+  if (!parked) return null;
+  const wake = parked.wake;
+  switch (wake.kind) {
+    case "date":
+      return now.getTime() >= Date.parse(wake.on) ? "Its date came." : null;
+    case "after": {
+      const target = steps.find((s) => s.code.toUpperCase() === wake.step.toUpperCase());
+      // An "after" never waits on nothing: a removed or let-go target brings the step back too.
+      if (!target) return `${wake.step} was removed.`;
+      if (target.letGo) return `${target.code} was let go.`;
+      return done(target) ? `${target.code} is done.` : null;
+    }
+    case "room": {
+      const open = steps.filter((s) => s.project === step.project && s !== step && !s.parked && !done(s));
+      if (open.some((s) => running(s))) return null;
+      return open.length <= QUIET_OPEN ? "Its project went quiet." : null;
+    }
+    case "someday":
+      return null;
+  }
+}
+
+/**
+ * Brings back every parked step whose time came. Mutates the steps; returns
+ * the codes that came back. Run on each board refresh.
+ */
+export function wakeParked<S extends ParkableStep>(steps: S[], now: Date, done: (s: S) => boolean, running: (s: S) => boolean): string[] {
+  const at = now.toISOString();
+  // Decide from one picture of the board, so the order of the steps doesn't change who wakes.
+  const due = steps.map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
+  for (const [step, why] of due) {
+    delete step.parked;
+    step.cameBack = { at, why: why! };
+  }
+  return due.map(([step]) => step.code);
+}
+
+/** The row's short words for how a step comes back: "Thu", "Sat 19", "Jan 5", "after NT-8", "when quiet", "34d". */
+export function wakeWords(parked: BoardParked, now: Date, timeZone?: string): string {
+  const wake = parked.wake;
+  switch (wake.kind) {
+    case "date": {
+      const on = new Date(wake.on);
+      const days = (on.getTime() - now.getTime()) / 86_400_000;
+      const zone = timeZone ? { timeZone } : {};
+      const weekday = on.toLocaleDateString("en-US", { weekday: "short", ...zone });
+      if (days < 6) return weekday;
+      if (days < 28) return `${weekday} ${on.toLocaleDateString("en-US", { day: "numeric", ...zone })}`;
+      return on.toLocaleDateString("en-US", { month: "short", day: "numeric", ...zone });
+    }
+    case "after":
+      return `after ${wake.step}`;
+    case "room":
+      return "when quiet";
+    case "someday":
+      return `${ageDays(parked, now)}d`;
+  }
+}
+
+/** Whole days since it was parked. */
+export function ageDays(parked: BoardParked, now: Date): number {
+  return Math.max(0, Math.floor((now.getTime() - Date.parse(parked.at)) / 86_400_000));
+}
+
+/** A Someday step this old is due a stir: its row dims and says so. */
+export const STIR_DAYS = 30;
+
+/** Whether a step came back recently enough to wear its "Back" mark (a day). */
+export function cameBackRecently(step: ParkableStep, now: Date): boolean {
+  return !!step.cameBack && now.getTime() - Date.parse(step.cameBack.at) < 86_400_000;
+}
+
+/** Shelf order: dates by day, then afters, then room, then someday oldest first. */
+export function shelfOrder(a: BoardParked, b: BoardParked): number {
+  const rank = (p: BoardParked) => PARK_WAKE_KINDS.indexOf(p.wake.kind);
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
+  if (a.wake.kind === "date" && b.wake.kind === "date") return Date.parse(a.wake.on) - Date.parse(b.wake.on);
+  return Date.parse(a.at) - Date.parse(b.at);
+}

@@ -142,6 +142,37 @@ const STEPS: Seed[] = [
       readAt: "2026-12-11T05:00:00Z",
       prs: [{ url: "https://github.com/example/arcadia/pull/14", repo: "example/arcadia", number: 14, title: "Voice preview", state: "merged", checks: "none", mergeable: "unknown", mergedAt: "2026-12-11T04:40:00Z" }]
     }
+  },
+  // On the back burner (docs/design/back-burner/README.md): one of each way back but "room".
+  {
+    code: "AR-3",
+    project: "arcadia",
+    group: "Later",
+    kind: "agent",
+    title: "Theme picker",
+    detail: "Lets the operator pick a project's daylight from the closed set of skies.",
+    parked: { at: "2026-12-12T18:00:00Z", by: "operator", wake: { kind: "date", on: "2099-01-05T08:00:00Z" }, why: "After the beta." },
+    parkedTimes: 1
+  },
+  {
+    code: "AR-4",
+    project: "arcadia",
+    group: "Later",
+    kind: "agent",
+    title: "Two-screen layout",
+    detail: "A phone and a laptop as one workspace.",
+    parked: { at: "2026-11-01T18:00:00Z", by: "operator", wake: { kind: "someday" }, why: "Wait until voice is solid." },
+    parkedTimes: 2
+  },
+  {
+    code: "NT-3",
+    project: "numbertrek",
+    group: "Native apps",
+    kind: "agent-mac",
+    title: "Wrap the web app for the App Store",
+    detail: "Capacitor shell, icons and a TestFlight build.",
+    parked: { at: "2026-12-13T18:00:00Z", by: "operator", wake: { kind: "after", step: "NT-2" }, why: "After the web takes money." },
+    parkedTimes: 1
   }
 ];
 

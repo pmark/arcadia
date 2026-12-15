@@ -21,6 +21,7 @@ import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
+import { ParkPanel } from "../components/BackBurner.tsx";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -77,6 +78,7 @@ export function StepSheet({
               </svg>
             </button>
           </div>
+          {step && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : step.kind === "you" ? (
