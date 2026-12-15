@@ -462,3 +462,46 @@ describe("the Operator API", () => {
     expect(status).toBe(503);
   });
 });
+
+describe("live Operator use: sources, settling conflicts, change stamps", () => {
+  it("keeps a pointer to the conversation message an item came from, never another kind of source", () => {
+    const { api } = consented();
+    const r = api.drafts.submit("number-trek", { requestId: "req-source-01", baseRevision: 0, by: operator, ops: [{ op: "add", kind: "choice", text: "One journey", source: "msg:msg-abc123" }] });
+    expect(api.drafts.context("number-trek").design.items[0]).toMatchObject({ id: r.itemIds[0], source: "msg:msg-abc123" });
+    for (const source of ["https://example.com", "/etc/passwd", "msg:", "msg:../x"]) {
+      expect(refusal(() => api.drafts.submit("number-trek", { requestId: "req-source-02", baseRevision: 1, by: operator, ops: [{ op: "add", kind: "choice", text: "x", source }] })).code).toBe("invalid");
+    }
+  });
+
+  it("settles a conflict when an author who saw it restates the kept value, and lets unrelated items change meanwhile", () => {
+    const { api } = consented();
+    const add = api.drafts.submit("number-trek", { requestId: "req-settle-01", baseRevision: 0, by: operator, ops: [{ op: "add", kind: "choice", text: "Levels" }, { op: "add", kind: "step", text: "Map it" }] });
+    const [id, other] = add.itemIds as string[];
+    api.drafts.submit("number-trek", { requestId: "req-settle-02", baseRevision: 1, by: operator, ops: [{ op: "edit", id, text: "One journey" }] });
+    const late = api.drafts.submit("number-trek", { requestId: "req-settle-03", baseRevision: 1, by: claude, ops: [{ op: "edit", id, text: "Two chapters" }] });
+    expect(late.conflicts).toHaveLength(1);
+    // Unrelated work goes on while the conflict waits.
+    expect(api.drafts.submit("number-trek", { requestId: "req-settle-04", baseRevision: 3, by: claude, ops: [{ op: "edit", id: other, text: "Map the journey" }] }).outcome).toBe("applied");
+    expect(api.drafts.context("number-trek").design.items.find((i) => i.id === id)?.conflicts).toHaveLength(1);
+    // Restating the same value from a base before the conflict changes nothing.
+    expect(api.drafts.submit("number-trek", { requestId: "req-settle-05", baseRevision: 2, by: operator, ops: [{ op: "edit", id, text: "One journey" }] }).outcome).toBe("unchanged");
+    const settled = api.drafts.submit("number-trek", { requestId: "req-settle-06", baseRevision: 4, by: operator, ops: [{ op: "edit", id, text: "One journey" }] });
+    expect(settled.outcome).toBe("applied");
+    const item = api.drafts.context("number-trek").design.items.find((i) => i.id === id)!;
+    expect(item.text).toBe("One journey");
+    expect(item.conflicts).toBeUndefined();
+  });
+
+  it("changes its stamp on every write, and says when the head was durably written", () => {
+    const { api } = setUp();
+    const s0 = api.drafts.stamp("number-trek");
+    api.drafts.setConsent("number-trek", "agents", "on", "cli");
+    const s1 = api.drafts.stamp("number-trek");
+    expect(s1).not.toBe(s0);
+    expect(api.drafts.context("number-trek").at).toBeNull();
+    api.drafts.submit("number-trek", { requestId: "req-stamp-001", baseRevision: 0, by: claude, ops: [{ op: "add", kind: "step", text: "Go" }] });
+    expect(api.drafts.stamp("number-trek")).not.toBe(s1);
+    expect(api.drafts.context("number-trek").at).toBe(AT.toISOString());
+    expect(() => api.drafts.stamp("../x")).toThrow();
+  });
+});

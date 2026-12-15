@@ -5590,3 +5590,73 @@ button.crew-persona {
     animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
   }
 }
+
+/* ---------- Shared draft (components/DraftPanel.tsx) ---------- */
+/* Quiet and fluid: every row wraps, nothing has a fixed width, and an arrival
+   is marked by a soft edge, never by movement or scrolling. */
+.draft-panel {
+  min-width: 0;
+}
+.draft-title {
+  margin: 0;
+}
+.draft-hint,
+.draft-readiness,
+.draft-note {
+  margin: 0;
+}
+.draft-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.draft-steps {
+  list-style: decimal inside;
+}
+.draft-group-title {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.draft-item {
+  border-inline-start: 2px solid transparent;
+  padding-inline-start: var(--space-gap-tight);
+  overflow-wrap: anywhere;
+}
+.draft-item[data-fresh] {
+  border-inline-start-color: var(--color-status-working);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .draft-item {
+    transition: border-color var(--motion-duration-settle) var(--motion-ease-standard);
+  }
+}
+.draft-line,
+.draft-add,
+.draft-edit,
+.draft-actions {
+  flex-wrap: wrap;
+}
+.draft-kind {
+  inline-size: auto;
+}
+.draft-add .field.grow,
+.draft-edit .field.grow {
+  min-inline-size: 10rem;
+}
+.draft-quote {
+  margin: 0;
+  padding-inline-start: var(--space-gap-related);
+  border-inline-start: 2px solid var(--color-line-subtle);
+}
+.draft-readiness[data-ready="true"] {
+  color: var(--color-status-done);
+}
+.draft-fold > summary {
+  cursor: pointer;
+  min-height: var(--size-target-min);
+  display: flex;
+  align-items: center;
+}
+.draft-sharing > summary {
+  cursor: pointer;
+}

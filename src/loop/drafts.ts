@@ -69,7 +69,7 @@ export type DraftField = "text" | "ref" | "refRevision";
 const FIELDS: readonly DraftField[] = ["text", "ref", "refRevision"];
 
 export type DraftOp =
-  | { op: "add"; kind: DraftItemKind; text: string; ref?: string; refRevision?: string }
+  | { op: "add"; kind: DraftItemKind; text: string; ref?: string; refRevision?: string; source?: string }
   | { op: "edit"; id: string; text?: string; ref?: string; refRevision?: string }
   | { op: "remove"; id: string }
   | { op: "title"; text: string };
@@ -90,6 +90,12 @@ export interface DraftItem {
   ref?: string;
   /** The exact revision of what ref points at (a commit, a content hash). */
   refRevision?: string;
+  /**
+   * Where it was said: msg:<id>, one message of this Project's conversation.
+   * A pointer only; the words stay in the private conversation, and "Why"
+   * reads that one exchange on demand, permission-checked.
+   */
+  source?: string;
   by: DraftAuthor;
   createdRevision: number;
   /** The last revision that changed this item. */
@@ -157,7 +163,11 @@ export interface DraftView {
   kind: "draft-context";
   project: string;
   consent: Record<DraftScope, DraftConsentEntry["state"] | null>;
+  /** The operator's surface tried to keep something before consent was given: the app asks once. Holds no content. */
+  asked: boolean;
   revision: number;
+  /** When the head revision was durably written (null before the first): what visible update latency is measured from. */
+  at: string | null;
   design: { id: string; title: string; items: DraftItem[]; removedCount: number };
   /** The linked draft Plan: present once the Design has a step. Always a draft; capture can't approve or start it. */
   plan: { id: string; designId: string; status: "draft"; steps: Array<{ id: string; text: string; ref?: string }> } | null;
@@ -180,6 +190,8 @@ interface DraftFile {
   schema: typeof DRAFT_SCHEMA;
   project: string;
   consent: Partial<Record<DraftScope, DraftConsentEntry>>;
+  /** When a save on the operator's surface first met no consent; the ask is shown once from then. No content is kept. */
+  asked?: string;
   changes: DraftChange[];
   /** requestId → its fingerprint and the receipt it got, for replay. */
   receipts: Record<string, DraftReceipt>;
@@ -193,6 +205,8 @@ const MAX_NAME = 60;
 const MAX_LIVE_ITEMS = 200;
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
 const ITEM_ID = /^itm_[0-9a-f]{12}$/;
+/** A conversation message of this Project: msg:<message id>. */
+export const DRAFT_SOURCE = /^msg:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 // ---- resolving the Project ----
 
@@ -335,6 +349,7 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">): ApplyR
       const item: DraftItem = { id, kind: op.kind, text: op.text, by, createdRevision: revision, revision, fieldRevisions: { text: revision }, lastBy: by };
       if (op.ref !== undefined) { item.ref = op.ref; item.fieldRevisions.ref = revision; }
       if (op.refRevision !== undefined) { item.refRevision = op.refRevision; item.fieldRevisions.refRevision = revision; }
+      if (op.source !== undefined) item.source = op.source;
       state.items.set(id, item);
       result.changed = true;
       return;
@@ -354,7 +369,18 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">): ApplyR
     if (item.removed && item.removed.revision <= base) throw new DraftRefusal("invalid", `Item ${op.id} was removed at revision ${item.removed.revision}; add it again instead.`);
     for (const field of FIELDS) {
       const value = op[field];
-      if (value === undefined || value === item[field]) continue;
+      if (value === undefined) continue;
+      if (value === item[field]) {
+        // Restating what it holds settles the conflicts on that field this author had seen; otherwise no change.
+        const seen = item.conflicts?.filter((c) => c.field === field && c.revision <= base) ?? [];
+        if (seen.length === 0 || item.removed || (item.fieldRevisions[field] ?? 0) > base) continue;
+        item.conflicts = item.conflicts!.filter((c) => !seen.includes(c));
+        if (item.conflicts.length === 0) delete item.conflicts;
+        item.revision = revision;
+        item.lastBy = by;
+        result.changed = true;
+        continue;
+      }
       const changedAt = item.removed ? item.removed.revision : item.fieldRevisions[field] ?? 0;
       if (changedAt > base) {
         // Someone else changed it (or removed the item) after this author looked: keep both.
@@ -443,10 +469,11 @@ function checkOps(value: unknown, project: LoopProject): DraftOp[] {
     };
     switch (op.op) {
       case "add": {
-        extras(["op", "kind", "text", "ref", "refRevision"]);
+        extras(["op", "kind", "text", "ref", "refRevision", "source"]);
         if (!DRAFT_ITEM_KINDS.includes(op.kind as DraftItemKind)) throw new DraftRefusal("invalid", `${at}.kind must be one of ${DRAFT_ITEM_KINDS.join(", ")}.`);
         if (op.kind === "artifact" && op.ref === undefined) throw new DraftRefusal("invalid", `${at}: an artifact needs a ref.`);
-        return { op: "add", kind: op.kind as DraftItemKind, text: cleanText(op.text, `${at}.text`, MAX_TEXT), ...optional("ref"), ...optional("refRevision") };
+        if (op.source !== undefined && (typeof op.source !== "string" || !DRAFT_SOURCE.test(op.source))) throw new DraftRefusal("invalid", `${at}.source must be msg:<id>, a message of this Project's conversation.`);
+        return { op: "add", kind: op.kind as DraftItemKind, text: cleanText(op.text, `${at}.text`, MAX_TEXT), ...optional("ref"), ...optional("refRevision"), ...(op.source === undefined ? {} : { source: op.source }) };
       }
       case "edit": {
         extras(["op", "id", "text", "ref", "refRevision"]);
@@ -526,6 +553,22 @@ export class ProjectDrafts {
     });
   }
 
+  /**
+   * A cheap token that changes whenever the Project's draft file is written
+   * (a change, consent, the ask), for a live view to notice writes from any
+   * process (the app, the coordinator, a coding agent's CLI) without reading
+   * the file. One stat, no parse.
+   */
+  stamp(slug: string): string {
+    const file = this.file(slug);
+    try {
+      const s = statSync(file);
+      return `${s.mtimeMs}:${s.size}:${s.ino}`;
+    } catch {
+      return "none";
+    }
+  }
+
   /** The small shared context: the current Design, its draft Plan and, with `since`, every change after it. */
   context(slug: string, since: number | null = null): DraftView {
     this.project(slug);
@@ -545,7 +588,9 @@ export class ProjectDrafts {
       kind: "draft-context",
       project: file.project,
       consent: { operator: file.consent.operator?.state ?? null, agents: file.consent.agents?.state ?? null },
+      asked: Boolean(file.asked),
       revision: state.revision,
+      at: file.changes.at(-1)?.at ?? null,
       design: {
         id: designId,
         title: state.title,
@@ -591,7 +636,17 @@ export class ProjectDrafts {
     return withFileLock(this.file(slug), () => {
       const file = this.read(slug);
       const consent = file.consent[scope];
-      if (!consent) throw new DraftRefusal("no-consent", `Capture for ${scope === "operator" ? "the Operator app" : "coding agents"} in ${slug} is not turned on; the operator turns it on first (arcadia loop draft consent ${slug} ${scope} on).`);
+      if (!consent) {
+        if (scope === "operator") {
+          // The first meaningful save: the app asks once from now on. Only the time is kept, never what was sent.
+          if (!file.asked) {
+            file.asked = this.clock().toISOString();
+            writeJsonAtomic(this.file(slug), file);
+          }
+          throw new DraftRefusal("no-consent", `Nothing was kept: the operator hasn't said whether ${slug} keeps a shared draft. The Operator app asks them once; nothing is stored until they answer Keep.`);
+        }
+        throw new DraftRefusal("no-consent", `Capture for coding agents in ${slug} is not turned on; the operator turns it on first (arcadia loop draft consent ${slug} agents on).`);
+      }
       if (consent.state === "off") throw new DraftRefusal("excluded", `The operator turned capture off for ${scope === "operator" ? "the Operator app" : "coding agents"} in ${slug}; nothing is kept.`);
       const known = file.receipts[raw.requestId];
       if (known) {
