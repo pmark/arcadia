@@ -1,3 +1,4 @@
+import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
@@ -58,7 +59,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
-  const cardsKnown = cards.state === "ready" && portfolio.state !== "error";
+  const cardsKnown = cards.state === "ready" && portfolio.state === "ready";
   const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
@@ -68,7 +69,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const focusedStep = stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
-  const calm = stage.kind === "calm" && b.steps.length > 0 && !cardsUnknown ? calmWords(b, pick) : null;
+  const calm = stage.kind === "calm" && b.steps.length > 0 && !cardsUnknown ? calmWords(b, pick, portfolio.data) : null;
 
   return (
     <div className="stack-group focus">
@@ -90,6 +91,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <AsOf board={b} />
       </header>
 
+      {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
 
@@ -169,18 +171,22 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
  * sentence, and one line on what is moving. Pure, so the same words are
  * tested, shown and spoken.
  */
-export function calmWords(board: Board, pick: BoardStep | null): { sentence: string; line: string } {
+export function calmWords(board: Board, pick: BoardStep | null, portfolio?: PortfolioT | null): { sentence: string; line: string } {
   const live = board.steps.filter((s) => !isStepDone(s));
   const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   const running = live.filter((s) => s.task?.status === "running");
   const stuck = live.filter((s) => s.task?.status === "failed");
   const parts: string[] = [];
-  if (running.length > 0) {
-    const projects = new Set(running.map((s) => s.project)).size;
-    parts.push(`${running.length} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
+  const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
+  const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
+  const stalled = portfolio?.projects.flatMap((p) => p.activeTasks ?? []).filter((t) => t.state === "stuck").length ?? 0;
+  if (count > 0) {
+    const projects = counts?.filter(Boolean).length ?? new Set(running.map((s) => s.project)).size;
+    parts.push(`${count} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
   } else {
     parts.push(board.killed ? "Nothing is running. The loop is off." : "Nothing is running.");
   }
+  if (stalled) parts.push(`${stalled} stalled.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
   if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
@@ -231,19 +237,21 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
  * operator (VoiceProvider), and opening Focus is the operator's ask.
  */
 function CalmStage({
+  portfolio,
   board,
   pick,
   heading,
   nextButton,
   foot
 }: {
+  portfolio: PortfolioT | null;
   board: Board;
   pick: BoardStep | null;
   heading: RefObject<HTMLHeadingElement | null>;
   nextButton: ReactNode;
   foot: ReactNode;
 }) {
-  const { sentence, line } = calmWords(board, pick);
+  const { sentence, line } = calmWords(board, pick, portfolio);
   return (
     <section className="panel next-up stack calm-stage" aria-labelledby="stage-title">
       <div className="row" style={{ alignItems: "flex-start" }}>
@@ -493,7 +501,7 @@ function Stage({
     </div>
   );
 
-  if (stage.kind === "calm") return <CalmStage board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
+  if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
 
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (

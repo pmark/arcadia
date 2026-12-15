@@ -5868,3 +5868,33 @@ button.crew-persona {
 .park-chip-wide .park-note {
   margin-left: auto;
 }
+
+.active-work {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.active-work summary {
+  cursor: pointer;
+  min-height: var(--size-target-min);
+  align-content: center;
+}
+.work-projects {
+  display: block;
+}
+.work-group {
+  border-top: 1px solid var(--color-line-subtle);
+  padding-block: var(--space-gap-tight);
+}
+.work-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-gap-related);
+  align-items: baseline;
+}
+.work-group a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  margin-inline-end: var(--space-gap-related);
+  max-width: 100%;
+}

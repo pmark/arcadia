@@ -61,6 +61,8 @@ For testing Arcadia as different kinds of people, read [behavioral testing with 
 
 ## The Focus Board: launch work from one screen
 
+Expand **Active work** at the top of Focus to see running tasks and tasks with pending pull requests grouped by project, including work started in conversation. Select a title to open the task or a pull request to see its checks. On each project page the same list starts open, with worker progress when available.
+
 The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch** button that starts one loop worker now; your own steps open as numbered instructions you tick off (Copy buttons, links, read-aloud). Launching is off by default:
 
 ```sh
