@@ -14,7 +14,7 @@ import { SheetBack } from "../components/BackButton.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
-import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered } from "./Focus.tsx";
+import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered, shownCode } from "./Focus.tsx";
 import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
@@ -185,7 +185,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
                 })
               }
             >
-              Mark {step.code} done
+              {shownCode(step.code) ? `Mark ${step.code} done` : "Mark done"}
             </button>
           </>
         )}

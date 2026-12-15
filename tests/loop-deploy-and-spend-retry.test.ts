@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { readBoard, writeBoard, BOARD_SCHEMA, type BoardFile, type BoardStep } from "../src/loop/board.js";
+import { mergeBoard, readBoard, writeBoard, BOARD_SCHEMA, type BoardFile, type BoardStep } from "../src/loop/board.js";
 import { addDeployStep, deployNote, deployStepCode, foldDeploySteps } from "../src/loop/deployStep.js";
 import { oneOffSpendUnknown, spendCheckWith } from "../src/loop/rails.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -123,7 +123,7 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     const card = api.listCards().find((item) => item.kind === "done")!;
     expect(card.title).toBe("Ready to merge (then deploy): Sync the Pushover worker's observability settings");
     expect(card.body.split("\n")[0]).toContain("Merging doesn't deploy this.");
-    expect(card.body).toContain(deployStepCode(taskId));
+    expect(card.body).toContain(`"Deploys waiting" step on the Focus Board`);
     expect(card.body).toContain("wrangler deploy --env production (apps/marketing/pushover-worker)");
 
     const board = readBoard(state);
@@ -167,6 +167,22 @@ describe("one waiting deploy per project, not one per task", () => {
     // The same command is named once.
     expect(steps[0].acceptance?.[0].match(/restart the operator app/g)).toHaveLength(1);
     expect(steps[0].deploys?.map((deploy) => deploy.taskId)).toEqual(["task_aaa111", "task_bbb222"]);
+    expect(steps[0].detail).toContain("Launch this once these merge: https://github.com/pmark/arcadia/pull/1.");
+
+    // Re-importing the board file (which never carries deploys) keeps the changes.
+    const imported = { ...readBoard(state)!, steps: readBoard(state)!.steps.map(({ deploys: _drop, ...step }) => step) };
+    const merged = mergeBoard(readBoard(state), imported).board;
+    expect(merged.steps[0].deploys).toHaveLength(2);
+  });
+
+  it("a deploy step the coordinator reworded stays on its own", () => {
+    const state = tempDir();
+    addDeployStep(state, project, task("task_aaa111", "Add the Library view"), "restart the operator app", [], at);
+    const board = readBoard(state)!;
+    board.steps[0].revisions = [{ at: at.toISOString(), by: "rowan", why: "clearer", title: "old", detail: "old" }];
+    writeBoard(state, board);
+    addDeployStep(state, project, task("task_bbb222", "Apply room themes"), "restart the operator app", [], at);
+    expect(readBoard(state)!.steps).toHaveLength(2);
   });
 
   it("a launched deploy step stays as it is; the next change starts a new one", () => {

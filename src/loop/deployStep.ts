@@ -27,17 +27,23 @@ export function deployStepCode(taskId: string): string {
 
 /** The line the "Ready to merge" or "Done" card carries above the worker's summary. */
 export function deployCardLine(ship: string, merged: boolean, code: string): string {
+  // The code stays out of the words (the board shows "Deploys waiting", not ids, and a later fold may retire it); it is kept for callers and tests.
+  void code;
   return merged
-    ? `Merging doesn't deploy this. Deploy step ${code} is on the Focus Board: launch it once this merges, and the worker runs only after you press Allow on the exact command (${ship}).`
-    : `This isn't deployed yet. Deploy step ${code} is on the Focus Board: launch it, and the worker runs only after you press Allow on the exact command (${ship}).`;
+    ? `Merging doesn't deploy this. It's in the project's "${DEPLOY_GROUP}" step on the Focus Board: launch that once this merges, and the worker runs only after you press Allow on the exact command (${ship}).`
+    : `This isn't deployed yet. It's in the project's "${DEPLOY_GROUP}" step on the Focus Board: launch it, and the worker runs only after you press Allow on the exact command (${ship}).`;
 }
 
 /** The board group deploy steps sit under. */
 export const DEPLOY_GROUP = "Deploys waiting";
 
-/** A deploy step nobody has launched or finished yet: new deploys for its project join it. */
+/**
+ * A deploy step nobody has launched, finished or reworded yet: new deploys
+ * for its project join it. One the coordinator revised, or the operator
+ * reopened, keeps its own words and stays on its own.
+ */
 export function isWaitingDeploy(step: BoardStep): boolean {
-  return step.code.toUpperCase().startsWith("DEPLOY-") && step.group === DEPLOY_GROUP && !step.taskId && !step.doneAt;
+  return step.code.toUpperCase().startsWith("DEPLOY-") && step.group === DEPLOY_GROUP && !step.taskId && !step.doneAt && !step.keepOpen && !(step.revisions?.length);
 }
 
 /** The changes a deploy step ships. Steps written before `deploys` existed are read back from their own words. */
@@ -64,9 +70,11 @@ export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "
   }
   const ships = [...new Set(deploys.map((deploy) => deploy.ship).filter((ship) => ship.length > 0))];
   const changes = deploys.map((deploy) => `“${deploy.title}”`).join(", ");
+  const prs = [...new Set(deploys.flatMap((deploy) => deploy.prs))];
+  const after = prs.length > 0 ? `Launch this once these merge: ${prs.join(", ")}.` : "Launch this when you're ready.";
   return {
     title: `Deploy ${deploys.length} merged changes`,
-    detail: `${deploys.length} changes only take effect once deployed, and merging doesn't deploy them: ${changes}. Launch this once their pull requests merge. One deploy ships them all: the worker runs the fewest of these commands that cover every change, each only after you press Allow on a card showing it: ${ships.join("; ")}.`.slice(0, 2000),
+    detail: `${deploys.length} changes only take effect once deployed, and merging doesn't deploy them: ${changes}. ${after} One deploy ships them all: the worker runs the fewest of these commands that cover every change, each only after you press Allow on a card showing it: ${ships.join("; ")}.`.slice(0, 2000),
     acceptance: [
       `From the merged main branch, after the operator's Allow on a card showing each exact command, ran the fewest of these that ship every change: ${ships.join("; ")}.`.slice(0, 2000),
       "The output shows the deploy succeeded; the outcome quotes its version or deployment id.",
