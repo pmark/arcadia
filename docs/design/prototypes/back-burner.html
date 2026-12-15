@@ -204,16 +204,16 @@ h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: v
         <div class="grab" aria-hidden="true"></div>
         <div class="row"><svg class="g g-lg" aria-hidden="true"><use href="#burner"/></svg><p id="pk" class="heading grow">When should it come back?</p><button class="btn btn-quiet" aria-label="Close">✕</button></div>
         <div class="picks" role="radiogroup" aria-label="How it comes back">
-          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg><span class="grow">On a date</span></div>
+          <div class="pick" role="radio" tabindex="-1" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-date"/></svg><span class="grow">On a date</span></div>
           <div class="chips" style="padding-left:var(--space-gap-tight)">
-            <span class="chip">Mon 21</span><span class="chip">In a month</span><span class="chip">Pick…</span>
+            <span class="chip" role="radio" tabindex="-1" aria-checked="false">Mon 21</span><span class="chip" role="radio" tabindex="-1" aria-checked="false">In a month</span><span class="chip" role="radio" tabindex="-1" aria-checked="false">Pick…</span>
           </div>
-          <div class="pick" role="radio" aria-checked="true"><svg class="g" aria-hidden="true"><use href="#w-after"/></svg><span class="grow">After something else</span></div>
+          <div class="pick" role="radio" tabindex="0" aria-checked="true"><svg class="g" aria-hidden="true"><use href="#w-after"/></svg><span class="grow">After something else</span></div>
           <div class="chips" style="padding-left:var(--space-gap-tight)">
-            <span class="chip" aria-checked="true">Beta ships</span><span class="chip">GL-6 merges</span><span class="chip">Pick…</span>
+            <span class="chip" role="radio" tabindex="0" aria-checked="true">Beta ships</span><span class="chip" role="radio" tabindex="-1" aria-checked="false">GL-6 merges</span><span class="chip" role="radio" tabindex="-1" aria-checked="false">Pick…</span>
           </div>
-          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-room"/></svg><span class="grow">When Garden Log is quiet</span></div>
-          <div class="pick" role="radio" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-someday"/></svg><span class="grow">Someday</span><span class="small muted">asked again in 30 days</span></div>
+          <div class="pick" role="radio" tabindex="-1" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-room"/></svg><span class="grow">When Garden Log is quiet</span></div>
+          <div class="pick" role="radio" tabindex="-1" aria-checked="false"><svg class="g" aria-hidden="true"><use href="#w-someday"/></svg><span class="grow">Someday</span><span class="small muted">asked again in 30 days</span></div>
         </div>
         <div class="field"><span class="grow muted">Why, in a few words (optional)</span><svg class="g" aria-hidden="true"><use href="#mic"/></svg></div>
         <button class="btn btn-primary btn-large">Park until beta ships</button>
@@ -224,7 +224,7 @@ h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: v
 
   <!-- 4. Phone: the stir (later): one at a time, three answers -->
   <section class="frame">
-    <p class="caption">4 · Phone · later: the weekly stir. One card, then one item at a time: back, keep, or let go</p>
+    <p class="caption">4 · Phone · later: the weekly stir, mid-way (2 already brought back, so 9 left). One card, then one item at a time: back, keep, or let go</p>
     <div class="phone" id="phone-stir">
       <div class="head">
         <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Projects</a></span>

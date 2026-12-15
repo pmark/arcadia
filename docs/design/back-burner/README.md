@@ -33,14 +33,15 @@ Rules:
 1. **No tag, no park.** The park sheet asks one question, "When should it come back?", and the button stays off until it is answered. One tap answers it: each tag offers two or three chips drawn from what's real (the next Monday, the beta date, the step this one most likely waits on).
 2. **A why is optional and one line.** It's typed or spoken, and it's shown when the step comes back and in the stir.
 3. **A whole group parks as one row.** "Native apps · 4 steps · after NT-8". It wakes as a group.
-4. **Ink, not status.** A parked step is not a state of the work, so the wake glyphs are drawn in `ink.secondary`, never in a status colour. Amber stays reserved for needs-you (DESIGN.md §3).
+4. **An "after" always names its trigger.** If the trigger is a step and that step is deleted or let go, the parked step comes back at once, with "Came back: NT-8 was removed". An "after" can never wait on nothing.
+5. **Ink, not status.** A parked step is not a state of the work, so the wake glyphs are drawn in `ink.secondary`, never in a status colour. Amber stays reserved for needs-you (DESIGN.md §3).
 
 ## 4. Where it lives on the board
 
 - **Folded:** one row at the foot of the Focus Board: stove-ring glyph, "Back burner", the soonest wake ("2 this week") and the count. The row is not drawn when the shelf is empty (never draw zero).
 - **Open:** four short sections in tag order (dates, after, room, someday), each sorted by soonest return. Rows are one line: Project mark, code, title, wake chip. Titles are in `ink.secondary` to say "not now" without hiding them.
 - **On the desk:** the shelf opens in the second column beside the board, so parking and the board are both in view.
-- **What parking does:** a parked step leaves its Project's row, the stage pick, the `n` order, the counts and the route. Launch refuses it. Its group heading shows one quiet line ("4 steps parked after NT-8"), so the Project's story stays whole.
+- **What parking does:** a parked step leaves its Project's row, the stage pick, the `n` order, the counts (including the Project's done/total) and the route. Launch refuses it. Its group heading shows one quiet line ("4 steps parked after NT-8"), so the Project's story stays whole.
 - **Coming back:** the step returns to its old place with a small **Back** mark (accent text, not a status) for a day. The digest gets one line, "1 back from the back burner". If it comes back as the board's pick, the stage says why in one line: "Came back because checkout merged."
 
 ## 5. Keeping it from rotting
@@ -69,14 +70,14 @@ On `BoardStep`: `parked?: { at; by: "operator" | "arcadia"; wake: { kind: "date"
 
 **Beta (one PR, about M):**
 
-1. `parked` on the step; `parkStep` / `unparkStep` / `parkGroup` in the loop API and the app's source.
-2. The park sheet with the four tags. Chips: the next Monday, in a month, pick a date; after a step of the same Project; when the Project is quiet; someday.
+1. `parked` on the step; `parkStep` / `unparkStep` / `parkGroup` in the loop API and the app's source. Any shelf row opens the step with **Bring back**, and a plain **Let go** (to Done as "let go", undoable).
+2. The park sheet with the four tags. Chips: the next Monday, in a month, pick a date; after a step of the same Project (beta's only "after" target; a beta date such as "after beta" is a date chip); when the Project is quiet; someday.
 3. Parked steps leave the stage, `n`, the counts, the routes and Launch.
 4. The shelf row and the open shelf, phone and desk, light and dark.
-5. Auto-wake on refresh for dates, steps and "quiet", with the **Back** mark and the digest line.
+5. Auto-wake on refresh for dates, steps (done, deleted or let go) and "quiet", with the **Back** mark and the digest line.
 6. Someday age and the 30-day dim.
 
-**Later:** the weekly stir card and one-at-a-time stir, let go, bounce count, Arcadia suggesting parks, milestones ("after beta") beyond a step or date, pull-request triggers, voice verbs, swipe-to-park on the phone.
+**Later:** the weekly stir card and one-at-a-time stir, bounce count, Arcadia suggesting parks, milestones ("after beta") beyond a step or date, pull-request triggers, voice verbs, swipe-to-park on the phone.
 
 The beta slice already stops the black hole for three of the four tags (each returns by itself). Someday is the one tag that can rot before the stir ships. Its age is shown so it rots in plain sight, not in silence.
 
