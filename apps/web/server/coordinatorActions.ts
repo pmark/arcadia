@@ -29,6 +29,8 @@ import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationM
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
+import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
+import { randomUUID } from "node:crypto";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -53,7 +55,12 @@ export interface ActionTurn {
   about?: About;
   /** Told of each task a verb starts this turn (start_task, launch_step), so the turn moves into the first one's thread. */
   onStarted?: (taskId: string) => void;
+  /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
+  messageId?: string;
 }
+
+/** The Project's shared draft (src/loop/drafts.ts), as the draft verbs use it. */
+export type CoordinatorDrafts = Pick<ProjectDrafts, "context" | "submit">;
 
 /** A pull request, as the merge verb needs it. */
 export interface PullState {
@@ -96,6 +103,8 @@ export interface CoordinatorActionsOptions {
   now?: () => Date;
   /** For tests: how long to wait for GitHub to settle a PR after marking it ready. */
   settleMs?: number;
+  /** Each Project's shared draft. With one, read_draft, keep_in_draft and correct_draft are offered. */
+  drafts?: CoordinatorDrafts;
 }
 
 export type ActionsFactory = (turn: ActionTurn) => CoordinatorAction[];
@@ -610,6 +619,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         })
       },
       ...(opts.learned ? learningVerbs(opts.learned, turn, gated, opts.selfSlug) : []),
+      ...(opts.drafts ? draftVerbs(opts.drafts, turn, persona) : []),
       ...(opts.preferencesFile && !opts.learned
         ? [
             {
@@ -819,6 +829,125 @@ async function settle(pulls: PullRequests, repo: string, number: number, waitMs:
 }
 
 /** Personas that take tasks; Rowan coordinates, Sage reviews and Vida assesses, so none of them is started here. */
+
+const KEEPABLE: readonly DraftItemKind[] = ["choice", "constraint", "suggestion", "step", "artifact"];
+
+/** The draft as the coordinator reads it: short lines with item ids, so it can resume and correct. */
+export function draftLines(view: DraftView): string {
+  const lines = [
+    `Draft of ${view.project} at revision ${view.revision}${view.design.title ? `: “${view.design.title}”` : " (no title yet)"}. Keeping: ${view.consent.operator === "on" ? "on" : view.consent.operator === "off" ? "off (the operator turned it off)" : "not answered yet"}.`
+  ];
+  for (const item of view.design.items) {
+    const conflicts = item.conflicts?.length ? ` [conflict: also “${item.conflicts.map((c) => c.value).join("”, “")}”]` : "";
+    lines.push(`- ${item.id} ${item.kind}: ${item.text}${item.ref ? ` (${item.ref})` : ""} — ${item.by.name ?? item.by.surface}${conflicts}`);
+  }
+  if (view.design.items.length === 0) lines.push("Nothing kept yet.");
+  if (view.plan) lines.push(`Its draft Plan has ${view.plan.steps.length} ${view.plan.steps.length === 1 ? "step" : "steps"}; it is only a draft and starts nothing.`);
+  return lines.join("\n");
+}
+
+/**
+ * The coordinator's draft verbs: it can collect choices and propose steps into
+ * the Project's shared draft, correct them, and read it back to resume, with
+ * no coding agent. It writes on the operator's surface (attributed to the
+ * persona) under the operator's consent for this Project, so nothing is kept
+ * before the operator answers Keep in the app, and nothing here approves,
+ * starts or raises a card. Each kept item points at the operator's message
+ * this turn, never copies the conversation.
+ */
+function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: PersonaId): CoordinatorAction[] {
+  const by = { surface: "operator" as const, name: personaName(persona) };
+  const refused = (error: unknown): string => {
+    if (error instanceof DraftRefusal) {
+      if (error.code === "no-consent") return "Not kept. The operator hasn't said whether this Project keeps a shared draft; the app asks them once, beside the draft. Don't ask them yourself, and don't take an answer to anything else as a yes.";
+      if (error.code === "excluded") return "Not kept. The operator turned the shared draft off for this Project; don't offer to keep things again.";
+      if (error.code === "stale") return `Not changed: ${error.message} Read the draft again with read_draft.`;
+      return `Not kept: ${error.message}`;
+    }
+    return `Not kept: ${error instanceof Error ? error.message : String(error)}`;
+  };
+  const base = (raw: unknown, view: DraftView): number => {
+    const n = typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+    return Number.isInteger(n) && n <= view.revision ? n : view.revision;
+  };
+  const submit = (ops: DraftOp[], baseRevision: number) =>
+    drafts.submit(turn.slug, { requestId: `coord-${randomUUID()}`, baseRevision, by, ops });
+  return [
+    {
+      name: "read_draft",
+      description:
+        "Read this Project's shared draft (one evolving Design and its draft Plan): its title, every kept choice, constraint, suggestion, artifact and step with its id, conflicts and who added them. Use it to resume planning, before correcting an item, or when the operator asks what has been kept. Read-only; needs no quote.",
+      params: {},
+      run: async () => {
+        try {
+          return draftLines(drafts.context(turn.slug));
+        } catch (error) {
+          return refused(error);
+        }
+      }
+    },
+    {
+      name: "keep_in_draft",
+      description:
+        "Keep one thing from this conversation in the Project's shared draft, which the operator sees grow live beside the conversation, in Plans and in Docs: a choice or constraint the operator stated, a suggestion, an artifact (with ref), or a proposed step of the draft Plan. Keep their words short and plain. It only records; it starts, approves and asks nothing. Nothing is kept until the operator has said Keep for this Project in the app; if it says so, carry on talking normally. Needs no quote.",
+      params: {
+        kind: { type: "string", description: "choice, constraint, suggestion, artifact or step." },
+        text: { type: "string", description: "The item, one short sentence (600 characters or fewer)." },
+        ref: { type: "string", description: "For an artifact: a repo-relative path, an https URL or asset:<project>/<key>.", optional: true },
+        title: { type: "string", description: "A title for the whole Design, when it has none yet or the operator renamed it.", optional: true }
+      },
+      run: async ({ kind, text, ref, title }) => {
+        try {
+          if (typeof kind !== "string" || !KEEPABLE.includes(kind as DraftItemKind)) return `Not kept: kind must be one of ${KEEPABLE.join(", ")}.`;
+          const view = drafts.context(turn.slug);
+          const ops: DraftOp[] = [];
+          if (typeof title === "string" && title.trim()) ops.push({ op: "title", text: title.trim() });
+          ops.push({
+            op: "add",
+            kind: kind as DraftItemKind,
+            text: typeof text === "string" ? text : "",
+            ...(typeof ref === "string" && ref.trim() ? { ref: ref.trim() } : {}),
+            ...(turn.messageId ? { source: `msg:${turn.messageId}` } : {})
+          });
+          const receipt = submit(ops, view.revision);
+          const id = receipt.itemIds.at(-1);
+          return `Kept as ${kind} ${id} (draft revision ${receipt.headRevision}). The operator sees it in the draft now; nothing was started or approved.`;
+        } catch (error) {
+          return refused(error);
+        }
+      }
+    },
+    {
+      name: "correct_draft",
+      description:
+        "Correct or drop one item of the Project's shared draft when the operator corrects it or it was wrong: new words, or remove. Name it by its id from read_draft. If someone changed it since you read it, both versions are kept for the operator to choose. Needs no quote.",
+      params: {
+        id: { type: "string", description: "The item's id (itm_…) from read_draft." },
+        text: { type: "string", description: "The corrected words.", optional: true },
+        remove: { type: "boolean", description: "True to drop the item from the draft.", optional: true },
+        base_revision: { type: "string", description: "The draft revision you last read (from read_draft); defaults to the newest.", optional: true }
+      },
+      run: async ({ id, text, remove, base_revision }) => {
+        try {
+          if (typeof id !== "string" || !id.trim()) return "Not changed: id is required (itm_… from read_draft).";
+          const view = drafts.context(turn.slug);
+          const at = base(base_revision, view);
+          if (remove === true) {
+            const receipt = submit([{ op: "remove", id: id.trim() }], at);
+            return `Removed ${id.trim()} from the draft (revision ${receipt.headRevision}).`;
+          }
+          if (typeof text !== "string" || !text.trim()) return "Not changed: give the corrected text, or remove: true.";
+          const receipt = submit([{ op: "edit", id: id.trim(), text }], at);
+          return receipt.conflicts.length
+            ? `Someone changed ${id.trim()} after revision ${at}: both versions are kept side by side for the operator to choose (revision ${receipt.headRevision}).`
+            : `Corrected ${id.trim()} (revision ${receipt.headRevision}).`;
+        } catch (error) {
+          return refused(error);
+        }
+      }
+    }
+  ];
+}
 
 function personaName(id: PersonaId): string {
   return id.charAt(0).toUpperCase() + id.slice(1);

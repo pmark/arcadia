@@ -14,6 +14,7 @@ import { useTalk, useTurn } from "../client/talk.tsx";
 import { usePrFlow } from "../client/prFlow.ts";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { AskBox } from "../components/AskBox.tsx";
+import { DraftPanel } from "../components/DraftPanel.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
 import { CloseGlyph } from "../components/VoiceDock.tsx";
@@ -389,6 +390,7 @@ export function RoomView({
         {routed.said ? routedSentence(routedTitle, wordsOf(routed.said)) : ""}
       </p>
 
+      <DraftPanel project={slug} place="conversation" />
       <div className="room-composer">
         <AskBox slug={slug} about={null} name={coordinatorName} projectTitle={project.title} label={`Talk to ${coordinatorName}`} />
       </div>

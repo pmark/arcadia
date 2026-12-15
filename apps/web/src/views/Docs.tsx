@@ -2,6 +2,7 @@ import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading, Failed } from "../components/Reading.tsx";
 import { DocGlyph } from "./Conversation.tsx";
+import { DraftPanel } from "../components/DraftPanel.tsx";
 
 /** The Project's memory: docs/, as its one index file groups it. */
 export function DocsList({ slug }: { slug: string }) {
@@ -10,6 +11,7 @@ export function DocsList({ slug }: { slug: string }) {
   const sections = [...new Set(docs.data.entries.map((e) => e.section))];
   return (
     <div className="stack-group">
+      <DraftPanel project={slug} place="docs" />
       <p className="t-label" style={{ margin: 0 }} title="The index every note is listed in">
         {docs.data.indexPath}
       </p>
