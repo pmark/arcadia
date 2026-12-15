@@ -26,9 +26,8 @@ export function deployStepCode(taskId: string): string {
 }
 
 /** The line the "Ready to merge" or "Done" card carries above the worker's summary. */
-export function deployCardLine(ship: string, merged: boolean, code: string): string {
-  // The code stays out of the words (the board shows "Deploys waiting", not ids, and a later fold may retire it); it is kept for callers and tests.
-  void code;
+export function deployCardLine(ship: string, merged: boolean): string {
+  // No step code in the words: the board shows "Deploys waiting", not ids, and a later fold may retire the code.
   return merged
     ? `Merging doesn't deploy this. It's in the project's "${DEPLOY_GROUP}" step on the Focus Board: launch that once this merges, and the worker runs only after you press Allow on the exact command (${ship}).`
     : `This isn't deployed yet. It's in the project's "${DEPLOY_GROUP}" step on the Focus Board: launch it, and the worker runs only after you press Allow on the exact command (${ship}).`;
@@ -95,7 +94,14 @@ export function foldDeploySteps(board: BoardFile): string[] {
     const waiting = board.steps.filter((step) => step.project === slug && isWaitingDeploy(step));
     if (waiting.length < 2) continue;
     const [keep, ...rest] = waiting;
-    const deploys = waiting.flatMap(stepDeploys);
+    // A change counts once, even when an import brought back a step a fold had retired.
+    const seen = new Set<string>();
+    const deploys = waiting.flatMap(stepDeploys).filter((deploy) => {
+      const keys = [deploy.taskId.toUpperCase(), deployStepCode(deploy.taskId)];
+      if (keys.some((key) => seen.has(key))) return false;
+      keys.forEach((key) => seen.add(key));
+      return true;
+    });
     Object.assign(keep, deployWords(deploys), { deploys });
     const gone = new Set(rest);
     board.steps = board.steps.filter((step) => !gone.has(step));

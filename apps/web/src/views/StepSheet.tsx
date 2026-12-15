@@ -67,7 +67,8 @@ export function StepSheet({
               <SheetBack />
               <Mark brand={brand} size="md" fallback={project?.title ?? code} />
               <span className="t-label">
-                {project?.title ?? ""} · {code}
+                {project?.title ?? ""}
+                {shownCode(code) ? ` · ${code}` : ""}
               </span>
             </span>
             <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">

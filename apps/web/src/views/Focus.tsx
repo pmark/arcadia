@@ -883,11 +883,11 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
 }
 
 /**
- * A step code worth showing: a short human one like PPN-3. Machine codes
- * (DEPLOY-9CD0DA9035) stay in the accessible name and the address, not on screen.
+ * A step code worth showing: any but the loop's own machine codes
+ * (DEPLOY-9CD0DA9035), which stay in the accessible name and the address.
  */
 export function shownCode(code: string): boolean {
-  return /^[A-Za-z]{1,6}-\d{1,4}$/.test(code);
+  return !/^DEPLOY-/i.test(code);
 }
 
 export function codeWord(code: string): string {

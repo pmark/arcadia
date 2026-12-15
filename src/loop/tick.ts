@@ -515,8 +515,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     let deployLine = "";
     if (ship) {
       try {
-        const { step } = addDeployStep(store.stateDir, project, task, ship, prs, at);
-        deployLine = `${deployCardLine(ship, prs.length > 0, step.code)}\n`;
+        addDeployStep(store.stateDir, project, task, ship, prs, at);
+        deployLine = `${deployCardLine(ship, prs.length > 0)}\n`;
       } catch (error) {
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
       }

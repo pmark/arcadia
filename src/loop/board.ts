@@ -407,8 +407,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
-    // A deploy step's changes are written by the loop, not the board file: an import never drops them.
-    if (old.deploys?.length && !step.deploys) kept.deploys = old.deploys;
+    // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
+    if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
     return kept;
   });

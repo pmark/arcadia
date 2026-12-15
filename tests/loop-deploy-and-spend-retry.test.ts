@@ -173,6 +173,17 @@ describe("one waiting deploy per project, not one per task", () => {
     const imported = { ...readBoard(state)!, steps: readBoard(state)!.steps.map(({ deploys: _drop, ...step }) => step) };
     const merged = mergeBoard(readBoard(state), imported).board;
     expect(merged.steps[0].deploys).toHaveLength(2);
+
+    // A file written before the second change joined: its stale words don't win, and a retired step brought back is counted once.
+    const stale = { ...imported, steps: [
+      { ...imported.steps[0], title: "Deploy: Add the Library view", detail: "stale" },
+      { ...imported.steps[0], code: deployStepCode("task_bbb222"), title: "Deploy: Apply room themes", detail: "stale" }
+    ] };
+    const back = mergeBoard(readBoard(state), stale).board;
+    expect(back.steps[0].title).toBe("Deploy 2 merged changes");
+    foldDeploySteps(back);
+    expect(back.steps).toHaveLength(1);
+    expect(back.steps[0].deploys?.map((deploy) => deploy.taskId)).toEqual(["task_aaa111", "task_bbb222"]);
   });
 
   it("a deploy step the coordinator reworded stays on its own", () => {
