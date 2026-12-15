@@ -112,6 +112,27 @@ describe("what a park refuses", () => {
     expect(api.board().steps.find((s) => s.code === "A-2")?.doneAt).toBeFalsy();
   });
 
+  it("a let-go step marked done is done, not let go", () => {
+    const { api } = setup();
+    api.markBoardStep("A-2", { letGo: {} });
+    api.markBoardStep("A-2", { done: false });
+    const done = api.markBoardStep("A-2", { done: true });
+    expect(done).toMatchObject({ doneBy: "operator" });
+    expect(done.letGo).toBeUndefined();
+  });
+
+  it("taking back a let-go step whose pull requests merged keeps it open", () => {
+    const { api, state } = setup();
+    const board = readBoard(state)!;
+    Object.assign(board.steps.find((s) => s.code === "A-2")!, { live: { prs: [{ url: "https://github.com/o/r/pull/1", repo: "o/r", number: 1, title: null, state: "merged", checks: "none", mergedAt: "2026-12-15T10:00:00Z" }], readAt: "2026-12-15T11:00:00Z" } });
+    writeBoard(state, board);
+    api.markBoardStep("A-2", { letGo: {} });
+    expect(api.markBoardStep("A-2", { done: false }).keepOpen).toBe(true);
+    // One whose work never landed can still be marked done by a later merge.
+    api.markBoardStep("A-3", { letGo: {} });
+    expect(api.markBoardStep("A-3", { done: false }).keepOpen).toBeUndefined();
+  });
+
   it("letting go of a step that's already done", () => {
     const { api } = setup();
     api.markBoardStep("A-1", { done: true });

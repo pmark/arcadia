@@ -48,6 +48,7 @@ import {
   mergeBoard,
   parseBoard,
   prepareStepTask,
+  prsLanded,
   readBoard,
   readPrs,
   reviseStep,
@@ -996,9 +997,13 @@ export class LoopApi {
       step.doneAt = at;
       step.doneBy = "operator";
       delete step.keepOpen;
+      // Done by hand after being let go: it's done now, not let go.
+      delete step.letGo;
     } else if (patch.done === false) {
       // Taken back by hand: a refresh won't mark it done again from the same merged pull requests.
-      if (step.doneBy === "merged") step.keepOpen = true;
+      // That holds for a let-go step too, when its pull requests had already landed.
+      const landed = !!step.live?.prs.length && prsLanded(step.live.prs);
+      if (step.doneBy === "merged" || (step.doneBy === "let-go" && landed)) step.keepOpen = true;
       step.doneAt = null;
       step.doneBy = null;
       delete step.letGo;
