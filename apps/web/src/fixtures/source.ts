@@ -212,7 +212,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   }
 
   const parkFacts: ParkFacts<Omit<BoardStep, "task">> = {
-    done: (s) => !!s.doneAt || stepView(s).task?.status === "done",
+    done: (s) => {
+      const task = stepView(s).task;
+      return !!s.doneAt || (task?.status === "done" && task.pendingMerges.length === 0);
+    },
     busy: (s) => {
       const status = stepView(s).task?.status;
       return status === "running" || status === "needs-you";
@@ -796,6 +799,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const step = findStep(code);
       if (step.kind === "you") throw new OperatorError("invalid", `${step.code} is yours to do; only agent steps launch.`);
       if (step.doneAt) throw new OperatorError("conflict", `${step.code} is marked done.`);
+      if (step.parked) throw new OperatorError("conflict", `${step.code} is on the back burner. Bring it back first.`);
       const p = get(step.project);
       let task = step.taskId ? p.tasks.find((t) => t.id === step.taskId) : undefined;
       if (task && task.status !== "ready" && task.status !== "skipped" && task.status !== "failed") {
@@ -930,7 +934,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     markStep: (code, patch) => {
       const step = findStep(code);
       if (patch.park) {
-        const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined);
+        const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
         for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
       } else if (patch.park === null) bringBack(step);

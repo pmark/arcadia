@@ -356,7 +356,7 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
             )
           )}
         </span>
-        {!card && <StepAction step={step} board={board} large />}
+        {!card && !step.parked && <StepAction step={step} board={board} large />}
       </footer>
       {error && (
         <p className="t-small" role="alert">

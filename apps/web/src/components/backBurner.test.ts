@@ -54,6 +54,9 @@ describe("the back burner on the board", () => {
     expect(monday.on.getDate()).toBe(21);
     expect(monday.label).toBe("Mon 21");
     expect(month.on.getMonth()).toBe(0);
+    // A month from Jan 31 is the last day of February, not March 3.
+    const [, short] = dateChoices(new Date(2027, 0, 31, 9, 0));
+    expect([short.on.getMonth(), short.on.getDate()]).toEqual([1, 28]);
     const ppn1 = full.steps.find((s) => s.code === "PPN-1")!;
     expect(afterChoices(ppn1, full).every((s) => s.project === "ppn" && s.code !== "PPN-1" && !s.parked)).toBe(true);
     expect(groupMates(ppn1, full).every((s) => s.group === ppn1.group)).toBe(true);

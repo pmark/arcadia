@@ -82,7 +82,7 @@ export function projectQuiet<S extends ParkableStep>(project: string, steps: S[]
  * steps. Nothing is written until every step passes. A busy step can't be
  * parked: its card would be hidden while it still asks.
  */
-export function planPark<S extends ParkableStep & { group: string }>(step: S, wake: unknown, group: boolean, steps: S[], facts: ParkFacts<S>, task: ParkTask | undefined): { refusal: string } | { steps: S[] } {
+export function planPark<S extends ParkableStep & { group: string }>(step: S, wake: unknown, group: boolean, steps: S[], facts: ParkFacts<S>, task: ParkTask | undefined, now?: Date): { refusal: string } | { steps: S[] } {
   if (step.doneAt || facts.done(step)) return { refusal: `${step.code} is done; there's nothing to park.` };
   if (task?.status === "running") return { refusal: `${step.code} is running. Park it once its worker stops.` };
   if (task?.status === "needs-you") return { refusal: `${step.code} is waiting on your answer. Answer its card first.` };
@@ -90,9 +90,11 @@ export function planPark<S extends ParkableStep & { group: string }>(step: S, wa
   if (shape) return { refusal: shape };
   const parking = [step, ...(group ? groupMatesOf(step, steps, facts) : [])];
   const w = wake as ParkWake;
+  // A date already past would bring it back on the next look.
+  if (w.kind === "date" && now !== undefined && Date.parse(w.on) <= now.getTime()) return { refusal: "That date has passed; choose a later one." };
   if (w.kind === "after") {
-    const target = steps.find((s) => s.code.toUpperCase() === w.step.toUpperCase());
-    if (!target) return { refusal: `There's no step ${w.step} on the board to wait for.` };
+    const target = steps.find((s) => s.code.toUpperCase() === w.step.toUpperCase() && s.project === step.project);
+    if (!target) return { refusal: `There's no step ${w.step} in this project to wait for.` };
     if (parking.includes(target)) return { refusal: parking.length > 1 ? `${target.code} is in the group being parked; choose a step outside it.` : "A step can't wait on itself." };
     if (facts.done(target)) return { refusal: `${target.code} is already done; choose another way back.` };
     // Two parked steps waiting on each other would never come back.
@@ -102,12 +104,6 @@ export function planPark<S extends ParkableStep & { group: string }>(step: S, wa
     return { refusal: "Its project is already quiet, so it would come back at once. Choose another way back." };
   }
   return { steps: parking };
-}
-
-/** The single-step check, for callers without group or live facts. */
-export function parkRefusal<S extends ParkableStep & { group: string }>(step: S, wake: unknown, steps: S[], task: ParkTask | undefined, facts: ParkFacts<S> = { done: (s) => !!s.doneAt, busy: () => false }): string | null {
-  const plan = planPark(step, wake, false, steps, facts, task);
-  return "refusal" in plan ? plan.refusal : null;
 }
 
 /** Checks a wake's shape (it comes from a request body). Returns the reason it's wrong, or null. */

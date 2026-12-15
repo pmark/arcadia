@@ -957,7 +957,7 @@ export class LoopApi {
         const status = this.boardTaskOf(s)?.status;
         return status === "running" || status === "needs-you";
       };
-      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step));
+      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
       if ("refusal" in plan) throw new Error(plan.refusal);
       // One write for the whole group: every step passed before any is parked.
       for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
@@ -965,7 +965,7 @@ export class LoopApi {
       bringBack(step);
     }
     if (patch.letGo) {
-      if (step.doneAt) throw new Error(`${step.code} is already done; there's nothing to let go.`);
+      if (this.boardStepDone(step)) throw new Error(`${step.code} is already done; there's nothing to let go.`);
       const status = this.boardTaskOf(step)?.status;
       if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
       letGo(step, patch.letGo.why, at);

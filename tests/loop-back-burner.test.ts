@@ -100,6 +100,12 @@ describe("what a park refuses", () => {
     expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "room" } } })).toThrow(/already quiet/);
   });
 
+  it("a date already past, or a step in another project", () => {
+    const { api } = setup();
+    expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "date", on: "2026-12-14T08:00:00Z" } } })).toThrow(/date has passed/);
+    expect(() => api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "T-1" } } })).toThrow(/no step T-1 in this project/);
+  });
+
   it("letting go of a step that's already done", () => {
     const { api } = setup();
     api.markBoardStep("A-1", { done: true });
@@ -134,13 +140,13 @@ describe("coming back by itself", () => {
   it("after the step it waits for is done, removed or let go", () => {
     const { api } = setup();
     api.markBoardStep("A-2", { park: { wake: { kind: "after", step: "A-1" } } });
-    api.markBoardStep("A-3", { park: { wake: { kind: "after", step: "T-1" } } });
+    api.markBoardStep("T-2", { park: { wake: { kind: "after", step: "T-1" } } });
     api.markBoardStep("A-1", { done: true });
     const view = api.board();
     expect(view.steps.find((s) => s.code === "A-2")?.cameBack?.why).toBe("A-1 is done.");
-    expect(view.steps.find((s) => s.code === "A-3")?.parked).toBeTruthy();
+    expect(view.steps.find((s) => s.code === "T-2")?.parked).toBeTruthy();
     api.markBoardStep("T-1", { letGo: {} });
-    expect(api.board().steps.find((s) => s.code === "A-3")?.cameBack?.why).toBe("T-1 was let go.");
+    expect(api.board().steps.find((s) => s.code === "T-2")?.cameBack?.why).toBe("T-1 was let go.");
   });
 
   it("when its project goes quiet", () => {

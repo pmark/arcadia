@@ -224,8 +224,9 @@ export function dateChoices(now: Date): { label: string; on: Date }[] {
   const today = dayStart(now);
   const monday = new Date(today);
   monday.setDate(today.getDate() + (((8 - today.getDay()) % 7) || 7));
-  const month = new Date(today);
-  month.setMonth(today.getMonth() + 1);
+  // The same day next month, or its last day when that month is shorter (Jan 31 gives Feb 28).
+  const last = new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate();
+  const month = new Date(today.getFullYear(), today.getMonth() + 1, Math.min(today.getDate(), last));
   return [
     { label: `${monday.toLocaleDateString("en-US", { weekday: "short" })} ${monday.getDate()}`, on: monday },
     { label: "In a month", on: month }
