@@ -13,7 +13,7 @@ import { causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
-import { addDeployStep, deployCardLine, deployNote, deployStepCode } from "./deployStep.js";
+import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
@@ -514,10 +514,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const ship = deployNote(outcome.summary);
     let deployLine = "";
     if (ship) {
-      const code = deployStepCode(taskId);
       try {
-        addDeployStep(store.stateDir, project, task, ship, prs, at);
-        deployLine = `${deployCardLine(ship, prs.length > 0, code)}\n`;
+        const { step } = addDeployStep(store.stateDir, project, task, ship, prs, at);
+        deployLine = `${deployCardLine(ship, prs.length > 0, step.code)}\n`;
       } catch (error) {
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
       }

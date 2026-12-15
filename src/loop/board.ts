@@ -75,6 +75,19 @@ export interface BoardStep {
   live?: BoardStepLive | null;
   /** Earlier wordings, newest last, each kept when the coordinator rewrote the step (reviseStep). */
   revisions?: BoardStepRevision[];
+  /** Deploy steps: the merged changes this one deploy ships (src/loop/deployStep.ts), oldest first. */
+  deploys?: BoardDeploy[];
+}
+
+/** One finished task whose change ships only once deployed. */
+export interface BoardDeploy {
+  taskId: string;
+  /** The task's title. */
+  title: string;
+  /** What the worker said ships it: the command and environment. */
+  ship: string;
+  /** The task's pull requests. */
+  prs: string[];
 }
 
 /** A step's words before a rewrite, and who rewrote them and why. */

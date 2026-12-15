@@ -7,7 +7,7 @@
  * operator launches it (and Allows the exact command on its card) instead of
  * finding out later that nothing shipped.
  */
-import { BOARD_SCHEMA, readBoard, writeBoard, type BoardStep } from "./board.js";
+import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 const DEPLOY_NOTE = /merging (?:doesn['’]t|does not) deploy (?:this|it)[^:\n]*?;?\s*to ship it:\s*([^\n]+)/i;
@@ -32,36 +32,98 @@ export function deployCardLine(ship: string, merged: boolean, code: string): str
     : `This isn't deployed yet. Deploy step ${code} is on the Focus Board: launch it, and the worker runs only after you press Allow on the exact command (${ship}).`;
 }
 
+/** The board group deploy steps sit under. */
+export const DEPLOY_GROUP = "Deploys waiting";
+
+/** A deploy step nobody has launched or finished yet: new deploys for its project join it. */
+export function isWaitingDeploy(step: BoardStep): boolean {
+  return step.code.toUpperCase().startsWith("DEPLOY-") && step.group === DEPLOY_GROUP && !step.taskId && !step.doneAt;
+}
+
+/** The changes a deploy step ships. Steps written before `deploys` existed are read back from their own words. */
+export function stepDeploys(step: BoardStep): BoardDeploy[] {
+  if (step.deploys && step.deploys.length > 0) return step.deploys;
+  const ship = /exact command \((.*)\) and runs it only/s.exec(step.detail)?.[1] ?? /^Ran (.*) from the merged main branch/s.exec(step.acceptance?.[0] ?? "")?.[1] ?? "";
+  const prs = /Launch this once (.*) merges\./.exec(step.detail)?.[1]?.split(", ").filter((url) => url.startsWith("https://")) ?? [];
+  return [{ taskId: step.code, title: step.title.replace(/^Deploy: /, ""), ship, prs }];
+}
+
+/** A deploy step's words for the changes it ships: one change reads as before; several read as one deploy of all of them. */
+export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "detail" | "acceptance"> {
+  if (deploys.length === 1) {
+    const [only] = deploys;
+    const after = only.prs.length > 0 ? `once ${only.prs.join(", ")} merges` : "when you're ready";
+    return {
+      title: `Deploy: ${only.title}`.slice(0, 200),
+      detail: `“${only.title}” only takes effect once it is deployed, and merging doesn't deploy it. Launch this ${after}. The worker asks you on a card showing the exact command (${only.ship}) and runs it only when you press Allow.`,
+      acceptance: [
+        `Ran ${only.ship} from the merged main branch, after the operator's Allow on the card showing that exact command.`,
+        "The command's output shows the deploy succeeded; the outcome quotes its version or deployment id."
+      ]
+    };
+  }
+  const ships = [...new Set(deploys.map((deploy) => deploy.ship).filter((ship) => ship.length > 0))];
+  const changes = deploys.map((deploy) => `“${deploy.title}”`).join(", ");
+  return {
+    title: `Deploy ${deploys.length} merged changes`,
+    detail: `${deploys.length} changes only take effect once deployed, and merging doesn't deploy them: ${changes}. Launch this once their pull requests merge. One deploy ships them all: the worker runs the fewest of these commands that cover every change, each only after you press Allow on a card showing it: ${ships.join("; ")}.`.slice(0, 2000),
+    acceptance: [
+      `From the merged main branch, after the operator's Allow on a card showing each exact command, ran the fewest of these that ship every change: ${ships.join("; ")}.`.slice(0, 2000),
+      "The output shows the deploy succeeded; the outcome quotes its version or deployment id.",
+      `Every change listed is live: ${changes}.`.slice(0, 2000)
+    ]
+  };
+}
+
 /**
- * Puts the deploy step for a finished task on the Focus Board, making the
- * board (or the Project's place on it) if needed. Returns the step, or null
- * when the board already has it. Never launches anything.
+ * Folds a project's waiting deploy steps into one, the oldest, so the board
+ * shows one "Deploy N merged changes" step instead of one per task. Launched
+ * and finished deploy steps are left alone. Mutates the board; returns the
+ * codes it removed.
  */
-export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date): BoardStep | null {
+export function foldDeploySteps(board: BoardFile): string[] {
+  const removed: string[] = [];
+  for (const slug of new Set(board.steps.map((step) => step.project))) {
+    const waiting = board.steps.filter((step) => step.project === slug && isWaitingDeploy(step));
+    if (waiting.length < 2) continue;
+    const [keep, ...rest] = waiting;
+    const deploys = waiting.flatMap(stepDeploys);
+    Object.assign(keep, deployWords(deploys), { deploys });
+    const gone = new Set(rest);
+    board.steps = board.steps.filter((step) => !gone.has(step));
+    removed.push(...rest.map((step) => step.code));
+  }
+  return removed;
+}
+
+/**
+ * Puts a finished task's deploy on the Focus Board, making the board (or the
+ * Project's place on it) if needed. A Project has at most one waiting deploy
+ * step: a new change joins it rather than adding a row. Returns the step that
+ * carries it, and whether this call added it. Never launches anything.
+ */
+export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date): { step: BoardStep; added: boolean } {
   const at = now.toISOString();
   const board = readBoard(stateDir) ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: at };
   const code = deployStepCode(task.id);
-  if (board.steps.some((step) => step.code.toUpperCase() === code)) return null;
+  const already = board.steps.find((step) => step.code.toUpperCase() === code || (step.deploys ?? []).some((deploy) => deploy.taskId === task.id || deploy.taskId.toUpperCase() === code));
+  if (already) return { step: already, added: false };
   if (!board.projects.some((entry) => entry.slug === project.slug)) {
     board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
   }
-  const after = prs.length > 0 ? `once ${prs.join(", ")} merges` : "when you're ready";
-  const step: BoardStep = {
-    code,
-    project: project.slug,
-    group: "Deploys waiting",
-    kind: "agent",
-    title: `Deploy: ${task.title}`.slice(0, 200),
-    detail: `“${task.title}” only takes effect once it is deployed, and merging doesn't deploy it. Launch this ${after}. The worker asks you on a card showing the exact command (${ship}) and runs it only when you press Allow.`,
-    acceptance: [
-      `Ran ${ship} from the merged main branch, after the operator's Allow on the card showing that exact command.`,
-      "The command's output shows the deploy succeeded; the outcome quotes its version or deployment id."
-    ],
-    persona: "ellis",
-    taskId: null
-  };
-  board.steps.push(step);
+  foldDeploySteps(board);
+  const change: BoardDeploy = { taskId: task.id, title: task.title, ship, prs };
+  const waiting = board.steps.find((step) => step.project === project.slug && isWaitingDeploy(step));
+  let step: BoardStep;
+  if (waiting) {
+    const deploys = [...stepDeploys(waiting), change];
+    Object.assign(waiting, deployWords(deploys), { deploys });
+    step = waiting;
+  } else {
+    step = { code, project: project.slug, group: DEPLOY_GROUP, kind: "agent", ...deployWords([change]), persona: "ellis", taskId: null, deploys: [change] };
+    board.steps.push(step);
+  }
   board.updatedAt = at;
   writeBoard(stateDir, board);
-  return step;
+  return { step, added: true };
 }

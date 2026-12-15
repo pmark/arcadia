@@ -60,6 +60,7 @@ import {
   type BoardView,
   type PrReader
 } from "./board.js";
+import { foldDeploySteps } from "./deployStep.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
@@ -955,6 +956,8 @@ export class LoopApi {
     const board = readBoard(this.store.stateDir);
     if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");
     const report = applyRefresh(board, read, taskOf, this.clock());
+    // Boards written before deploys were folded had one step per task; fold them on the next refresh.
+    foldDeploySteps(board);
     writeBoard(this.store.stateDir, board);
     return report;
   }

@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { readBoard } from "../src/loop/board.js";
-import { deployNote, deployStepCode } from "../src/loop/deployStep.js";
+import { readBoard, writeBoard, BOARD_SCHEMA, type BoardFile, type BoardStep } from "../src/loop/board.js";
+import { addDeployStep, deployNote, deployStepCode, foldDeploySteps } from "../src/loop/deployStep.js";
 import { oneOffSpendUnknown, spendCheckWith } from "../src/loop/rails.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 import type { LaunchSpendResult } from "../src/spend/spendGuard.js";
@@ -144,5 +144,66 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     const card = api.listCards().find((item) => item.kind === "done")!;
     expect(card.title).toBe("Ready to merge: Sync the Pushover worker's observability settings");
     expect(readBoard(state)).toBeNull();
+  });
+});
+
+describe("one waiting deploy per project, not one per task", () => {
+  const project = { slug: "arcadia", title: "Arcadia" } as Parameters<typeof addDeployStep>[1];
+  const task = (id: string, title: string) => ({ id, title }) as Parameters<typeof addDeployStep>[2];
+  const at = new Date("2026-12-14T18:00:00Z");
+
+  it("a second change joins the waiting deploy step instead of adding a row", () => {
+    const state = tempDir();
+    const first = addDeployStep(state, project, task("task_aaa111", "Add the Library view"), "restart the operator app", ["https://github.com/pmark/arcadia/pull/1"], at);
+    const second = addDeployStep(state, project, task("task_bbb222", "Apply room themes"), "restart the operator app", [], at);
+    const again = addDeployStep(state, project, task("task_bbb222", "Apply room themes"), "restart the operator app", [], at);
+    expect(first.added && second.added).toBe(true);
+    expect(again.added).toBe(false);
+    expect(second.step.code).toBe(deployStepCode("task_aaa111"));
+    const steps = readBoard(state)!.steps;
+    expect(steps).toHaveLength(1);
+    expect(steps[0].title).toBe("Deploy 2 merged changes");
+    expect(steps[0].detail).toContain("“Add the Library view”, “Apply room themes”");
+    // The same command is named once.
+    expect(steps[0].acceptance?.[0].match(/restart the operator app/g)).toHaveLength(1);
+    expect(steps[0].deploys?.map((deploy) => deploy.taskId)).toEqual(["task_aaa111", "task_bbb222"]);
+  });
+
+  it("a launched deploy step stays as it is; the next change starts a new one", () => {
+    const state = tempDir();
+    addDeployStep(state, project, task("task_aaa111", "Add the Library view"), "restart the operator app", [], at);
+    const board = readBoard(state)!;
+    board.steps[0].taskId = "task_deploy1";
+    writeBoard(state, board);
+    addDeployStep(state, project, task("task_bbb222", "Apply room themes"), "restart the operator app", [], at);
+    const steps = readBoard(state)!.steps;
+    expect(steps.map((step) => step.title)).toEqual(["Deploy: Add the Library view", "Deploy: Apply room themes"]);
+  });
+
+  it("folds steps written one per task, reading their changes back from their words", () => {
+    const old = (code: string, title: string, ship: string, extra: Partial<BoardStep> = {}): BoardStep => ({
+      code, project: "arcadia", group: "Deploys waiting", kind: "agent", title: `Deploy: ${title}`, taskId: null,
+      detail: `“${title}” only takes effect once it is deployed, and merging doesn't deploy it. Launch this once https://github.com/pmark/arcadia/pull/9 merges. The worker asks you on a card showing the exact command (${ship}) and runs it only when you press Allow.`,
+      acceptance: [`Ran ${ship} from the merged main branch, after the operator's Allow on the card showing that exact command.`], ...extra
+    });
+    const board: BoardFile = {
+      schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, updatedAt: null,
+      projects: [{ slug: "arcadia", title: "Arcadia", goal: "", stand: [] }],
+      steps: [
+        old("DEPLOY-AAA", "Add the Library view", "pnpm --dir apps/web build"),
+        { code: "AR-1", project: "arcadia", group: "Next", kind: "agent", title: "Something else", detail: "" },
+        old("DEPLOY-BBB", "Apply room themes", "restart the operator app"),
+        old("DEPLOY-CCC", "Revise a draft plan", "restart the operator app", { doneAt: "2026-12-13T00:00:00Z" })
+      ]
+    };
+    expect(foldDeploySteps(board)).toEqual(["DEPLOY-BBB"]);
+    expect(board.steps.map((step) => step.code)).toEqual(["DEPLOY-AAA", "AR-1", "DEPLOY-CCC"]);
+    const kept = board.steps[0];
+    expect(kept.title).toBe("Deploy 2 merged changes");
+    expect(kept.deploys).toEqual([
+      { taskId: "DEPLOY-AAA", title: "Add the Library view", ship: "pnpm --dir apps/web build", prs: ["https://github.com/pmark/arcadia/pull/9"] },
+      { taskId: "DEPLOY-BBB", title: "Apply room themes", ship: "restart the operator app", prs: ["https://github.com/pmark/arcadia/pull/9"] }
+    ]);
+    expect(foldDeploySteps(board)).toEqual([]);
   });
 });

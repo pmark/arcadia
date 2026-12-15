@@ -472,7 +472,7 @@ function Stage({
   const label = chosen ? "In focus" : "Do this next";
   const nextButton = pick && !(stage.kind === "step" && stage.step.code === pick.code) && (
     <a className="btn btn-wrap" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
-      Next: {pick.code} {pick.title}
+      Next: {codeWord(pick.code)}{pick.title}
     </a>
   );
   const foot = (
@@ -550,7 +550,7 @@ function Stage({
               </Clamp>
             )}
             <span className="row-tight" style={{ flexWrap: "wrap" }}>
-              <span className="t-label step-code">{step.code}</span>
+              {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
               <KindTag step={step} />
               <span className="t-small">{card ? "Waiting for your answer." : latestLine(step, board, people)}</span>
             </span>
@@ -856,18 +856,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
             </details>
           )}
           {groups.map((group) => (
-            <div key={group} className="stack" style={{ gap: "var(--space-gap-tight)" }}>
-              <h3 className="t-label" style={{ margin: 0 }}>
-                {group}
-              </h3>
-              <ol className="steps">
-                {live
-                  .filter((s) => s.group === group)
-                  .map((s) => (
-                    <StepRow key={s.code} step={s} board={board} people={people} focused={s.code === focused} />
-                  ))}
-              </ol>
-            </div>
+            <StepGroup key={group} group={group} steps={live.filter((s) => s.group === group)} board={board} people={people} focused={focused} />
           ))}
           {done.length > 0 && (
             <details className="done-list">
@@ -879,7 +868,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
                   <li key={s.code} className="done-line">
                     <StepGlyph step={s} size="sm" />
                     <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${s.code}, ${s.title}, done`}>
-                      <span className="t-label step-code">{s.code}</span> {s.title}
+                      {shownCode(s.code) && <span className="t-label step-code">{s.code}</span>} {s.title}
                     </a>
                     <span className="t-small step-latest">{latestLine(s, board, people)}</span>
                   </li>
@@ -893,6 +882,52 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   );
 }
 
+/**
+ * A step code worth showing: a short human one like PPN-3. Machine codes
+ * (DEPLOY-9CD0DA9035) stay in the accessible name and the address, not on screen.
+ */
+export function shownCode(code: string): boolean {
+  return /^[A-Za-z]{1,6}-\d{1,4}$/.test(code);
+}
+
+function codeWord(code: string): string {
+  return shownCode(code) ? `${code} ` : "";
+}
+
+/** How many of a group's open steps show before "N more". */
+export const GROUP_SHOWN = 3;
+
+/** A group's open steps: the first few, then one "N more" line, so one busy group can't bury the board. */
+function StepGroup({ group, steps, board, people, focused }: { group: string; steps: BoardStep[]; board: Board; people: Persona[]; focused: string | null }) {
+  const [all, setAll] = useState(false);
+  // The step in focus, or one that needs the operator, is never folded away.
+  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || s.task?.status === "failed" || s.task?.status === "running";
+  const shown = all || steps.length <= GROUP_SHOWN + 1 ? steps : steps.filter((s, i) => i < GROUP_SHOWN || loud(s));
+  const hidden = steps.length - shown.length;
+  return (
+    <div className="stack" style={{ gap: "var(--space-gap-tight)" }}>
+      <h3 className="t-label" style={{ margin: 0 }}>
+        {group}
+        {steps.length > GROUP_SHOWN + 1 && (
+          <span className="count group-count" data-tone="quiet">
+            {steps.length}
+          </span>
+        )}
+      </h3>
+      <ol className="steps">
+        {shown.map((s) => (
+          <StepRow key={s.code} step={s} board={board} people={people} focused={s.code === focused} />
+        ))}
+      </ol>
+      {(hidden > 0 || all) && steps.length > GROUP_SHOWN + 1 && (
+        <button type="button" className="btn btn-quiet more-steps" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : `${hidden} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One step on one line: choosing the row puts it on the stage; its button still acts directly. */
 function StepRow({ step, board, people, focused }: { step: BoardStep; board: Board; people: Persona[]; focused: boolean }) {
   const { status, word } = boardStepStatus(step);
@@ -902,7 +937,7 @@ function StepRow({ step, board, people, focused }: { step: BoardStep; board: Boa
       <StepGlyph step={step} size="md" />
       <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${step.code}, ${step.title}, ${word}`}>
         <span className="step-line">
-          <span className="t-label step-code">{step.code}</span>
+          {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
           <KindTag step={step} />
           <span className="step-title">{step.title}</span>
           {loud && <span className="t-small step-word" data-status={status}>{word}</span>}
