@@ -36,8 +36,13 @@ skip acceptance, weaken approval gates, or equate file access with live executio
 ## Validate each change
 
 1. Run `node --import tsx scripts/check-agent-skills.ts` from the candidate root.
-   It validates all repository entrypoints and same-source discovery links;
-   the existing agent-guidance CI check also runs it.
+   It validates all repository entrypoints and same-source discovery links,
+   and the managed templates in `src/agentSetup/*.SKILL.md` (portable
+   frontmatter naming the file, plus the installer's managed marker); the
+   existing agent-guidance CI check also runs it. A managed template change
+   reaches an install only through `arcadia go-broker install`, which writes
+   `~/.codex/skills/<name>` and keeps the `~/.claude/skills/<name>` link that
+   Claude Code and OpenCode read; `go-broker status` reports a stale copy.
 2. Review required references/scripts and host-specific instructions. Validate
    any changed executable through its existing focused checks. A filesystem
    check cannot prove behavioral portability.

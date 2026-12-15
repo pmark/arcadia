@@ -3,11 +3,47 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
+/** Portable frontmatter problems of one SKILL.md (name must equal `name`). */
+function frontmatterProblems(label: string, name: string, content: string): string[] {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!frontmatter) return [`${label}: missing YAML frontmatter`];
+  const metadata = parse(frontmatter[1]);
+  const problems: string[] = [];
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64 || metadata?.name !== name) {
+    problems.push(`${label}: frontmatter name must match a portable directory name`);
+  }
+  if (typeof metadata?.description !== "string" || !metadata.description.trim() || metadata.description.length > 1024) {
+    problems.push(`${label}: description must contain 1–1024 characters`);
+  }
+  return problems;
+}
+
+/**
+ * Validate the managed personal-skill templates (`src/agentSetup/<name>.SKILL.md`)
+ * that `go-broker install` renders into `~/.codex/skills/<name>` and links from
+ * `~/.claude/skills/<name>` (Claude Code and OpenCode). Each must carry portable
+ * frontmatter naming its file and the installer's managed marker, so a template
+ * change never reaches an install the installer can't recognise as its own.
+ */
+export function inspectManagedSkillTemplates(root: string): string[] {
+  const directory = path.join(root, "src/agentSetup");
+  if (!existsSync(directory)) return [];
+  const problems: string[] = [];
+  for (const file of readdirSync(directory).filter((entry) => entry.endsWith(".SKILL.md")).sort()) {
+    const name = file.slice(0, -".SKILL.md".length);
+    const label = `src/agentSetup/${file}`;
+    const content = readFileSync(path.join(directory, file), "utf8");
+    problems.push(...frontmatterProblems(label, name, content));
+    if (!/<!-- ARCADIA_MANAGED_[A-Z_]*SKILL -->/.test(content)) problems.push(`${label}: missing the installer's managed marker`);
+  }
+  return problems;
+}
+
 /** Validate shared skill entrypoints and the Claude alias to that exact source. */
 export function inspectAgentSkills(root: string): string[] {
-  const problems: string[] = [];
+  const problems: string[] = inspectManagedSkillTemplates(root);
   const shared = path.join(root, ".agents/skills");
-  if (!existsSync(shared)) return ["Missing .agents/skills directory"];
+  if (!existsSync(shared)) return [...problems, "Missing .agents/skills directory"];
   for (const name of readdirSync(shared).sort()) {
     const source = path.join(shared, name);
     if (!lstatSync(source).isDirectory()) {
@@ -17,15 +53,9 @@ export function inspectAgentSkills(root: string): string[] {
     const entrypoint = path.join(source, "SKILL.md");
     try {
       const content = readFileSync(entrypoint, "utf8");
-      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
-      if (!frontmatter) throw new Error("missing YAML frontmatter");
-      const metadata = parse(frontmatter[1]);
-      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64 || metadata?.name !== name) {
-        problems.push(`${name}: frontmatter name must match a portable directory name`);
-      }
-      if (typeof metadata?.description !== "string" || !metadata.description.trim() || metadata.description.length > 1024) {
-        problems.push(`${name}: description must contain 1–1024 characters`);
-      }
+      const found = frontmatterProblems(name, name, content);
+      if (found[0]?.endsWith("missing YAML frontmatter")) throw new Error("missing YAML frontmatter");
+      problems.push(...found);
       const alias = path.join(root, ".claude/skills", name);
       if (!lstatSync(alias).isSymbolicLink() || path.isAbsolute(readlinkSync(alias)) || realpathSync(alias) !== realpathSync(source)) {
         problems.push(`${name}: Claude discovery must link to the shared source`);

@@ -1,6 +1,6 @@
 ---
 name: arcadia-agent-ask
-description: Draft, edit, validate, or preview an Arcadia Agent Ask. Use when the user asks to add or change governed Project work, create or edit an Agent Ask file, submit an Agent Ask, amend a Plan or Action through Arcadia, or record a governed completion.
+description: Draft, edit, validate, or preview an Arcadia Agent Ask, and keep a Project's shared draft Design and draft Plan in step with the conversation. Use when the user asks to add or change governed Project work, create or edit an Agent Ask file, submit an Agent Ask, amend a Plan or Action through Arcadia, record a governed completion, or keep, resume or correct what this conversation decided for a Project's draft. Works the same in Codex, Claude Code and OpenCode.
 ---
 
 # Arcadia Agent Ask
@@ -46,6 +46,77 @@ entirely.
    `arcadia agent-ask preview --file <path>` against it.
 5. Report the proposal effects, refusals, and any operator decision it needs.
    Do not ask for permission merely to prepare or preview the Ask.
+
+## The Project's shared draft
+
+A Project has one shared draft: an evolving Design (choices, constraints,
+suggestions, artifacts, steps) that the Operator app shows live and that
+becomes a draft Plan once it has a step. Codex, Claude Code and OpenCode keep
+it with the same commands, run in the Project's checkout or any of its
+worktrees (the folder names the Project; `--project <slug>` otherwise).
+Keeping it is not an Agent Ask: it grants nothing, starts nothing and needs
+no Ask until the user asks for governed work.
+
+1. **Resume with the current state and the deltas only.** At the start of a
+   conversation that touches the Project's plans, read
+   `arcadia loop draft show --json` once. When you already know the revision
+   you last read (from earlier in this conversation or a handoff), read
+   `arcadia loop draft show --since <revision> --json` instead: the current
+   Design plus only the changes after it. Don't reread the whole history,
+   other Projects, session transcripts or chat logs, and don't poll.
+2. **Batch meaningful changes inside this conversation.** Note what the user
+   decides as you go, and send it together at a natural point (a decision
+   made, a correction given, a product saved, or the end of the exchange),
+   in your own short words, as one submit:
+
+   ```sh
+   arcadia loop draft submit --request-id <new id> --base <revision you last read> --by <claude|codex|opencode> --ops '<json list>'
+   ```
+
+   `--by` is the agent you are: `claude` in Claude Code, `codex` in Codex,
+   `opencode` in OpenCode. The ops are `{"op":"add","kind":"choice|constraint|suggestion|artifact|step","text":"…"}`,
+   `{"op":"edit","id":"itm_…","text":"…"}`, `{"op":"remove","id":"itm_…"}`
+   and `{"op":"title","text":"…"}`; when the text holds a single quote,
+   write the list to a temporary file outside the checkout and pass
+   `--ops-file <file>` instead of `--ops`. Retrying the same request id with
+   the same ops replays its receipt; new content needs a new id. Sync costs no
+   extra model call and no timer: you write the ops in a turn you are
+   already taking. Small talk, half-formed ideas and anything you merely
+   suggested and the user didn't take are not meaningful changes.
+3. **Preserve what the user made explicit.** Their explicit choices,
+   overrides and corrections go in as choices or constraints, or as edits of
+   the item they correct (never a duplicate add). A product they
+   intentionally saved goes in as an artifact with its `ref` (a repo-relative
+   path, an https URL, `asset:<project>/<key>` or a record id) and, when it
+   has one, its exact `refRevision` (a commit, or the revision `arcadia
+   report deliver` printed). Never remove or overwrite an item someone else
+   wrote unless the user asks; a conflicting value is kept beside the other
+   one, and the receipt says so.
+4. **Keep private things private.** A brainstorm the user calls private, or
+   anything they ask you not to keep, is never submitted (`--private` only
+   checks a turn and stores nothing). Never paste the conversation or a
+   transcript into an item, and never set `source`: that pointer is the
+   Operator app's own.
+5. **Say what happened in ordinary words.** "I kept the two choices in
+   Number Trek's draft." Give the revision, item ids or receipt only when the
+   user asks or a revision detail matters. Claim a change reached the shared
+   draft only when the command printed a receipt with a revision (or
+   `unchanged`, `replayed`). If `arcadia` isn't installed here, the folder
+   isn't a registered Project, the host denies the workspace write, or the
+   command refuses (capture not turned on or turned off, a stale base, an
+   invalid op; it prints the reason and exits non-zero), say plainly that it
+   was not kept, quote the reason, and say what remains local (only this
+   conversation, or a file in this checkout). Never imply the Operator app,
+   another agent or the operator received it. On a stale base, read
+   `--since` again and resubmit with a new id.
+6. **Approval stays separate.** Only the operator turns capture on, in the
+   Operator app or in their own terminal (`arcadia loop draft consent
+   <project> agents on`); a coding agent can't consent for itself, and a
+   "yes" in this chat is not that consent. A draft, its readiness or its
+   draft Plan never approves, starts or launches anything. When the user
+   asks to make it governed work, draft an Agent Ask as above, or name the
+   explicit loop step (`propose`, `promote`, `plan … approved`) that stays
+   the operator's.
 
 ## Boundaries
 
