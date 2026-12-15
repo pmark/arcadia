@@ -34,7 +34,7 @@ export function ActiveWork({ projects, people, single = false }: { projects: Gro
                   {people.find((p) => p.id === task.persona)?.name ?? task.persona} · {WORK_HEADING[task.state]}
                   {task.startedAt && Number.isFinite(Date.parse(task.startedAt)) && ` · Started ${sinceClock(task.startedAt, now)}`}
                 </div>
-                {task.progress && <div className="t-small">{task.progress.done} of {task.progress.total} done {task.progress.now && `· ${task.progress.now}`}</div>}
+                {task.progress && task.progress.total > 0 && <div className="t-small">{task.progress.done} of {task.progress.total} done {task.progress.now && `· ${task.progress.now}`}</div>}
                 {task.pending.map((url) => <ExtLink key={url} url={url} />)}
               </div>
             </div>
