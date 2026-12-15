@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { activeTasks } from "../design/activeTasks.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { calmWords } from "./Focus.tsx";
+import { calmWords, hasFocusWork } from "./Focus.tsx";
 
 it("lists work across projects even when the board has no corresponding steps", async () => {
   const source = createFixtureSource();
@@ -17,6 +17,7 @@ it("lists work across projects even when the board has no corresponding steps", 
     p.activeTasks = activeTasks([{ ...project.tasks[0], status: "running", activeAt: new Date().toISOString(), id: "shared", title: "Check " + p.slug }]);
     p.counts.running = 1;
   }
+  expect(hasFocusWork({ ...board, steps: [] }, { ...portfolio, projects })).toBe(true);
   expect(calmWords({ ...board, steps: [] }, null, { ...portfolio, projects }).line).toContain("2 working on 2 projects");
   const html = renderToStaticMarkup(createElement(ActiveWork, { projects, people: [] }));
   expect(html).toContain("2 running");
@@ -37,4 +38,16 @@ it("separates pending PRs from running tasks and drops settled or withdrawn rows
   expect(render(items)).toContain("1 awaiting merge");
   expect(render(items)).toContain(url);
   expect(render([])).toBe("");
+});
+
+it("never calls a stalled worker idle, even before a board import", async () => {
+  const s = createFixtureSource();
+  const board = { ...await s.board(), steps: [] };
+  const portfolio = await s.portfolio();
+  const project = portfolio.projects[0];
+  const stuck = project.activeTasks?.filter((task) => task.state === "stuck");
+  const onlyStuck = { ...portfolio, projects: [{ ...project, activeTasks: stuck }] };
+  expect(hasFocusWork(board, onlyStuck)).toBe(true);
+  expect(calmWords(board, null, onlyStuck).line).toBe("1 worker is stuck.");
+  expect(hasFocusWork(board, { ...portfolio, projects: [] })).toBe(false);
 });
