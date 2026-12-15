@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { createLab, labOn } from "./lab.ts";
+import { ProjectDrafts } from "../../../src/loop/drafts.ts";
+import { LoopStore } from "../../../src/loop/store.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
@@ -297,7 +299,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab, drafts: new ProjectDrafts(new LoopStore(opts.stateDir)) }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
