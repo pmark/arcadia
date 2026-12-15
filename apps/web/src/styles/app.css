@@ -592,6 +592,9 @@ a {
 .fix-it .fix-it-action {
   justify-self: start;
 }
+.fix-it-answers {
+  flex-wrap: wrap;
+}
 .options {
   display: grid;
   gap: var(--space-gap-related);

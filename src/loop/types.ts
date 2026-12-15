@@ -391,7 +391,9 @@ export interface LoopProject {
 
 /**
  * fix-it: a broken setup (docs/design/fix-it-cards/README.md). It has no
- * options; only Arcadia closes it, and only when its check passes.
+ * options. Arcadia closes it when its check passes; the operator may also
+ * answer "fixed" (Arcadia checks again at once) or "check-wrong" (no card for
+ * that cause until the check next passes).
  */
 export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
 
@@ -423,6 +425,10 @@ export interface FixIt {
   output: string;
   firstSeenAt: string;
   checkedAt: string;
+  /** On a card raised again soon after the operator said it was fixed: when they said so. */
+  saidFixedAt?: string;
+  /** On a card the operator called a wrong check: when the check next passed, which ends its silence. */
+  passedAt?: string;
 }
 
 export interface CardOption {

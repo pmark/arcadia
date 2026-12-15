@@ -327,6 +327,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const card = cards.find((c) => c.id === cardId);
       if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
       if (card.answer) throw new OperatorError("conflict", "Card already answered");
+      if (card.kind === "fix-it") {
+        if (input.optionId !== "fixed" && input.optionId !== "check-wrong") throw new OperatorError("invalid", "A fix-it card takes fixed or check-wrong");
+        card.answer = { optionId: input.optionId, note: input.note ?? null, answeredAt: now(), by: "operator" };
+        return wait(card);
+      }
       const optionId = card.options.length ? input.optionId : null;
       if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
       card.answer = { optionId, note: input.note ?? null, answeredAt: now(), by: "operator" };

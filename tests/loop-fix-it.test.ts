@@ -104,11 +104,60 @@ describe("fix-it cards", () => {
     expect(again.filter((card) => card.answer === null)).toHaveLength(1);
   });
 
-  it("only Arcadia closes it: the operator can't answer it away", async () => {
+  it("takes only the operator's two answers: it's fixed, or the check is wrong", async () => {
     const { api, tick, fixIts } = setup();
     await tick([fail("ntfy", "no-topic")]);
     const [card] = fixIts();
     expect(() => api.answerCard(card.id, {})).toThrow(/closes itself when a ping goes through/);
+    expect(() => api.answerCard(card.id, { optionId: "retry" })).toThrow(/fixed or check-wrong/);
+    expect(api.answerCard(card.id, { optionId: "fixed" }).answer).toMatchObject({ by: "operator", optionId: "fixed" });
+  });
+
+  it("\"It's fixed\" closes it; a check that still fails says so on its new card", async () => {
+    const { api, tick, fixIts } = setup();
+    await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);
+    const [first] = fixIts();
+    api.answerCard(first.id, { optionId: "fixed" });
+    expect(api.listCards({ open: true })).toEqual([]);
+    await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);
+    const open = api.listCards({ open: true });
+    expect(open).toHaveLength(1);
+    expect(open[0].fixIt!.saidFixedAt).toBe(fixIts().find((c) => c.id === first.id)!.answer!.answeredAt);
+    // Fixed for real: the check passes and Arcadia closes it.
+    await tick([pass("tailnet")]);
+    expect(api.listCards({ open: true })).toEqual([]);
+  });
+
+  it("\"This check is wrong\" keeps it quiet for that cause until the check next passes", async () => {
+    const { api, tick, fixIts } = setup();
+    const signedOut = fail("tailnet", "signed-out", { port: 443, bin: "tailscale" });
+    await tick([signedOut]);
+    const [card] = fixIts();
+    api.answerCard(card.id, { optionId: "check-wrong", note: "Tailscale is running and connected" });
+    await tick([signedOut]);
+    await tick([signedOut]);
+    expect(fixIts()).toHaveLength(1);
+    expect(fixIts()[0].answer).toMatchObject({ by: "operator", optionId: "check-wrong", note: "Tailscale is running and connected" });
+    // Another way of breaking is news: it raises a card.
+    await tick([fail("tailnet", "not-serving", { port: 443, bin: "tailscale" })]);
+    expect(api.listCards({ open: true })).toHaveLength(1);
+    await tick([pass("tailnet")]);
+    // A pass ends the silence: the same failure counts again.
+    await tick([signedOut]);
+    expect(api.listCards({ open: true }).map((c) => c.fixIt!.cause)).toEqual(["signed-out"]);
+  });
+
+  it("checks again at once when asked (recheckSetup)", async () => {
+    const { api, tick } = setup();
+    await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);
+    api.updatePortfolioSettings({ appUrl: "https://mac.tail1.ts.net" });
+    const status = JSON.stringify({ BackendState: "Running", Self: { DNSName: "mac.tail1.ts.net." }, CertDomains: ["mac.tail1.ts.net"] });
+    const serve = JSON.stringify({ Web: { "mac.tail1.ts.net:443": {} } });
+    // Claude and gh can't tell here (not installed); the tailnet is up and serving.
+    const run: Runner = async (_file, args) => (args[0] === "status" ? { code: 0, output: status } : args[0] === "serve" ? { code: 0, output: serve } : { code: null, output: "ENOENT" });
+    const sync = await api.recheckSetup(run);
+    expect(sync.closed).toHaveLength(1);
+    expect(api.listCards({ open: true })).toEqual([]);
   });
 
   it("pings at once, naming what broke", async () => {
@@ -121,7 +170,7 @@ describe("fix-it cards", () => {
 });
 
 describe("the setup checks", () => {
-  const runner = (answers: Record<string, { code: number | null; output: string }>): Runner => async (file, args) => answers[`${file} ${args.join(" ")}`] ?? { code: null, output: "ENOENT" };
+  const runner = (answers: Record<string, { code: number | null; output: string; stdout?: string }>): Runner => async (file, args) => answers[`${file} ${args.join(" ")}`] ?? { code: null, output: "ENOENT" };
 
   it("reads Claude and GitHub sign-in from their own status commands", async () => {
     expect(await checkClaude(runner({ "claude auth status": { code: 0, output: "Logged in" } }))).toEqual({ check: "claude-signin", ok: true });
@@ -159,10 +208,28 @@ describe("the setup checks", () => {
     const running = (certs: string[] | null) => ({ code: 0, output: JSON.stringify({ BackendState: "Running", Self: { DNSName: "mac.tail1.ts.net." }, CertDomains: certs }) });
     expect(await checkTailnet("http://127.0.0.1:3031", runner({}), "ts")).toBeNull();
     expect(await checkTailnet(null, runner({}), "ts")).toBeNull();
-    expect(await checkTailnet(url, runner({ "ts status --json": { code: 1, output: "Tailscale is stopped." } }), "ts")).toMatchObject({ ok: false, cause: "signed-out", port: 3031 });
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 1, output: "Tailscale is stopped." } }), "ts")).toMatchObject({ ok: false, cause: "stopped", port: 3031 });
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: JSON.stringify({ BackendState: "NeedsLogin" }) } }), "ts")).toMatchObject({ ok: false, cause: "signed-out" });
     expect(await checkTailnet(url, runner({ "ts status --json": running(null), "ts serve status --json": { code: 0, output: "{}" } }), "ts")).toMatchObject({ ok: false, cause: "https-off" });
     expect(await checkTailnet(url, runner({ "ts status --json": running(["mac.tail1.ts.net"]), "ts serve status --json": { code: 0, output: "{}" } }), "ts")).toMatchObject({ ok: false, cause: "not-serving", bin: "ts" });
     const serving = { code: 0, output: JSON.stringify({ Web: { "mac.tail1.ts.net:3031": { Handlers: { "/": { Proxy: "http://127.0.0.1:3031" } } } } }) };
     expect(await checkTailnet(url, runner({ "ts status --json": running(["mac.tail1.ts.net"]), "ts serve status --json": serving }), "ts")).toEqual({ check: "tailnet", ok: true });
+  });
+
+  it("never calls a running, connected tailnet signed out (the operator's false card, 2026-12-15)", async () => {
+    const url = "https://mac.tail1.ts.net:3031";
+    const json = JSON.stringify({ BackendState: "Running", Self: { DNSName: "mac.tail1.ts.net." }, CertDomains: ["mac.tail1.ts.net"] });
+    const serving = JSON.stringify({ Web: { "mac.tail1.ts.net:3031": {} } });
+    // A warning on stderr beside good JSON on stdout: the old check parsed both together and failed.
+    const warned = { code: 0, output: `${json}\nWarning: client version "1.78.1" != tailscaled server version "1.80.0"`, stdout: json };
+    expect(await checkTailnet(url, runner({ "ts status --json": warned, "ts serve status --json": { code: 0, output: serving, stdout: serving } }), "ts")).toEqual({ check: "tailnet", ok: true });
+    // A stray line before the JSON from a runner that has no stdout of its own.
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: `note: something\n${json}` }, "ts serve status --json": { code: 0, output: serving } }), "ts")).toEqual({ check: "tailnet", ok: true });
+    // Timed out, or the CLI couldn't reach Tailscale from a background job: it can't tell, so no card.
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: null, output: "Command failed: timed out" } }), "ts")).toMatchObject({ ok: null });
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 1, output: "failed to connect to local tailscaled; it doesn't appear to be running" } }), "ts")).toMatchObject({ ok: null });
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: JSON.stringify({ BackendState: "Starting" }) } }), "ts")).toMatchObject({ ok: null });
+    // An unreadable serve answer can't tell either: it never claims HTTPS is off.
+    expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: json }, "ts serve status --json": { code: 0, output: "garbled" } }), "ts")).toMatchObject({ ok: null });
   });
 });

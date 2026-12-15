@@ -120,6 +120,21 @@ describe("loop source", () => {
     await expect(source.promoteProposal("ppn", "p-intake-v2")).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("takes a fix-it card's two answers, and checks again at once on \"It's fixed\"", async () => {
+    const loop = fakeLoop(repo);
+    const fix = { ...loop.cards[0], id: "card-fixit", kind: "fix-it" as const, questionKey: "fixit:tailnet", options: [], recommended: null, answer: null };
+    loop.cards.push(fix);
+    let rechecks = 0;
+    loop.recheckSetup = async () => {
+      rechecks += 1;
+    };
+    const source = createLoopSource(loop, { conversationsDir: convDir });
+    await expect(source.answerCard("card-fixit", { optionId: "retry" })).rejects.toMatchObject({ code: "invalid" });
+    const card = await source.answerCard("card-fixit", { optionId: "fixed" });
+    expect(card.answer?.optionId).toBe("fixed");
+    expect(rechecks).toBe(1);
+  });
+
   it("brings every draft back as one Start it? ask (Zen §3.1), and a draft stands when the ask can't be raised", async () => {
     const loop = fakeLoop(repo);
     const asked: string[] = [];
