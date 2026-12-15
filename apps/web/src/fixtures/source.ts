@@ -954,7 +954,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
       }
-      if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined });
+      if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined, letGo: undefined });
       else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
       return wait(stepView(step));
     },
