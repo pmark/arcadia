@@ -97,23 +97,3 @@ export const FULL_SCOPE: boolean = typeof window !== "undefined" && !ZEN && full
 
 /** Ideas (proposals) show everywhere but in Zen Mode, which keeps to the work at hand. Read once per page load. */
 export const IDEAS: boolean = !ZEN;
-
-/**
- * Velocity (docs/design/velocity/README.md): off by default. `?velocity=1`
- * shows the Project's Velocity tab and the portfolio home's Velocity row for
- * this browser and remembers it; `?velocity=0` hides them again. The places
- * themselves (#/velocity, #/p/<slug>/velocity) open from a link either way.
- */
-export function velocityOn(): boolean {
-  try {
-    const flag = new URLSearchParams(window.location.search).get("velocity");
-    if (flag === "1") localStorage.setItem("arcadia.velocity", "1");
-    if (flag === "0") localStorage.removeItem("arcadia.velocity");
-    return localStorage.getItem("arcadia.velocity") === "1";
-  } catch {
-    return new URLSearchParams(window.location.search).get("velocity") === "1";
-  }
-}
-
-/** Read once per page load. */
-export const VELOCITY: boolean = typeof window !== "undefined" && velocityOn();

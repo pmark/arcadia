@@ -15,7 +15,7 @@ import { newestFirst, outputsFromLinks, type LibraryItem, type LibraryView } fro
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { href, parse } from "../src/client/router.ts";
 import { fixtureLibrary } from "../src/client/library.ts";
-import { viewsFor } from "../src/views/Project.tsx";
+import { VIEWS } from "../src/views/Project.tsx";
 import { LibraryBody, LibraryRow, byDay } from "../src/views/Library.tsx";
 import { createOutputLedger } from "./library.ts";
 import { operatorAppHandler } from "./host.ts";
@@ -96,8 +96,7 @@ describe("each room lists all outputs newest first from the asset store", () => 
 
 describe("the Library in the room's Views menu", () => {
   it("is a view of every room, with its own address", () => {
-    expect(viewsFor(false)).toContain("library");
-    expect(viewsFor(true)).toContain("library");
+    expect(VIEWS).toContain("library");
     expect(parse("#/p/ppn/library")).toEqual({ name: "project", slug: "ppn", tab: "library", sheet: null });
     expect(href({ name: "project", slug: "ppn", tab: "library", sheet: null })).toBe("#/p/ppn/library");
   });
