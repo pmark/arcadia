@@ -21,8 +21,10 @@ import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
 import { harnessById } from "./harness/index.js";
+import { usageResetAt } from "./harness/limits.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
+import type { AgentRouter } from "./agents.js";
 import { notesDirOf } from "./notes.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
@@ -89,6 +91,8 @@ export interface CliLauncherOptions {
    * policy; a run whose guard isn't in effect is refused.
    */
   harness?: HarnessAdapter;
+  /** Picks the harness for each worker from the operator's setting (agents.ts); `harness` is then only the default. */
+  agents?: AgentRouter;
   /**
    * A custom agent command instead of a harness; the brief arrives on stdin.
    * It gets no flags added and no guard, asks, notes or resume. The CLI only
@@ -112,13 +116,24 @@ export interface CliLauncherOptions {
 export class CliWorkerLauncher implements WorkerLauncher {
   readonly name = "cli";
   readonly harness: HarnessAdapter;
+  readonly agents?: AgentRouter;
   private readonly identityEnv: Record<string, string>;
 
   constructor(private readonly options: CliLauncherOptions) {
     this.harness = options.harness ?? claudeHarness;
-    const identity = options.identity === undefined ? { agent: this.harness.identityAgent, tier: "heavy" } : options.identity;
+    this.agents = options.agents;
     // Resolved up front: an unknown identity refuses the launcher instead of falling back to the operator's.
-    this.identityEnv = identity ? agentIdentityEnvironment(resolveAgentIdentity(identity.agent, identity.tier)) : {};
+    this.identityEnv = this.identityFor(this.harness);
+  }
+
+  private identityFor(harness: HarnessAdapter): Record<string, string> {
+    const identity = this.options.identity === undefined ? { agent: harness.identityAgent, tier: "heavy" } : this.options.identity;
+    return identity ? agentIdentityEnvironment(resolveAgentIdentity(identity.agent, identity.tier)) : {};
+  }
+
+  agentOf(handle: WorkerHandle): string | null {
+    const dir = path.join(this.options.runsDir, handle.id);
+    return this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id) || !existsSync(dir) ? null : this.harnessOf(dir).id;
   }
 
   /** The provider the spend guard checks for these workers. */
@@ -138,14 +153,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
   /** The folder a running worker takes the operator's notes from (notes.ts), or null when it can't take notes. */
   notesDir(handle: WorkerHandle): string | null {
-    if (this.options.command || !this.harness.capabilities.notes || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id) || !this.harnessOf(path.join(this.options.runsDir, handle.id)).capabilities.notes) return null;
     const dir = notesDirOf(path.join(this.options.runsDir, handle.id));
     return existsSync(dir) ? dir : null;
   }
 
   /** The folder a worker's permission questions are written to (permit.ts), or null when it has none. */
   asksDir(handle: WorkerHandle): string | null {
-    if (this.options.command || !this.harness.capabilities.asks || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id) || !this.harnessOf(path.join(this.options.runsDir, handle.id)).capabilities.asks) return null;
     const dir = asksDirOf(path.join(this.options.runsDir, handle.id));
     return existsSync(dir) ? dir : null;
   }
@@ -166,8 +181,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
   canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {
     if (this.options.command) return "This host runs a custom worker command, which can't resume a session.";
-    if (!this.harness.capabilities.resume) return `${this.harness.label} workers can't resume a session.`;
-    if (resume.workerId && /^[A-Za-z0-9_-]+$/.test(resume.workerId) && existsSync(path.join(this.options.runsDir, resume.workerId))) {
+    const ranOn = harnessById(this.agentOf({ id: resume.workerId ?? "" }) ?? this.harness.id);
+    if (!ranOn.capabilities.resume) return `${ranOn.label} workers can't resume a session.`;
+    if (!this.agents && resume.workerId && /^[A-Za-z0-9_-]+$/.test(resume.workerId) && existsSync(path.join(this.options.runsDir, resume.workerId))) {
       // A session belongs to the harness that ran it.
       const earlier = this.harnessOf(path.join(this.options.runsDir, resume.workerId));
       if (earlier.id !== this.harness.id) return `That session ran on ${earlier.label}, and this host runs ${this.harness.label} workers.`;
@@ -190,8 +206,11 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const resume = request.resume;
     if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
     const base = this.options.env ?? process.env;
+    // A resumed session stays on the harness that ran it; a fresh worker runs on the one asked for.
+    const agent = (resume && this.agents ? this.agentOf({ id: resume.workerId ?? "" }) : null) ?? request.agent;
+    const harness = agent ? harnessById(agent) : this.harness;
     if (!this.options.command) {
-      const refusal = this.harness.preflight(base);
+      const refusal = harness.preflight(base);
       if (refusal) throw new Error(refusal);
       if (resume) {
         const why = this.canResume(resume);
@@ -205,14 +224,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
       if (!resumeCwd) throw new Error("The earlier worker's folder is gone, so its session can't be resumed.");
     }
     // The launcher pins a fresh session id when the harness takes one; otherwise the harness names it (sessionOf).
-    const sessionId = this.options.command ? null : (resume?.sessionId ?? (this.harness.pinsSessionId ? randomUUID() : null));
+    const sessionId = this.options.command ? null : (resume?.sessionId ?? (harness.pinsSessionId ? randomUUID() : null));
     const id = newId("wrk");
     const dir = path.join(this.options.runsDir, id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(this.options.command ? {} : { harness: this.harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(this.options.command ? {} : { harness: harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
@@ -241,7 +260,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (this.options.command) {
       argv = this.options.command;
     } else {
-      const launch = this.harness.launch({
+      const launch = harness.launch({
         runDir: dir,
         cwd,
         allowTools: cleanAllowTools(request.task.allowTools),
@@ -252,13 +271,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
         nodePath: process.execPath
       });
       // Every harness runs under the worker policy, or not at all.
-      if (!launch.guard) throw new Error(`${this.harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
+      if (!launch.guard) throw new Error(`${harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
       argv = launch.argv;
     }
     const quoted = argv.map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
-    const env = { ...base, ...this.identityEnv, ...pictures };
+    const identityEnv = harness.id === this.harness.id ? this.identityEnv : this.identityFor(harness);
+    const env = { ...base, ...identityEnv, ...pictures };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
       env,
@@ -361,6 +381,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
     const outcome = parseWorkerOutcome(this.options.command ? output : this.harnessOf(dir).outcomeText(dir));
     if (outcome) return outcome.artifacts ? { ...outcome, artifactsDir: path.join(dir, "artifacts") } : outcome;
+    // Only with the picker: without it nothing would keep the next retry off the same spent agent.
+    const ranOn = this.agents && !this.options.command ? this.harnessOf(dir) : null;
+    const limit = ranOn?.usageLimitMessage?.(dir) ?? null;
+    if (ranOn && limit) {
+      return { kind: "failed", summary: `${ranOn.label} ran out of usage: ${limit.slice(0, 300)}`, retryable: true, usageLimited: { agent: ranOn.id, until: usageResetAt(limit, statSync(exitFile).mtime).toISOString() } };
+    }
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
   }

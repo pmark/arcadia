@@ -605,6 +605,20 @@ function readCodexRateLimitTelemetry(now: Date): ProviderTelemetry | null {
   return read.ok ? read.telemetry : null;
 }
 
+/**
+ * Reads Codex's account limits and credits now and saves them where the spend
+ * guard looks (hostProbes.ts refuses a credits reading over a day old). Null,
+ * with the last reading left in place, when Codex didn't answer.
+ */
+export function refreshCodexUsage(now = new Date()): ProviderTelemetry | null {
+  const telemetry = readCodexRateLimitTelemetry(now);
+  if (!telemetry) return null;
+  const cache = readTelemetryCache();
+  cache.providers["codex-cli"] = telemetry;
+  writeTelemetryCache(cache);
+  return telemetry;
+}
+
 /** Why one live `account/rateLimits/read` produced no usable telemetry; named so a caller never judges a stale cache silently. */
 export interface CodexRateLimitReadFailure {
   kind: "timeout" | "exit" | "no_response" | "unparseable" | "no_rate_limits";

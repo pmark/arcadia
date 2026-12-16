@@ -102,8 +102,9 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
 `ARCADIA_WORKER_HARNESS`; default `claude`. `loop serve` takes no flag: the
 app's workers follow `ARCADIA_WORKER_HARNESS`. The spend-guard provider comes
 from the adapter, so `--provider` is no longer needed (kept as an override).
-Per-project and per-task harness choice in the Operator app comes later, on
-top of the same registry.
+The app's shared Settings (Coding agents, `src/loop/agents.ts`) picks the harness
+for each start; `docs/loop.md` has the rules. Per-project and per-task choice
+comes later, on top of the same registry.
 
 ## Adding a harness
 

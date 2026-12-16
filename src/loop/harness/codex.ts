@@ -19,6 +19,7 @@ import { parse as parseToml } from "smol-toml";
 import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
+import { saysUsageLimit } from "./limits.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 
@@ -297,6 +298,21 @@ export const codexHarness: HarnessAdapter = {
       try {
         const event = JSON.parse(line) as { type?: string; thread_id?: unknown };
         if (event.type === "thread.started" && typeof event.thread_id === "string" && THREAD_ID.test(event.thread_id)) return event.thread_id;
+      } catch {
+        // Not an event line.
+      }
+    }
+    return null;
+  },
+
+  usageLimitMessage(runDir: string): string | null {
+    // Only Codex's own error events count: a worker's messages and command output may talk about limits too.
+    for (const line of readHead(path.join(runDir, "out.log"), 64 * 1024 * 1024).split("\n")) {
+      if (!line.includes('"error"') && !line.includes("turn.failed")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; message?: unknown; error?: { message?: unknown } };
+        const message = event.type === "error" ? event.message : event.type === "turn.failed" ? event.error?.message : null;
+        if (typeof message === "string" && saysUsageLimit(message)) return message;
       } catch {
         // Not an event line.
       }

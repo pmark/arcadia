@@ -6,7 +6,7 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
-import { DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
+import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
 type Params = Record<string, string>;
@@ -73,7 +73,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord"], "shared");
+  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
@@ -95,6 +95,14 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     const n = object(raw.discord, "discord");
     only(n, ["enabled", "channel"], "discord");
     out.discord = { enabled: flag(n.enabled, "discord.enabled"), channel: text(n.channel, "discord.channel", true) };
+  }
+  if (raw.agents !== undefined) {
+    const n = object(raw.agents, "agents");
+    only(n, ["order", "split"], "agents");
+    if (!Array.isArray(n.order) || n.order.length > 20 || !n.order.every((id) => typeof id === "string" && id.length <= 50)) throw new OperatorError("invalid", "agents.order must be a list of coding agents");
+    const split = AGENT_SPLITS.find((item) => item === n.split);
+    if (!split) throw new OperatorError("invalid", `agents.split must be one of ${AGENT_SPLITS.join(", ")}`);
+    out.agents = { order: n.order as string[], split };
   }
   if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
   return JSON.parse(JSON.stringify(out)) as PortfolioSettingsPatch;

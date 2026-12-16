@@ -21,6 +21,7 @@ import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
 import type { TickDeps } from "../loop/tick.js";
+import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
@@ -154,12 +155,13 @@ function workspaceAssetsDir(): string | undefined {
 }
 
 /**
- * The worker launcher for a command: the harness asked for (--harness, then
- * ARCADIA_WORKER_HARNESS, else Claude Code), or a custom --worker shell
+ * The worker launcher for a command: the harness asked for with --harness;
+ * else each worker's coding agent by the operator's setting (agents.ts), which
+ * starts out as ARCADIA_WORKER_HARNESS or Claude Code; or a custom --worker shell
  * command, which has none of Arcadia's worker guard and so runs only with
  * ARCADIA_ALLOW_UNGUARDED_WORKER=1.
  */
-function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: string } = {}): CliWorkerLauncher {
+function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: string; provider?: string } = {}): CliWorkerLauncher {
   const runsDir = path.join(loopApi.store.stateDir, "runs");
   if (options.worker) {
     if (process.env[UNGUARDED_WORKER_ENV] !== "1") {
@@ -167,10 +169,12 @@ function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: 
     }
     return new CliWorkerLauncher({ runsDir, command: ["sh", "-c", options.worker] });
   }
-  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness) });
+  // A harness or provider named on the command line is the whole answer; otherwise the setting decides, worker by worker.
+  const agents = options.harness || options.provider ? undefined : new AgentRouter(loopApi.store);
+  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness), agents });
 }
 
-const HARNESS_HELP = `Coding-agent harness the workers run on: ${harnessIds().join(" or ")} (default: $${WORKER_HARNESS_ENV}, else claude)`;
+const HARNESS_HELP = `Coding-agent harness the workers run on: ${harnessIds().join(" or ")} (default: the app's Coding agents setting, else $${WORKER_HARNESS_ENV}, else claude)`;
 const PROVIDER_HELP = "Provider the spend guard checks (default: the harness's own)";
 const WORKER_HELP = `Custom worker shell command, run without Arcadia's worker guard (needs ${UNGUARDED_WORKER_ENV}=1); the brief arrives on stdin`;
 
@@ -619,7 +623,7 @@ export function registerLoopCommands(program: Command): void {
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const launching = process.env[BOARD_LAUNCH_ENV] === "1";
-      // The app's workers run on ARCADIA_WORKER_HARNESS (default Claude Code); an unknown harness refuses to serve.
+      // The app's workers follow the Coding agents setting (default ARCADIA_WORKER_HARNESS, else Claude Code); an unknown harness refuses to serve.
       const appLauncher = launching ? workerLauncher(loopApi) : null;
       const refreshing = process.env[BOARD_REFRESH_ENV] === "1";
       const served = await web.serveOperatorApp({

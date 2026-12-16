@@ -9,6 +9,7 @@
  * Tasks carry acceptance criteria and a persona. Only approved Plans feed the
  * loop. Everything here is plain JSON so the web app can consume it directly.
  */
+import type { AgentRouter } from "./agents.js";
 import type { PlainAsk } from "./plain.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -103,6 +104,8 @@ export interface TaskAttempt {
   resumedFrom?: string;
   /** Set on an attempt stopped because its worker went quiet for stallMinutes. */
   stalled?: boolean;
+  /** Set on an attempt that ended because its coding agent ran out of usage; it never counts as a failure of the task. */
+  usageLimited?: boolean;
   /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
   afterStall?: boolean;
   /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
@@ -360,6 +363,8 @@ export interface PortfolioSettings {
   secretsFile: string;
   /** Why the keys couldn't be read (a secrets file others can read), else null. */
   keysProblem: string | null;
+  /** Which coding agents workers run on, and how tasks are split between them. */
+  agents: AgentSettingsView;
 }
 
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
@@ -369,6 +374,29 @@ export interface PortfolioSettingsPatch {
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
+  agents?: AgentSettings;
+}
+
+/** "in-order": the first agent that can run takes the task. "take-turns": the one after whoever went last. */
+export const AGENT_SPLITS = ["in-order", "take-turns"] as const;
+export type AgentSplit = (typeof AGENT_SPLITS)[number];
+
+/** Which coding agents workers run on (agents.ts): the ones that are on, first choice first. */
+export interface AgentSettings {
+  order: string[];
+  split: AgentSplit;
+}
+
+/** The setting with every agent Arcadia knows and its state on this host. */
+export interface AgentSettingsView extends AgentSettings {
+  available: {
+    id: string;
+    label: string;
+    /** Why this host can't run it, else null. */
+    problem: string | null;
+    /** When its usage comes back, while it is set aside for being out; else null. */
+    limitedUntil: string | null;
+  }[];
 }
 
 /** The longest digest window a row offers: a day. */
@@ -548,7 +576,7 @@ export interface CardBatch {
 export type WorkerOutcome = (
   | { kind: "done"; summary: string; links?: string[] }
   | { kind: "needs-you"; summary: string; question: string; questionKey: string; options: CardOption[]; recommended?: string; links?: string[] }
-  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean; cause?: FailureCause }
+  | { kind: "failed"; summary: string; links?: string[]; retryable?: boolean; cause?: FailureCause; /** The coding agent ran out of usage, until then. */ usageLimited?: { agent: string; until: string } }
 ) & {
   /** Planned against actual, in the worker's words. */
   report?: WorkReport;
@@ -566,6 +594,8 @@ export interface WorkerHandle {
 }
 
 export interface WorkerStartRequest {
+  /** The coding agent to run on (agents.ts); the launcher's own when absent. A resumed session stays where it ran. */
+  agent?: string;
   project: LoopProject;
   plan: LoopPlan;
   task: LoopTask;
@@ -592,6 +622,10 @@ export interface WorkerStartRequest {
  */
 export interface WorkerLauncher {
   readonly name: string;
+  /** Picks each worker's coding agent by the operator's setting; absent when the host fixed one (--harness, --worker). */
+  readonly agents?: AgentRouter;
+  /** The coding agent an earlier worker ran on, or null when unknown. */
+  agentOf?(handle: WorkerHandle): string | null;
   start(request: WorkerStartRequest): Promise<WorkerHandle>;
   /** null while still running. */
   poll(handle: WorkerHandle): Promise<WorkerOutcome | null>;
