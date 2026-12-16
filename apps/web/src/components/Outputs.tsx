@@ -76,7 +76,7 @@ export function OutputRow({ output, project, people }: { output: Output; project
     </>
   );
   return to ? (
-    <a className="output-row" href={to} target="_blank" rel="noreferrer" aria-label={`${label}. Opens in a new tab.`}>
+    <a className="output-row" href={to} target="_blank" rel="noopener noreferrer" aria-label={`${label}. Opens in a new tab.`}>
       {body}
     </a>
   ) : (
