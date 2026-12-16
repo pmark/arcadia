@@ -15,8 +15,9 @@ import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { href, parse } from "../client/router.ts";
 import { backTarget, placeName } from "../client/back.ts";
-import { statusLine } from "../views/ExperimentPage.tsx";
+import { replyLines, statusLine } from "../views/ExperimentPage.tsx";
 import type { LabExperiment } from "../contract/lab.ts";
+import type { ConversationMessage, OperatorSource } from "../contract/operator.ts";
 
 let root: Root | null = null;
 afterEach(() => {
@@ -31,13 +32,13 @@ async function settle() {
   for (let i = 0; i < 6; i++) await tick();
 }
 
-async function open(hash: string) {
+async function open(hash: string, source: OperatorSource = createFixtureSource()) {
   document.body.innerHTML = '<div id="root"></div>';
   window.location.hash = hash;
   root = createRoot(document.getElementById("root")!);
   await act(async () => {
     root!.render(
-      <SourceProvider source={createFixtureSource()} pollMs={0}>
+      <SourceProvider source={source} pollMs={0}>
         <App />
       </SourceProvider>
     );
@@ -154,5 +155,73 @@ describe("Back returns to the Lab (criterion 3)", () => {
     expect(backTarget(["#/lab/hello"])).toEqual({ name: "lab" });
     expect(backTarget(["#/lab"])).toEqual({ name: "portfolio" });
     expect(placeName(parse("#/lab/hello"))).toBe("Lab experiment hello");
+  });
+});
+
+function type(el: HTMLTextAreaElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const say = (id: string, from: ConversationMessage["from"], parts: ConversationMessage["parts"]): ConversationMessage => ({ id, project: "lab", at: "2026-12-16T10:00:00Z", from, parts });
+
+describe("the page's message box tells Rowan what to change (task: Let you work from the page)", () => {
+  it("sends your words as a task about this experiment; the task and its replies show on the page", async () => {
+    // The Lab's room, with replies in the new task's thread (the fixture Lab's first task from the page is lab-t11).
+    const base = createFixtureSource();
+    const asked: { slug: string; about?: string }[] = [];
+    const replies = [
+      say("m1", { kind: "persona", persona: "rowan" }, [{ kind: "text", text: "On it: Ellis is making the counter count by fives." }]),
+      say("m2", { kind: "persona", persona: "ellis" }, [{ kind: "text", text: "Done: it counts by fives." }, { kind: "link", url: "https://github.com/octocat/lab/pull/9" }])
+    ];
+    const source: OperatorSource = {
+      ...base,
+      conversation: async (slug, o) => {
+        if (slug !== "lab") return base.conversation(slug, o);
+        asked.push({ slug, about: o?.about });
+        return o?.about === "task:lab-t11" ? replies : [];
+      }
+    };
+    await open("#/lab/hello", source);
+    const form = main().querySelector("form[aria-labelledby='x-ask-head']")!;
+    expect(form.querySelector("h2")?.textContent).toBe("Tell Rowan what to change");
+    const box = form.querySelector("textarea")!;
+    expect(box.closest("label")?.textContent).toContain("Your words about Hello, Lab");
+    const send = [...form.querySelectorAll("button")].find((b) => /^Send to Rowan$/.test(b.textContent ?? ""))!;
+    expect(send.disabled, "nothing to send yet").toBe(true);
+
+    type(box, "Count by fives instead\nand show the total.");
+    expect(send.disabled).toBe(false);
+    await press(send);
+
+    expect(form.querySelector("[role='status']")?.textContent).toMatch(/Rowan's crew started on it \(task lab-t11/);
+    expect(box.value, "the box is cleared for the next message").toBe("");
+    const tasks = main().querySelector("[aria-labelledby='x-tasks-head']")!;
+    const row = [...tasks.querySelectorAll("li.lab-row")].find((li) => li.textContent?.includes("Count by fives instead"))!;
+    expect(row.querySelector("a.lab-title")?.getAttribute("href")).toBe("#/p/lab/task/lab-t11");
+    // Its thread's replies, read from the Lab's room by the task's thread key.
+    expect(asked).toContainEqual({ slug: "lab", about: "task:lab-t11" });
+    const said = row.querySelector("ul[aria-label='Replies on Count by fives instead']")!;
+    expect(said.textContent).toContain("Rowan: On it: Ellis is making the counter count by fives.");
+    expect(said.textContent).toContain("Ellis: Done: it counts by fives.");
+    expect(said.querySelector("a")?.getAttribute("href")).toBe("https://github.com/octocat/lab/pull/9");
+    expect(said.querySelector("a")?.getAttribute("target")).toBe("_blank");
+  });
+
+  it("shows a task's newest replies, each with who said it, and leaves out empty ones", () => {
+    const lines = replyLines([
+      say("a", { kind: "operator" }, [{ kind: "text", text: "Faster" }]),
+      say("b", { kind: "system" }, [{ kind: "card", cardId: "c1" }]),
+      say("c", { kind: "system" }, [{ kind: "text", text: "Started." }]),
+      say("d", { kind: "persona", persona: "ellis" }, [{ kind: "text", text: "Working." }]),
+      say("e", { kind: "persona", persona: "ellis" }, [{ kind: "outputs", items: [{ id: "o", kind: "pr", title: "PR 9", by: "ellis", at: "", url: "https://github.com/o/l/pull/9" }] }])
+    ]);
+    expect(lines).toEqual([
+      { id: "c", who: "Arcadia", text: "Started.", links: [] },
+      { id: "d", who: "Ellis", text: "Working.", links: [] },
+      { id: "e", who: "Ellis", text: "", links: ["https://github.com/o/l/pull/9"] }
+    ]);
   });
 });
