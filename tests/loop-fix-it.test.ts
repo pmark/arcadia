@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { checkClaude, checkGitHub, checkNtfy, checkTailnet, FIX_IT_KEY, syncFixIts, readNtfyHealth, type FixItResult, type Runner } from "../src/loop/fixIt.js";
+import { checkClaude, checkEnv, checkGitHub, checkNtfy, checkTailnet, FIX_IT_KEY, fixItWords, syncFixIts, readNtfyHealth, type FixItResult, type Runner } from "../src/loop/fixIt.js";
 import { DEFAULT_PUSH_CONFIG, guardedBackends, type PushBackend } from "../src/loop/push.js";
 import type { CardBatch, DecisionCard, FixItCheckId, WorkerHandle, WorkerLauncher, WorkerOutcome } from "../src/loop/types.js";
 
+const APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const temporary: string[] = [];
 afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -74,7 +75,7 @@ describe("fix-it cards", () => {
 
   it("never raises a second card while one is open: a failing check updates it, and its cause picks the one action", async () => {
     const { tick, fixIts } = setup();
-    await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);
+    await tick([fail("tailnet", "signed-out", { port: 443, bin: APP })]);
     const [first] = fixIts();
     expect(first).toMatchObject({ title: "Tailscale is signed out on this Mac", fixIt: { action: { kind: "copy", text: "open -a Tailscale" } } });
     await tick([fail("tailnet", "https-off", { port: 443, bin: "tailscale" })]);
@@ -246,12 +247,35 @@ describe("the setup checks", () => {
     expect(await checkTailnet(url, runner({ "ts status --json": warned, "ts serve status --json": { code: 0, output: serving, stdout: serving } }), "ts")).toEqual({ check: "tailnet", ok: true });
     // A stray line before the JSON from a runner that has no stdout of its own.
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: `note: something\n${json}` }, "ts serve status --json": { code: 0, output: serving } }), "ts")).toEqual({ check: "tailnet", ok: true });
-    // Timed out, or the CLI couldn't reach Tailscale from a background job: it can't tell, so no card.
+    // Timed out, or the Mac app's CLI couldn't reach Tailscale from a background job: it can't tell, so no card.
     expect(await checkTailnet(url, runner({ "ts status --json": { code: null, output: "Command failed: timed out" } }), "ts")).toMatchObject({ ok: null });
-    expect(await checkTailnet(url, runner({ "ts status --json": { code: 1, output: "failed to connect to local tailscaled; it doesn't appear to be running" } }), "ts")).toMatchObject({ ok: null });
+    expect(await checkTailnet(url, runner({ [`${APP} status --json`]: { code: 1, output: "failed to connect to local tailscaled; it doesn't appear to be running" } }), APP)).toMatchObject({ ok: null });
+    expect(await checkTailnet(url, runner({ [`${APP} status --json`]: { code: 1, output: "The Tailscale GUI failed to start: The operation couldn’t be completed. (Tailscale.CLIError error 3.)" } }), APP)).toMatchObject({ ok: null });
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: JSON.stringify({ BackendState: "Starting" }) } }), "ts")).toMatchObject({ ok: null });
     // An unreadable serve answer can't tell either: it never claims HTTPS is off.
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: json }, "ts serve status --json": { code: 0, output: "garbled" } }), "ts")).toMatchObject({ ok: null });
     expect(await checkTailnet(url, runner({ "ts status --json": { code: 0, output: json }, "ts serve status --json": { code: 1, output: "serve: permission denied", stdout: "" } }), "ts")).toMatchObject({ ok: null });
+  });
+
+  it("makes the Mac app's binary act as the command line from a background job, which has no TERM or SHLVL", () => {
+    expect(checkEnv({ PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin", TAILSCALE_BE_CLI: "1" });
+  });
+
+  it("gives Tailscale run as a background service its own steps, never \"open the app\"", async () => {
+    const url = "https://mac.tail1.ts.net:3031";
+    const step = async (status: { code: number; output: string }, bin: string) => {
+      const result = await checkTailnet(url, runner({ [`${bin} status --json`]: status }), bin);
+      if (!result || result.ok !== false) throw new Error("expected a failing check");
+      const words = fixItWords(result);
+      return { cause: result.cause, title: words.title, text: words.action.kind === "copy" ? words.action.text : null };
+    };
+    const signedOut = { code: 0, output: JSON.stringify({ BackendState: "NeedsLogin" }) };
+    const off = { code: 0, output: JSON.stringify({ BackendState: "Stopped" }) };
+    const down = { code: 1, output: "Failed to connect to local Tailscale daemon for /localapi/v0/status; not running? Error: dial unix /var/run/tailscaled.socket: connect: no such file or directory" };
+    expect(await step(signedOut, "tailscale")).toEqual({ cause: "signed-out", title: "Tailscale is signed out on this Mac", text: "sudo tailscale up" });
+    expect(await step(off, "tailscale")).toMatchObject({ cause: "stopped", text: "sudo tailscale up" });
+    expect(await step(down, "tailscale")).toMatchObject({ cause: "daemon-down", title: "Tailscale isn't running on this Mac", text: expect.stringContaining("restart tailscale") });
+    expect(await step(signedOut, APP)).toMatchObject({ text: "open -a Tailscale" });
+    expect(await step(off, APP)).toMatchObject({ text: "open -a Tailscale" });
   });
 });

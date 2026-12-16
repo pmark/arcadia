@@ -158,3 +158,11 @@ The first real card was wrong: "Tailscale is signed out on this Mac" while Tails
 
 This replaces §3.1 C's "Only Arcadia answers it": the check still closes it by itself, but the operator is never stuck with a card he knows is wrong.
 
+## 10. Why the false Tailscale card came back (added 2026-12-16)
+
+§9's fix merged and the card still returned three times. Two causes, both fixed:
+
+1. **The check never worked from a background job.** The Mac app's one binary is both the app and its command line. Without a terminal's `TERM` or `SHLVL` (a launchd job has neither) it tries to open the app and fails with "The Tailscale GUI failed to start … CLIError error 3", while Tailscale is connected. Every check now runs with `TAILSCALE_BE_CLI=1`, which makes it the command line always.
+2. **The loop timer was still running the old code.** The operator app restarts itself on merged code; `arcadia loop run` didn't, so it kept raising the old card and ignored "This check is wrong". It now starts itself again, between ticks, when its checkout moves to newer loop code.
+
+**Tailscale as a background service.** With no `/Applications/Tailscale.app`, the check uses `tailscale` from the `PATH` (Homebrew's `tailscaled`, say). Its cards give that setup's own step: `sudo tailscale up` when signed out or off, and a service restart when nothing answers ("daemon-down"). With the app installed, a command line that can't reach Tailscale still means *couldn't tell*.

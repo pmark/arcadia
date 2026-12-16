@@ -412,6 +412,8 @@ tailscale_bin() {
 
 setup_tailscale() {
   local ts host
+  # The Mac app's binary opens the app instead of answering when there is no terminal, unless told to be the command line.
+  export TAILSCALE_BE_CLI=1
   ts="$(tailscale_bin)"
   if [ -z "$ts" ]; then
     note "To open Arcadia on your phone, install Tailscale (free) on this Mac and your iPhone,"

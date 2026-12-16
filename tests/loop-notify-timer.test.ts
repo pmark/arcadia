@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { withDatabase } from "../src/db/connection.js";
 import { LoopApi } from "../src/loop/api.js";
 import { digestPing, discordDigestNotifier } from "../src/loop/notify.js";
-import { runLoopTimer, summarizeTick } from "../src/loop/timer.js";
+import { runLoopTimer, summarizeTick, watchCode } from "../src/loop/timer.js";
 import type { TickReport } from "../src/loop/tick.js";
 import type { CardBatch, DecisionCard } from "../src/loop/types.js";
 import { listPendingOperatorPings } from "../src/ping/operatorPing.js";
@@ -123,6 +123,41 @@ describe("loop timer", () => {
     expect(sleeps).toEqual([300_000, 300_000, 300_000]);
     expect(lines[0]).toBe("2026-12-10T08:00:00.000Z off (ARCADIA_LOOP is not set to 1.)");
     expect(lines[1]).toContain("tick failed: disk full");
+  });
+
+  it("ends between ticks when its checkout has newer code, so a merged fix takes effect", async () => {
+    const answers = [null, "abcdef1234"];
+    const lines: string[] = [];
+    const ended: string[] = [];
+    const ticks = await runLoopTimer({
+      intervalMinutes: 5,
+      signal: new AbortController().signal,
+      log: (line) => lines.push(line),
+      sleep: async () => {},
+      tick: async () => report("on"),
+      newCode: async () => answers.shift() ?? null,
+      onNewCode: (commit) => ended.push(commit)
+    });
+    expect(ticks).toBe(2);
+    expect(ended).toEqual(["abcdef1234"]);
+    expect(lines.at(-1)).toContain("starting again to run abcdef1");
+  });
+
+  it("calls code newer only when the checkout moved and the move touched what the timer runs", async () => {
+    let head: string | null = "aaa";
+    let changed: string | null = "";
+    const newer = await watchCode("/repo", async (args) => (args[0] === "rev-parse" ? head : changed));
+    expect(await newer()).toBeNull();
+    head = "bbb";
+    expect(await newer()).toBeNull(); // docs only
+    changed = "src/loop/fixIt.ts";
+    expect(await newer()).toBe("bbb");
+    head = null; // git failed
+    expect(await newer()).toBeNull();
+    head = null;
+    const notACheckout = await watchCode("/repo", async () => head);
+    head = "ccc";
+    expect(await notACheckout()).toBeNull();
   });
 
   it("refuses an interval under a minute", async () => {

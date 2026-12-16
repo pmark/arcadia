@@ -18,7 +18,7 @@ import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guarded
 import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
-import { runLoopTimer, summarizeTick } from "../loop/timer.js";
+import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
 import type { TickDeps } from "../loop/tick.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
@@ -44,25 +44,28 @@ export const PR_FLOW_PINGS_ENV = "ARCADIA_PR_FLOW_PINGS";
 /** Starts Ellis on a pull request that can't merge without waiting for a press. Off unless set to 1 (needs launching on). */
 export const PR_FLOW_AUTO_FIX_ENV = "ARCADIA_PR_FLOW_AUTO_FIX";
 
-/** The exit code the app uses to ask for a restart (apps/web/server/selfRestart.ts RESTART_EXIT_CODE). */
+/** The exit code the app (apps/web/server/selfRestart.ts RESTART_EXIT_CODE) and the loop timer use to ask for a restart. */
 const APP_RESTART_EXIT_CODE = 75;
 
-/** Runs `loop serve` as a child with the same command and environment, starting it again each time it asks to. */
-async function superviseServe(): Promise<never> {
+/** Set on the timer `loop run` supervises; without it the timer never exits to restart. */
+const TIMER_SUPERVISED_ENV = "ARCADIA_LOOP_RUN_SUPERVISED";
+
+/** Runs this same command as a child marked with `marker`, in the same environment, starting it again each time it asks to. */
+async function superviseSelf(marker: string, what: string): Promise<never> {
   const { spawn } = await import("node:child_process");
   let current: { kill(signal: NodeJS.Signals): boolean } | null = null;
   // Ctrl-C reaches the child too (same process group); the supervisor waits for it and exits with its code.
   process.on("SIGINT", () => {});
-  // A SIGTERM aimed at the supervisor alone is passed on, so the app never outlives it.
+  // A SIGTERM aimed at the supervisor alone is passed on, so the child never outlives it.
   process.on("SIGTERM", () => void current?.kill("SIGTERM"));
   for (;;) {
     const code = await new Promise<number>((resolve) => {
-      const child = (current = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, ARCADIA_SERVE_SUPERVISED: "1" } }));
+      const child = (current = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, [marker]: "1" } }));
       child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 128 : 1)));
       child.on("error", () => resolve(1));
     });
     if (code !== APP_RESTART_EXIT_CODE) process.exit(code);
-    process.stdout.write(`${new Date().toISOString()} Starting the operator app again on the newly pulled code.\n`);
+    process.stdout.write(`${new Date().toISOString()} Starting ${what} again on the newly pulled code.\n`);
   }
 }
 /** Arcadia merges ready pull requests itself, all but consequential ones (operator, 2026-12-11). */
@@ -456,6 +459,13 @@ export function registerLoopCommands(program: Command): void {
     .action((options: Opts & WorkerOpts & { every: string }) => run(async () => {
       const every = Number(options.every);
       if (!Number.isFinite(every) || every < 1 || every > 1440) throw new Error("--every must be a number of minutes from 1 to 1440.");
+      // This process only supervises; the timer runs as its child and is started again when newer code is pulled.
+      if (process.env[TIMER_SUPERVISED_ENV] !== "1") {
+        await superviseSelf(TIMER_SUPERVISED_ENV, "the loop timer");
+        return;
+      }
+      // Workers the timer starts must not inherit the mark.
+      delete process.env[TIMER_SUPERVISED_ENV];
       const loopApi = api(options);
       const controller = new AbortController();
       const stop = () => controller.abort();
@@ -467,7 +477,9 @@ export function registerLoopCommands(program: Command): void {
         intervalMinutes: every,
         tick: () => loopApi.tick(tickDeps(loopApi, options)),
         log: (line) => process.stdout.write(`${line}\n`),
-        signal: controller.signal
+        signal: controller.signal,
+        newCode: await watchCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")),
+        onNewCode: () => { process.exitCode = APP_RESTART_EXIT_CODE; }
       });
     })());
 
@@ -586,7 +598,7 @@ export function registerLoopCommands(program: Command): void {
       // ARCADIA_APP_SELF_RESTART=1: this process only supervises; the app runs as its child and is started again
       // whenever it exits asking to run newly pulled code (operator, 2026-12-11: "Restart itself when idle").
       if (process.env.ARCADIA_APP_SELF_RESTART === "1" && process.env.ARCADIA_SERVE_SUPERVISED !== "1") {
-        await superviseServe();
+        await superviseSelf("ARCADIA_SERVE_SUPERVISED", "the operator app");
         return;
       }
       const port = Number(options.port);
