@@ -4,14 +4,14 @@
  * its own link (#/settings/:row[/:field], design/settingsRows.ts). Opening or
  * closing a row replaces the address, so Back leaves Settings.
  *
- * Rows: Autopilot (its own switch), Push channels, how often pings go out and
+ * Rows: Autopilot (its own switch), Coding agents, Push channels, how often pings go out and
  * the app address. Every save goes through the host's loop
  * (updatePortfolioSettings) and its checks, reads the change back first and
  * offers Undo after. Keys are never shown or typed here: a row says only
  * whether a key is set, and where to put it.
  */
 import { useEffect, useState } from "react";
-import { DIGEST_MAX_MINUTES, type OperatorSource, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
+import { DIGEST_MAX_MINUTES, type AgentSettings, type AgentSettingsView, type OperatorSource, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { WayPanel } from "../components/WayPanel.tsx";
@@ -22,6 +22,7 @@ import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, t
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
+  agents: "Coding agents",
   push: "Push channels",
   digest: "Ping at most",
   "app-link": "App address"
@@ -50,9 +51,33 @@ export function pushLine(s: PortfolioSettings): string {
   return `ntfy ${on(s.push.ntfy.enabled)} · Discord ${on(s.push.discord.enabled)} · Pushover ${on(s.push.pushover.enabled)}`;
 }
 
+const labelOf = (agents: AgentSettingsView, id: string) => agents.available.find((a) => a.id === id)?.label ?? id;
+
+/** "Codex first, then Claude Code", or "Claude Code and Codex take turns". */
+export function agentsWords(value: AgentSettings, agents: AgentSettingsView): string {
+  const names = value.order.map((id) => labelOf(agents, id));
+  if (names.length === 0) return "none";
+  if (names.length === 1) return `${names[0]} only`;
+  return value.split === "take-turns" ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} take turns` : `${names[0]} first, then ${names.slice(1).join(", then ")}`;
+}
+
+/** What keeps an agent from taking work now, in plain words, or null. */
+export function agentState(agent: AgentSettingsView["available"][number]): string | null {
+  if (agent.problem) return agent.problem;
+  if (!agent.limitedUntil) return null;
+  return `${agent.label} is out of usage until ${new Date(agent.limitedUntil).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}.`;
+}
+
 /** A row's closed line: its value in plain words, and a problem when it can't be used as set. */
 export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: PortfolioSettings): { value: string; problem: string | null } {
   switch (row) {
+    case "agents": {
+      if (!s.agents) return { value: "Update the Arcadia checkout to choose", problem: null };
+      const { order, available } = s.agents;
+      // Being out of usage is normal and passes by itself; an agent that is on but can't run is a problem.
+      const broken = available.find((a) => order.includes(a.id) && a.problem);
+      return { value: broken?.problem ?? agentsWords(s.agents, s.agents), problem: broken?.problem ?? null };
+    }
     case "push": {
       const problem = pushProblem(s);
       return { value: problem ?? pushLine(s), problem };
@@ -162,6 +187,7 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
               {isOpen && (
                 <div id={`${rowDomId(r)}-body`} className="settings-body stack">
                   {r === "autopilot" && <AutopilotRow flag={sw.data?.flag ?? null} />}
+                  {r === "agents" && s.agents && <AgentsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "app-link" && <AppLinkRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
@@ -197,6 +223,58 @@ function AutopilotRow({ flag }: { flag: boolean | null }) {
         </p>
       )}
     </>
+  );
+}
+
+/** Which agents are on, and who goes first (or turns), as one save. */
+function AgentsRow({ agents, onSaved }: { agents: AgentSettingsView; onSaved: Saved }) {
+  const before: AgentSettings = { order: agents.order, split: agents.split };
+  const [draft, setDraft] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const write = (src: OperatorSource, value: AgentSettings) => save({ agents: value })(src);
+  const toggle = (id: string, on: boolean) => setDraft((d) => ({ ...d, order: on ? [...d.order, id] : d.order.filter((other) => other !== id) }));
+  const first = (id: string) => setDraft((d) => ({ split: "in-order", order: [id, ...d.order.filter((other) => other !== id)] }));
+  const propose = () => row.propose(draft, readBack([{ label: "Coding agents", before: agentsWords(before, agents), after: agentsWords(draft, agents) }]));
+  return (
+    <RowForm save={row} onPropose={propose} onConfirm={() => void row.confirm(write)}>
+      <fieldset className="stack settings-choices">
+        <legend className="t-label">Agents that may build your tasks</legend>
+        {agents.available.map((agent, i) => {
+          const state = agentState(agent);
+          return (
+            <div key={agent.id} className="stack" style={{ gap: 0 }}>
+              <label className="row">
+                <input id={i === 0 ? fieldDomId("agents", "on") : undefined} type="checkbox" checked={draft.order.includes(agent.id)} onChange={(e) => toggle(agent.id, e.target.checked)} /> {agent.label}
+              </label>
+              {state && <p className={agent.problem ? "t-small settings-problem" : "t-small"}>{state}</p>}
+            </div>
+          );
+        })}
+      </fieldset>
+      {draft.order.length > 1 && (
+        <fieldset id={fieldDomId("agents", "split")} className="stack settings-choices" tabIndex={-1}>
+          <legend className="t-label">How tasks are split</legend>
+          {agents.available
+            .filter((agent) => draft.order.includes(agent.id))
+            .map((agent) => (
+              <label key={agent.id} className="row">
+                <input type="radio" name="agents-split" checked={draft.split === "in-order" && draft.order[0] === agent.id} onChange={() => first(agent.id)} /> {agent.label} first; the rest take over when it can't
+              </label>
+            ))}
+          <label className="row">
+            <input type="radio" name="agents-split" checked={draft.split === "take-turns"} onChange={() => setDraft((d) => ({ ...d, split: "take-turns" }))} /> Take turns, one task each
+          </label>
+        </fieldset>
+      )}
+      {draft.order.length === 0 && (
+        <p className="t-small settings-problem" role="alert">
+          Keep at least one coding agent on.
+        </p>
+      )}
+      <p className="t-small">When an agent runs out of usage, its task carries on with the next one that is on. Applies to every project from the next task; nothing restarts.</p>
+      <p className="t-small">Chat, plan drafting and pull request reviews still use Claude.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
   );
 }
 

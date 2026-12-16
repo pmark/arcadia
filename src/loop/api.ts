@@ -75,6 +75,7 @@ import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, taskActiveAt, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
+import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -719,7 +720,8 @@ export class LoopApi {
         discord: { enabled: config.discord.enabled, channel: config.discord.channel ?? null }
       },
       secretsFile: secretsFilePath(this.env),
-      keysProblem
+      keysProblem,
+      agents: agentSettingsView(this.store, this.env, this.clock())
     };
   }
 
@@ -761,7 +763,10 @@ export class LoopApi {
       }
       if (patch.discord.enabled !== undefined) next.discord.enabled = patch.discord.enabled === true;
     }
+    if (patch.agents) next.agents = checkAgentSettings(patch.agents);
     this.store.writeConfig(next);
+    // Saving the agents is a fresh start: one set aside for being out of usage is tried again.
+    if (patch.agents) this.store.updateAgentState((state) => { state.limits = {}; });
     return this.portfolioSettings();
   }
 

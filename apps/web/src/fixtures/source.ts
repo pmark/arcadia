@@ -101,7 +101,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
-    keysProblem: null
+    keysProblem: null,
+    agents: { order: ["claude"], split: "in-order", available: [{ id: "claude", label: "Claude Code", problem: null, limitedUntil: null }, { id: "codex", label: "Codex", problem: null, limitedUntil: null }] }
   };
   const switchView = (): LoopSwitch => ({ ...loop, on: loop.enabled && !loop.killed, line: loopSwitchLine(loop) });
   const wait = async <T>(value: T): Promise<T> => {
@@ -708,6 +709,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.discord) {
         if (patch.discord.enabled !== undefined) next.push.discord.enabled = patch.discord.enabled;
         if (patch.discord.channel !== undefined) next.push.discord.channel = patch.discord.channel?.trim().toLowerCase() || null;
+      }
+      if (patch.agents) {
+        if (patch.agents.order.length === 0) return Promise.reject(new OperatorError("invalid", "Keep at least one coding agent on."));
+        next.agents = { ...next.agents!, ...patch.agents };
       }
       shared = next;
       return wait(shared);

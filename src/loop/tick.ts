@@ -184,13 +184,20 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (!outcome) continue;
     if (stalled && attempt && !attempt.afterStall) {
       // The first stall restarts the task once, at once, whoever launched it.
-      const restarted = await restartAfterStall(deps, slug, task.id, attempt.id, outcome.summary, now());
+      const restarted = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now());
       if (restarted.ok) continue;
       outcome = { kind: "failed", summary: `${outcome.summary} It could not be restarted: ${restarted.reason}`, retryable: false };
     } else if (stalled) {
       outcome = { kind: "failed", summary: `${outcome.summary} It had already been restarted once after going quiet, so it is yours to look at.`, retryable: false };
     }
     if (stalled) markStalled(deps.store, slug, task.id, now());
+    if (outcome.kind === "failed" && outcome.usageLimited && attempt && deps.launcher.agents) {
+      // Out of usage isn't the task's fault: set the agent aside and carry on with another that is on, at once.
+      deps.launcher.agents.limited(outcome.usageLimited.agent, new Date(outcome.usageLimited.until));
+      const moved = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now());
+      if (moved.ok) continue;
+      outcome = { ...outcome, summary: `${outcome.summary} No other coding agent could take over: ${moved.reason}` };
+    }
     applyOutcome(deps.store, slug, task.id, outcome, now());
   }
 }
@@ -386,13 +393,15 @@ export const STALL_RESUME_NOTE = [
 ].join(" ");
 
 /**
- * The one automatic restart after a stall: closes the stalled attempt and
- * starts the next, continuing the same session in the same worktree when the
- * launcher can, else a fresh worker that starts from the stalled attempt's
- * branch. It holds the OFF switch, the project's pause, the daily cap and the
- * spend guard; the stalled worker's slot is the one it reuses.
+ * An automatic restart: closes a stopped attempt and starts the next. After a
+ * stall (once) it continues the same session in the same worktree when the
+ * launcher can; otherwise, and always when the coding agent ran out of usage,
+ * a fresh worker starts from the stopped attempt's branch. It holds the OFF
+ * switch, the project's pause, the daily cap and the spend guard; the stopped
+ * worker's slot is the one it reuses.
  */
-async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, stalledAttemptId: string, summary: string, at: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stalledAttemptId: string, outcome: { summary: string; usageLimited?: { agent: string; until: string } }, at: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const { summary, usageLimited } = outcome;
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
   const stalled = task?.attempts.find((item) => item.id === stalledAttemptId);
@@ -402,11 +411,15 @@ async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, s
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
   const day = localDay(at, project.settings.timeZone);
   if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
-  const spend = (deps.spendCheck ?? defaultSpendCheck)(deps.provider, deps.model);
-  if (!spend.ok) return { ok: false, reason: spend.reason };
+  const ranOn = stalled.workerId ? deps.launcher.agentOf?.({ id: stalled.workerId }) ?? undefined : undefined;
+  let pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn);
+  const sameAgent = !usageLimited && pick.ok;
+  if (!pick.ok && !usageLimited && deps.launcher.agents) pick = chooseAgent(deps, at);
+  if (!pick.ok) return { ok: false, reason: pick.reason };
+  const agent = pick.agent;
 
   const plan = requirePlan(project, task.planId);
-  const resume = stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
+  const resume = sameAgent && stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
     ? { sessionId: stalled.sessionId, workerId: stalled.workerId }
     : null;
   const attemptId = newId("att");
@@ -414,13 +427,13 @@ async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, s
     const item = fresh.tasks.find((t) => t.id === taskId);
     const old = item?.attempts.find((a) => a.id === stalledAttemptId);
     if (!item || !old || old.endedAt !== null) throw new Error(`Task ${taskId} changed while restarting it.`);
-    closeAttempt(old, { kind: "failed", summary, retryable: true }, at);
-    old.stalled = true;
+    closeAttempt(old, { kind: "failed", summary, retryable: true, ...(usageLimited ? { usageLimited } : {}) }, at);
+    if (!usageLimited) old.stalled = true;
     item.attempts.push({
       id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [],
       ...(old.launchedBy === "operator" ? { launchedBy: "operator" as const } : {}),
       ...(resume ? { sessionId: resume.sessionId, resumedFrom: old.id } : {}),
-      afterStall: true
+      ...(!usageLimited || old.afterStall ? { afterStall: true } : {})
     });
     item.updatedAt = at.toISOString();
     fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
@@ -430,14 +443,25 @@ async function restartAfterStall(deps: TickDeps, slug: string, taskId: string, s
   let handle: { id: string; sessionId?: string | null };
   try {
     handle = resume
-      ? await deps.launcher.start({ project: fresh, plan, task: current, attemptId, brief: resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:"), resume })
-      : await deps.launcher.start({ project: fresh, plan, task: current, attemptId, brief: briefFor(deps, fresh, plan, current, attemptId), prior: priorOf(current, attemptId) });
+      ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:"), resume })
+      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: briefFor(deps, fresh, plan, current, attemptId), prior: priorOf(current, attemptId) });
   } catch (error) {
     applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
     return { ok: true };
   }
   recordHandle(deps.store, slug, taskId, attemptId, { id: handle.id, sessionId: handle.sessionId ?? resume?.sessionId ?? null }, at);
+  if (agent) deps.launcher.agents?.started(agent);
   return { ok: true };
+}
+
+/**
+ * The coding agent the next worker runs on, once the spend guard clears it:
+ * the operator's setting decides when the launcher has one (agents.ts), else
+ * the launcher's own. `only` asks about the agent a session already ran on.
+ */
+function chooseAgent(deps: Pick<TickDeps, "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, at: Date, only?: string): { ok: true; agent?: string } | { ok: false; reason: string } {
+  const spendCheck = deps.spendCheck ?? defaultSpendCheck;
+  return deps.launcher?.agents ? deps.launcher.agents.choose(spendCheck, at, only) : spendCheck(deps.provider, deps.model);
 }
 
 /** The latest earlier attempt that had a worker, for a fresh start to build on. */
@@ -475,12 +499,14 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   if (!task || task.status !== "running") return;
   const plan = requirePlan(project, task.planId);
   const links = outcome.links ?? [];
-  const failedSince = failuresSinceLastRetry(store, slug, task) + (outcome.kind === "failed" ? 1 : 0);
+  // Running out of usage says nothing about the task: it waits for an agent, and no attempt is used up.
+  const usageLimited = outcome.kind === "failed" && outcome.usageLimited !== undefined;
+  const failedSince = failuresSinceLastRetry(store, slug, task) + (outcome.kind === "failed" && !usageLimited ? 1 : 0);
   const totalCap = project.settings.maxAttempts * 3;
 
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
-  const capReached = task.attempts.length >= totalCap;
+  const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
   // A hand launch is watched: its first failure goes straight to the operator.
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
   // Pictures the worker saved go on the card it raises, and only on a new one.
@@ -651,6 +677,7 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   attempt.links = outcome.links ?? [];
   if (outcome.report) attempt.report = outcome.report;
   if (outcome.kind === "failed" && outcome.cause) attempt.cause = outcome.cause;
+  if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
 }
 
 /** Failed attempts after the operator last pressed "Try again" on this task. */
@@ -659,7 +686,7 @@ function failuresSinceLastRetry(store: LoopStore, slug: string, task: LoopTask):
     .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed" && card.answer?.optionId === "retry")
     .map((card) => card.answer?.answeredAt ?? "");
   const since = retries.sort().at(-1) ?? "";
-  return task.attempts.filter((attempt) => attempt.outcome === "failed" && attempt.startedAt > since).length;
+  return task.attempts.filter((attempt) => attempt.outcome === "failed" && !attempt.usageLimited && attempt.startedAt > since).length;
 }
 
 async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickReport, spendCheck: SpendCheck, now: () => Date): Promise<void> {
@@ -680,12 +707,12 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
-  const spend = spendCheck(deps.provider, deps.model);
-  if (!spend.ok) {
-    report.skipped = spend.reason;
+  const pick = chooseAgent({ ...deps, spendCheck }, at);
+  if (!pick.ok) {
+    report.skipped = pick.reason;
     return;
   }
-  report.started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report);
+  report.started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report, pick.agent);
 }
 
 /**
@@ -739,7 +766,8 @@ async function startTask(
   taskId: string,
   launchedBy: "loop" | "operator",
   at: Date,
-  report: { skipped: string | null }
+  report: { skipped: string | null },
+  agent?: string
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -779,13 +807,14 @@ async function startTask(
   }
   let handle: { id: string; sessionId?: string | null };
   try {
-    handle = await deps.launcher.start({ project, plan, task, attemptId, brief, prior });
+    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior });
   } catch (error) {
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
     report.skipped = launchedBy === "loop" ? "worker failed to start" : `The worker did not start: ${(error as Error).message}`;
     return null;
   }
   recordHandle(deps.store, slug, task.id, attemptId, handle, at);
+  if (agent) deps.launcher.agents?.started(agent);
   return { taskId: task.id, attemptId, persona: task.persona };
 }
 
@@ -793,12 +822,18 @@ async function startTask(
  * Why a hand launch in this project would be refused right now, or null.
  * The same checks launchTask makes, so callers can refuse before changing anything.
  */
-export function launchRefusal(deps: Pick<TickDeps, "store" | "provider" | "model" | "spendCheck">, project: LoopProject, at: Date): string | null {
-  if (deps.store.isKilled()) return "The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.";
+export function launchRefusal(deps: Pick<TickDeps, "store" | "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, project: LoopProject, at: Date): string | null {
+  const ready = launchReady(deps, project, at);
+  return ready.ok ? null : ready.reason;
+}
+
+/** launchRefusal's checks, with the coding agent that would run the launch. `only`: the agent a resumed session ran on. */
+function launchReady(deps: Parameters<typeof launchRefusal>[0], project: LoopProject, at: Date, only?: string): ReturnType<typeof chooseAgent> {
+  const refuse = (reason: string) => ({ ok: false as const, reason });
+  if (deps.store.isKilled()) return refuse("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
   const cap = projectCap(project, at);
-  if (!cap.ok) return `${project.title} can't start another worker: ${cap.reason}.`;
-  const spend = (deps.spendCheck ?? defaultSpendCheck)(deps.provider, deps.model);
-  return spend.ok ? null : spend.reason;
+  if (!cap.ok) return refuse(`${project.title} can't start another worker: ${cap.reason}.`);
+  return chooseAgent(deps, at, only);
 }
 
 export interface LaunchResult {
@@ -846,10 +881,10 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
   const at = now();
-  const refusal = launchRefusal(deps, project, at);
-  if (refusal) throw new Error(refusal);
+  const ready = launchReady(deps, project, at);
+  if (!ready.ok) throw new Error(ready.reason);
   const report = { skipped: null as string | null };
-  const started = await startTask(deps, slug, task.planId, task.id, by, at, report);
+  const started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent);
   if (!started) throw new Error(report.skipped ?? "The worker did not start.");
   return started;
 }
@@ -1011,8 +1046,9 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (refused) throw new Error(refused);
     const from = resumableAttempt(task)!;
     const at = now();
-    const refusal = launchRefusal(deps, project, at);
-    if (refusal) throw new Error(refusal);
+    // A session resumes on the coding agent that ran it, whichever one new work goes to now.
+    const ready = launchReady(deps, project, at, (from.workerId ? deps.launcher.agentOf?.({ id: from.workerId }) : null) ?? undefined);
+    if (!ready.ok) throw new Error(ready.reason);
     // The Card stays the only question: an open question is answered there, and an open
     // failure card is sealed as "Try again" with the operator's words, so nothing is left asking.
     const openCard = task.openCardId ? deps.store.readCards().cards.find((card) => card.id === task.openCardId && card.answer === null) ?? null : null;
@@ -1041,7 +1077,7 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
     let handle: { id: string; sessionId?: string | null };
     try {
-      handle = await deps.launcher.start({ project, plan, task, attemptId, brief: resumeBrief(text, attemptId), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
+      handle = await deps.launcher.start({ agent: ready.agent, project, plan, task, attemptId, brief: resumeBrief(text, attemptId), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
     } catch (error) {
       applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The session did not resume: ${(error as Error).message}`, retryable: true }, at);
       throw new Error(`The session did not resume: ${(error as Error).message}`, { cause: error });

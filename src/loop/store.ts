@@ -8,6 +8,7 @@
  *   <stateDir>/cards.json
  *   <stateDir>/OFF            (kill switch; present = loop does nothing)
  *   <stateDir>/config.json    ({ "enabled": boolean })
+ *   <stateDir>/agents.json    (which coding agents are out of usage, and who went last; see AgentState)
  *   <stateDir>/watch.json     (when workers were last watched; see observeWatch)
  *
  * Every read-change-write of a project file or the cards file holds that
@@ -16,7 +17,7 @@
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { LOOP_SCHEMA, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
+import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
@@ -66,6 +67,15 @@ export interface LoopConfig {
   push: LoopPushConfig;
   /** Base URL of the operator web app, used for digest links, e.g. http://arcadia.local:5173 */
   appUrl: string | null;
+  /** Which coding agents workers run on (agents.ts); null until the operator saves it. */
+  agents: AgentSettings | null;
+}
+
+/** What the agent picker remembers between ticks. Read and written under the tick lock, except a Settings save's clear. */
+export interface AgentState {
+  /** Agent id -> when its usage comes back. */
+  limits: Record<string, string>;
+  lastStarted: string | null;
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -241,7 +251,7 @@ export class LoopStore {
   readConfig(): LoopConfig {
     const stored = readJson<Partial<LoopConfig>>(this.configFile) ?? {};
     return {
-      enabled: false, digestEveryMinutes: 60, appUrl: null, ...stored,
+      enabled: false, digestEveryMinutes: 60, appUrl: null, agents: null, ...stored,
       discord: { enabled: false, channel: null, ...(stored.discord ?? {}) },
       push: normalizePushConfig(stored.push)
     };
@@ -250,6 +260,22 @@ export class LoopStore {
   writeConfig(config: LoopConfig): void {
     // Owner-only: it can hold a push token.
     writeJsonAtomic(this.configFile, config, 0o600);
+  }
+
+  readAgentState(): AgentState {
+    let stored: Partial<AgentState> | null = null;
+    try {
+      stored = readJson<Partial<AgentState>>(path.join(this.stateDir, "agents.json"));
+    } catch {
+      // Unreadable: nothing is known to be out of usage, and the next worker finds out.
+    }
+    return { limits: { ...(stored?.limits ?? {}) }, lastStarted: stored?.lastStarted ?? null };
+  }
+
+  updateAgentState(change: (state: AgentState) => void): void {
+    const state = this.readAgentState();
+    change(state);
+    writeJsonAtomic(path.join(this.stateDir, "agents.json"), state);
   }
 
   isKilled(): boolean {

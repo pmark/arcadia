@@ -64,11 +64,12 @@ export const fieldDomId = (row: string, field: string) => `settings-${row}-${fie
  * stored on the host. The design's caps for new projects, time zone, morning
  * brief and this-device rows are not built yet.
  */
-export const PORTFOLIO_ROWS = ["autopilot", "push", "digest", "app-link"] as const;
+export const PORTFOLIO_ROWS = ["autopilot", "agents", "push", "digest", "app-link"] as const;
 export type PortfolioRow = (typeof PORTFOLIO_ROWS)[number];
 
 export const PORTFOLIO_FIELDS: { readonly [R in PortfolioRow]: readonly string[] } = {
   autopilot: ["switch"],
+  agents: ["on", "split"],
   push: ["ntfy", "pushover", "discord"],
   digest: ["window"],
   "app-link": ["url"]
@@ -113,5 +114,6 @@ export function settingsFixFor(slug: string, message: string | null | undefined)
   if (/\bworkers running\b/i.test(message)) return { href: settingsHref(slug, "caps", "at-once"), label: "Change how many run at once" };
   if (/\bproject is paused\b/i.test(message)) return { href: settingsHref(slug, "caps", "pause"), label: "Unpause this project" };
   if (/OFF switch|not enabled in its config|ARCADIA_LOOP/.test(message)) return { href: portfolioSettingsHref("autopilot"), label: "Autopilot setting" };
+  if (/is out of usage until/.test(message)) return { href: portfolioSettingsHref("agents"), label: "Coding agents setting" };
   return null;
 }
