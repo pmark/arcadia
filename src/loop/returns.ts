@@ -6,7 +6,8 @@
  *
  * One ping per return, never a second: a return's ping is marked taken
  * (cameBack.pingedAt) in the same write that hands it out, under the tick
- * lock, before it is sent. Parking it again clears cameBack, so the next
+ * lock, before it is sent; a send that fails un-marks it (releaseReturnPings)
+ * so a later tick tries again. Parking it again clears cameBack, so the next
  * return is a new one with its own ping. A return nobody could be told about
  * within RETURN_PING_HOURS (every channel off) is left unpinged rather than
  * pinged late.
@@ -94,12 +95,17 @@ export function stepLink(appUrl: string | null | undefined, code: string): strin
   return base ? `${base}/#/board/${encodeURIComponent(code)}` : null;
 }
 
+/** A return whose ping was taken: which plan or board step, and the pingedAt it was given. */
+export type TakenReturn = { project: string; planId: string; at: string } | { code: string; at: string };
+
 /**
  * Takes one ping for every return not yet pinged: marks each taken and
- * returns the pings to send. Call under the tick lock, then send after it.
+ * returns the pings to send, with what was marked. Call under the tick lock,
+ * then send after it; when the send fails, releaseReturnPings un-marks them.
  */
-export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | null | undefined): ReturnPing[] {
+export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | null | undefined): { pings: ReturnPing[]; taken: TakenReturn[] } {
   const pings: ReturnPing[] = [];
+  const taken: TakenReturn[] = [];
   const at = now.toISOString();
   const zones = new Map<string, string>();
   const zoneOf = (slug: string) => {
@@ -112,6 +118,7 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
       for (const plan of project.plans) {
         if (!due(plan.cameBack, now)) continue;
         plan.cameBack.pingedAt = at;
+        taken.push({ project: slug, planId: plan.id, at });
         pings.push({
           project: slug,
           message: `Back from the back burner in ${project.title}: "${clip(plan.title)}". ${plan.cameBack.why} (${clock(plan.cameBack.at, project.settings.timeZone)})`,
@@ -126,6 +133,7 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
   if (board && steps.length) {
     for (const step of steps) {
       step.cameBack!.pingedAt = at;
+      taken.push({ code: step.code, at });
       const title = board.projects.find((entry) => entry.slug === step.project)?.title ?? step.project;
       pings.push({
         project: step.project,
@@ -137,7 +145,45 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
     board.updatedAt = at;
     writeBoard(store.stateDir, board);
   }
-  return pings;
+  return { pings, taken };
+}
+
+/**
+ * Un-marks returns whose ping could not be sent, so a later tick tries again
+ * (still only within RETURN_PING_HOURS). A return parked again or taken anew
+ * since is left alone. Call under the tick lock.
+ */
+export function releaseReturnPings(store: LoopStore, taken: TakenReturn[], now: Date): void {
+  const plans = new Map<string, Map<string, string>>();
+  const steps = new Map<string, string>();
+  for (const item of taken) {
+    if ("planId" in item) {
+      if (!plans.has(item.project)) plans.set(item.project, new Map());
+      plans.get(item.project)!.set(item.planId, item.at);
+    } else steps.set(item.code, item.at);
+  }
+  for (const [slug, ids] of plans) {
+    if (!store.readProject(slug)) continue;
+    store.updateProject(slug, (project: LoopProject) => {
+      for (const plan of project.plans) {
+        if (plan.cameBack && plan.cameBack.pingedAt === ids.get(plan.id)) delete plan.cameBack.pingedAt;
+      }
+    }, now);
+  }
+  if (!steps.size) return;
+  const board = readBoard(store.stateDir);
+  if (!board) return;
+  let changed = false;
+  for (const step of board.steps) {
+    if (step.cameBack && step.cameBack.pingedAt === steps.get(step.code)) {
+      delete step.cameBack.pingedAt;
+      changed = true;
+    }
+  }
+  if (changed) {
+    board.updatedAt = now.toISOString();
+    writeBoard(store.stateDir, board);
+  }
 }
 
 /** One line, at most 120 characters. */

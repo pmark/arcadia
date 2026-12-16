@@ -287,6 +287,35 @@ describe("waking and the one ping", () => {
   });
 });
 
+describe("a return ping that fails to send", () => {
+  it("3. is un-marked and sent once by a later tick, for a plan and a board step alike", async () => {
+    const { api, tick, at, pings } = setup();
+    const queued = plan(api, "Queued", "draft");
+    api.parkPlan("ppn", queued.plan.id, { wake: { kind: "date", on: "2026-12-16T10:05" } });
+    api.importBoard({
+      title: "Focus Board",
+      projects: [{ slug: "ppn", title: "PPN", goal: "Ship it.", stand: [] }],
+      steps: [{ code: "P-1", project: "ppn", group: "Later", kind: "you", title: "Pick icons", detail: "Choose." }]
+    });
+    api.markBoardStep("P-1", { park: { wake: { kind: "date", on: "2026-12-16T18:05:00.000Z" } } });
+    at("2026-12-16T18:05:00Z");
+    let tries = 0;
+    const failing = async (): Promise<void> => {
+      tries += 1;
+      throw new Error("push service down");
+    };
+    await tick({ returnPing: failing });
+    expect(tries).toBe(1);
+    expect(planOf(api, queued.plan.id).cameBack?.pingedAt).toBeUndefined();
+    expect(readBoard(api.store.stateDir)?.steps.find((s) => s.code === "P-1")?.cameBack?.pingedAt).toBeUndefined();
+    at("2026-12-16T18:06:00Z");
+    await tick();
+    await tick();
+    expect(pings.map((p) => p.link)).toEqual([`${APP}/#/p/ppn/plan/${queued.plan.id}`, `${APP}/#/board/P-1`]);
+    expect(planOf(api, queued.plan.id).cameBack?.pingedAt).toBe("2026-12-16T18:06:00.000Z");
+  });
+});
+
 describe("a plan parked twice", () => {
   it("4. each return is its own, with one ping each", async () => {
     const { api, tick, at, pings } = setup();

@@ -17,7 +17,7 @@ import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
-import { takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
+import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
@@ -92,7 +92,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
-  let returns: ReturnPing[];
+  let returns: TakenReturns;
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -127,7 +127,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
     release();
   }
 
-  await deliverReturns(deps, returns);
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
@@ -923,7 +923,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
   let batch: CardBatch | null = null;
-  let returns: ReturnPing[];
+  let returns: TakenReturns;
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -946,7 +946,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   } finally {
     release();
   }
-  await deliverReturns(deps, returns);
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return reports;
 }
@@ -991,25 +991,43 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
  * for each return not yet pinged (returns.ts), when a ping can go anywhere.
  * Call under the tick lock: taking marks each return pinged before it is sent.
  */
-function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
+function takeReturns(deps: TickDeps, now: () => Date): TakenReturns {
   try {
     wakeBoardSteps(deps.store, now());
-    if (!deps.returnPing || !(deps.notifyOn?.() ?? true)) return [];
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true)) return NO_RETURNS;
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
     process.stderr.write(`Back burner returns failed: ${(error as Error).message}\n`);
-    return [];
+    return NO_RETURNS;
   }
 }
 
-async function deliverReturns(deps: TickDeps, pings: ReturnPing[]): Promise<void> {
-  if (!pings.length || !deps.returnPing) return;
+type TakenReturns = ReturnType<typeof takeReturnPings>;
+const NO_RETURNS: TakenReturns = { pings: [], taken: [] };
+
+/**
+ * Sends the taken pings. When the send fails they are un-marked, so a later
+ * tick tries again; the backends' duplicate window drops any that did go out.
+ */
+async function deliverReturns(deps: TickDeps, returns: TakenReturns, now: () => Date): Promise<void> {
+  if (!returns.pings.length || !deps.returnPing) return;
   try {
-    await deps.returnPing(pings);
+    await deps.returnPing(returns.pings);
   } catch (error) {
-    // Already marked pinged: a failed send is reported, never sent a second time.
-    process.stderr.write(`Return ping failed: ${(error as Error).message}\n`);
+    process.stderr.write(`Return ping failed, will try again: ${(error as Error).message}\n`);
+    const release = deps.store.acquireTickLock(now());
+    if (!release) {
+      process.stderr.write("Another tick is running; the failed return pings stay marked sent.\n");
+      return;
+    }
+    try {
+      releaseReturnPings(deps.store, returns.taken, now());
+    } catch (releaseError) {
+      process.stderr.write(`Could not un-mark the failed return pings: ${(releaseError as Error).message}\n`);
+    } finally {
+      release();
+    }
   }
 }
 
