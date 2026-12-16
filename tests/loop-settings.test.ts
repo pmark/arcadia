@@ -259,7 +259,17 @@ describe("the portfolio's shared settings", () => {
     const { api, secrets } = shared();
     writeFileSync(secrets, "ARCADIA_PUSHOVER_USER=u-secret\nARCADIA_PUSHOVER_TOKEN=t-secret\n", { mode: 0o600 });
     const view = api.portfolioSettings();
-    expect(view).toEqual({
+    // Whether each coding agent can run depends on this host's PATH, so its problem text is left out of the exact match.
+    const { agents, ...rest } = view;
+    expect({ ...agents, available: agents.available.map(({ problem: _problem, ...agent }) => agent) }).toEqual({
+      order: ["claude"],
+      split: "in-order",
+      available: [
+        { id: "claude", label: "Claude Code", limitedUntil: null },
+        { id: "codex", label: "Codex", limitedUntil: null }
+      ]
+    });
+    expect(rest).toEqual({
       autopilot: { enabled: false, killed: false, flag: false },
       digestEveryMinutes: 60,
       appUrl: null,
