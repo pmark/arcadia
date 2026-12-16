@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WayProject } from "../contract/operator.ts";
 import { wayDetail, wayHeadline } from "./WayPanel.tsx";
 
-const match = { constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match" } as const;
+const match = { constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match", projectFiles: "match" } as const;
 const project = (extra: Partial<WayProject>): WayProject => ({ projectId: "p", projectName: "P", repoPath: "/r", status: "current", files: match, upgradePolicy: null, arcadiaSource: false, ...extra });
 
 describe("the Way panel words it as `arcadia way` does", () => {

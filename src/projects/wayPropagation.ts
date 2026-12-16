@@ -8,9 +8,11 @@ import {
   adoptContinuationProtocol,
   readAdoptedConstitution,
   readAdoptedFile,
+  renderMissingProjectFiles,
   thinClaudeWrapper,
   updateAgentsMarkdown
 } from "./contextSetup.js";
+import type { ProjectIdentity } from "./projectFiles.js";
 
 /**
  * The two propagation tiers Decision 0024 defines.
@@ -43,6 +45,10 @@ export interface WayPropagationPlan {
 export interface WayPropagationSelection {
   /** Install only the retrieval path for retained Learn lessons. */
   learningOnly?: boolean;
+  /** Who the repository is, so a missing PROJECT.md can be started. Without it, PROJECT.md is never guessed. */
+  identity?: ProjectIdentity | null;
+  /** The Project's own checkout, when the plan is computed in a throwaway worktree of it. */
+  registeredPath?: string;
 }
 
 
@@ -134,6 +140,11 @@ export function computeWayPropagationPlan(
     } catch (error) {
       changes.push({ path: resource.path, tier: "governing", action: "unmanageable", content: null, reason: error instanceof Error ? error.message : String(error) });
     }
+  }
+  // The Project's own files, started only where missing. The rules above tell an
+  // agent to read them first, so the two must arrive together.
+  for (const file of renderMissingProjectFiles(repoPath, { identity: selection.identity, registeredPath: selection.registeredPath })) {
+    changes.push({ path: file.path, tier: "governing", action: "write", content: file.content });
   }
   if (changes.some((change) => change.path.startsWith("docs/") && change.path !== CONTINUATION_PROTOCOL_FILE)) {
     const bootstrap = changes.find((change) => change.path === "AGENTS.md");

@@ -621,8 +621,10 @@ export interface CreateProjectInput {
   workClassification: WorkClassification;
 }
 
-export interface UpsertProjectInput extends CreateProjectInput {
+export interface UpsertProjectInput extends Pick<CreateProjectInput, "name" | "mission" | "status">, Partial<Omit<CreateProjectInput, "name" | "mission" | "status">> {
   id?: string;
+  /** The short name for a new row; made from the name when absent. An existing row keeps its own. */
+  slug?: string;
 }
 
 export interface UpdateProjectInput {

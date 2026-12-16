@@ -1,4 +1,4 @@
-import { AGENTS_SECTION_END, AGENTS_SECTION_START, readAgentsContextBlock, setupArcadiaProjectContext } from "../src/projects/contextSetup.js";
+import { AGENTS_SECTION_END, AGENTS_SECTION_START, readAgentsContextBlock, renderMissingProjectFiles, setupArcadiaProjectContext } from "../src/projects/contextSetup.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { computeWayPropagationPlan, declinesAutomaticUpgrades, readUpgradePolicy } from "../src/projects/wayPropagation.js";
 import { withDatabase } from "../src/db/connection.js";
+import { parseDoc } from "../src/docs/parse.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import { runWayPropagation, type CommandResult, type CommandRunner } from "../src/projects/wayPropagate.js";
@@ -30,7 +31,7 @@ function tempRepo(): string {
 
 /** Writes a repository whose adopted files exactly match Arcadia's own canonical text. */
 function writeCurrentAdoption(repo: string): void {
-  setupArcadiaProjectContext({ repoPath: repo });
+  setupArcadiaProjectContext({ repoPath: repo, identity: { slug: "acme", name: "Acme" } });
 }
 
 describe("computeWayPropagationPlan", () => {
@@ -139,6 +140,45 @@ describe("computeWayPropagationPlan", () => {
     expect(plan.changes).toEqual([]);
     expect(plan.hasMechanicalChanges).toBe(false);
     expect(plan.hasGoverningChanges).toBe(false);
+  });
+
+  it("starts a Project's own files only where missing, and guesses no PROJECT.md without an identity", () => {
+    const repo = tempRepo();
+    writeCurrentAdoption(repo);
+    for (const file of ["PROJECT.md", ".arcadia/repo-context.md", ".arcadia/context-policy.json"]) rmSync(path.join(repo, file));
+    writeFileSync(path.join(repo, ".arcadia/AGENT_CONTEXT_POLICY.md"), "our own policy\n", "utf8");
+    writeFileSync(path.join(repo, "docs/notes-to-self.md"), "our own notes\n", "utf8");
+
+    expect(computeWayPropagationPlan(repo).changes.map((change) => change.path)).toEqual([".arcadia/repo-context.md", ".arcadia/context-policy.json"]);
+
+    const registeredPath = path.join(tmpdir(), "the-real-checkout");
+    const plan = computeWayPropagationPlan(repo, "acme", { identity: { slug: "acme", name: "Acme: rockets", goal: "Sell rockets." }, registeredPath });
+    expect(plan.changes.map((change) => change.path)).toEqual(["PROJECT.md", ".arcadia/repo-context.md", ".arcadia/context-policy.json"]);
+    const content = (file: string) => plan.changes.find((change) => change.path === file)!.content!;
+    const parsed = parseDoc("PROJECT.md", path.join(repo, "PROJECT.md"), content("PROJECT.md"));
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.doc).toMatchObject({ type: "project", slug: "acme", name: "Acme: rockets", goal: "Sell rockets.", activePlan: null, currentAction: null });
+    expect(content(".arcadia/repo-context.md")).toContain("the-real-checkout");
+    expect(content(".arcadia/repo-context.md")).not.toContain(path.basename(repo));
+    expect(JSON.parse(content(".arcadia/context-policy.json"))).toMatchObject({ important_docs: expect.arrayContaining(["PROJECT.md"]) });
+
+    // Written once, the plan is empty: the next run leaves them alone.
+    for (const change of plan.changes) writeFileSync(path.join(repo, change.path), change.content!, "utf8");
+    expect(computeWayPropagationPlan(repo, "acme", { identity: { slug: "acme", name: "Renamed" } }).changes).toEqual([]);
+  });
+
+  it("lists a project's commands with the package manager it uses", () => {
+    const commands = (manifest: object, ...locks: string[]) => {
+      const repo = tempRepo();
+      writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: { test: "x", deploy: "y" }, ...manifest }), "utf8");
+      for (const lock of locks) writeFileSync(path.join(repo, lock), "", "utf8");
+      const policy = renderMissingProjectFiles(repo).find((file) => file.path === ".arcadia/context-policy.json")!;
+      return (JSON.parse(policy.content) as { safe_commands: string[] }).safe_commands;
+    };
+    expect(commands({}, "package-lock.json")).toEqual(["npm run test"]);
+    expect(commands({}, "pnpm-lock.yaml")).toEqual(["pnpm test"]);
+    expect(commands({ packageManager: "yarn@4.1.0" }, "package-lock.json", "yarn.lock")).toEqual(["yarn test"]);
+    expect(commands({})).toEqual(["pnpm test"]);
   });
 
   it("classifies a drifted AGENTS.md region and CLAUDE.md as mechanical", () => {

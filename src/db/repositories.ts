@@ -571,7 +571,7 @@ export function upsertProject(db: Database.Database, input: UpsertProjectInput):
   const project: Project = {
     id: existing?.id ?? input.id ?? createId("project"),
     name: required(input.name, "Project name"),
-    slug: existing?.slug ?? slugify(input.name),
+    slug: existing?.slug ?? input.slug ?? slugify(input.name),
     mission: required(input.mission, "Mission"),
     goal: nullable(input.goal),
     outcome: nullable(input.goal),

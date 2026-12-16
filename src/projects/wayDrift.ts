@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import type Database from "better-sqlite3";
 import { getProjectMetadata, listProjects } from "../db/repositories.js";
 import { sharesRepository } from "../git/worktrees.js";
+import { missingProjectFiles } from "./projectFiles.js";
 import {
   arcadiaRepoRoot,
   adoptContinuationProtocol,
@@ -32,6 +33,8 @@ export interface WayDriftReport {
     continuationProtocol: WayFileDriftStatus;
     guidanceResources: WayFileDriftStatus;
     instructionBudget: WayFileDriftStatus;
+    /** PROJECT.md, .arcadia/ and Notes To Self: the Project's own, so only ever there or missing. */
+    projectFiles: WayFileDriftStatus;
   };
   upgradePolicy: string | null;
   /** Arcadia's own repository: the source every adopter copies, so it is current by definition. */
@@ -45,6 +48,10 @@ export interface WayProjectRef {
   repoPath: string | null;
   /** The slug adoption writes into the continuation protocol. An engine Project's slug wins over the loop's. */
   slug?: string | null;
+  /** What it is for, in the operator's words; a PROJECT.md started for it says this. */
+  goal?: string | null;
+  /** Another Project holds its name or short name, so no PROJECT.md may be started claiming it. */
+  nameTaken?: boolean;
   /** Which registry listed it. */
   registry?: "loop" | "engine";
   /** Other ids and names the same repository goes by in the other registry, so `--project <either>` finds it. */
@@ -84,6 +91,7 @@ export function engineWayProjects(db: Database.Database): WayProjectRef[] {
       projectName: project.name,
       repoPath: getProjectMetadata(db, project.id)?.repo_path?.trim() || null,
       slug: project.slug ?? null,
+      goal: project.goal ?? project.mission,
       registry: "engine" as const
     }));
 }
@@ -107,6 +115,7 @@ export function mergeWayProjects(...lists: WayProjectRef[][]): WayProjectRef[] {
         if (first.registry === "loop" && ref.registry === "engine") {
           first.aliases = [...new Set([...(first.aliases ?? []), ...(ref.aliases ?? []), ref.projectId, ref.projectName])];
           if (ref.slug) first.slug = ref.slug;
+          first.goal = first.goal || ref.goal;
         }
         continue;
       }
@@ -156,7 +165,7 @@ function buildDriftReport(
       projectName,
       repoPath,
       status: "unknown",
-      files: { constitution: "unknown", agentsRegion: "unknown", continuationProtocol: "unknown", guidanceResources: "unknown", instructionBudget: "unknown" },
+      files: { constitution: "unknown", agentsRegion: "unknown", continuationProtocol: "unknown", guidanceResources: "unknown", instructionBudget: "unknown", projectFiles: "unknown" },
       upgradePolicy: null,
       arcadiaSource: false
     };
@@ -171,7 +180,7 @@ function buildDriftReport(
       projectName,
       repoPath,
       status: "current",
-      files: { constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match" },
+      files: { constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match", projectFiles: "match" },
       upgradePolicy: readUpgradePolicy(repoPath),
       arcadiaSource: true
     };
@@ -182,7 +191,8 @@ function buildDriftReport(
     agentsRegion: compareAgentsRegion(repoPath),
     continuationProtocol: compareContinuationProtocol(repoPath, canonicalProtocolSource),
     guidanceResources: compareGuidanceResources(repoPath),
-    instructionBudget: inspectGuidanceDelivery(repoPath).problems.length ? "differs" as const : "match" as const
+    instructionBudget: inspectGuidanceDelivery(repoPath).problems.length ? "differs" as const : "match" as const,
+    projectFiles: missingProjectFiles(repoPath).length ? "missing" as const : "match" as const
   };
   const stale = Object.values(files).some((status) => status !== "match");
 

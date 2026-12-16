@@ -13,6 +13,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { guidanceResourcesForTarget } from "../projects/agentGuidance.js";
 import { arcadiaRepoRoot, readAdoptedFile, setupArcadiaProjectContext } from "../projects/contextSetup.js";
+import { NOTES_FILE, PROJECT_DOCUMENT, type ProjectIdentity } from "../projects/projectFiles.js";
+import type { WorkspaceRegistration } from "../projects/registerProject.js";
 import { isArcadiaSource } from "../projects/wayDrift.js";
 
 export const PROJECTS_ROOT_ENV = "ARCADIA_PROJECTS_ROOT";
@@ -95,6 +97,8 @@ export interface NewProjectLoop {
   registerProject(input: { slug: string; title: string; repoPath: string }): { slug: string; title: string; repoPath: string };
   ensureMemoryIndex(slug: string): { path: string; created: boolean };
   addBoardProject(entry: { slug: string; title: string; repo?: string; goal: string }): { added: boolean };
+  /** Puts it in the workspace database too; null when this host has no workspace database. */
+  addWorkspaceProject(entry: { slug: string; title: string; repoPath: string; goal: string }): WorkspaceRegistration | null;
 }
 
 export interface NewProjectReport {
@@ -566,10 +570,12 @@ const WAY_SETUP_FILES = [
   ".arcadia/repo-context.md",
   ".arcadia/context-policy.json",
   "docs/agent-continuation-protocol.md",
-  "scripts/services.sh"
+  "scripts/services.sh",
+  PROJECT_DOCUMENT,
+  NOTES_FILE
 ];
 
-function setUpWay(folder: string): string {
+function setUpWay(folder: string, identity: ProjectIdentity | undefined): string {
   if (isArcadiaSource(folder, realpathSafe(arcadiaRepoRoot()))) return "Left the Arcadia Way files alone: this is Arcadia's own repository, the source the others copy.";
   // An earlier adoption, or a repository's own Constitution or agent policy: setup would replace
   // those outright, so an update goes through a reviewable pull request instead.
@@ -583,12 +589,24 @@ function setUpWay(folder: string): string {
     ];
     const linked = targets.map((rel) => linkProblem(folder, rel)).find((problem) => problem !== null);
     if (linked) return `Couldn't set it up with the Arcadia Way: ${linked}`;
-    const result = setupArcadiaProjectContext({ repoPath: folder });
+    const result = setupArcadiaProjectContext({ repoPath: folder, identity });
     const claude = result.files.claude ? "CLAUDE.md, " : "";
     const kept = result.files.claude ? "" : " Its own CLAUDE.md was kept as it is, without Arcadia's wrapper.";
-    return `Set it up with the Arcadia Way (AGENTS.md, ${claude}CONSTITUTION.md and the agent guidance in docs/).${kept}`;
+    return `Set it up with the Arcadia Way (AGENTS.md, ${claude}CONSTITUTION.md, ${result.files.projectDocument ? "PROJECT.md " : ""}and the agent guidance in docs/).${kept}`;
   } catch (error) {
     return `Couldn't set it up with the Arcadia Way: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** The workspace entry is a help to other commands, never a reason to fail: the Project is already made. */
+function addToWorkspace(loop: NewProjectLoop, input: { slug: string; title: string; repoPath: string; goal: string }): { slug: string | null; line: string } | null {
+  try {
+    const result = loop.addWorkspaceProject(input);
+    if (!result || result.status === "missing") return null;
+    if (result.status === "conflict") return { slug: null, line: `Didn't add it to the Arcadia workspace: ${result.reason}. PROJECT.md wasn't started either, so it can't claim that name.` };
+    return { slug: result.slug, line: result.status === "added" ? "Added it to the Arcadia workspace." : "It was already in the Arcadia workspace." };
+  } catch (error) {
+    return { slug: input.slug, line: `Couldn't add it to the Arcadia workspace: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
@@ -688,7 +706,10 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
   const index = loop.ensureMemoryIndex(slug);
   did.push(index.created ? "Started its memory index, docs/INDEX.md." : "Kept its memory index, docs/INDEX.md.");
 
-  did.push(setUpWay(folder));
+  const entry = addToWorkspace(loop, { slug, title, repoPath: folder, goal: req.goal.trim() });
+  if (entry) did.push(entry.line);
+
+  did.push(setUpWay(folder, entry && entry.slug === null ? undefined : { slug: entry?.slug ?? slug, name: title, goal: req.goal.trim() || null }));
 
   const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");

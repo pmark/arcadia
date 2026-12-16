@@ -993,7 +993,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
 /** A Way report over the fixture projects: the first is current, the rest are missing the agent guidance. */
 export function fixtureWay(list: { slug: string; title: string; repoPath: string }[]): WayStatus {
-  const all = (state: WayProject["files"]["constitution"]): WayProject["files"] => ({ constitution: state, agentsRegion: state, continuationProtocol: state, guidanceResources: state, instructionBudget: state });
+  const all = (state: WayProject["files"]["constitution"]): WayProject["files"] => ({ constitution: state, agentsRegion: state, continuationProtocol: state, guidanceResources: state, instructionBudget: state, projectFiles: state });
   const projects: WayProject[] = list.map((p, i) => ({
     projectId: p.slug,
     projectName: p.title,

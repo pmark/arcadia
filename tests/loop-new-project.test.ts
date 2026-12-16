@@ -3,8 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { withDatabase } from "../src/db/connection.js";
+import { listProjects, listWorkItems, upsertProject } from "../src/db/repositories.js";
+import { parseDoc } from "../src/docs/parse.js";
 import { LoopApi } from "../src/loop/api.js";
 import { githubOf, slugFrom, themeFile, titleFromFolder } from "../src/loop/newProject.js";
+import { ensureWorkspaceProject } from "../src/projects/registerProject.js";
+import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -109,12 +114,12 @@ describe("new project: making it", () => {
       "Saved its colour and mark in docs/design/theme.json.",
       "Registered Kite Club with Arcadia.",
       "Started its memory index, docs/INDEX.md.",
-      "Set it up with the Arcadia Way (AGENTS.md, CLAUDE.md, CONSTITUTION.md and the agent guidance in docs/).",
+      "Set it up with the Arcadia Way (AGENTS.md, CLAUDE.md, CONSTITUTION.md, PROJECT.md and the agent guidance in docs/).",
       "Put it on the Focus Board."
     ]);
     expect(existsSync(path.join(folder, ".git"))).toBe(true);
     // The Way files are in, and the one Way check (CLI and app alike) calls it current.
-    for (const file of ["AGENTS.md", "CLAUDE.md", "CONSTITUTION.md", "docs/agent-guidance/index.json"]) expect(existsSync(path.join(folder, file))).toBe(true);
+    for (const file of ["AGENTS.md", "CLAUDE.md", "CONSTITUTION.md", "docs/agent-guidance/index.json", "PROJECT.md", ".arcadia/repo-context.md", "docs/notes-to-self.md"]) expect(existsSync(path.join(folder, file))).toBe(true);
     const way = loop.wayStatus();
     expect(way.projects).toEqual([expect.objectContaining({ projectId: "kite-club", projectName: "Kite Club", repoPath: folder, status: "current", arcadiaSource: false })]);
     expect(way.totals).toEqual({ projects: 1, current: 1, stale: 0, unknown: 0 });
@@ -128,6 +133,34 @@ describe("new project: making it", () => {
     const board = loop.board();
     expect(board.projects).toEqual([{ slug: "kite-club", title: "Kite Club", repo: "octocat/kite-club", goal: "A site for the kite club.", stand: [], registered: true }]);
     expect(board.steps).toEqual([]);
+  });
+
+  it("adds it to the workspace database when there is one, once, with no work queued", async () => {
+    const { root, state } = setup();
+    const workspace = temp("loop-new-ws-db-");
+    initWorkspace(workspace);
+    const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: workspace });
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    const report = await loop.createProjectFromFolder({ ...base, path: folder });
+    expect(report.did).toContain("Added it to the Arcadia workspace.");
+    withDatabase(workspace, (db) => {
+      const row = listProjects(db).find((project) => project.slug === "kite-club");
+      expect(row).toMatchObject({ name: "Kite Club", status: "active", goal: "A site for the kite club." });
+      expect(listWorkItems(db).filter((item) => item.project_id === row!.id)).toEqual([]);
+      expect(ensureWorkspaceProject(db, { slug: "other", name: "Other", repoPath: folder })).toEqual({ status: "present", slug: "kite-club" });
+      expect(ensureWorkspaceProject(db, { slug: "kite-club", name: "Another", repoPath: root })).toMatchObject({ status: "conflict" });
+    });
+    // Another Project holds the name: the new one is made, but its PROJECT.md never claims it.
+    withDatabase(workspace, (db) => upsertProject(db, { name: "Garden", mission: "Grow.", status: "paused" }));
+    const garden = path.join(root, "garden");
+    mkdirSync(garden);
+    const second = await loop.createProjectFromFolder({ ...base, title: "Garden", slug: "garden", path: garden });
+    expect(second.did.join("\n")).toMatch(/Didn't add it to the Arcadia workspace: .*Garden \(garden\)/);
+    expect(existsSync(path.join(garden, "PROJECT.md"))).toBe(false);
+    const doc = parseDoc("PROJECT.md", path.join(folder, "PROJECT.md"), readFileSync(path.join(folder, "PROJECT.md"), "utf8"));
+    expect(doc.errors).toEqual([]);
+    expect(doc.doc).toMatchObject({ type: "project", slug: "kite-club", name: "Kite Club", activePlan: null });
   });
 
   it("makes a new folder when asked, and leaves git alone when told to", async () => {
