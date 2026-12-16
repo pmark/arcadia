@@ -159,8 +159,14 @@ export async function draftWhy(drafts: Pick<ProjectDrafts, "context">, source: P
   const at = messages.findIndex((m) => m.id === messageId && m.project === slug);
   if (at < 0) return { ...base, intent: null, context: [], source: { state: "inaccessible", reason: "That message isn't in this Project's conversation any more (or never was), so its words can't be shown." } };
   const said = messages[at];
-  // The exchange: the message and the one answer after it (or the one it answered), nothing more.
-  const neighbour = said.from.kind === "operator" ? messages.slice(at + 1).find((m) => m.from.kind !== "operator") : messages.slice(0, at).reverse().find((m) => m.from.kind === "operator");
+  let neighbour: ConversationMessage | undefined;
+  if (said.from.kind === "operator") {
+    // The next operator message starts another exchange. System notes aren't replies.
+    const next = messages.slice(at + 1).find((m) => m.project === slug && m.from.kind !== "system");
+    if (next?.from.kind === "persona") neighbour = next;
+  } else {
+    neighbour = messages.slice(0, at).reverse().find((m) => m.project === slug && m.from.kind === "operator");
+  }
   const operatorLine = said.from.kind === "operator" ? said : neighbour?.from.kind === "operator" ? neighbour : null;
   const other = [said, neighbour].filter((m): m is ConversationMessage => Boolean(m) && m !== operatorLine);
   return {

@@ -220,6 +220,29 @@ describe("Why an item is in the draft", () => {
     expect(ev.source).toMatchObject({ state: "none" });
   });
 
+  it("keeps Why context within the operator's own exchange", async () => {
+    const f = fixture();
+    f.messages.push(
+      { id: "m4", project: "number-trek", at: "2026-12-15T10:03:00Z", from: { kind: "operator" }, parts: [{ kind: "text", text: "Add a map." }] },
+      { id: "m5", project: "number-trek", at: "2026-12-15T10:03:05Z", from: { kind: "persona", persona: "rowan" }, parts: [{ kind: "text", text: "Kept: add a map." }] }
+    );
+    const { port } = await host(f);
+    const unanswered = await kept(f, "msg:m3");
+    const why = await call(port, "GET", `/drafts/why?project=number-trek&item=${unanswered}`);
+    expect(why.status).toBe(200);
+    expect(why.json).toMatchObject({
+      source: { state: "available", messageId: "m3" },
+      intent: { messageId: "m3", text: "Something unrelated about lunch." },
+      context: []
+    });
+    f.messages.splice(-1, 0, { id: "notice", project: "number-trek", at: "2026-12-15T10:03:01Z", from: { kind: "system" }, parts: [{ kind: "text", text: "Draft updated." }] });
+    const answered = await kept(f, "msg:m4");
+    expect((await call(port, "GET", `/drafts/why?project=number-trek&item=${answered}`)).json).toMatchObject({
+      intent: { messageId: "m4" },
+      context: [{ messageId: "m5", from: "rowan", text: "Kept: add a map." }]
+    });
+  });
+
   it("says plainly when the source can't be reached, and never reads another Project's conversation", async () => {
     const f = fixture();
     const { port } = await host(f);
