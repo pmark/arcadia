@@ -14,6 +14,7 @@ import { Insignia } from "../components/Insignia.tsx";
 import { OutputGlyph, outputHref, outputLabel } from "../components/Outputs.tsx";
 import { Reading, Failed } from "../components/Reading.tsx";
 import { PlacesSection } from "../components/Places.tsx";
+import { NewTabLink } from "../components/NewTabLink.tsx";
 import type { FullProject } from "./Project.tsx";
 
 const dayKey = (d: Date) => d.toDateString();
@@ -197,9 +198,9 @@ export function OutputSheet({ slug, people, items, index, onMove, onClose, now =
             </button>
           </span>
           {to && (
-            <a className="btn" href={to} target="_blank" rel="noreferrer">
+            <NewTabLink className="btn" href={to} noReferrer>
               {item.kind === "pr" ? "Open on GitHub" : item.kind === "picture" ? "Full size" : "Open"}
-            </a>
+            </NewTabLink>
           )}
         </div>
       </div>
