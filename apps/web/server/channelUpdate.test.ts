@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,7 +26,7 @@ function harness(answers: Record<string, string | null> = {}, waiting: string[] 
       return { ok: !refused, out: out ?? "", err: "" };
     }
   });
-  return { update, exits: () => exits, quiet: () => (busy = []) };
+  return { update, file, exits: () => exits, quiet: () => (busy = []) };
 }
 const tick = () => new Promise((r) => setTimeout(r, 40));
 
@@ -47,6 +47,16 @@ describe("an installed app following its release channel", () => {
     expect(h.exits()).toBe(0);
     expect(await h.update.view()).toMatchObject({ state: "waiting", waitingOn: ["a review"] });
     h.quiet();
+    await tick();
+    expect(h.exits()).toBe(1);
+    h.update.stop();
+  });
+
+  it("tries a version that didn't build again after a day", async () => {
+    const h = harness({}, [], "new");
+    const old = Date.now() / 1000 - 25 * 3600;
+    utimesSync(h.file, old, old);
+    await h.update.look();
     await tick();
     expect(h.exits()).toBe(1);
     h.update.stop();

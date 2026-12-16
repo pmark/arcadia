@@ -68,7 +68,8 @@ update() {
   after="$(git rev-parse FETCH_HEAD)"
   if [ "$before" = "$after" ]; then say "Up to date at ${before:0:7}."; ensure_built; return 0; fi
   local bad_file="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
-  if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer $channel."; ensure_built; return 0; fi
+  # Tried again after a day: the failure may have been the network, not the version.
+  if [ "$(cat "$bad_file" 2>/dev/null || true)" = "$after" ] && [ -n "$(find "$bad_file" -mmin -1440 2>/dev/null)" ]; then say "Not updating: ${after:0:7} failed to build before; waiting for a newer $channel."; ensure_built; return 0; fi
   if ! git merge --ff-only --quiet FETCH_HEAD; then say "Not updating: $channel can't fast-forward to origin/$channel."; return 0; fi
   say "Updated ${before:0:7} -> ${after:0:7}."
   # Keep the last good build: a failed build can leave no dist at all.
@@ -135,6 +136,8 @@ serve_once() {
   local host
   for host in ${ARCADIA_ALLOW_HOSTS:-}; do args+=(--allow-host "$host"); done
   if [ "${ARCADIA_AUTO_UPDATE:-1}" != 0 ]; then
+    # One way to update at a time: the app's other one knows nothing of the channel or of going back.
+    unset ARCADIA_APP_SELF_RESTART
     export ARCADIA_APP_CHANNEL="${ARCADIA_CHANNEL:-beta}"
     export ARCADIA_APP_BAD_UPDATE="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
   fi
@@ -173,4 +176,5 @@ status() {
   fi
 }
 
-main "$@"
+# One line, so bash reads nothing more from this file: an update may have replaced it meanwhile.
+main "$@"; exit $?

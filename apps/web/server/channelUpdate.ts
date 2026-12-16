@@ -9,7 +9,7 @@
  * On only when arcadia-app.sh says so (ARCADIA_APP_CHANNEL): nothing else
  * would start the app again.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import type { AppUpdateView } from "../src/contract/appUpdate.ts";
 import { runGit, type GitRunner } from "../../../src/loop/syncMain.ts";
 import type { SelfRestart } from "./selfRestart.ts";
@@ -20,6 +20,8 @@ export const CHANNEL_ENV = "ARCADIA_APP_CHANNEL";
 export const BAD_UPDATE_ENV = "ARCADIA_APP_BAD_UPDATE";
 
 const LOOK_EVERY_MS = 60 * 60_000;
+/** A little past the launcher's own day, so the app never asks for a version the launcher still refuses. */
+const BAD_UPDATE_MS = 24 * 60 * 60_000 + 5 * 60_000;
 const IDLE_CHECK_MS = 30_000;
 
 export interface ChannelUpdateOptions {
@@ -73,7 +75,9 @@ export function createChannelUpdate(opts: ChannelUpdateOptions): Pick<SelfRestar
 
   const badUpdate = (): string | null => {
     try {
-      return opts.badUpdateFile ? readFileSync(opts.badUpdateFile, "utf8").trim() : null;
+      // A day old counts as none, as in arcadia-app.sh: the failure may have been the network.
+      if (!opts.badUpdateFile || Date.now() - statSync(opts.badUpdateFile).mtimeMs >= BAD_UPDATE_MS) return null;
+      return readFileSync(opts.badUpdateFile, "utf8").trim();
     } catch {
       return null;
     }

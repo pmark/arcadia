@@ -36,7 +36,7 @@ function mise(serveBody: string): void {
   const file = path.join(dir, "bin", "mise");
   writeFileSync(file, `#!/bin/bash
 case "$*" in
-  *"loop serve"*) echo "serve version=$(cat version) channel=\${ARCADIA_APP_CHANNEL:-none}" >>"${dir}/calls.log"
+  *"loop serve"*) echo "serve version=$(cat version) channel=\${ARCADIA_APP_CHANNEL:-none}\${ARCADIA_APP_SELF_RESTART:+ self}" >>"${dir}/calls.log"
 ${serveBody} ;;
   *) echo "$*" >>"${dir}/calls.log" ;;
 esac
@@ -52,7 +52,7 @@ const promote = `git clone -q "$REMOTE" "$TMP/other" && (cd "$TMP/other" && echo
 describe("arcadia-app serve", () => {
   it("updates and starts again when the app asks for the version just promoted, then stops when the app does", () => {
     mise(`if [ "$(cat version)" = 1 ]; then ${promote}; exit 75; fi; exit 0`);
-    const result = spawnSync("/bin/bash", [script(), "serve"], { encoding: "utf8", env: env({ REMOTE: remote, TMP: dir }), timeout: 60_000 });
+    const result = spawnSync("/bin/bash", [script(), "serve"], { encoding: "utf8", env: env({ REMOTE: remote, TMP: dir, ARCADIA_APP_SELF_RESTART: "1" }), timeout: 60_000 });
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
     expect(serves()).toEqual(["serve version=1 channel=beta", "serve version=2 channel=beta"]);
   }, 60_000);
