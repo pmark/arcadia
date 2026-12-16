@@ -5,7 +5,7 @@
  * Lab is deployed, and makes one a project of its own when it earns it.
  */
 import { useState, type FormEvent } from "react";
-import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabStarter, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
+import { EXPERIMENT_NAME, experimentName, type LabCopy, type LabExperiment, type LabStarter, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
 import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
@@ -50,6 +50,7 @@ export function Lab() {
       {view.lab ? (
         <>
           <NewExperiment client={client} names={view.experiments.map((e) => e.name)} onDone={reload} />
+          {(view.copies ?? []).length > 0 && <Copies copies={view.copies} client={client} />}
           {view.pulls.length > 0 && <Pulls view={view} client={client} />}
           <Experiments view={view} client={client} onDone={reload} />
         </>
@@ -368,6 +369,42 @@ function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
         </button>
       </div>
       {/* Old links would open a stale checkout while a new preview runs or after one fails. */}
+      {!action.busy && !action.error && action.report?.links && <PreviewLinks links={action.report.links} />}
+      <Report report={action.report} error={action.error} />
+    </li>
+  );
+}
+
+/** Workers' own copies of the Lab on this host: each can be tried before any pull request exists. */
+export function Copies({ copies, client }: { copies: LabCopy[]; client: LabClient }) {
+  return (
+    <section className="panel stack lab-list" aria-labelledby="lab-copies-head">
+      <h2 className="t-heading" id="lab-copies-head">
+        Being built
+      </h2>
+      <ul className="stack lab-rows">
+        {copies.map((c) => (
+          <CopyRow key={c.id} copy={c} client={client} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CopyRow({ copy, client }: { copy: LabCopy; client: LabClient }) {
+  const action = useAction(() => client.preview({ copy: copy.id }), () => undefined);
+  const label = copy.subject || copy.branch || "A worker's copy";
+  return (
+    <li className="panel-sunken stack lab-row">
+      <div className="row">
+        <span className="grow lab-title">
+          {label}
+          {copy.branch && copy.subject && <span className="t-small"> ·{copy.branch}</span>}
+        </span>
+        <button type="button" className="btn btn-quiet" onClick={() => void action.go()} disabled={action.busy} aria-label={`${action.report ? "Preview again" : "Preview"}: ${label}`}>
+          {action.busy ? "Getting it…" : action.report ? "Preview again" : "Preview"}
+        </button>
+      </div>
       {!action.busy && !action.error && action.report?.links && <PreviewLinks links={action.report.links} />}
       <Report report={action.report} error={action.error} />
     </li>
