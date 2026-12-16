@@ -39,13 +39,16 @@ export function fixtureLab(): LabClient {
   let view: LabView = {
     lab: { slug: "lab", title: "Lab", shown: "~/Dev/lab", github: "octocat/lab", url: "https://lab.example.workers.dev/" },
     experiments: [
-      { name: "hello", title: "Hello, Lab", about: "A counter that remembers, to show the Lab's store works.", href: "/lab/hello/", share: "https://lab.example.workers.dev/hello/", graduated: null },
+      { name: "hello", title: "Hello, Lab", about: "A counter that remembers, to show the Lab's store works.", href: "/lab/hello/", share: "https://lab.example.workers.dev/hello/", graduated: null, tasks: [{ id: "lab-t2", title: "Count by twos", status: "running" }] },
       { name: "tide-clock", title: "Tide clock", about: "When the tide turns at the nearest beach.", href: "/lab/tide-clock/", share: "https://lab.example.workers.dev/tide-clock/", graduated: { slug: "tide-clock", title: "Tide Clock" } }
     ],
     suggestedFolder: "~/Dev",
     githubLogin: "octocat",
     notice: null,
-    pulls: [{ number: 3, title: "Build the Tide clock experiment", url: "https://github.com/octocat/lab/pull/3" }],
+    pulls: [
+      { number: 3, title: "Build the Tide clock experiment", url: "https://github.com/octocat/lab/pull/3", experiments: ["tide-clock"] },
+      { number: 4, title: "Count by twos", url: "https://github.com/octocat/lab/pull/4", experiments: ["hello"] }
+    ],
     copies: [{ id: "0123456789ab", branch: "loop/task_hello-att_1", subject: "Make the counter bounce", at: "2026-12-16T10:00:00Z" }]
   };
   return {

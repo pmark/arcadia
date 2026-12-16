@@ -14,7 +14,7 @@ import { operatorAppHandler } from "./host.ts";
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 /** A host: a projects root, a fake gh that "makes" repositories as local bare ones, and a small loop. */
-function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean }; refuseBranch?: { on: boolean } } = {}) {
+function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean }; refuseBranch?: { on: boolean }; pulls?: unknown[]; labTasks?: unknown[] } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lab-root-")));
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "lab-gh-")));
   const stateDir = mkdtempSync(join(tmpdir(), "lab-state-"));
@@ -28,6 +28,8 @@ function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: {
     if (cmd === "gh") {
       ghCalls.push(args);
       if (args[0] === "api") return { ok: true, out: "octo", err: "" };
+      // gh pr list --repo <repo> --state open … --json number,title,url,files
+      if (args[0] === "pr") return { ok: true, out: JSON.stringify(opts.pulls ?? []), err: "" };
       // gh repo create <repo> --private --source <folder> --remote origin --push
       const repo = args[2];
       const folder = args[args.indexOf("--source") + 1];
@@ -46,7 +48,7 @@ function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: {
     async project(slug: string) {
       const p = projects.get(slug);
       if (!p) throw new OperatorError("not_found", slug);
-      return p;
+      return opts.labTasks ? { ...p, tasks: opts.labTasks } : p;
     },
     async createProject(req: NewProjectRequest) {
       made.push(req);
@@ -117,7 +119,7 @@ describe("setting up the Lab", () => {
 
     const view = await h.lab.view();
     expect(view.lab).toMatchObject({ slug: "lab", github: "octo/lab", url: null });
-    expect(view.experiments).toEqual([{ name: "hello", title: "Hello, Lab", about: expect.any(String), href: "/lab/hello/", share: null, graduated: null }]);
+    expect(view.experiments).toEqual([{ name: "hello", title: "Hello, Lab", about: expect.any(String), href: "/lab/hello/", share: null, graduated: null, tasks: [] }]);
     await expect(h.lab.setUp({ folder: null, name: "lab2", github: null })).rejects.toThrow(/already set up/);
   });
 
@@ -133,6 +135,36 @@ describe("setting up the Lab", () => {
     expect(later.did.join(" ")).toMatch(/private repository github\.com\/octo\/lab/);
     expect((await h.lab.view()).lab?.github).toBe("octo/lab");
     await expect(h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" })).rejects.toThrow(/already set up/);
+  });
+
+  it("says which experiments each pull request changes, and gives each experiment its open tasks", async () => {
+    const pulls = [
+      { number: 7, title: "Bigger numbers", url: "https://github.com/octo/lab/pull/7", files: [{ path: "experiments/tide/index.html" }, { path: "experiments/tide/app.js" }, { path: "README.md" }] },
+      { number: 8, title: "Docs only", url: "https://github.com/octo/lab/pull/8", files: [{ path: "README.md" }] }
+    ];
+    const task = (id: string, status: string, words: Partial<{ title: string; ask: string; acceptance: string[]; withdrawn: boolean }>) => ({ id, status, title: words.title ?? id, acceptance: words.acceptance ?? [], ...words });
+    const labTasks = [
+      task("t1", "running", { title: "Build the Tide experiment", acceptance: ["experiments/tide/index.html is the working experiment"] }),
+      task("t2", "needs-you", { ask: "Change experiments/tide/ to show the moon" }),
+      task("t3", "done", { ask: "experiments/tide/ merged" }),
+      task("t4", "ready", { ask: "experiments/tide/ again", withdrawn: true }),
+      task("t5", "ready", { ask: "experiments/tide-clock/ is another experiment" })
+    ];
+    const h = host({ pulls, labTasks });
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    const view = await h.lab.view();
+    expect(h.ghCalls.find((a) => a[0] === "pr")).toEqual(["pr", "list", "--repo", "octo/lab", "--state", "open", "--limit", "20", "--json", "number,title,url,files"]);
+    expect(view.pulls).toEqual([
+      { number: 7, title: "Bigger numbers", url: "https://github.com/octo/lab/pull/7", experiments: ["tide"] },
+      { number: 8, title: "Docs only", url: "https://github.com/octo/lab/pull/8", experiments: [] }
+    ]);
+    // Open tasks naming its folder: not the done one, the withdrawn one, or another experiment's.
+    expect(view.experiments.find((e) => e.name === "tide")?.tasks).toEqual([
+      { id: "t1", title: "Build the Tide experiment", status: "running" },
+      { id: "t2", title: "t2", status: "needs-you" }
+    ]);
+    expect(view.experiments.find((e) => e.name === "hello")?.tasks).toEqual([]);
   });
 
   it("never takes an experiment called constructor for a graduated one", async () => {

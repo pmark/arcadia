@@ -21,13 +21,17 @@ const experiment: LabExperiment = {
   graduated: { slug: "tide-clock", title: "Tide Clock" }
 };
 
-const row = (x: LabExperiment) => renderToStaticMarkup(createElement("ul", null, createElement(ExperimentRow, { experiment: x, owner: null, client: fixtureLab(), onDone: () => {} })));
+const row = (x: LabExperiment) => renderToStaticMarkup(createElement("ul", null, createElement(ExperimentRow, { experiment: x })));
 
 describe("Lab links", () => {
   const html = row(experiment);
 
   it("opens an experiment in a new tab with rel=noopener, and says so", () => {
-    expect(html).toContain('<a class="grow lab-title" href="/lab/tide-clock/" target="_blank" rel="noopener">Tide clock<span class="sr-only"> (opens in a new tab)</span></a>');
+    expect(html).toContain('<a class="btn btn-quiet" href="/lab/tide-clock/" target="_blank" rel="noopener" aria-label="Open it: Tide clock, opens in a new tab">Open it</a>');
+  });
+
+  it("keeps the experiment's own page in the app, in the same tab", () => {
+    expect(html).toContain('<a class="grow lab-title" href="#/lab/tide-clock">Tide clock<span aria-hidden="true"> ›</span></a>');
   });
 
   it("opens the share link in a new tab and its name says so", () => {

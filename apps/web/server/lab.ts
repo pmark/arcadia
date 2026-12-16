@@ -24,8 +24,8 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OperatorError, type OperatorSource } from "../src/contract/operator.ts";
-import { EXPERIMENT_NAME, type GraduateRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
+import { EXPERIMENT_NAME, experimentsChanged, namesExperiment, type GraduateRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
@@ -222,12 +222,17 @@ export function createLab(opts: LabOptions): Lab {
   let pullsSeen: { at: number; repo: string; pulls: Promise<LabPull[]> } | null = null;
   function pulls(repo: string): Promise<LabPull[]> {
     if (pullsSeen && pullsSeen.repo === repo && Date.now() - pullsSeen.at < 60_000) return pullsSeen.pulls;
-    const asked = run("gh", ["api", `repos/${repo}/pulls?state=open&per_page=20`, "--jq", "[.[] | {number, title, url: .html_url}]"], opts.stateDir).then((got) => {
+    // With each one's changed files, so an experiment's page shows only the pull requests that change it.
+    const asked = run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "20", "--json", "number,title,url,files"], opts.stateDir).then((got) => {
       if (!got.ok) return [];
       try {
         const list = JSON.parse(got.out) as unknown;
+        type Listed = LabPull & { files?: unknown };
+        const paths = (files: unknown) => (Array.isArray(files) ? files.map((f) => (f as { path?: unknown } | null)?.path).filter((p): p is string => typeof p === "string") : []);
         return Array.isArray(list)
-          ? list.filter((p): p is LabPull => !!p && typeof (p as LabPull).number === "number" && typeof (p as LabPull).title === "string" && typeof (p as LabPull).url === "string").map((p) => ({ number: p.number, title: p.title.slice(0, 120), url: p.url }))
+          ? list
+              .filter((p): p is Listed => !!p && typeof (p as LabPull).number === "number" && typeof (p as LabPull).title === "string" && typeof (p as LabPull).url === "string")
+              .map((p) => ({ number: p.number, title: p.title.slice(0, 120), url: p.url, experiments: experimentsChanged(paths(p.files)) }))
           : [];
       } catch {
         return [];
@@ -409,6 +414,19 @@ export function createLab(opts: LabOptions): Lab {
     }
   }
 
+  /** The Lab Project's open tasks, each with the words that may name an experiment's folder. Empty when they can't be read. */
+  async function openTasks(lab: Found): Promise<{ task: LabTask; words: string }[]> {
+    try {
+      const tasks = (await opts.source.project(lab.slug)).tasks;
+      if (!Array.isArray(tasks)) return [];
+      return tasks
+        .filter((t): t is LoopTask & { status: LabTask["status"] } => !t.withdrawn && (t.status === "ready" || t.status === "running" || t.status === "needs-you" || t.status === "failed"))
+        .map((t) => ({ task: { id: t.id, title: t.title, status: t.status }, words: [t.title, t.ask ?? "", ...(t.acceptance ?? [])].join("\n") }));
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Workers' copies: the Lab repository's other git worktrees (the loop makes one per
    * worker), never the Lab's own folder or a pull request's preview. Looked up at most
@@ -456,7 +474,7 @@ export function createLab(opts: LabOptions): Lab {
    * every experiment it has), each at /lab/_/<seg>.<token>/<name>/ with the token for `key`/<name>.
    */
   function previewLinks(dir: string, files: string[], seg: string, key: string): { title: string; href: string }[] {
-    const changed = [...new Set(files.map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
+    const changed = experimentsChanged(files);
     // Only folders really inside the checkout: a pull request can commit links.
     const realDir = realpathSync(dir);
     const within = (n: string) => {
@@ -491,7 +509,7 @@ export function createLab(opts: LabOptions): Lab {
     return { did, href: links[0]?.href ?? null, links };
   }
 
-  function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
+  function experimentsOf(lab: Found, titles: Map<string, string>, open: { task: LabTask; words: string }[]): LabExperiment[] {
     const dir = join(lab.path, "experiments");
     const graduated = graduations();
     return experimentNames(lab).map((name) => {
@@ -503,7 +521,8 @@ export function createLab(opts: LabOptions): Lab {
         about: typeof meta.about === "string" ? meta.about.trim().slice(0, 200) : "",
         href: `/lab/${name}/`,
         share: lab.url ? `${lab.url}${name}/` : null,
-        graduated: slug ? { slug, title: titles.get(slug) ?? slug } : null
+        graduated: slug ? { slug, title: titles.get(slug) ?? slug } : null,
+        tasks: open.filter((o) => namesExperiment(o.words, name)).map((o) => o.task)
       };
     });
   }
@@ -692,7 +711,7 @@ export function createLab(opts: LabOptions): Lab {
       const github = lab ? await origin(lab.path) : null;
       return {
         lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: lab.url } : null,
-        experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title]))) : [],
+        experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title])), await openTasks(lab)) : [],
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
         githubLogin: lab ? null : await login(),
         pulls: lab && github ? await pulls(github) : [],
