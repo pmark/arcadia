@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { withDatabase } from "../src/db/connection.js";
-import { listProjects, listWorkItems } from "../src/db/repositories.js";
+import { listProjects, listWorkItems, upsertProject } from "../src/db/repositories.js";
 import { parseDoc } from "../src/docs/parse.js";
 import { LoopApi } from "../src/loop/api.js";
 import { githubOf, slugFrom, themeFile, titleFromFolder } from "../src/loop/newProject.js";
@@ -151,6 +151,13 @@ describe("new project: making it", () => {
       expect(ensureWorkspaceProject(db, { slug: "other", name: "Other", repoPath: folder })).toEqual({ status: "present", slug: "kite-club" });
       expect(ensureWorkspaceProject(db, { slug: "kite-club", name: "Another", repoPath: root })).toMatchObject({ status: "conflict" });
     });
+    // Another Project holds the name: the new one is made, but its PROJECT.md never claims it.
+    withDatabase(workspace, (db) => upsertProject(db, { name: "Garden", mission: "Grow.", status: "paused" }));
+    const garden = path.join(root, "garden");
+    mkdirSync(garden);
+    const second = await loop.createProjectFromFolder({ ...base, title: "Garden", slug: "garden", path: garden });
+    expect(second.did.join("\n")).toMatch(/Didn't add it to the Arcadia workspace: .*Garden \(garden\)/);
+    expect(existsSync(path.join(garden, "PROJECT.md"))).toBe(false);
     const doc = parseDoc("PROJECT.md", path.join(folder, "PROJECT.md"), readFileSync(path.join(folder, "PROJECT.md"), "utf8"));
     expect(doc.errors).toEqual([]);
     expect(doc.doc).toMatchObject({ type: "project", slug: "kite-club", name: "Kite Club", activePlan: null });

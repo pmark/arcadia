@@ -247,6 +247,7 @@ export function setupArcadiaProjectContext(input: {
   const missing = missingProjectFiles(resolved.repoPath);
   let notes: string | null = null;
   if (missing.includes(NOTES_FILE)) {
+    assertGuidanceTarget(resolved.repoPath, NOTES_FILE);
     notes = path.join(resolved.repoPath, NOTES_FILE);
     mkdirSync(path.dirname(notes), { recursive: true });
     writeFileSync(notes, renderStarterNotes(), "utf8");
@@ -254,6 +255,7 @@ export function setupArcadiaProjectContext(input: {
 
   const controlDocuments = seedPointerChain(resolved.repoPath, resolved.project, input.db);
   if (!resolved.project && input.identity && missing.includes(PROJECT_DOCUMENT)) {
+    assertGuidanceTarget(resolved.repoPath, PROJECT_DOCUMENT);
     const target = path.join(resolved.repoPath, PROJECT_DOCUMENT);
     writeFileSync(target, renderStarterProjectDocument(input.identity), "utf8");
     controlDocuments.projectDocument = target;

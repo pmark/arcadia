@@ -50,6 +50,8 @@ export interface WayProjectRef {
   slug?: string | null;
   /** What it is for, in the operator's words; a PROJECT.md started for it says this. */
   goal?: string | null;
+  /** Another Project holds its name or short name, so no PROJECT.md may be started claiming it. */
+  nameTaken?: boolean;
   /** Which registry listed it. */
   registry?: "loop" | "engine";
   /** Other ids and names the same repository goes by in the other registry, so `--project <either>` finds it. */

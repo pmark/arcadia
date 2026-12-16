@@ -103,6 +103,9 @@ export function runWayPropagateCommand(options: {
       if (ref.registry !== "loop" || !ref.slug || !ref.repoPath || !existsSync(ref.repoPath)) continue;
       if (wanted && ![ref.projectId, ref.projectName, ...(ref.aliases ?? [])].some((name) => name.toLowerCase() === wanted)) continue;
       const result = ensureWorkspaceProject(db, { slug: ref.slug, name: ref.projectName, repoPath: ref.repoPath, goal: ref.goal }, { dryRun: options.dryRun });
+      // PROJECT.md must name the row that holds this folder, and never a name another Project holds.
+      if (result.status === "added" || result.status === "present") ref.slug = result.slug;
+      if (result.status === "conflict") ref.nameTaken = true;
       if (result.status === "added") entries.push({ projectName: ref.projectName, detail: `Added to the workspace as ${result.slug}.` });
       if (result.status === "missing") entries.push({ projectName: ref.projectName, detail: `Would be added to the workspace as ${ref.slug}.` });
       if (result.status === "conflict") entries.push({ projectName: ref.projectName, detail: `Not added to the workspace: ${result.reason}.` });

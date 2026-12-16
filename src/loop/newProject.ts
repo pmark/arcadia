@@ -575,7 +575,7 @@ const WAY_SETUP_FILES = [
   NOTES_FILE
 ];
 
-function setUpWay(folder: string, identity: ProjectIdentity): string {
+function setUpWay(folder: string, identity: ProjectIdentity | undefined): string {
   if (isArcadiaSource(folder, realpathSafe(arcadiaRepoRoot()))) return "Left the Arcadia Way files alone: this is Arcadia's own repository, the source the others copy.";
   // An earlier adoption, or a repository's own Constitution or agent policy: setup would replace
   // those outright, so an update goes through a reviewable pull request instead.
@@ -592,18 +592,18 @@ function setUpWay(folder: string, identity: ProjectIdentity): string {
     const result = setupArcadiaProjectContext({ repoPath: folder, identity });
     const claude = result.files.claude ? "CLAUDE.md, " : "";
     const kept = result.files.claude ? "" : " Its own CLAUDE.md was kept as it is, without Arcadia's wrapper.";
-    return `Set it up with the Arcadia Way (AGENTS.md, ${claude}CONSTITUTION.md, PROJECT.md and the agent guidance in docs/).${kept}`;
+    return `Set it up with the Arcadia Way (AGENTS.md, ${claude}CONSTITUTION.md, ${result.files.projectDocument ? "PROJECT.md " : ""}and the agent guidance in docs/).${kept}`;
   } catch (error) {
     return `Couldn't set it up with the Arcadia Way: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
 /** The workspace entry is a help to other commands, never a reason to fail: the Project is already made. */
-function addToWorkspace(loop: NewProjectLoop, input: { slug: string; title: string; repoPath: string; goal: string }): { slug: string; line: string } | null {
+function addToWorkspace(loop: NewProjectLoop, input: { slug: string; title: string; repoPath: string; goal: string }): { slug: string | null; line: string } | null {
   try {
     const result = loop.addWorkspaceProject(input);
     if (!result || result.status === "missing") return null;
-    if (result.status === "conflict") return { slug: input.slug, line: `Didn't add it to the Arcadia workspace: ${result.reason}.` };
+    if (result.status === "conflict") return { slug: null, line: `Didn't add it to the Arcadia workspace: ${result.reason}. PROJECT.md wasn't started either, so it can't claim that name.` };
     return { slug: result.slug, line: result.status === "added" ? "Added it to the Arcadia workspace." : "It was already in the Arcadia workspace." };
   } catch (error) {
     return { slug: input.slug, line: `Couldn't add it to the Arcadia workspace: ${error instanceof Error ? error.message : String(error)}` };
@@ -709,7 +709,7 @@ async function makeProject(req: NewProjectRequest, loop: NewProjectLoop, env: No
   const entry = addToWorkspace(loop, { slug, title, repoPath: folder, goal: req.goal.trim() });
   if (entry) did.push(entry.line);
 
-  did.push(setUpWay(folder, { slug: entry?.slug ?? slug, name: title, goal: req.goal.trim() || null }));
+  did.push(setUpWay(folder, entry && entry.slug === null ? undefined : { slug: entry?.slug ?? slug, name: title, goal: req.goal.trim() || null }));
 
   const board = loop.addBoardProject({ slug, title, ...(gitFacts.github ? { repo: gitFacts.github } : {}), goal: req.goal.trim() });
   did.push(board.added ? "Put it on the Focus Board." : "It was already on the Focus Board.");

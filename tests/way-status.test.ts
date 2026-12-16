@@ -1,4 +1,5 @@
 import { setupArcadiaProjectContext } from "../src/projects/contextSetup.js";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { mergeWayProjects, reportWay, reportWayDrift } from "../src/projects/way
 import { arcadiaRepoRoot } from "../src/projects/contextSetup.js";
 import { LoopApi } from "../src/loop/api.js";
 import { wayReport } from "../src/loop/way.js";
-import { renderWayStatusSuccess, runWayStatusCommand } from "../src/commands/way.js";
+import { renderWayStatusSuccess, runWayPropagateCommand, runWayStatusCommand } from "../src/commands/way.js";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -120,6 +121,29 @@ describe("reportWayDrift", () => {
     const [report] = reportWay([{ projectId: "p", projectName: "P", repoPath: repo }]);
     expect(report.status).toBe("stale");
     expect(report.files).toEqual({ constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match", projectFiles: "missing" });
+  });
+
+  it("names a project as its workspace entry does, and withholds PROJECT.md when the name is taken", () => {
+    const workspace = tempWorkspace();
+    const [paused, taken] = [tempRepo(), tempRepo()];
+    for (const repo of [paused, taken]) {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+      execFileSync("git", ["-c", "user.name=F", "-c", "user.email=f@example.test", "commit", "--allow-empty", "-qm", "f"], { cwd: repo });
+    }
+    withDatabase(workspace, (db) => {
+      const row = upsertProject(db, { name: "Long Name", mission: "Ship it.", status: "paused" });
+      upsertProjectMetadata(db, { projectId: row.id, aliases: [], repoPath: paused, statusSummary: null, validationCommands: [] });
+      upsertProject(db, { name: "Garden", mission: "Grow.", status: "paused" });
+    });
+    const loop = new LoopApi(path.join(workspace, "loop"), { ARCADIA_WORKSPACE: workspace });
+    loop.registerProject({ slug: "short", title: "Short", repoPath: paused });
+    loop.registerProject({ slug: "garden", title: "Garden", repoPath: taken });
+    const { summary, workspaceEntries } = runWayPropagateCommand({ workspace, dryRun: true }).data;
+    expect(workspaceEntries).toEqual([{ projectName: "Garden", detail: expect.stringMatching(/Not added to the workspace/) }]);
+    const files = (name: string) => summary.results.find((result) => result.projectName === name)!.filesChanged;
+    expect(files("Short")).toContain("PROJECT.md");
+    expect(files("Garden")).not.toContain("PROJECT.md");
+    expect(files("Garden")).toContain("docs/notes-to-self.md");
   });
 
   it("names which managed region differs when the adopted Constitution has drifted", () => {
