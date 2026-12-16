@@ -426,14 +426,13 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   const day = localDay(at, project.settings.timeZone);
   if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
   const ranOn = stalled.workerId ? deps.launcher.agentOf?.({ id: stalled.workerId }) ?? undefined : undefined;
-  let pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn);
-  const sameAgent = !usageLimited && pick.ok;
-  if (!pick.ok && !usageLimited && deps.launcher.agents) pick = chooseAgent(deps, at);
+  // A stalled session stays with its agent; moving it would drop the conversation and uncommitted work, so that is the operator's call.
+  const pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn);
   if (!pick.ok) return { ok: false, reason: pick.reason };
   const agent = pick.agent;
 
   const plan = requirePlan(project, task.planId);
-  const resume = sameAgent && stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
+  const resume = !usageLimited && stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
     ? { sessionId: stalled.sessionId, workerId: stalled.workerId }
     : null;
   const attemptId = newId("att");
@@ -604,7 +603,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   } else {
     // A wrong step, a wrong goal or an outside block isn't fixed by another attempt: only code failures retry quietly.
     const notCode = outcome.cause !== undefined && outcome.cause !== "code";
-    const giveUp = outcome.retryable === false || notCode || byOperator || failedSince >= project.settings.maxAttempts || capReached;
+    const giveUp = outcome.retryable === false || notCode || byOperator || (!usageLimited && failedSince >= project.settings.maxAttempts) || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
       // A step to revise or an outside block: neither button is the answer by itself, so none is recommended.
