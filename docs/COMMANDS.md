@@ -2697,6 +2697,7 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `propose <slug> <title>` | Capture an idea as a proposal (`--body`, `--module`). |
 | `promote <slug> <proposalId>` | Promote a proposal to a draft plan (`--outcome`). |
 | `plan <slug> <planId> <status>` | Set a plan's status: `draft`, `approved`, `paused` or `done`. |
+| `save-plan <slug> <plan>` | Save a plan from any chat and place it in one write: `plan` is JSON (inline, a file, or `-`) with agents' and operator steps; `--to draft\|queued\|first\|back-burner` (`--wake`, `--comes-back-as`, `--why` for the back burner). Queueing needs `--words "<the operator's own words>"`, else it is saved as a draft. A title that exists updates that draft or is refused. Replies with the link, steps by owner and times in Pacific. See [loop.md](loop.md). |
 | `task <slug> <planId> <title>` | Add a task to a plan (`--accept` criteria, required; `--persona`, `--after`). |
 | `cards` | List open decision cards (`--all` includes answered and informational ones; `--project`). |
 | `answer <cardId> [optionId]` | Answer a decision card (`--note`). |

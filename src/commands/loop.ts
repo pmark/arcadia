@@ -292,6 +292,25 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
     })());
 
+  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
+    .addOption(new Option("--to <where>", "Where it goes").choices(["draft", "queued", "first", "back-burner"]).makeOptionMandatory())
+    .option("--wake <wake>", "The back burner's way back: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday")
+    .addOption(new Option("--comes-back-as <status>", "What a back-burner plan comes back as (queued needs --words)").choices(["draft", "queued"]))
+    .option("--why <text>", "One line on why it's on the back burner")
+    .option("--words <quote>", "The operator's own words asking for it, quoted as said; needed to queue it"))
+    .action((slug: string, planArg: string, options: Opts & { to: string; wake?: string; comesBackAs?: string; why?: string; words?: string }) => run(() => {
+      const text = planArg === "-" ? readFileSync(0, "utf8") : planArg.trim().startsWith("{") ? planArg : readFileSync(path.resolve(planArg), "utf8");
+      let plan: unknown;
+      try {
+        plan = JSON.parse(text);
+      } catch (error) {
+        throw new Error(`Nothing was saved. The plan isn't valid JSON: ${(error as Error).message}`, { cause: error });
+      }
+      const place = { to: options.to, ...(options.wake !== undefined ? { wake: parsePlanWakeArg(options.wake) } : {}), ...(options.comesBackAs ? { comesBackAs: options.comesBackAs } : {}), ...(options.why ? { why: options.why } : {}) };
+      const saved = api(options).savePlan(slug, { plan, place, operatorWords: options.words ?? null });
+      print(options, saved, () => saved.reply);
+    })());
+
   common(loop.command("unpark <slug> <planId>").description("Bring a plan back from the back burner now, in the state it was parked in"))
     .action((slug: string, planId: string, options: Opts) => run(() => {
       const plan = api(options).bringBackPlan(slug, planId);

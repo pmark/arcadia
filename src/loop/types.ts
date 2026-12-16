@@ -86,6 +86,12 @@ export interface LoopPlan {
   parkedTimes?: number;
   /** Why it came back by itself, and when its one ping went (returns.ts). */
   cameBack?: BoardCameBack | null;
+  /**
+   * The operator's own words, quoted with a chat's request to queue it
+   * (savePlan.ts), and when they were saved: the record of why an agent's
+   * save queued it. Absent on plans queued in the app or never queued so.
+   */
+  operatorWords?: { text: string; at: string } | null;
 }
 
 export interface TaskAttempt {
