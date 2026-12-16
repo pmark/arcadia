@@ -178,11 +178,11 @@ describe("outputs show under the message", () => {
   });
 
   it("names each row in full and opens it: a PR on GitHub, a picture from the asset store with its own thumbnail", () => {
-    expect(html).toMatch(new RegExp(`<a class="output-row" href="${PR}" target="_blank" rel="noreferrer" aria-label="PR 12, pull request by Ellis, today [^"]+\\. Opens in a new tab\\.">`));
+    expect(html).toMatch(new RegExp(`<a class="output-row" href="${PR}" target="_blank" rel="noopener noreferrer" aria-label="PR 12, pull request by Ellis, today [^"]+\\. Opens in a new tab\\.">`));
     expect(html).toContain('href="/api/v1/assets/ppn/qa/velocity-on-a-phone.png"');
     expect(html).toContain('<img src="/api/v1/assets/ppn/qa/velocity-on-a-phone.png" alt="" loading="lazy"/>');
     // A report's Markdown is served as text by the asset route, so its row opens it.
-    expect(html).toMatch(/<a class="output-row" href="\/api\/v1\/assets\/ppn\/reports\/qa-walk.md" target="_blank" rel="noreferrer" aria-label="qa walk, report by Ellis, today [^"]+\. Opens in a new tab\.">/);
+    expect(html).toMatch(/<a class="output-row" href="\/api\/v1\/assets\/ppn\/reports\/qa-walk.md" target="_blank" rel="noopener noreferrer" aria-label="qa walk, report by Ellis, today [^"]+\. Opens in a new tab\.">/);
     expect(html).toContain('data-kind="report"');
   });
 

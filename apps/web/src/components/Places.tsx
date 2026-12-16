@@ -123,7 +123,7 @@ export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: bo
       </span>
     );
   return (
-    <a className="library-row place-row" href={to} target="_blank" rel="noreferrer" aria-label={placeLabel(link, away)} data-place={link.kind}>
+    <a className="library-row place-row" href={to} target="_blank" rel="noopener noreferrer" aria-label={placeLabel(link, away)} data-place={link.kind}>
       {body}
     </a>
   );
