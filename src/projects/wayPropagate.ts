@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -35,6 +35,9 @@ export const WAY_PROPAGATION_STATUSES = [
   "no-github-remote",
   "dry-run",
   "opened",
+  // An update pull request was already open: brought up to the latest Way, or already there.
+  "updated",
+  "open",
   "error"
 ] as const;
 export type WayPropagationStatus = (typeof WAY_PROPAGATION_STATUSES)[number];
@@ -85,7 +88,12 @@ export interface RunWayPropagationOptions {
   /** Resolved agent identity for the propagation commit. Required by the CLI for apply. */
   gitEnv?: Record<string, string>;
   runCommand?: CommandRunner;
+  /** Remove each candidate worktree when done, whatever happened: Arcadia's own runs repeat, and the work can always be made again. */
+  discardCandidates?: boolean;
 }
+
+/** Every propagation branch starts with this, so an update already open is found again. */
+export const WAY_BRANCH_PREFIX = "arcadia-way/propagate-";
 
 export function runWayPropagation(options: RunWayPropagationOptions): WayPropagationSummary {
   const runCommand = options.runCommand ?? defaultRunCommand(options.gitEnv);
@@ -107,7 +115,7 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
     const slug = project.slug ?? row?.slug ?? null;
     return propagateOneProject(
       { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug, goal: project.goal ?? row?.goal ?? row?.mission ?? null, nameTaken: project.nameTaken },
-      { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot }
+      { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot, discardCandidates: options.discardCandidates === true }
     );
   });
 
@@ -122,7 +130,7 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
 
 function propagateOneProject(
   project: { id: string; name: string; repositoryPath: string | null; slug: string | null; goal: string | null; nameTaken: boolean },
-  context: { dryRun: boolean; learningOnly: boolean; now: () => string; branchName?: () => string; candidateDirectory?: () => string; runCommand: CommandRunner; arcadiaRoot: string | null }
+  context: { dryRun: boolean; learningOnly: boolean; now: () => string; branchName?: () => string; candidateDirectory?: () => string; runCommand: CommandRunner; arcadiaRoot: string | null; discardCandidates: boolean }
 ): WayPropagationResult {
   const base: Omit<WayPropagationResult, "status" | "detail"> = {
     projectId: project.id,
@@ -193,7 +201,33 @@ function propagateOneProject(
     };
   }
 
-  return applyPropagation(repoPath, baseBranch, context, base, project.slug, identity);
+  const result = applyPropagation(repoPath, baseBranch, context, base, project.slug, identity);
+  return context.discardCandidates ? discardCandidate(context.runCommand, repoPath, result) : result;
+}
+
+/** Arcadia's own repeated runs keep no worktree or branch behind; everything in one is generated and can be made again. */
+function discardCandidate(runCommand: CommandRunner, repoPath: string, result: WayPropagationResult): WayPropagationResult {
+  if (!result.candidatePath) return result;
+  // A collision means the branch was there before this run: leave it alone.
+  if (result.candidateHead) {
+    runCommand(repoPath, "git", ["worktree", "remove", "--force", result.candidatePath]);
+    // Pinned to the head this run made, so a branch someone moved since stays.
+    if (result.candidateBranch) runCommand(repoPath, "git", ["update-ref", "-d", `refs/heads/${result.candidateBranch}`, result.candidateHead]);
+  } else if (existsSync(result.candidatePath)) {
+    try { rmdirSync(result.candidatePath); } catch { /* not empty: not ours to delete */ }
+  }
+  return { ...result, candidatePath: null, candidateBranch: null };
+}
+
+interface OpenUpdate { number: number; url: string; headRefName: string }
+
+/** The newest update pull request still open from an earlier run, so a project never collects a pile of them. Throws when GitHub can't say. */
+function openUpdate(runCommand: CommandRunner, cwd: string, slug: string, baseBranch: string): OpenUpdate | null {
+  const listed = runOrThrow(runCommand, cwd, "gh", ["pr", "list", "--repo", slug, "--state", "open", "--base", baseBranch, "--limit", "200", "--json", "number,url,headRefName,isCrossRepository"]);
+  const open = JSON.parse(listed.stdout.trim() || "[]") as (OpenUpdate & { isCrossRepository?: boolean })[];
+  return open
+    .filter((pr) => pr.headRefName.startsWith(WAY_BRANCH_PREFIX) && !pr.isCrossRepository)
+    .sort((a, b) => b.number - a.number)[0] ?? null;
 }
 
 function applyPropagation(
@@ -250,6 +284,19 @@ function applyPropagation(
       }
       return { ...base, repoPath, status: "current", detail: "Already current on the pinned candidate base.", unmanageable };
     }
+    // Out of date, so an update may already be open from an earlier run: refresh that one rather than open another.
+    if (!context.learningOnly) {
+      let existing: OpenUpdate | null = null;
+      let unknown: string | null = null;
+      try { existing = openUpdate(context.runCommand, repoPath, slug, baseBranch); }
+      catch (error) { unknown = `Couldn't check for an update already open: ${error instanceof Error ? error.message : String(error)}`; }
+      if (existing || unknown) {
+        const recovery = discardUntouchedCandidate(context.runCommand, repoPath, candidatePath, branch, candidate.candidateHead!);
+        if (recovery) return { ...base, repoPath, ...recovery, status: "error", detail: recovery.detail, unmanageable };
+      }
+      if (unknown) return { ...base, repoPath, status: "error", detail: unknown, unmanageable };
+      if (existing) return refreshOpenUpdate(repoPath, baseBranch, existing, context, base, projectSlug, identity);
+    }
     for (const change of writable) assertGuidanceTarget(candidatePath, change.path);
     for (const change of writable) {
       const target = path.join(candidatePath, change.path);
@@ -299,6 +346,64 @@ function applyPropagation(
       detail: error instanceof Error ? error.message : String(error),
       unmanageable
     };
+  }
+}
+
+/**
+ * Brings an update pull request that is still open up to the latest Way, on its
+ * own branch: the base merged in, then one commit with what changed. Only ever
+ * a fast-forward push, so anything a person added to the branch stays.
+ */
+function refreshOpenUpdate(
+  repoPath: string,
+  baseBranch: string,
+  existing: OpenUpdate,
+  context: { candidateDirectory?: () => string; runCommand: CommandRunner },
+  base: Omit<WayPropagationResult, "status" | "detail">,
+  projectSlug: string | null,
+  identity: ProjectIdentity | null
+): WayPropagationResult {
+  const { runCommand } = context;
+  const candidatePath = context.candidateDirectory?.() ?? mkdtempSync(path.join(tmpdir(), "arcadia-way-propagate-"));
+  const result = { ...base, repoPath, pullRequestUrl: existing.url as string | null, candidatePath: candidatePath as string | null, candidateHead: null as string | null };
+  const tip = `refs/remotes/origin/${existing.headRefName}`;
+  const finish = () => {
+    // Detached and either untouched or pushed: nothing in it is only here.
+    runCommand(repoPath, "git", ["worktree", "remove", "--force", candidatePath]);
+    result.candidatePath = null;
+  };
+  try {
+    runOrThrow(runCommand, repoPath, "git", ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`, `+refs/heads/${existing.headRefName}:${tip}`]);
+    runOrThrow(runCommand, repoPath, "git", ["worktree", "add", "--detach", candidatePath, tip]);
+    result.candidateHead = tryRunCommand(runCommand, candidatePath, "git", ["rev-parse", "HEAD"]);
+    const merged = runCommand(candidatePath, "git", ["merge", "--no-edit", `refs/remotes/origin/${baseBranch}`]);
+    if (!merged.ok) {
+      finish();
+      return { ...result, status: "error", detail: `The update already open conflicts with ${baseBranch}. Close it and the next run opens a fresh one, or resolve it: ${existing.url}` };
+    }
+    const plan = computeWayPropagationPlan(candidatePath, projectSlug, { identity, registeredPath: repoPath });
+    const writable = plan.changes.filter((change) => change.action === "write");
+    const unmanageable = plan.unmanageable.map((change) => change.path);
+    if (writable.length === 0) {
+      const blocked = plan.unmanageable.filter((change) => change.path !== "CLAUDE.md");
+      finish();
+      if (blocked.length) return { ...result, status: "error", detail: `Guidance delivery is blocked: ${blocked.map((change) => `${change.path}: ${change.reason}`).join(" ")}`, unmanageable };
+      return { ...result, status: "open", detail: "The update is already open with the latest Way; it needs a merge.", unmanageable };
+    }
+    for (const change of writable) assertGuidanceTarget(candidatePath, change.path);
+    for (const change of writable) {
+      const target = path.join(candidatePath, change.path);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, change.content ?? "", "utf8");
+    }
+    runOrThrow(runCommand, candidatePath, "git", ["add", ...writable.map((change) => change.path)]);
+    runOrThrow(runCommand, candidatePath, "git", ["commit", "-m", commitMessage(plan)]);
+    result.candidateHead = tryRunCommand(runCommand, candidatePath, "git", ["rev-parse", "HEAD"]);
+    runOrThrow(runCommand, candidatePath, "git", ["push", "origin", `HEAD:refs/heads/${existing.headRefName}`]);
+    finish();
+    return { ...result, status: "updated", detail: "The update already open now carries the latest Way; it needs a merge.", filesChanged: writable.map((change) => change.path), unmanageable };
+  } catch (error) {
+    return { ...result, status: "error", detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -362,6 +467,7 @@ function pullRequestBody(plan: WayPropagationPlan, writable: WayPropagationPlan[
   if (plan.hasGoverningChanges) {
     lines.push("", "This run touches the governing tier, so it will not merge automatically.");
   }
+  lines.push("", "While this is open, Arcadia adds newer Way changes to it here instead of opening another, so the file list above is the first version's.");
   return lines.join("\n");
 }
 
@@ -394,7 +500,7 @@ function defaultRunCommand(gitEnv?: Record<string, string>): CommandRunner {
   return (cwd, command, args) => {
   const result = spawnSync(command, args, {
     cwd,
-    env: command === "git" && args[0] === "commit" ? { ...process.env, ...gitEnv } : process.env,
+    env: command === "git" && (args[0] === "commit" || args[0] === "merge") ? { ...process.env, ...gitEnv } : process.env,
     encoding: "utf8",
     timeout: 30_000,
     maxBuffer: 8 * 1024 * 1024,

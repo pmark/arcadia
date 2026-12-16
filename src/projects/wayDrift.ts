@@ -39,6 +39,10 @@ export interface WayDriftReport {
   upgradePolicy: string | null;
   /** Arcadia's own repository: the source every adopter copies, so it is current by definition. */
   arcadiaSource: boolean;
+  /** What happened the last time Arcadia brought it up to date, or tried to; null when it never has. */
+  update?: { at: string; status: string; detail: string; pullRequestUrl: string | null } | null;
+  /** Why a stale project isn't getting updates, or null. */
+  updateProblem?: string | null;
 }
 
 /** One project whose repository should carry the Way, from whichever registry knows it. */
@@ -64,6 +68,8 @@ export interface WayStatus {
   totals: { projects: number; current: number; stale: number; unknown: number };
   /** Registries or project files that couldn't be read: the list may be incomplete. */
   problems: string[];
+  /** Arcadia keeping projects up to date by itself: when it last looked, and why it sent nothing, if it was held. */
+  automatic?: { checkedAt: string | null; problem: string | null };
 }
 
 /**

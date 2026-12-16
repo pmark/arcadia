@@ -26,6 +26,27 @@ export function wayDetail(project: WayProject): string {
   return "Up to date.";
 }
 
+/** Whether Arcadia is keeping projects current by itself, in one line. */
+export function wayAutomatic(way: WayStatus, now: number = Date.now()): string | null {
+  if (!way.automatic) return null;
+  const { checkedAt, problem } = way.automatic;
+  if (!checkedAt) return "Arcadia hasn't sent updates by itself yet. It does while the app runs with its pull request sweep on.";
+  const when = new Date(checkedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (problem) return `Updates are held: ${problem}`;
+  // It looks every hour; a day of silence means the timer isn't running.
+  if (now - Date.parse(checkedAt) > 24 * 60 * 60_000) return `Updates have stopped: Arcadia last looked ${when}.`;
+  return `Arcadia sends updates by itself. Last look: ${when}.`;
+}
+
+/** Where a stale project's update stands, in words; its pull request is linked beside it. */
+export function wayUpdateLine(project: WayProject): string | null {
+  if (project.arcadiaSource || project.status !== "stale") return null;
+  if (project.updateProblem) return project.updateProblem;
+  if (project.update?.status === "declined") return "It takes updates only when asked (its own upgrade policy).";
+  if (project.update?.pullRequestUrl) return "An update is open, waiting to be merged.";
+  return null;
+}
+
 export function WayPanel() {
   const way = useRead("way", (s) => (s.way ? s.way() : Promise.reject(new Error("This host's loop can't check the Arcadia Way yet; update the Arcadia checkout."))));
   return (
@@ -44,6 +65,7 @@ export function WayPanel() {
             </p>
           ))}
           <p className="t-small">{wayHeadline(way.data)}</p>
+          {wayAutomatic(way.data) && <p className="t-small">{wayAutomatic(way.data)}</p>}
           <ul className="stack way-list" role="list">
             {way.data.projects.map((project) => (
               <li key={`${project.projectId}:${project.repoPath ?? ""}`} className="row way-item">
@@ -53,6 +75,16 @@ export function WayPanel() {
                     {project.projectName} <span className="t-small">· {project.arcadiaSource ? "current, the source" : project.status}</span>
                   </span>
                   <span className="t-small">{wayDetail(project)}</span>
+                  {wayUpdateLine(project) && (
+                    <span className={`t-small${project.updateProblem ? " settings-problem" : ""}`}>
+                      {wayUpdateLine(project)}{" "}
+                      {project.update?.pullRequestUrl && (
+                        <a href={project.update.pullRequestUrl} target="_blank" rel="noreferrer">
+                          Open the update
+                        </a>
+                      )}
+                    </span>
+                  )}
                   {project.repoPath && project.status !== "unknown" && !project.arcadiaSource && (
                     <span className="t-small">Upgrade policy: {project.upgradePolicy ?? "none declared"}</span>
                   )}
@@ -62,7 +94,7 @@ export function WayPanel() {
           </ul>
           {way.data.totals.stale > 0 && (
             <p className="t-small">
-              To bring a stale project current, Arcadia opens one pull request in its repository (a git repository with a GitHub origin). See the files first with <code>arcadia way propagate --dry-run</code>, then open the pull requests with <code>arcadia way propagate --agent claude --tier standard</code>.
+              A stale project gets one pull request in its repository (a git repository with a GitHub origin), and you merge it. To send updates now, see the files first with <code>arcadia way propagate --dry-run</code>, then open the pull requests with <code>arcadia way propagate --agent claude --tier standard</code>.
             </p>
           )}
         </>

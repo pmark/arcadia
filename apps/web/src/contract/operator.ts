@@ -110,6 +110,10 @@ export interface WayProject {
   files: { constitution: WayFileState; agentsRegion: WayFileState; continuationProtocol: WayFileState; guidanceResources: WayFileState; instructionBudget: WayFileState; projectFiles: WayFileState };
   upgradePolicy: string | null;
   arcadiaSource: boolean;
+  /** The last time Arcadia brought it up to date, or tried to. Absent from an older host. */
+  update?: { at: string; status: string; detail: string; pullRequestUrl: string | null } | null;
+  /** Why a stale project isn't getting updates, or null. */
+  updateProblem?: string | null;
 }
 
 /** The Arcadia Way report: exactly what `arcadia way` prints (src/loop/way.ts wayReport). */
@@ -118,6 +122,8 @@ export interface WayStatus {
   totals: { projects: number; current: number; stale: number; unknown: number };
   /** Registries or project files that couldn't be read: the list may be incomplete. */
   problems: string[];
+  /** Arcadia keeping projects up to date by itself: when it last looked, and why it was held. Absent from an older host. */
+  automatic?: { checkedAt: string | null; problem: string | null };
 }
 
 /** The same labels `arcadia way` prints (src/commands/way.ts FILE_LABELS). */

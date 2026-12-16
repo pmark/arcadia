@@ -4,6 +4,7 @@
  * `arcadia loop enable` have both been set; `arcadia loop off` stops starts.
  */
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, type Command } from "commander";
@@ -618,6 +619,7 @@ export function registerLoopCommands(program: Command): void {
               autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
               // Keep each checkout's default branch at the latest merged code (operator, 2026-12-11); fast-forward only.
               pull: process.env.ARCADIA_PR_FLOW_PULL !== "0",
+              waySync: waySyncFor(loopApi.store.stateDir),
               files: githubPrFiles,
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
@@ -640,6 +642,28 @@ export function registerLoopCommands(program: Command): void {
         process.once("SIGTERM", stop);
       });
     })());
+}
+
+/**
+ * Arcadia keeping every project on its latest Way, as `arcadia way propagate
+ * --if-due` in a process of its own: it fetches and pushes, which would hold
+ * up the app. Only for the workspace's own loop state, so an app started on a
+ * throwaway state never opens pull requests in real projects.
+ */
+export function waySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.env): (() => Promise<void>) | undefined {
+  if (env.ARCADIA_WAY_SYNC === "0") return undefined;
+  let workspace: string | null = null;
+  try { workspace = resolveWorkspace({ env }).workspacePath ?? null; } catch { /* no workspace: nothing to keep current */ }
+  if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
+  const home = workspace;
+  return () => new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [...process.execArgv, process.argv[1], "way", "propagate", "--if-due", "--agent", "claude", "--tier", "standard", "--workspace", home],
+      { encoding: "utf8", timeout: 20 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
+      (error, _stdout, stderr) => (error ? reject(new Error(stderr.trim().split("\n").at(-1) || error.message)) : resolve())
+    );
+  });
 }
 
 /** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */

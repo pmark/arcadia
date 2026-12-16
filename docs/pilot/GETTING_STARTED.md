@@ -78,6 +78,8 @@ arcadia-app stop       # stop until the next login (arcadia-app start to bring i
 
 Updates: you're on Arcadia's **beta** channel. pmark promotes a version to beta only after it has passed review and its checks on main, so you never get work in progress. Each time the app starts (at login, or `arcadia-app restart`), it picks up the latest beta, installs what changed and rebuilds. If a new version fails to build, it goes back to the one that worked and skips that version. Updating means you run what pmark promotes, on your Mac, with your sign-ins; set `ARCADIA_AUTO_UPDATE=0` if you'd rather update by hand (`arcadia-app update`).
 
+Your projects follow along: when your Arcadia has newer working rules for agents (the Arcadia Way), it opens one pull request in each project on GitHub, reviews it and asks you to merge it. It never merges those itself. Settings › Arcadia Way shows which projects are current and any that aren't getting updates. Set `ARCADIA_WAY_SYNC=0` to stop it.
+
 Turn parts off in `~/.config/arcadia/app.env` (set a line to 0), then `arcadia-app restart`. `ARCADIA_AUTO_UPDATE=0` stops updates.
 
 The **Loop** switch in the app stays off unless you turn it on. Off means Arcadia only starts work when you (or the coordinator, on your word) ask.
