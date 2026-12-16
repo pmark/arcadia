@@ -21,7 +21,6 @@ import { RecordSheet } from "./Sheets.tsx";
 import { useMenu } from "../components/useMenu.ts";
 import { LearnedList, SparkGlyph, useLearnedCount } from "./Learned.tsx";
 import { ProjectVelocity } from "./Velocity.tsx";
-import { VELOCITY } from "../client/labs.ts";
 import { LibraryList } from "./Library.tsx";
 import { SettingsView } from "./Settings.tsx";
 
@@ -235,9 +234,8 @@ function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
   );
 }
 
-/** Velocity joins the views behind its switch (client/labs.ts VELOCITY); its address opens it either way. */
-export const viewsFor = (velocity: boolean): Tab[] => (velocity ? ["map", "docs", "crew", "learned", "library", "history", "settings", "velocity"] : ["map", "docs", "crew", "learned", "library", "history", "settings"]);
-const VIEWS = viewsFor(VELOCITY);
+/** Every room's views, in menu order. Velocity shows by default, with no address parameter or browser flag. */
+export const VIEWS: Tab[] = ["map", "docs", "crew", "learned", "library", "history", "settings", "velocity"];
 const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings" };
 
 /** The room's other views, one button away: the plans, the docs, the crew, what has been learned, what it made (Library), the whole conversation, its Settings. */
@@ -245,7 +243,7 @@ export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label={VELOCITY ? "Views: plans, docs, crew, learned, library, history, settings and velocity" : "Views: plans, docs, crew, learned, library, history and settings"} title="Views" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity" title="Views" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
