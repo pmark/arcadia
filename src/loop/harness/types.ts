@@ -73,6 +73,8 @@ export interface HarnessAdapter {
   guardFailure?(runDir: string): string | null;
   /** The session id the harness chose, read from the run folder, or null (not yet, or pinned). */
   sessionIdOf?(runDir: string): string | null;
+  /** The agent's "out of usage" message a finished run without an outcome line ended on, or null. */
+  usageLimitMessage?(runDir: string): string | null;
   /** The text the worker's outcome line is in. */
   outcomeText(runDir: string): string;
   /** The session's transcript file, for the stall check, or null. */

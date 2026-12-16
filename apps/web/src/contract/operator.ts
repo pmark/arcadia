@@ -96,6 +96,8 @@ export interface PortfolioSettings {
   secretsFile: string;
   /** Why the keys couldn't be read, else null. */
   keysProblem: string | null;
+  /** The coding agents workers run on. Absent from an older host. */
+  agents?: AgentSettingsView;
 }
 
 /** One file group's Way state (mirror src/projects/wayDrift.ts WayFileDriftStatus). */
@@ -144,6 +146,20 @@ export function wayDrifted(project: WayProject): string[] {
     .map((key) => `${WAY_FILE_LABELS[key]} (${project.files[key]})`);
 }
 
+/** Mirrors src/loop/types.ts AGENT_SPLITS. */
+export const AGENT_SPLITS = ["in-order", "take-turns"] as const;
+export type AgentSplit = (typeof AGENT_SPLITS)[number];
+
+/** Which coding agents workers run on: the ones that are on, first choice first (mirror src/loop/types.ts). */
+export interface AgentSettings {
+  order: string[];
+  split: AgentSplit;
+}
+
+export interface AgentSettingsView extends AgentSettings {
+  available: { id: string; label: string; problem: string | null; limitedUntil: string | null }[];
+}
+
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
@@ -151,6 +167,7 @@ export interface PortfolioSettingsPatch {
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
+  agents?: AgentSettings;
 }
 
 /** Mirrors src/loop/types.ts DIGEST_MAX_MINUTES. */

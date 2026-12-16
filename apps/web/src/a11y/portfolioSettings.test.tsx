@@ -97,6 +97,32 @@ describe("the portfolio's Settings view", () => {
     expect(document.querySelector(".settings-gone")?.textContent).toBe("That setting isn't here any more.");
   });
 
+  it("turns coding agents on, puts one first or has them take turns, and says why one can't take work", async () => {
+    const source = createFixtureSource();
+    const update = vi.spyOn(source, "updatePortfolioSettings");
+    await draw(source, "#/settings");
+    expect(line("agents").textContent).toContain("Claude Code only");
+
+    await draw(source, portfolioSettingsHref("agents"));
+    const input = (text: string) => [...row("agents").querySelectorAll<HTMLInputElement>("input")].find((i) => i.parentElement?.textContent?.trim().startsWith(text))!;
+    expect(row("agents").querySelectorAll("input[type=radio]")).toHaveLength(0);
+    click(input("Codex"));
+    click(input("Codex first"));
+    expect(await saveRow("agents")).toEqual(["Coding agents: Claude Code only → Codex first, then Claude Code"]);
+    expect(update).toHaveBeenLastCalledWith({ agents: { order: ["codex", "claude"], split: "in-order" } });
+
+    await draw(source, portfolioSettingsHref("agents"));
+    click(input("Take turns"));
+    expect(await saveRow("agents")).toEqual(["Coding agents: Codex first, then Claude Code → Codex and Claude Code take turns"]);
+
+    const shown = await source.portfolioSettings!();
+    const agents = { ...shown.agents!, available: [{ id: "claude", label: "Claude Code", problem: null, limitedUntil: "2026-12-17T04:00:00.000Z" }, { id: "codex", label: "Codex", problem: "This Codex is too old.", limitedUntil: null }] };
+    vi.spyOn(source, "portfolioSettings").mockResolvedValue({ ...shown, agents });
+    await draw(source, portfolioSettingsHref("agents"));
+    expect(line("agents").textContent).toContain("This Codex is too old.");
+    expect(row("agents").textContent).toContain("Claude Code is out of usage until");
+  });
+
   it("saves the digest window, the app address and the channels through updatePortfolioSettings, with Undo", async () => {
     const source = createFixtureSource();
     const update = vi.spyOn(source, "updatePortfolioSettings");

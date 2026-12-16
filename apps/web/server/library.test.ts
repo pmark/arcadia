@@ -15,7 +15,7 @@ import { newestFirst, outputsFromLinks, type LibraryItem, type LibraryView } fro
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { href, parse } from "../src/client/router.ts";
 import { fixtureLibrary } from "../src/client/library.ts";
-import { viewsFor } from "../src/views/Project.tsx";
+import { VIEWS } from "../src/views/Project.tsx";
 import { LibraryBody, LibraryRow, byDay } from "../src/views/Library.tsx";
 import { createOutputLedger } from "./library.ts";
 import { operatorAppHandler } from "./host.ts";
@@ -96,8 +96,7 @@ describe("each room lists all outputs newest first from the asset store", () => 
 
 describe("the Library in the room's Views menu", () => {
   it("is a view of every room, with its own address", () => {
-    expect(viewsFor(false)).toContain("library");
-    expect(viewsFor(true)).toContain("library");
+    expect(VIEWS).toContain("library");
     expect(parse("#/p/ppn/library")).toEqual({ name: "project", slug: "ppn", tab: "library", sheet: null });
     expect(href({ name: "project", slug: "ppn", tab: "library", sheet: null })).toBe("#/p/ppn/library");
   });
@@ -163,14 +162,14 @@ describe("tapping an output previews it", () => {
     expect(html).toContain('role="dialog" aria-modal="true" aria-label="board, picture"');
     expect(html).toContain('<img src="/api/v1/assets/ppn/qa/board.png" alt="board"/>');
     expect(html).toContain('aria-live="polite">1 of 3</span>');
-    expect(html).toContain(">Full size</a>");
+    expect(html).toContain('>Full size<span class="sr-only"> (opens in a new tab)</span></a>');
     expect(html).toContain("Iris, Designer");
   });
 
   it("a PR previews with Open on GitHub; a recording plays in the native player", () => {
     const pr = renderToStaticMarkup(createElement(LibraryBody, { slug: "ppn", people, items, open: 1, onOpen: () => {}, now: NOW }));
     expect(pr).toContain('aria-label="PR 12, pull request"');
-    expect(pr).toContain('href="https://github.com/acme/ppn/pull/12" target="_blank" rel="noreferrer">Open on GitHub</a>');
+    expect(pr).toContain('href="https://github.com/acme/ppn/pull/12" target="_blank" rel="noopener noreferrer">Open on GitHub<span class="sr-only"> (opens in a new tab)</span></a>');
     const rec = renderToStaticMarkup(createElement(LibraryBody, { slug: "ppn", people, items, open: 2, onOpen: () => {}, now: NOW }));
     expect(rec).toMatch(/<video class="output-preview" src="\/api\/v1\/assets\/ppn\/qa\/walk.mp4" controls="" preload="metadata"/);
   });

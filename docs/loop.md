@@ -162,7 +162,7 @@ Done means merged, so nothing ready may sit unmerged. The operator app's host pr
 
 The default worker is `claude -p` with `--permission-mode acceptEdits`, an allow list that covers the brief's job (read and edit files in its worktree; `git`; `gh pr create/view/list/checks`; `pnpm`, `npm`, `npx`, `node`; a few read-only shell tools) and a deny list that no task can lift (`gh pr merge`, the common force-push spellings, `git config`, `git reset --hard`). The deny list matches command text, so it is a guard rail, not a guarantee: an unusual spelling such as `git push -uvf` isn't caught. Keep branch protection on every repo's default branch; a parsed-command hook is a planned follow-up. Anything else becomes a question for the operator instead of a quiet refusal (below). The lists live in `src/loop/harness/policy.ts`.
 
-Workers run on a coding-agent harness: Claude Code (the default) or Codex, chosen with `--harness claude|codex` on `loop tick`, `loop run` and `loop launch`, or `ARCADIA_WORKER_HARNESS` (which `loop serve` reads too). Each harness is one adapter in `src/loop/harness/` that enforces the same policy in its own way: Claude Code through its native allow/deny flags and `permissions.ask`, Codex through Arcadia's PreToolUse hook (`scripts/loop-guard-hook.mjs`, set to block if the hook fails) inside Codex's `workspace-write` sandbox with network on (`ARCADIA_CODEX_SANDBOX=off` drops the sandbox, the hook still holds). Asks, notes, resume, the stall check and the commit author (Claudia Atlas, Cody Atlas) work the same on both, and the spend guard checks the harness's own provider. A run whose guard isn't in effect, or a Codex older than 0.173.0, is refused, and a Codex worker seen running a tool call its guard didn't see is stopped. A custom `--worker` command gets no flags and no guard, so it runs only with `ARCADIA_ALLOW_UNGUARDED_WORKER=1`. Adding a harness: docs/design/harness-adapters.md.
+Workers run on a coding-agent harness: Claude Code (the default) or Codex. The operator chooses in the app's shared Settings, **Coding agents** (see below); until that is saved, `ARCADIA_WORKER_HARNESS` decides. `--harness claude|codex` on `loop tick`, `loop run` and `loop launch` overrides both. Each harness is one adapter in `src/loop/harness/` that enforces the same policy in its own way: Claude Code through its native allow/deny flags and `permissions.ask`, Codex through Arcadia's PreToolUse hook (`scripts/loop-guard-hook.mjs`, set to block if the hook fails) inside Codex's `workspace-write` sandbox with network on (`ARCADIA_CODEX_SANDBOX=off` drops the sandbox, the hook still holds). Asks, notes, resume, the stall check and the commit author (Claudia Atlas, Cody Atlas) work the same on both, and the spend guard checks the harness's own provider. A run whose guard isn't in effect, or a Codex older than 0.173.0, is refused, and a Codex worker seen running a tool call its guard didn't see is stopped. A custom `--worker` command gets no flags and no guard, so it runs only with `ARCADIA_ALLOW_UNGUARDED_WORKER=1`. Adding a harness: docs/design/harness-adapters.md.
 
 ### How a worker ends: planned against actual
 
@@ -214,6 +214,17 @@ project's coordinator ("rename this project to MIDI Opener"; verb
 `rename_project`) or call `POST /projects/:slug/rename {title}`. Both change the
 title on the loop record and on its board entry. The slug, folder, history and
 settings stay the same. A later board import keeps the new name.
+
+## Coding agents (splitting the work)
+
+Shared Settings → Coding agents (`config.json` `agents`, `src/loop/agents.ts`) turns agents on and says how tasks are split: one goes first and the rest take over when it can't, or they take turns. It applies from the next start, with no restart.
+
+- **Every start picks an agent.** One that is out of usage, can't run on this host (a Codex too old for the worker guard, say) or is refused by the spend guard is passed over. Codex's account limits are read live first, at most every 10 minutes, which also renews the credits reading its spend check needs; Claude Code's come from its last status line.
+- **Running out mid-task moves the task.** A run that ends on "You've hit your limit" sets that agent aside until the reset it names (an hour when it names none; `<state>/agents.json`), and a fresh worker on the next agent carries on at once from the same branch. Work the first agent hadn't committed stays in its own worktree. It never counts as a failed attempt. With no agent left, a loop task waits for the reset; one the operator launched raises its card.
+- **Sessions stay put.** Resume, and the restart after a stall, continue on the agent that ran the session.
+- Saving the setting tries every agent afresh. `--harness`, `--provider` or `--worker` on a command turns the picker off for that command.
+
+This covers workers only: the coordinator chat, plan drafting and the pull request reviewer still run on Claude.
 
 ## Auto mode (fewer cards)
 

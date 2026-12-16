@@ -9,6 +9,7 @@ import { EXPERIMENT_NAME, experimentName, type LabExperiment, type LabStarter, t
 import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
+import { NewTabLink } from "../components/NewTabLink.tsx";
 
 export function Lab() {
   const { view, state, client, reload } = useLab();
@@ -247,9 +248,9 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
           {action.busy ? "Starting…" : "Start it"}
         </button>
         {action.report?.href && (
-          <a className="btn" href={action.report.href} target="_blank" rel="noopener">
+          <NewTabLink className="btn" href={action.report.href}>
             Open it
-          </a>
+          </NewTabLink>
         )}
       </div>
       <Report report={action.report} error={action.error} />
@@ -273,7 +274,7 @@ function Experiments({ view, client, onDone }: { view: LabView; client: LabClien
   );
 }
 
-function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
+export function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [folder, setFolder] = useState(x.name);
   const [onGithub, setOnGithub] = useState(!!owner);
@@ -282,13 +283,13 @@ function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: L
   return (
     <li className="panel-sunken stack lab-row">
       <div className="row">
-        <a className="grow lab-title" href={x.href} target="_blank" rel="noopener">
+        <NewTabLink className="grow lab-title" href={x.href}>
           {x.title}
-        </a>
+        </NewTabLink>
         {x.share && (
-          <a className="btn btn-quiet" href={x.share} target="_blank" rel="noopener" aria-label={`Share link for ${x.title}`}>
+          <NewTabLink className="btn btn-quiet" href={x.share} label={`Share link for ${x.title}`}>
             Share link
-          </a>
+          </NewTabLink>
         )}
       </div>
       {x.about && <p className="t-small lab-note">{x.about}</p>}
@@ -359,24 +360,30 @@ function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
   return (
     <li className="panel-sunken stack lab-row">
       <div className="row">
-        <a className="grow lab-title" href={pull.url} target="_blank" rel="noopener">
+        <NewTabLink className="grow lab-title" href={pull.url}>
           #{pull.number} {pull.title}
-        </a>
+        </NewTabLink>
         <button type="button" className="btn btn-quiet" onClick={() => void action.go()} disabled={action.busy}>
           {action.busy ? "Getting it…" : action.report ? "Preview again" : "Preview"}
         </button>
       </div>
       {/* Old links would open a stale checkout while a new preview runs or after one fails. */}
-      {!action.busy && !action.error && action.report?.links && action.report.links.length > 0 && (
-        <div className="row lab-links">
-          {action.report.links.map((l) => (
-            <a key={l.href} className="btn btn-primary" href={l.href} target="_blank" rel="noopener">
-              Open {l.title}
-            </a>
-          ))}
-        </div>
-      )}
+      {!action.busy && !action.error && action.report?.links && <PreviewLinks links={action.report.links} />}
       <Report report={action.report} error={action.error} />
     </li>
+  );
+}
+
+/** A preview's pages: each opens in a new tab, leaving the Lab where it was. */
+export function PreviewLinks({ links }: { links: NonNullable<LabReport["links"]> }) {
+  if (links.length === 0) return null;
+  return (
+    <div className="row lab-links">
+      {links.map((l) => (
+        <NewTabLink key={l.href} className="btn btn-primary" href={l.href}>
+          Open {l.title}
+        </NewTabLink>
+      ))}
+    </div>
   );
 }

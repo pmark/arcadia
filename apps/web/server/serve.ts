@@ -34,6 +34,7 @@ import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
+import type { ReturnPing } from "../../../src/loop/returns.ts";
 import type { WayStatus } from "../../../src/projects/wayDrift.ts";
 import { runGit, syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
 import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdate.ts";
@@ -89,7 +90,7 @@ export interface LaunchDeps {
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
   /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
-  returnPing?: (pings: { project: string; message: string; link: string | null; kind: "attention" }[]) => Promise<void> | void;
+  returnPing?: (pings: ReturnPing[]) => Promise<void> | void;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */

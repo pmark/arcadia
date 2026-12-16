@@ -166,7 +166,7 @@ describe("2. summary line, then the open card, the first message, '⌃ N', and t
 });
 
 describe("3. speakers, with token contrast checks", () => {
-  it("draws the operator solid, Rowan on a plate with no name line, workers dashed under their name, Arcadia as a pill", async () => {
+  it("draws the operator solid, Rowan on a plate with no name line, workers dashed under their name, Arcadia as a notice", async () => {
     const { html } = await view([op("Ship it"), by("rowan", "On it"), by("ellis", "PR is green"), msg({ kind: "system" }, "Task started")]);
     const line = (speaker: string) => new RegExp(`<li class="tmsg" data-speaker="${speaker}">(.*?)</li>`, "s").exec(html)![1];
     expect(line("operator")).toMatch(/class="tmsg-bubble"/);
@@ -181,11 +181,11 @@ describe("3. speakers, with token contrast checks", () => {
     expect(speakerOf({ from: { kind: "persona", persona: "mira" } }, "mira")).toEqual({ kind: "coordinator", persona: "mira" });
   });
 
-  it("styles each speaker from tokens: a solid fill, a tail, a dashed edge, a pill", () => {
+  it("styles each speaker from tokens: a solid fill, a tail, a dashed edge, a notice", () => {
     expect(rule('.tmsg[data-speaker="operator"] .tmsg-bubble')).toMatch(/background: var\(--color-line-focus\);[^}]*color: var\(--color-ink-inverse\)/s);
     expect(rule('.tmsg[data-speaker="coordinator"] .tmsg-bubble')).toMatch(/border-top-left-radius: var\(--radius-bubble-tail\)/);
     expect(rule('.tmsg[data-speaker="worker"] .tmsg-bubble')).toMatch(/border: 1px dashed var\(--color-line-strong\)/);
-    expect(rule(".tmsg-pill")).toMatch(/border-radius: var\(--radius-round\);[^}]*background: var\(--color-surface-sunken\);[^}]*color: var\(--color-ink-secondary\)/s);
+    expect(rule(".tmsg-pill")).toMatch(/padding: var\(--space-gap-related\) var\(--space-inset-control\);[^}]*border-radius: var\(--radius-control\);[^}]*background: var\(--color-surface-sunken\);[^}]*color: var\(--color-ink-secondary\)/s);
     expect(rule(".tmsg-name")).toMatch(/color: var\(--color-ink-secondary\)/);
     expect(rule(".tmsg-time")).toMatch(/color: var\(--color-ink-muted\)/);
   });

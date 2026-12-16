@@ -12,6 +12,7 @@ import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
 import { claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
+import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 
 /**
@@ -115,6 +116,12 @@ export const claudeHarness: HarnessAdapter = {
   outcomeText(runDir: string): string {
     const logFile = path.join(runDir, "out.log");
     return existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
+  },
+
+  usageLimitMessage(runDir: string): string | null {
+    // Print mode's whole output is then the message itself; a worker that only wrote about limits said more.
+    const text = claudeHarness.outcomeText(runDir).trim();
+    return text.length < 600 && saysUsageLimit(text) ? text : null;
   },
 
   transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
