@@ -15,6 +15,7 @@
  *   #/brief                    the morning brief: what needs the operator, and what happened overnight
  *   #/learned                  what Arcadia has learned, across the portfolio
  *   #/lab                      the Lab: quick experiments, each a page to try at once
+ *   #/lab/:name                one experiment's own page: open it, share it, its tasks and pull requests
  *   #/p/:slug/task/:id         task sheet over the Project
  *   #/p/:slug/task/:id/session the task's worker session, the sheet's second face
  *   #/p/:slug/plan/:id         plan sheet
@@ -35,7 +36,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab" } | { name: "velocity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -49,6 +50,8 @@ export function parse(hash: string): Place {
   if (parts[0] === "pair" && parts.length === 2 && /^\d{4}$/.test(parts[1])) return { name: "pair", code: parts[1] };
   if (parts[0] === "learned" && parts.length === 1) return { name: "learned" };
   if (parts[0] === "lab" && parts.length === 1) return { name: "lab" };
+  // An experiment's own page; the view says plainly when the Lab has no such experiment.
+  if (parts[0] === "lab" && parts.length === 2) return { name: "lab", experiment: parts[1] };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
   if (parts[0] === "brief" && parts.length === 1) return { name: "brief" };
   // Like a project's Settings, the row and field stay as written: the view says plainly when it has no such row.
@@ -85,7 +88,7 @@ export function href(place: Place): string {
   if (place.name === "remote") return "#/remote";
   if (place.name === "pair") return place.code ? `#/pair/${place.code}` : "#/pair";
   if (place.name === "learned") return "#/learned";
-  if (place.name === "lab") return "#/lab";
+  if (place.name === "lab") return place.experiment ? `#/lab/${encodeURIComponent(place.experiment)}` : "#/lab";
   if (place.name === "velocity") return "#/velocity";
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;

@@ -30,6 +30,19 @@ export interface LabExperiment {
   share: string | null;
   /** The Project it became, when graduated. */
   graduated: { slug: string; title: string } | null;
+  /**
+   * The Lab Project's open tasks for it: those whose title, words or checks
+   * name its folder (experiments/<name>/), as the tasks a new experiment
+   * starts do. Absent from older hosts.
+   */
+  tasks?: LabTask[];
+}
+
+export interface LabTask {
+  /** The task's id in the Lab Project (its sheet is #/p/<lab slug>/task/<id>). */
+  id: string;
+  title: string;
+  status: "ready" | "running" | "needs-you" | "failed";
 }
 
 export interface LabView {
@@ -60,6 +73,18 @@ export interface LabPull {
   title: string;
   /** The pull request on GitHub. */
   url: string;
+  /** The experiments whose folders it changes (experiments/<name>/…). Absent from older hosts. */
+  experiments?: string[];
+}
+
+/** The experiment folders a list of changed paths touches, each once, in order. */
+export function experimentsChanged(paths: readonly string[]): string[] {
+  return [...new Set(paths.map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
+}
+
+/** Whether a task's words name an experiment's folder, experiments/<name>/ (the slash keeps "tide" from matching "tide-clock"). */
+export function namesExperiment(text: string, name: string): boolean {
+  return text.includes(`experiments/${name}/`);
 }
 
 export interface PreviewRequest {

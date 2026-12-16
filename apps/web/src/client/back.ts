@@ -27,9 +27,15 @@ export function arrive(trail: readonly string[], hash: string): string[] {
   return [...trail, at].slice(-MAX);
 }
 
-/** Where Back goes from the end of `trail`: the place before, or the Portfolio when there is none. */
+/**
+ * Where Back goes from the end of `trail`: the place before, or, when there is
+ * none, the Lab from an experiment's page (opened from a link) and the
+ * Portfolio from everywhere else.
+ */
 export function backTarget(trail: readonly string[]): Place {
-  return trail.length > 1 ? parse(trail[trail.length - 2]) : PORTFOLIO;
+  if (trail.length > 1) return parse(trail[trail.length - 2]);
+  const here = trail.length === 1 ? parse(trail[0]) : null;
+  return here?.name === "lab" && here.experiment ? { name: "lab" } : PORTFOLIO;
 }
 
 /** A place in a few words, for "Back to …". `titleOf` turns a Project slug into its title. */
@@ -48,7 +54,7 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
     case "learned":
       return "Learned";
     case "lab":
-      return "Lab";
+      return place.experiment ? `Lab experiment ${place.experiment}` : "Lab";
     case "velocity":
       return "Velocity";
     case "brief":

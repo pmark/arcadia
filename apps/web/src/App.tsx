@@ -26,6 +26,7 @@ import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
 import { NewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
+import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
@@ -98,7 +99,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           <ChromeTools labs={labs} />
         </Scope>
         <Scope kind="project" brand={brand} className="main">
-          <main key={place.name === "project" ? place.slug : place.name} data-labs={labs ? "" : undefined}>
+          <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
             {asRemote && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
             {holding ? (
               <Held label={holding.label} />
@@ -117,7 +118,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
-              <Lab />
+              place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
             ) : place.name === "brief" ? (

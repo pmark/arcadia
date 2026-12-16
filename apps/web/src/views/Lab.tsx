@@ -51,7 +51,7 @@ export function Lab() {
         <>
           <NewExperiment client={client} names={view.experiments.map((e) => e.name)} onDone={reload} />
           {view.pulls.length > 0 && <Pulls view={view} client={client} />}
-          <Experiments view={view} client={client} onDone={reload} />
+          <Experiments view={view} />
         </>
       ) : (
         <SetUp view={view} client={client} onDone={reload} onReport={setSetUpReport} />
@@ -258,7 +258,7 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
   );
 }
 
-function Experiments({ view, client, onDone }: { view: LabView; client: LabClient; onDone: () => void }) {
+function Experiments({ view }: { view: LabView }) {
   if (view.experiments.length === 0) return <p className="panel lab-note">No experiments yet.</p>;
   return (
     <section className="panel stack lab-list" aria-labelledby="lab-list-head">
@@ -267,24 +267,24 @@ function Experiments({ view, client, onDone }: { view: LabView; client: LabClien
       </h2>
       <ul className="stack lab-rows">
         {view.experiments.map((x) => (
-          <ExperimentRow key={x.name} experiment={x} owner={view.lab?.github?.split("/")[0] ?? null} client={client} onDone={onDone} />
+          <ExperimentRow key={x.name} experiment={x} />
         ))}
       </ul>
     </section>
   );
 }
 
-export function ExperimentRow({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [folder, setFolder] = useState(x.name);
-  const [onGithub, setOnGithub] = useState(!!owner);
-  const [repo, setRepo] = useState(owner ? `${owner}/${x.name}` : "");
-  const action = useAction(() => client.graduate({ name: x.name, folder: folder.trim(), github: onGithub && repo.trim() ? repo.trim() : null }), onDone);
+/** One experiment in the Lab's list: its title opens its own page (views/ExperimentPage.tsx); Open it stays one tap away. */
+export function ExperimentRow({ experiment: x }: { experiment: LabExperiment }) {
   return (
     <li className="panel-sunken stack lab-row">
-      <div className="row">
-        <NewTabLink className="grow lab-title" href={x.href}>
+      <div className="row lab-links">
+        <a className="grow lab-title" href={href({ name: "lab", experiment: x.name })}>
           {x.title}
+          <span aria-hidden="true"> ›</span>
+        </a>
+        <NewTabLink className="btn btn-quiet" href={x.href} label={`Open it: ${x.title}`}>
+          Open it
         </NewTabLink>
         {x.share && (
           <NewTabLink className="btn btn-quiet" href={x.share} label={`Share link for ${x.title}`}>
@@ -293,11 +293,31 @@ export function ExperimentRow({ experiment: x, owner, client, onDone }: { experi
         )}
       </div>
       {x.about && <p className="t-small lab-note">{x.about}</p>}
+      {x.graduated && <NowAProject graduated={x.graduated} />}
+    </li>
+  );
+}
+
+function NowAProject({ graduated }: { graduated: NonNullable<LabExperiment["graduated"]> }) {
+  return (
+    <p className="t-small lab-note">
+      Now a project: <a href={href({ name: "project", slug: graduated.slug, tab: "map", sheet: null })}>{graduated.title}</a>
+    </p>
+  );
+}
+
+/** Make it a project: the experiment's folder, with its history, becomes a Project beside the Lab. Once made, the link to it. */
+export function Graduate({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [folder, setFolder] = useState(x.name);
+  const [onGithub, setOnGithub] = useState(!!owner);
+  const [repo, setRepo] = useState(owner ? `${owner}/${x.name}` : "");
+  const action = useAction(() => client.graduate({ name: x.name, folder: folder.trim(), github: onGithub && repo.trim() ? repo.trim() : null }), onDone);
+  return (
+    <div className="stack">
       {x.graduated ? (
         <>
-          <p className="t-small lab-note">
-            Now a project: <a href={href({ name: "project", slug: x.graduated.slug, tab: "map", sheet: null })}>{x.graduated.title}</a>
-          </p>
+          <NowAProject graduated={x.graduated} />
           <Report report={action.report} error={null} />
         </>
       ) : !open ? (
@@ -334,7 +354,7 @@ export function ExperimentRow({ experiment: x, owner, client, onDone }: { experi
           <Report report={action.report} error={action.error} />
         </form>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -354,7 +374,7 @@ function Pulls({ view, client }: { view: LabView; client: LabClient }) {
   );
 }
 
-function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
+export function PullRow({ pull, client }: { pull: LabPull; client: LabClient }) {
   // Nothing in the Lab's view changes with a preview, so there is nothing to read again.
   const action = useAction(() => client.preview({ pr: pull.number }), () => undefined);
   return (
