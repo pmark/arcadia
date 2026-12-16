@@ -7,8 +7,9 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { fixtureLab } from "../client/lab.ts";
 import type { LabExperiment } from "../contract/lab.ts";
-import { ExperimentRow, PreviewLinks } from "./Lab.tsx";
+import { Copies, ExperimentRow, PreviewLinks } from "./Lab.tsx";
 import { PlaceRow } from "../components/Places.tsx";
 
 const experiment: LabExperiment = {
@@ -41,6 +42,13 @@ describe("Lab links", () => {
     const preview = renderToStaticMarkup(createElement(PreviewLinks, { links: [{ title: "Tide clock", href: "http://127.0.0.1:5199/tide-clock/" }] }));
     expect(preview).toBe('<div class="row lab-links"><a class="btn btn-primary" href="http://127.0.0.1:5199/tide-clock/" target="_blank" rel="noopener">Open Tide clock<span class="sr-only"> (opens in a new tab)</span></a></div>');
     expect(renderToStaticMarkup(createElement(PreviewLinks, { links: [] }))).toBe("");
+  });
+
+  it("lists each worker's copy under Being built, with a Preview press named for it", () => {
+    const copies = renderToStaticMarkup(createElement(Copies, { copies: [{ id: "0123456789ab", branch: "loop/task_rush-att_1", subject: "Fix the water level", at: null }], client: fixtureLab() }));
+    expect(copies).toContain("Being built");
+    expect(copies).toContain("Fix the water level");
+    expect(copies).toContain('aria-label="Preview: Fix the water level"');
   });
 
   it("keeps a link inside the app (the project it became) in the same tab", () => {

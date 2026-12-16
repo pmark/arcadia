@@ -48,7 +48,8 @@ export function fixtureLab(): LabClient {
     pulls: [
       { number: 3, title: "Build the Tide clock experiment", url: "https://github.com/octocat/lab/pull/3", experiments: ["tide-clock"] },
       { number: 4, title: "Count by twos", url: "https://github.com/octocat/lab/pull/4", experiments: ["hello"] }
-    ]
+    ],
+    copies: [{ id: "0123456789ab", branch: "loop/task_hello-att_1", subject: "Make the counter bounce", at: "2026-12-16T10:00:00Z" }]
   };
   return {
     view: async () => view,
@@ -58,7 +59,10 @@ export function fixtureLab(): LabClient {
       return { did: [`Made experiments/${input.name}/ (on fixtures, only in this page).`], href: null };
     },
     graduate: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null }),
-    preview: async (input) => ({ did: [`Pull request #${input.pr} (on fixtures, the merged page stands in).`], href: null, links: [{ title: "Tide clock", href: "/lab/tide-clock/" }] })
+    preview: async (input) =>
+      "copy" in input
+        ? { did: ["A worker's copy (on fixtures, the merged page stands in)."], href: null, links: [{ title: "Hello, Lab", href: "/lab/hello/" }] }
+        : { did: [`Pull request #${input.pr} (on fixtures, the merged page stands in).`], href: null, links: [{ title: "Tide clock", href: "/lab/tide-clock/" }] }
   };
 }
 

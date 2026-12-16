@@ -411,6 +411,79 @@ describe("previewing a pull request", () => {
   });
 });
 
+describe("previewing a worker's copy before any pull request", () => {
+  it("lists the crew's worktrees and serves a worker's unmerged changes, with their own store", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "rush", title: "Water Level Rush", idea: "" });
+    await h.lab.newExperiment({ name: "other", title: "Other", idea: "" });
+    // The loop gives a worker its own copy: a git worktree of the Lab on a branch of its own (src/loop/workers.ts).
+    const runs = realpathSync(mkdtempSync(join(tmpdir(), "lab-runs-")));
+    const copy = join(runs, "wrk_1/worktree");
+    git(folder, "worktree", "add", "-q", "-b", "loop/task_rush-att_1", copy, "HEAD");
+    writeFileSync(join(copy, "experiments/rush/index.html"), "<p>the worker's fix, committed</p>");
+    git(copy, "commit", "-q", "-am", "Fix the water level");
+    // And a page it hasn't committed yet: still worth trying.
+    writeFileSync(join(copy, "experiments/rush/index.html"), "<p>the worker's fix, not committed yet</p>");
+    writeFileSync(join(copy, "experiments/rush/extra.js"), "1");
+
+    const view = await h.lab.view();
+    expect(view.copies).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{12}$/), branch: "loop/task_rush-att_1", subject: "Fix the water level", at: expect.any(String) }]);
+    expect(view.pulls).toEqual([]);
+    const id = view.copies[0].id;
+
+    const report = await h.lab.preview({ copy: id });
+    expect(report.links).toEqual([{ title: "Water Level Rush", href: expect.stringMatching(new RegExp(`^/lab/_/w${id}\\.[A-Za-z0-9_-]+/rush/$`)) }]);
+    // Nothing moved in the Lab's own folder.
+    expect(readFileSync(join(folder, "experiments/rush/index.html"), "utf8")).not.toContain("worker's fix");
+    const s = await serve(h);
+    try {
+      const at = `${s.url}${report.href}`;
+      expect(await (await fetch(at)).text()).toBe("<p>the worker's fix, not committed yet</p>");
+      expect((await fetch(`${at}../_lab/lab.js`)).status).toBe(200);
+      // Live: the worker's next edit shows on a reload, with no new press.
+      writeFileSync(join(copy, "experiments/rush/index.html"), "<p>newer</p>");
+      expect(await (await fetch(at)).text()).toBe("<p>newer</p>");
+      // Its store is its own.
+      expect((await fetch(`${at}../_lab/kv/rush/level`, { method: "POST", body: JSON.stringify({ value: 3 }) })).status).toBe(200);
+      expect(existsSync(join(h.stateDir, `lab-kv/w${id}.rush.json`))).toBe(true);
+      expect(existsSync(join(h.stateDir, "lab-kv/rush.json"))).toBe(false);
+      // The copy's token opens nothing elsewhere: not the Lab's own page, another experiment or another copy.
+      const token = new RegExp(`w${id}\\.([^/]+)/`).exec(report.href ?? "")?.[1] ?? "";
+      expect((await fetch(`${s.url}/lab/_/${token}/rush/`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/w${id}.${token}/other/`)).status).toBe(404);
+      expect((await fetch(`${s.url}/lab/_/w000000000000.${token}/rush/`)).status).toBe(404);
+    } finally {
+      s.close();
+    }
+
+    // A worker's folder gone (its task finished) leaves no copy to list, preview or serve.
+    git(folder, "worktree", "remove", "--force", copy);
+    expect((await h.lab.view()).copies).toEqual([]);
+    await expect(h.lab.preview({ copy: id })).rejects.toThrow(/copy is gone/);
+  });
+
+  it("never lists the Lab's own folder or a pull request's preview as a worker's copy", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    const other = mkdtempSync(join(tmpdir(), "lab-pr-"));
+    git(other, "clone", "-q", join(h.bare, "octo/lab.git"), "c");
+    writeFileSync(join(other, "c/experiments/tide/index.html"), "<p>pr</p>");
+    git(join(other, "c"), "commit", "-q", "-am", "PR");
+    git(join(other, "c"), "push", "-q", "origin", "HEAD:refs/pull/3/head");
+    await h.lab.preview({ pr: 3 });
+    expect((await h.lab.view()).copies).toEqual([]);
+  });
+
+  it("checks a copy's id", () => {
+    expect(checkPreview({ copy: "0123456789ab" })).toEqual({ copy: "0123456789ab" });
+    expect(checkPreview({ copy: "../x" })).toMatch(/worker's copy/);
+    expect(checkPreview({ copy: 5 })).toMatch(/worker's copy/);
+  });
+});
+
 describe("Lab pages and the store", () => {
   it("serves an experiment in a sandbox, keeps its data, and nothing outside its folder", async () => {
     const h = host();
