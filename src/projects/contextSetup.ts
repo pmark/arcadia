@@ -500,7 +500,7 @@ function inspectRepository(repoPath: string, metadata: ProjectMetadata | null): 
   const sourceRoots = existingRoots(repoPath, SOURCE_ROOT_NAMES);
   const testRoots = existingRoots(repoPath, TEST_ROOT_NAMES);
   const importantDocs = DOC_NAMES.filter((doc) => existsWithExactCase(repoPath, doc));
-  const safeCommands = detectSafeCommands(packageJson, metadata);
+  const safeCommands = detectSafeCommands(packageJson, metadata, detectPackageManagers(rootEntries));
   const allowedRoots = uniqueSorted([".", ...importantDocs.map((doc) => path.dirname(doc)).filter((doc) => doc !== "."), ...sourceRoots, ...testRoots]);
 
   return {
@@ -983,12 +983,21 @@ function detectFrameworks(packageJson: Record<string, unknown> | null): string[]
   return uniqueSorted(Object.keys(dependencies).map((name) => known[name]).filter((value): value is string => Boolean(value)));
 }
 
-function detectSafeCommands(packageJson: Record<string, unknown> | null, metadata: ProjectMetadata | null): string[] {
+/** How this repository runs a package script: its declared manager, else its one lockfile, else pnpm. */
+function scriptRunner(packageJson: Record<string, unknown> | null, managers: string[]): string {
+  const run: Record<string, string> = { pnpm: "pnpm", npm: "npm run", yarn: "yarn", bun: "bun run" };
+  const declared = typeof packageJson?.packageManager === "string" ? packageJson.packageManager.split("@")[0] : "";
+  const locked = managers.filter((manager) => manager in run);
+  return run[declared] ?? (locked.length === 1 ? run[locked[0]] : run.pnpm);
+}
+
+function detectSafeCommands(packageJson: Record<string, unknown> | null, metadata: ProjectMetadata | null, managers: string[]): string[] {
+  const runner = scriptRunner(packageJson, managers);
   const commands = decodeStringArray(metadata?.validation_commands);
   const scripts = objectRecord(packageJson?.scripts);
   for (const [name] of Object.entries(scripts)) {
     if (/^(test|lint|typecheck|check|format|build|smoke)(:|$)/.test(name) && !/(deploy|publish|release|clean|prune|reset|rm)/.test(name)) {
-      commands.push(`pnpm ${name}`);
+      commands.push(`${runner} ${name}`);
     }
   }
   return uniqueSorted(commands);

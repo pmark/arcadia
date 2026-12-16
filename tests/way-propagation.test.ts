@@ -1,4 +1,4 @@
-import { AGENTS_SECTION_END, AGENTS_SECTION_START, readAgentsContextBlock, setupArcadiaProjectContext } from "../src/projects/contextSetup.js";
+import { AGENTS_SECTION_END, AGENTS_SECTION_START, readAgentsContextBlock, renderMissingProjectFiles, setupArcadiaProjectContext } from "../src/projects/contextSetup.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -165,6 +165,20 @@ describe("computeWayPropagationPlan", () => {
     // Written once, the plan is empty: the next run leaves them alone.
     for (const change of plan.changes) writeFileSync(path.join(repo, change.path), change.content!, "utf8");
     expect(computeWayPropagationPlan(repo, "acme", { identity: { slug: "acme", name: "Renamed" } }).changes).toEqual([]);
+  });
+
+  it("lists a project's commands with the package manager it uses", () => {
+    const commands = (manifest: object, ...locks: string[]) => {
+      const repo = tempRepo();
+      writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: { test: "x", deploy: "y" }, ...manifest }), "utf8");
+      for (const lock of locks) writeFileSync(path.join(repo, lock), "", "utf8");
+      const policy = renderMissingProjectFiles(repo).find((file) => file.path === ".arcadia/context-policy.json")!;
+      return (JSON.parse(policy.content) as { safe_commands: string[] }).safe_commands;
+    };
+    expect(commands({}, "package-lock.json")).toEqual(["npm run test"]);
+    expect(commands({}, "pnpm-lock.yaml")).toEqual(["pnpm test"]);
+    expect(commands({ packageManager: "yarn@4.1.0" }, "package-lock.json", "yarn.lock")).toEqual(["yarn test"]);
+    expect(commands({})).toEqual(["pnpm test"]);
   });
 
   it("classifies a drifted AGENTS.md region and CLAUDE.md as mechanical", () => {
