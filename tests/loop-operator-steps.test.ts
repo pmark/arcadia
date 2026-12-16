@@ -1,0 +1,259 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { nextReadyTask, operatorStepsDue } from "../src/loop/model.js";
+import { operatorStepCode } from "../src/loop/operatorSteps.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-opsteps-"));
+  temporary.push(dir);
+  return dir;
+}
+
+class FakeLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  started: WorkerStartRequest[] = [];
+  results = new Map<string, WorkerOutcome | null>();
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.started.push(request);
+    const id = `w${this.started.length}`;
+    this.results.set(id, null);
+    return { id };
+  }
+  async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    return this.results.get(handle.id) ?? null;
+  }
+  async stop(): Promise<boolean> {
+    return true;
+  }
+  finish(index: number, outcome: WorkerOutcome): void {
+    this.results.set(`w${index}`, outcome);
+  }
+}
+
+function setup() {
+  const state = tempDir();
+  const repo = tempDir();
+  const now = new Date("2026-12-16T18:00:00Z");
+  const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
+  api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10, maxConcurrent: 3 } });
+  api.setEnabled(true);
+  api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
+  const launcher = new FakeLauncher();
+  const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const };
+  const tick = () => api.tick(deps);
+  return { api, launcher, deps, tick, repo };
+}
+
+/** Build, then the operator's DNS step, then a deploy that needs the DNS. */
+function mixedPlan(api: LoopApi) {
+  const plan = api.addPlan("ppn", { title: "Launch the site", outcome: "The site is live" });
+  const build = api.addTask("ppn", { planId: plan.id, title: "Build the site", acceptance: ["It builds"] });
+  const dns = api.addTask("ppn", {
+    planId: plan.id,
+    title: "Point the domain at the host",
+    acceptance: ["The domain resolves to the host"],
+    owner: "operator",
+    dependsOn: [build.id],
+    instructions: [
+      { text: "Open the registrar's DNS page.", link: "https://registrar.example.com/dns", minutes: 2 },
+      { text: "Add the CNAME record.", command: "www CNAME host.example.net", minutes: 3, check: "dig www.example.com shows host.example.net", undo: "Delete the CNAME record." }
+    ]
+  });
+  // A later agent step with no dependency on the operator's step: it still waits, because it comes after.
+  const deploy = api.addTask("ppn", { planId: plan.id, title: "Deploy and smoke-test", acceptance: ["The site answers"] });
+  return { plan, build, dns, deploy };
+}
+
+describe("operator steps in a plan", () => {
+  it("1. a step can belong to the operator, each instruction with an optional command or link, minutes, a check and an undo", () => {
+    const { api } = setup();
+    const { dns } = mixedPlan(api);
+    expect(dns.owner).toBe("operator");
+    expect(dns.instructions).toEqual([
+      { text: "Open the registrar's DNS page.", link: "https://registrar.example.com/dns", minutes: 2 },
+      { text: "Add the CNAME record.", command: "www CNAME host.example.net", minutes: 3, check: "dig www.example.com shows host.example.net", undo: "Delete the CNAME record." }
+    ]);
+    const plan = api.getProject("ppn").plans[0];
+    expect(() => api.addTask("ppn", { planId: plan.id, title: "Bare", acceptance: ["x"], owner: "operator" })).toThrow(/at least one instruction/);
+    expect(() => api.addTask("ppn", { planId: plan.id, title: "Insecure", acceptance: ["x"], owner: "operator", instructions: [{ text: "Go", link: "http://plain.example.com" }] })).toThrow(/https/);
+    expect(() => api.addTask("ppn", { planId: plan.id, title: "Odd", acceptance: ["x"], owner: "operator", instructions: [{ text: "Go", minutes: -1 }] })).toThrow(/minutes/);
+    expect(() => api.addTask("ppn", { planId: plan.id, title: "Agent", acceptance: ["x"], instructions: ["Go"] })).toThrow(/operator's own steps/);
+    // An agent step carries no owner at all, so saved projects read the same.
+    expect(api.getProject("ppn").tasks.find((task) => task.title === "Build the site")?.owner).toBeUndefined();
+  });
+
+  it("2. no worker starts for it; it shows on Focus as theirs when its turn comes; only the operator marks it done", async () => {
+    const { api, launcher, deps, tick } = setup();
+    const { plan, build, dns } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    // Not its turn while the build is still to do: nothing on the board yet.
+    expect(api.board().steps.some((step) => step.planTask === dns.id)).toBe(false);
+
+    await tick();
+    expect(launcher.started.map((start) => start.task.id)).toEqual([build.id]);
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    // Its turn came: no worker for it, a "you" step on the Focus Board instead.
+    await tick();
+    expect(launcher.started).toHaveLength(1);
+    const step = api.board().steps.find((item) => item.planTask === dns.id);
+    expect(step).toMatchObject({ code: operatorStepCode(dns.id), kind: "you", project: "ppn", title: "Point the domain at the host", minutes: 5, task: null });
+    expect(step?.instructions?.[1]).toMatchObject({ check: "dig www.example.com shows host.example.net", undo: "Delete the CNAME record." });
+    // One step on the board however often it is read or ticked.
+    await tick();
+    expect(api.board().steps.filter((item) => item.planTask === dns.id)).toHaveLength(1);
+    expect(api.status().projects[0].blockedBy).toMatch(/your step "Point the domain at the host"/);
+
+    // Every way to start a worker refuses it.
+    await expect(api.launchTask("ppn", dns.id, deps)).rejects.toThrow(/your own step/);
+    await expect(api.launchBoardStep(step!.code, deps)).rejects.toThrow(/yours to do/);
+    expect(launcher.started).toHaveLength(1);
+    expect(api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status).toBe("ready");
+
+    // Only the operator's mark makes it done; an agent's step can't be marked that way.
+    expect(() => api.markOperatorStep("ppn", build.id, true)).toThrow(/agent's step/);
+    api.markBoardStep(step!.code, { done: true });
+    expect(api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status).toBe("done");
+    expect(api.board().steps.find((item) => item.planTask === dns.id)?.doneBy).toBe("operator");
+  });
+
+  it("3. agent steps after an operator step wait for it, then start once it is marked done", async () => {
+    const { api, launcher, tick } = setup();
+    const { plan, dns, deploy } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    // Three workers may run at once and the deploy names no dependency, yet it waits for the operator's step.
+    await tick();
+    await tick();
+    expect(launcher.started).toHaveLength(1);
+    expect(nextReadyTask(api.getProject("ppn"))).toBeNull();
+    expect(operatorStepsDue(api.getProject("ppn")).map((due) => due.task.id)).toEqual([dns.id]);
+
+    api.markOperatorStep("ppn", dns.id, true);
+    expect(api.board().steps.find((item) => item.planTask === dns.id)?.doneAt).toBeTruthy();
+    await tick();
+    expect(launcher.started.map((start) => start.task.id)).toEqual([launcher.started[0].task.id, deploy.id]);
+    launcher.finish(2, { kind: "done", summary: "Deployed." });
+    await tick();
+    expect(api.getProject("ppn").plans[0].status).toBe("done");
+  });
+
+  it("lets the operator take their step back before later work starts, and let it go so the plan moves on", async () => {
+    const { api, launcher, tick } = setup();
+    const { plan, dns, deploy } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    const code = operatorStepCode(dns.id);
+    api.board();
+    api.markBoardStep(code, { done: true });
+    api.markBoardStep(code, { done: false });
+    expect(api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status).toBe("ready");
+    expect(api.board().steps.find((item) => item.code === code)?.doneAt).toBeNull();
+    api.markBoardStep(code, { letGo: { why: "The domain is already pointed." } });
+    expect(api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status).toBe("skipped");
+    await tick();
+    expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
+  });
+
+  it("keeps the loop's operator steps through a board import", async () => {
+    const { api, launcher, tick } = setup();
+    const { plan, dns } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    const code = operatorStepCode(dns.id);
+    api.markBoardStep(code, { checked: [0] });
+    const report = api.importBoard({ title: "Focus Board", projects: [{ slug: "ppn", title: "PPN" }], steps: [] });
+    expect(report.removed).toEqual([]);
+    expect(api.board().steps.find((item) => item.code === code)).toMatchObject({ planTask: dns.id, checked: [0] });
+  });
+});
+
+describe("governed plan import keeps operator Actions", () => {
+  const PLAN = `---
+arcadia: v1
+type: plan
+slug: launch
+status: draft
+milestone: "The site is live"
+actions:
+  - id: build
+    title: Build the site.
+    status: open
+    responsibility: agent
+    acceptance_criteria: [It builds]
+    depends_on: []
+  - id: dns
+    title: Point the domain at the host.
+    status: open
+    responsibility: operator
+    next_action: Add the CNAME record at the registrar.
+    acceptance_criteria: [The domain resolves to the host]
+    depends_on: [build]
+  - id: pay
+    title: Pay for the plan.
+    status: open
+    responsibility: operator
+    instructions:
+      - text: Open billing.
+        link: https://host.example.net/billing
+        minutes: 2
+        check: The plan shows Pro.
+        undo: Downgrade within 14 days for a refund.
+    acceptance_criteria: [Billing shows Pro]
+    depends_on: []
+  - id: deploy
+    title: Deploy the site.
+    status: open
+    responsibility: agent
+    acceptance_criteria: [The site answers]
+    depends_on: [dns, pay]
+---
+`;
+
+  it("4. brings operator Actions in as operator steps, so nothing after them is left out", async () => {
+    const { api, repo, launcher, tick } = setup();
+    const file = path.join(repo, "launch.md");
+    writeFileSync(file, PLAN);
+    const report = api.importGovernedPlan("ppn", file);
+    expect(report.skipped).toEqual([]);
+    expect(report.added).toEqual(["build", "dns", "pay", "deploy"]);
+    const byId = Object.fromEntries(api.getProject("ppn").tasks.map((task) => [task.sourceId, task]));
+    expect(byId.dns).toMatchObject({ owner: "operator", status: "ready", dependsOn: [byId.build.id], instructions: [{ text: "Add the CNAME record at the registrar.", check: "The domain resolves to the host" }] });
+    expect(byId.pay).toMatchObject({ owner: "operator", instructions: [{ text: "Open billing.", link: "https://host.example.net/billing", minutes: 2, check: "The plan shows Pro.", undo: "Downgrade within 14 days for a refund." }] });
+    expect(byId.deploy).toMatchObject({ status: "ready", dependsOn: [byId.dns.id, byId.pay.id] });
+    expect(byId.deploy.owner).toBeUndefined();
+
+    // Re-importing changes nothing; handing an Action back to agents makes it an agent's step again.
+    expect(api.importGovernedPlan("ppn", file)).toMatchObject({ added: [], updated: [] });
+    api.setPlanStatus("ppn", report.plan.id, "approved");
+    await tick();
+    expect(launcher.started.map((start) => start.task.sourceId)).toEqual(["build"]);
+    writeFileSync(file, PLAN.replace("title: Pay for the plan.\n    status: open\n    responsibility: operator", "title: Pay for the plan.\n    status: open\n    responsibility: agent"));
+    const again = api.importGovernedPlan("ppn", file);
+    expect(again.updated).toEqual(["pay"]);
+    expect(again.returnedToDraft).toBe(true);
+    expect(api.getProject("ppn").tasks.find((task) => task.sourceId === "pay")?.owner).toBeUndefined();
+  });
+
+  it("names the Action whose instructions are wrong", () => {
+    const { api, repo } = setup();
+    const file = path.join(repo, "launch.md");
+    writeFileSync(file, PLAN.replace("link: https://host.example.net/billing", "link: http://host.example.net/billing"));
+    expect(() => api.importGovernedPlan("ppn", file)).toThrow(/Action pay: .*https/);
+  });
+});

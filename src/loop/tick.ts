@@ -15,7 +15,8 @@ import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js"
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { heldReason, newId, nextReadyTask, requirePlan, settlePlanIfComplete } from "./model.js";
+import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
+import { syncOperatorSteps } from "./operatorSteps.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
@@ -102,6 +103,12 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         // One project's problem never stops the others or the card batch.
         report.skipped = `error: ${(error as Error).message}`;
       }
+    }
+    try {
+      // An operator step whose turn came shows on the Focus Board as theirs. Runs while the loop is off too: it starts nothing.
+      syncOperatorSteps(deps.store.stateDir, deps.store.listProjectSlugs().map((slug) => deps.store.requireProject(slug)), now());
+    } catch {
+      // The board is a view; trouble writing it never stops the tick.
     }
     applySetupChecks(deps, setup, now(), checkedFrom);
     batch = takeDigest(deps, now);
@@ -669,7 +676,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   }
   const next = nextReadyTask(project);
   if (!next) {
-    report.skipped = heldReason(project) ?? "no ready task in an approved plan";
+    report.skipped = heldReason(project) ?? operatorWaitReason(project) ?? "no ready task in an approved plan";
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
@@ -739,6 +746,11 @@ async function startTask(
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task) {
     report.skipped = `Task ${taskId} is gone.`;
+    return null;
+  }
+  // The last guard on every launch path: the operator's own step never gets a worker.
+  if (isOperatorTask(task)) {
+    report.skipped = `"${task.title}" is your own step; no worker starts for it.`;
     return null;
   }
   const attemptId = newId("att");
@@ -830,6 +842,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
   if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
+  if (isOperatorTask(task)) throw new Error(`"${task.title}" is your own step; no worker starts for it. Mark it done on the Focus Board when you've done it.`);
   if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
   const at = now();

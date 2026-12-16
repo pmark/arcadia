@@ -15,8 +15,9 @@ import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
+import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
-import type { LoopPlan, LoopProject, LoopTask, PersonaId, TaskAttempt, TaskStatus } from "./types.js";
+import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
 export const BOARD_SCHEMA = "arcadia-board-v1" as const;
 
@@ -24,14 +25,8 @@ export const BOARD_SCHEMA = "arcadia-board-v1" as const;
 export type BoardStepKind = "agent" | "agent-mac" | "you";
 export const BOARD_STEP_KINDS: readonly BoardStepKind[] = ["agent", "agent-mac", "you"];
 
-/** One line of a "you" step's instructions. */
-export interface BoardInstruction {
-  text: string;
-  /** Something to type or paste, shown with a Copy button. */
-  command?: string;
-  /** Where to do it. */
-  link?: string;
-}
+/** One line of a "you" step's instructions: what to do, with an optional command or link, minutes, check and undo. */
+export type BoardInstruction = StepInstruction;
 
 export interface BoardStep {
   /** Short stable code, e.g. PPN-3. */
@@ -56,6 +51,11 @@ export interface BoardStep {
 
   /** The loop task launched for this step, once launched. */
   taskId?: string | null;
+  /**
+   * You steps the loop wrote for a plan's operator step (src/loop/operatorSteps.ts):
+   * that task's id. Marking the step done marks the task done; letting it go sets the task aside.
+   */
+  planTask?: string | null;
   /** Set when the operator marks the step done by hand. */
   doneAt?: string | null;
   /** You steps: indexes of instructions ticked off. */
@@ -235,8 +235,7 @@ export function writeBoard(stateDir: string, board: BoardFile): void {
   renameSync(temp, file);
 }
 
-/** The most instructions a step may have (the HTTP tick verb accepts indexes below this). */
-export const MAX_INSTRUCTIONS = 100;
+export { MAX_INSTRUCTIONS };
 const CODE = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REPO = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
@@ -268,24 +267,9 @@ export function prUrl(ref: string, repo: string | undefined, what: string): stri
   throw new Error(`${what}: "${value}" isn't a pull request. Write #123, owner/repo#123 or its URL.`);
 }
 
-/** A "you" step's instructions: each a string or { text, command?, link? } with an https link. */
+/** A "you" step's instructions: each a string or { text, command?, link?, minutes?, check?, undo? } with an https link. */
 export function parseInstructions(value: unknown, code: string): BoardInstruction[] {
-  if (value !== undefined && value !== null && !Array.isArray(value)) throw new Error(`Step ${code} instructions must be a list.`);
-  const list = Array.isArray(value) ? value : [];
-  if (list.length > MAX_INSTRUCTIONS) throw new Error(`Step ${code} has more than ${MAX_INSTRUCTIONS} instructions.`);
-  return list.map((line, n): BoardInstruction => {
-    if (typeof line === "string") return { text: text(line, `Step ${code} instruction ${n + 1}`) };
-    const entry = (line ?? {}) as Record<string, unknown>;
-    const out: BoardInstruction = { text: text(entry.text, `Step ${code} instruction ${n + 1}`) };
-    const command = optText(entry.command, `Step ${code} instruction ${n + 1} command`, 1000);
-    const link = optText(entry.link, `Step ${code} instruction ${n + 1} link`, 500);
-    if (command) out.command = command;
-    if (link) {
-      if (!/^https:\/\//.test(link)) throw new Error(`Step ${code} links must be https URLs.`);
-      out.link = link;
-    }
-    return out;
-  });
+  return parseStepInstructions(value, `Step ${code}`);
 }
 
 function text(value: unknown, what: string, max = 2000): string {
@@ -409,6 +393,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     report.updated.push(step.code);
     const kept: BoardStep = { ...step };
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
+    if (old.planTask && old.project === step.project) kept.planTask = old.planTask;
     if (old.doneAt) {
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;
@@ -426,6 +411,12 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
     return kept;
   });
+  // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
+  for (const [key, step] of before) {
+    if (!step.planTask) continue;
+    steps.push(step);
+    before.delete(key);
+  }
   report.removed = [...before.values()].map((step) => step.code);
   // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
   const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));

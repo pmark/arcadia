@@ -5,15 +5,16 @@
  * An import is idempotent and never approves anything. The plan arrives as a
  * loop draft, and the operator approves it in the loop. Re-importing updates
  * tasks that have not started and adds new Actions. Actions the operator owns
- * (responsibility: operator) are reported and left out, because the loop only
- * runs agent work.
+ * (responsibility: operator) come in as operator steps: no worker starts for
+ * them, they show on the Focus Board when their turn comes, and the agent
+ * steps after them wait until the operator marks them done.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
-import { addPlan, addTask, requirePlan } from "./model.js";
+import { addPlan, addTask, operatorInstructions, requirePlan } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { parseTaskSize, type LoopPlan, type LoopProject, type PersonaId, type TaskStatus } from "./types.js";
+import { parseTaskSize, type LoopPlan, type LoopProject, type PersonaId, type StepInstruction, type TaskStatus } from "./types.js";
 
 /** Governed role ids (config/defaults/agent-roles.json) to personas. */
 const ROLE_PERSONA: Record<string, PersonaId> = {
@@ -36,6 +37,22 @@ interface GovernedAction {
   depends_on?: unknown;
   /** The planner's T-shirt size (XS, S, M, L, XL); optional. */
   size?: unknown;
+  /** Operator Actions: what to do, each a line or { text, command?, link?, minutes?, check?, undo? } (instructions.ts). */
+  instructions?: unknown;
+  /** Operator Actions without instructions: the one thing to do next. */
+  next_action?: unknown;
+}
+
+/**
+ * An operator Action's instructions: its own list when it has one, else one
+ * line from its next action (or title) that is checked against its criteria.
+ */
+function governedInstructions(action: GovernedAction, title: string, acceptance: string[]): StepInstruction[] {
+  if (Array.isArray(action.instructions) && action.instructions.length > 0) return operatorInstructions(action.instructions, title);
+  const text = typeof action.next_action === "string" && action.next_action.trim() !== "" ? action.next_action.trim() : title;
+  const line: StepInstruction = { text };
+  if (acceptance.length > 0) line.check = acceptance.join("; ").slice(0, 500);
+  return [line];
 }
 
 export interface ImportReport {
@@ -99,18 +116,22 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
     seen.add(id);
     const title = typeof action.title === "string" ? action.title : id;
     const responsibility = typeof action.responsibility === "string" ? action.responsibility : "agent";
-    if (responsibility === "operator") {
-      report.skipped.push({ id, reason: "the operator owns it" });
-      leftOut.add(id);
-      continue;
-    }
+    const operator = responsibility === "operator";
     const status = taskStatus(typeof action.status === "string" ? action.status : "open");
     if (status === null) {
       report.skipped.push({ id, reason: `unknown status ${String(action.status)}` });
       leftOut.add(id);
       continue;
     }
-    const acceptance = strings(action.acceptance_criteria);
+    let acceptance = strings(action.acceptance_criteria);
+    // The operator's own step needs no worker's criteria to come in: "done" is their word.
+    if (operator && acceptance.length === 0) acceptance = [`Done as described: ${title}`];
+    let instructions: StepInstruction[] | undefined;
+    try {
+      instructions = operator ? governedInstructions(action, title, acceptance) : undefined;
+    } catch (error) {
+      throw new Error(`Action ${id}: ${(error as Error).message}`, { cause: error });
+    }
     if (acceptance.length === 0 && status === "ready") {
       report.skipped.push({ id, reason: "no acceptance criteria" });
       leftOut.add(id);
@@ -126,16 +147,23 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
       // The document proposes a size; one already set (the operator's change, say) is kept.
       if (size && !existing.size) existing.size = size;
       if (existing.status === "running" || existing.status === "needs-you") continue;
-      const changed = existing.title !== title || existing.acceptance.join("\n") !== acceptance.join("\n") || (status === "done" && existing.status !== "done");
+      const owned = (existing.owner === "operator") !== operator || JSON.stringify(existing.instructions ?? null) !== JSON.stringify(instructions ?? null);
+      const changed = owned || existing.title !== title || existing.acceptance.join("\n") !== acceptance.join("\n") || (status === "done" && existing.status !== "done");
       existing.title = title;
       existing.acceptance = acceptance.length > 0 ? acceptance : existing.acceptance;
+      // Who does it follows the document: an Action handed to the operator becomes their step, and back.
+      if (operator && instructions) Object.assign(existing, { owner: "operator" as const, instructions });
+      else {
+        delete existing.owner;
+        delete existing.instructions;
+      }
       // A task the operator skipped stays skipped; only the document marking it done changes that.
       // A finished task stays finished.
       if (status !== "ready" && existing.status !== "done" && !(existing.status === "skipped" && status !== "done")) existing.status = status;
       existing.updatedAt = now.toISOString();
       if (changed) report.updated.push(id);
     } else {
-      const task = addTask(project, { planId, title, acceptance: acceptance.length > 0 ? acceptance : [`Done as described: ${title}`], persona, sourceId: id, size }, now);
+      const task = addTask(project, { planId, title, acceptance: acceptance.length > 0 ? acceptance : [`Done as described: ${title}`], persona, sourceId: id, size, ...(operator ? { owner: "operator" as const, instructions } : {}) }, now);
       task.status = status;
       byAction.set(id, task.id);
       report.added.push(id);
@@ -194,5 +222,5 @@ export function importGovernedPlan(project: LoopProject, file: string, options: 
 
 /** What the operator approved: every task's title, criteria, persona, status and dependencies. */
 function snapshot(project: LoopProject, planId: string): string {
-  return JSON.stringify(project.tasks.filter((task) => task.planId === planId).map((task) => [task.id, task.title, task.acceptance, task.persona, task.status, task.dependsOn, task.withdrawn === true]));
+  return JSON.stringify(project.tasks.filter((task) => task.planId === planId).map((task) => [task.id, task.title, task.acceptance, task.persona, task.status, task.dependsOn, task.withdrawn === true, task.owner ?? "agent", task.instructions ?? null]));
 }

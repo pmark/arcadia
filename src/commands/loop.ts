@@ -280,11 +280,23 @@ export function registerLoopCommands(program: Command): void {
 
   common(loop.command("task <slug> <planId> <title>").description("Add a task with criteria to a plan")
     .requiredOption("--accept <criterion...>", "Acceptance criteria").option("--persona <persona>").option("--after <taskId...>")
-    .option("--size <size>", "T-shirt size: XS, S, M, L or XL"))
-    .action((slug: string, planId: string, title: string, options: Opts & { accept: string[]; persona?: string; after?: string[]; size?: string }) => run(() => {
+    .option("--size <size>", "T-shirt size: XS, S, M, L or XL")
+    .option("--operator", "Your own step: no worker starts for it; it shows on the Focus Board when its turn comes")
+    .option("--do <instruction...>", "Your step's instructions, in order (with --operator)")
+    .option("--instructions <json>", "Your step's instructions as JSON: [{text, command?, link?, minutes?, check?, undo?}] (with --operator)"))
+    .action((slug: string, planId: string, title: string, options: Opts & { accept: string[]; persona?: string; after?: string[]; size?: string; operator?: boolean; do?: string[]; instructions?: string }) => run(() => {
       if (options.persona && !isPersona(options.persona)) throw new Error(`Unknown persona ${options.persona}.`);
-      const task = api(options).addTask(slug, { planId, title, acceptance: options.accept, persona: options.persona as never, dependsOn: options.after, size: taskSize(options.size) });
-      print(options, task, () => [`Task ${task.id}: ${task.title}${task.size ? ` (${task.size})` : ""}`]);
+      if (!options.operator && (options.do || options.instructions)) throw new Error("--do and --instructions are for your own steps; add --operator.");
+      const instructions = options.instructions ? (JSON.parse(options.instructions) as unknown) : options.do;
+      const task = api(options).addTask(slug, { planId, title, acceptance: options.accept, persona: options.persona as never, dependsOn: options.after, size: taskSize(options.size), ...(options.operator ? { owner: "operator" as const, instructions } : {}) });
+      print(options, task, () => [`Task ${task.id}: ${task.title}${task.size ? ` (${task.size})` : ""}${task.owner === "operator" ? " (your step)" : ""}`]);
+    })());
+
+  common(loop.command("step-done <slug> <taskId>").description("Mark your own plan step done (or not done with --undo); the agents' steps after it then start"))
+    .option("--undo", "Take it back to not done")
+    .action((slug: string, taskId: string, options: Opts & { undo?: boolean }) => run(() => {
+      const task = api(options).markOperatorStep(slug, taskId, !options.undo);
+      print(options, task, () => [`Your step "${task.title}" is ${task.status === "done" ? "done" : "not done"}.`]);
     })());
 
   common(loop.command("size <slug> <taskId> <size>").description("Set a task's T-shirt size (XS 1, S 2, M 3, L 5, XL 8 points), or none to clear it"))

@@ -189,12 +189,41 @@ export interface PlanCloseout {
   proposalIds: string[];
 }
 
+/** Who does a plan step: an agent's worker (the default), or the operator by hand. */
+export type TaskOwner = "agent" | "operator";
+
+/**
+ * One line of the operator's own instructions: on an operator plan step, and
+ * on a "you" step of the Focus Board (board.ts BoardInstruction is this).
+ */
+export interface StepInstruction {
+  text: string;
+  /** Something to type or paste, shown with a Copy button. */
+  command?: string;
+  /** Where to do it: an https URL. */
+  link?: string;
+  /** Rough minutes of the operator's time. */
+  minutes?: number;
+  /** How to tell it worked. */
+  check?: string;
+  /** How to undo it. */
+  undo?: string;
+}
+
 export interface LoopTask {
   id: string;
   planId: string;
   title: string;
   /** Observable acceptance criteria. A task with none is never started. */
   acceptance: string[];
+  /**
+   * "operator": the operator's own step. No worker ever starts for it; when its
+   * turn comes it shows on the Focus Board as theirs, and only the operator
+   * marks it done. Later steps in its plan wait for it. Absent means an agent's.
+   */
+  owner?: TaskOwner;
+  /** An operator step's instructions, in order. */
+  instructions?: StepInstruction[];
   persona: PersonaId;
   status: TaskStatus;
   /** Task ids in the same plan that must be done first. */
