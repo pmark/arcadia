@@ -273,9 +273,13 @@ export class LoopStore {
   }
 
   updateAgentState(change: (state: AgentState) => void): void {
-    const state = this.readAgentState();
-    change(state);
-    writeJsonAtomic(path.join(this.stateDir, "agents.json"), state);
+    // Ticks and the app write it from different processes.
+    const file = path.join(this.stateDir, "agents.json");
+    withFileLock(file, () => {
+      const state = this.readAgentState();
+      change(state);
+      writeJsonAtomic(file, state);
+    });
   }
 
   isKilled(): boolean {

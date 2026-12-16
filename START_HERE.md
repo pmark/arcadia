@@ -76,6 +76,8 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 **Updating the app.** Run `loop serve` with `ARCADIA_APP_SELF_RESTART=1` and the header shows an **Update** arrow with a count whenever newer merged code changes the app (on a phone: the More menu, marked by a dot). One press pulls, builds and restarts once no review, sweep or coordinator reply is running; open pages then reload onto the new version. Running workers carry on. Details: [apps/web/README.md](apps/web/README.md).
 
+**Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on the coding agents installed on this computer, Claude Code and Codex, and says whether one goes first or they take turns. Press Save and it applies from the next worker start; when one runs out of usage, the next takes over. A command run with `--harness`, `--provider` or `--worker` ignores the setting. Details: [docs/loop.md](docs/loop.md) ("Coding agents").
+
 ## The Roadmap in Workspace
 
 Open the Roadmap at
