@@ -32,6 +32,8 @@ export interface BoardParked {
 export interface BoardCameBack {
   at: string;
   why: string;
+  /** When its one return ping was taken to be sent (returns.ts); never sent twice for the same return. */
+  pingedAt?: string;
 }
 
 /** A Project is quiet with this many open (unparked) steps or fewer. */

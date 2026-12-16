@@ -301,6 +301,8 @@ export function promoteProposal(project: LoopProject, proposalId: string, input:
 
 export function setPlanStatus(project: LoopProject, planId: string, status: LoopPlan["status"], now: Date = new Date()): LoopPlan {
   const plan = requirePlan(project, planId);
+  // A parked plan keeps the state it was parked in until it comes back (planBurner.ts).
+  if (plan.parked && status !== "done" && status !== plan.status) throw new Error(`"${plan.title}" is on the back burner. Bring it back first to change it.`);
   if (status === "approved") {
     const tasks = project.tasks.filter((task) => task.planId === plan.id);
     if (tasks.length === 0) throw new Error(`Plan ${plan.id} has no tasks; add at least one before approving.`);
@@ -472,11 +474,12 @@ const ONE_STEP_SOURCES = new Set(["board", "pr-flow", "conversation"]);
  * The project's plan queue, in the order Autopilot takes it: every plan not
  * done and not hand-launched, by priority, then when it was approved, then
  * when it was made. Drafts and paused plans hold their place but start nothing.
+ * A parked plan (planBurner.ts) is out of the queue until it comes back.
  */
 export function planQueue(project: LoopProject): LoopPlan[] {
   const made = new Map(project.plans.map((plan, i) => [plan, i]));
   return project.plans
-    .filter((plan) => plan.status !== "done" && !ONE_STEP_SOURCES.has(plan.source?.kind ?? ""))
+    .filter((plan) => plan.status !== "done" && !plan.parked && !ONE_STEP_SOURCES.has(plan.source?.kind ?? ""))
     .sort(
       (a, b) =>
         a.priority - b.priority ||
@@ -495,6 +498,7 @@ export function movePlan(project: LoopProject, planId: string, to: "up" | "down"
   const plan = requirePlan(project, planId);
   if (plan.status === "done") throw new Error(`"${plan.title}" is done; only plans still to do are in the queue.`);
   if (ONE_STEP_SOURCES.has(plan.source?.kind ?? "")) throw new Error(`"${plan.title}" holds work you start one step at a time; it isn't in the queue.`);
+  if (plan.parked) throw new Error(`"${plan.title}" is on the back burner, out of the queue. Bring it back first to move it.`);
   const queue = planQueue(project);
   const at = queue.indexOf(plan);
   queue.splice(at, 1);
@@ -558,7 +562,7 @@ export function heldReason(project: LoopProject): string | null {
  */
 export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: LoopTask } | null {
   const plans = project.plans
-    .filter((plan) => plan.status === "approved" && !planInTheWay(project, plan))
+    .filter((plan) => plan.status === "approved" && !plan.parked && !planInTheWay(project, plan))
     .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
   for (const plan of plans) {
     const task = nextReadyTaskIn(project, plan.id);
@@ -602,7 +606,7 @@ function operatorStepOpen(task: LoopTask): boolean {
  */
 export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: LoopTask }[] {
   const due: { plan: LoopPlan; task: LoopTask }[] = [];
-  for (const plan of project.plans.filter((item) => item.status === "approved")) {
+  for (const plan of project.plans.filter((item) => item.status === "approved" && !item.parked)) {
     const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
     const finished = (task: LoopTask | undefined) => isSettled(task) || task?.status === "skipped" || task?.withdrawn === true;
     tasks.forEach((task, index) => {

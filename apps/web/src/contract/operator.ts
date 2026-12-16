@@ -196,7 +196,14 @@ export interface LoopPlan {
   closeout?: PlanCloseout;
   createdAt?: string;
   updatedAt?: string;
+  /** On the back burner (src/loop/planBurner.ts): out of the queue and Focus, starting nothing, until it comes back. */
+  parked?: PlanParked | null;
+  parkedTimes?: number;
+  cameBack?: BoardCameBack | null;
 }
+
+export type { PlanParked, PlanWake } from "../../../../src/loop/planBurner.ts";
+import type { PlanParked } from "../../../../src/loop/planBurner.ts";
 
 /** Where a failure lives (copies src/loop/types.ts): only "code" is retried quietly. */
 export type FailureCause = "code" | "spec" | "intent" | "blocked";

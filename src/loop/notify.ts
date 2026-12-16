@@ -9,6 +9,7 @@
 import { withDatabase } from "../db/connection.js";
 import { ensureOperatorPingTable, queueOperatorPing } from "../ping/operatorPing.js";
 import { anyPushOn, guardedBackends, pushBackendsReporting, sendToAll, type PushBackend, type PushMessage } from "./push.js";
+import type { ReturnPing } from "./returns.js";
 import type { LoopConfig, LoopDiscordConfig } from "./store.js";
 import { pushAllows, type CardBatch, type DecisionCard, type RoomPush } from "./types.js";
 
@@ -141,6 +142,35 @@ export function digestBackends(config: LoopConfig, options: LoopNotifierOptions)
 /** Whether a digest would go anywhere: the Discord digest or any push backend is on. */
 export function anyDigestOn(config: LoopConfig): boolean {
   return config.discord.enabled || anyPushOn(config.push);
+}
+
+/**
+ * Sends each back-burner return's one ping (returns.ts) through the same
+ * backends as the digest, honouring each project's push choice. Undefined
+ * when nothing is switched on. Throws the first failure after trying them all.
+ */
+export function loopReturnPinger(config: LoopConfig, options: LoopNotifierOptions): ((pings: ReturnPing[]) => Promise<void>) | undefined {
+  const backends = digestBackends(config, options);
+  if (!backends.length) return undefined;
+  return async (pings) => {
+    const failures: unknown[] = [];
+    for (const ping of pings) {
+      const choice = options.roomPush?.(ping.project);
+      const route = options.roomPush ? backends.filter((backend) => pushAllows(choice, backend.name)) : backends;
+      if (!route.length) {
+        options.log?.(`Return ping in ${ping.project}: its pings are off; nothing sent`);
+        continue;
+      }
+      try {
+        const sent = await sendToAll(route, { message: ping.message, link: ping.link, kind: ping.kind });
+        options.log?.(`Return ping "${ping.message}" sent through ${sent.join(", ") || "nothing"}`);
+      } catch (error) {
+        options.log?.(`Return ping "${ping.message}": ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw failures[0];
+  };
 }
 
 /** The digest notifier for ticks and the app's worker watch, or undefined when nothing is switched on. */

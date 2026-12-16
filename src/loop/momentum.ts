@@ -45,7 +45,8 @@ function approvable(project: LoopProject, planId: string): boolean {
 export function runDry(project: LoopProject): boolean {
   if (project.settings.paused) return false;
   if (project.tasks.some((task) => task.status === "running")) return false;
-  return nextReadyTask(project) === null && !project.plans.some((plan) => plan.status === "approved" && nextReadyTaskIn(project, plan.id) !== null);
+  // A parked plan's ready steps don't count: it is off the queue until it comes back.
+  return nextReadyTask(project) === null && !project.plans.some((plan) => plan.status === "approved" && !plan.parked && nextReadyTaskIn(project, plan.id) !== null);
 }
 
 function stepCount(project: LoopProject, planId: string): number {
@@ -113,9 +114,9 @@ export function askedCard(project: LoopProject, planId: string): RaiseCardInput 
   };
 }
 
-/** Open "Start it?" cards whose plan is no longer a draft (approved, dropped or finished by other means). */
+/** Open "Start it?" cards whose plan is no longer a draft (approved, dropped or finished by other means) or went on the back burner. */
 export function staleAskedCards(file: CardsFile, project: LoopProject): DecisionCard[] {
-  const drafts = new Set(project.plans.filter((plan) => plan.status === "draft").map((plan) => plan.id));
+  const drafts = new Set(project.plans.filter((plan) => plan.status === "draft" && !plan.parked).map((plan) => plan.id));
   return file.cards.filter((card) => card.project === project.slug && card.answer === null && card.questionKey.startsWith(ASKED_KEY) && !drafts.has(card.questionKey.slice(ASKED_KEY.length)));
 }
 

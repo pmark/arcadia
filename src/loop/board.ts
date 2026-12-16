@@ -463,9 +463,18 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     refreshedAt: board?.refreshedAt ?? null,
     refreshError: board?.refreshError ?? null,
     projects: (board?.projects ?? []).map((item) => ({ ...item, registered: project(item.slug) !== null })),
-    steps: (board?.steps ?? []).map((step) => ({ ...step, task: step.taskId ? taskState(project(step.project)?.tasks.find((task) => task.id === step.taskId)) : null })),
+    steps: (board?.steps ?? [])
+      // An operator step of a plan on the back burner leaves Focus with its plan until the plan comes back (planBurner.ts).
+      .filter((step) => !(step.planTask && planParkedFor(project(step.project), step.planTask)))
+      .map((step) => ({ ...step, task: step.taskId ? taskState(project(step.project)?.tasks.find((task) => task.id === step.taskId)) : null })),
     killed
   };
+}
+
+/** Whether the plan holding this task is on the back burner. */
+function planParkedFor(project: LoopProject | null, taskId: string): boolean {
+  const planId = project?.tasks.find((task) => task.id === taskId)?.planId;
+  return !!planId && !!project?.plans.find((plan) => plan.id === planId)?.parked;
 }
 
 /** The loop plan hand launches go into. Paused, so the loop's own ticks never start its tasks. */

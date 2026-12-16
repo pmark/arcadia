@@ -88,6 +88,8 @@ export interface LaunchDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
+  /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
+  returnPing?: (pings: { project: string; message: string; link: string | null; kind: "attention" }[]) => Promise<void> | void;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */
@@ -347,7 +349,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {

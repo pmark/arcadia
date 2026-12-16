@@ -148,3 +148,26 @@ describe("finishing and starting", () => {
     expect(startBlock(draft, "draft", [task("d", 1, "ready")])).toBeNull();
   });
 });
+
+describe("a plan on the back burner", () => {
+  const parked = { at: "2026-12-16T18:00:00.000Z", by: "operator" as const, wake: { kind: "someday" as const } };
+
+  it("leaves Focus's plan lines and the queue, offers no Start, and reads as Back burner", () => {
+    const draft = plan("d", { status: "draft", parked });
+    const queued = plan("q", { priority: 1, parked });
+    const paused = plan("p", { status: "paused", priority: 2, parked });
+    const other = plan("o", { priority: 3 });
+    const tasks = [task("d", 1, "ready"), task("q", 1, "ready"), task("p", 1, "ready"), task("o", 1, "ready")];
+    expect(planCounts({ plans: [draft, queued, paused, other], tasks })).toEqual({ toStart: [], running: 0, next: [{ id: "o", title: "o", paused: false }] });
+    for (const p of [draft, queued, paused]) {
+      const state = planState(p, tasks);
+      expect(state).toBe("parked");
+      expect(canStart(p, state, tasks)).toBe(false);
+      expect(startBlock(p, state, tasks)).toMatch(/back burner/);
+      expect(planLine(p, tasks, state, (id) => id)).toBe("Back burner · 1 step");
+    }
+    // Back again: the state it was parked in.
+    expect(planState({ ...paused, parked: null }, tasks)).toBe("paused");
+    expect(planState({ ...draft, parked: null }, tasks)).toBe("draft");
+  });
+});
