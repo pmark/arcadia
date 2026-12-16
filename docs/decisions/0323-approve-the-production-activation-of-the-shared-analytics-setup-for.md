@@ -4,7 +4,7 @@ type: decision
 id: "0323"
 slug: approve-the-production-activation-of-the-shared-analytics-setup-for
 project: arcadia
-status: open
+status: approved
 question: Approve the production activation of the shared analytics setup for martianrover.com and www.martianrover.com on the martianrover-com Cloudflare Worker after the integration passes independent review.
 gap_type: missing-decision
 gate_question: approval_boundary
@@ -19,6 +19,8 @@ options:
 confidence: high
 plan: track-10-standby-test-pins-20261129
 updated: 2026-12-16
+answer: Approve the MartianRover analytics rollout
+decided: 2026-12-16
 ---
 
 # Decision 0323: Approve the production activation of the shared analytics setup for martianrover.com and www.martianrover.com on the martianrover-com Cloudflare Worker after the integration passes independent review.
