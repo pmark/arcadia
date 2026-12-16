@@ -9,6 +9,7 @@ import { listMonitoredProjects } from "../commands/workMonitor.js";
 import { parseGithubSlug, resolveBaseBranch, sharesRepository } from "../git/worktrees.js";
 import { assertGuidanceTarget } from "./agentGuidance.js";
 import { arcadiaRepoRoot } from "./contextSetup.js";
+import type { ProjectIdentity } from "./projectFiles.js";
 import type { WayProjectRef } from "./wayDrift.js";
 import { computeWayPropagationPlan, declinesAutomaticUpgrades, readUpgradePolicy, type WayPropagationPlan } from "./wayPropagation.js";
 
@@ -94,17 +95,18 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
 
   const identifier = options.projectIdentifier?.trim().toLowerCase();
   const listed = options.projects
-    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath, slug: ref.slug ?? null, aliases: ref.aliases ?? [] }))
-    : listMonitoredProjects(options.db).map((project) => ({ ...project, slug: undefined as string | null | undefined, aliases: [] as string[] }));
+    ? options.projects.map((ref) => ({ id: ref.projectId, name: ref.projectName, repositoryPath: ref.repoPath, slug: ref.slug ?? null, goal: ref.goal ?? null, aliases: ref.aliases ?? [] }))
+    : listMonitoredProjects(options.db).map((project) => ({ ...project, slug: undefined as string | null | undefined, goal: null as string | null, aliases: [] as string[] }));
   const projects = listed.filter(
     (project) => !identifier || [project.id, project.name, ...project.aliases].some((name) => name.toLowerCase() === identifier)
   );
 
   const results = projects.map((project) => {
     // The list's own slug (an engine Project's wins over the loop's), else the engine's lookup.
-    const slug = project.slug ?? getProject(options.db, project.id)?.slug ?? null;
+    const row = getProject(options.db, project.id);
+    const slug = project.slug ?? row?.slug ?? null;
     return propagateOneProject(
-      { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug },
+      { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug, goal: project.goal ?? row?.goal ?? row?.mission ?? null },
       { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot }
     );
   });
@@ -119,7 +121,7 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
 }
 
 function propagateOneProject(
-  project: { id: string; name: string; repositoryPath: string | null; slug: string | null },
+  project: { id: string; name: string; repositoryPath: string | null; slug: string | null; goal: string | null },
   context: { dryRun: boolean; learningOnly: boolean; now: () => string; branchName?: () => string; candidateDirectory?: () => string; runCommand: CommandRunner; arcadiaRoot: string | null }
 ): WayPropagationResult {
   const base: Omit<WayPropagationResult, "status" | "detail"> = {
@@ -166,11 +168,12 @@ function propagateOneProject(
     };
   }
 
+  const identity = project.slug ? { slug: project.slug, name: project.name, goal: project.goal } : null;
   let baseBranch: string;
   try { baseBranch = resolveBaseBranch(repoPath); }
   catch (error) { return { ...base, repoPath, status: "error", detail: error instanceof Error ? error.message : String(error) }; }
   if (context.dryRun) {
-    const plan = computeWayPropagationPlan(repoPath, project.slug, { learningOnly: context.learningOnly });
+    const plan = computeWayPropagationPlan(repoPath, project.slug, { learningOnly: context.learningOnly, identity });
     const writable = plan.changes.filter((change) => change.action === "write");
     const unmanageable = plan.unmanageable.map((change) => change.path);
     if (writable.length === 0 && plan.unmanageable.some((change) => change.path !== "CLAUDE.md")) {
@@ -190,7 +193,7 @@ function propagateOneProject(
     };
   }
 
-  return applyPropagation(repoPath, baseBranch, context, base, project.slug);
+  return applyPropagation(repoPath, baseBranch, context, base, project.slug, identity);
 }
 
 function applyPropagation(
@@ -198,7 +201,8 @@ function applyPropagation(
   baseBranch: string,
   context: { now: () => string; branchName?: () => string; candidateDirectory?: () => string; runCommand: CommandRunner; learningOnly: boolean },
   base: Omit<WayPropagationResult, "status" | "detail">,
-  projectSlug: string | null
+  projectSlug: string | null,
+  identity: ProjectIdentity | null
 ): WayPropagationResult {
   let unmanageable: string[] = [];
   const remoteUrl = tryRunCommand(context.runCommand, repoPath, "git", ["remote", "get-url", "origin"]);
@@ -231,7 +235,7 @@ function applyPropagation(
     runOrThrow(context.runCommand, repoPath, "git", ["worktree", "add", "-b", branch, candidatePath, candidateBase]);
     candidate.candidateHead = tryRunCommand(context.runCommand, candidatePath, "git", ["rev-parse", "HEAD"]);
 
-    const plan = computeWayPropagationPlan(candidatePath, projectSlug, { learningOnly: context.learningOnly });
+    const plan = computeWayPropagationPlan(candidatePath, projectSlug, { learningOnly: context.learningOnly, identity, registeredPath: repoPath });
     const writable = plan.changes.filter((change) => change.action === "write");
     unmanageable = plan.unmanageable.map((change) => change.path);
     if (writable.length === 0 && plan.unmanageable.some((change) => change.path !== "CLAUDE.md")) {

@@ -9,6 +9,7 @@ import path from "node:path";
 import { openReadOnlyDatabase } from "../db/connection.js";
 import { engineWayProjects, mergeWayProjects, wayStatus, type WayProjectRef, type WayStatus } from "../projects/wayDrift.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
+import { readBoard } from "./board.js";
 import { LoopStore } from "./store.js";
 
 /** Where the loop keeps its state for a workspace: ARCADIA_LOOP_STATE wins, as in `arcadia loop` (src/commands/loop.ts resolveLoopStateDir). */
@@ -19,16 +20,26 @@ export function loopStateDirFor(workspace: string, env: NodeJS.ProcessEnv = proc
 /** The loop's registered projects, as Way refs (slug for id, title for name). */
 export function loopWayProjects(stateDir: string, problems: string[] = []): WayProjectRef[] {
   const store = new LoopStore(stateDir);
+  const goals = boardGoals(stateDir);
   const refs: WayProjectRef[] = [];
   for (const slug of store.listProjectSlugs()) {
     try {
       const project = store.readProject(slug);
-      if (project) refs.push({ projectId: project.slug, projectName: project.title, repoPath: project.repoPath?.trim() || null, slug: project.slug, registry: "loop" });
+      if (project) refs.push({ projectId: project.slug, projectName: project.title, repoPath: project.repoPath?.trim() || null, slug: project.slug, goal: goals.get(project.slug) ?? null, registry: "loop" });
     } catch (error) {
       problems.push(`The app's project file for "${slug}" couldn't be read: ${message(error)}`);
     }
   }
   return refs;
+}
+
+/** What each Project is for, as the Focus Board says it. A board that can't be read just means no goal is known. */
+function boardGoals(stateDir: string): Map<string, string> {
+  try {
+    return new Map((readBoard(stateDir)?.projects ?? []).flatMap((entry) => (entry.goal?.trim() ? [[entry.slug, entry.goal.trim()] as const] : [])));
+  } catch {
+    return new Map();
+  }
 }
 
 /** The engine database's active projects, or none when the workspace has no database yet. */

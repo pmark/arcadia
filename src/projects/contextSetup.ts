@@ -25,6 +25,7 @@ import { discoverDocs } from "../docs/discover.js";
 import type { PlanDoc, ProjectDoc } from "../docs/types.js";
 import { nowIso } from "../utils/time.js";
 import { seedControlDocuments, type SeedControlDocumentsResult } from "./controlDocuments.js";
+import { CONTEXT_FILES, NOTES_FILE, PROJECT_DOCUMENT, missingProjectFiles, renderStarterNotes, renderStarterProjectDocument, type ProjectIdentity } from "./projectFiles.js";
 
 import { assertBootstrapBudget, assertGuidanceTarget, guidanceResourcesForTarget, inspectGuidanceDelivery } from "./agentGuidance.js";
 
@@ -141,6 +142,8 @@ export interface SetupProjectContextResult {
     projectDocument: string | null;
     /** The seeded bootstrap plan, or null for the same reasons. */
     plan: string | null;
+    /** The started `docs/notes-to-self.md`, or null when the repository already had one. */
+    notes: string | null;
     /**
      * The scaffolded `scripts/services.sh`, or null when the repository already
      * had one. Never overwritten: it is the only file adoption writes that is
@@ -164,6 +167,8 @@ export function setupArcadiaProjectContext(input: {
   db?: Database.Database;
   projectIdentifier?: string;
   repoPath?: string;
+  /** Who this repository is, when the caller knows and the database doesn't (the Operator app's own list). */
+  identity?: ProjectIdentity;
 }): SetupProjectContextResult {
   const resolved = resolveSetupTarget(input);
   const context = inspectRepository(resolved.repoPath, resolved.metadata);
@@ -239,7 +244,21 @@ export function setupArcadiaProjectContext(input: {
   // already exists. See `serviceScaffold.ts`.
   const serviceScript = scaffoldServiceScript(resolved.repoPath);
 
+  const missing = missingProjectFiles(resolved.repoPath);
+  let notes: string | null = null;
+  if (missing.includes(NOTES_FILE)) {
+    notes = path.join(resolved.repoPath, NOTES_FILE);
+    mkdirSync(path.dirname(notes), { recursive: true });
+    writeFileSync(notes, renderStarterNotes(), "utf8");
+  }
+
   const controlDocuments = seedPointerChain(resolved.repoPath, resolved.project, input.db);
+  if (!resolved.project && input.identity && missing.includes(PROJECT_DOCUMENT)) {
+    const target = path.join(resolved.repoPath, PROJECT_DOCUMENT);
+    writeFileSync(target, renderStarterProjectDocument(input.identity), "utf8");
+    controlDocuments.projectDocument = target;
+    controlDocuments.skipped = ["Plan: not written: this Project has no unfinished Actions to put in one."];
+  }
 
   return {
     repoPath: resolved.repoPath,
@@ -254,6 +273,7 @@ export function setupArcadiaProjectContext(input: {
       continuationProtocol: protocolWritten ? protocolPath : null,
       projectDocument: controlDocuments.projectDocument,
       plan: controlDocuments.plan,
+      notes,
       serviceScript: serviceScript.written ? serviceScript.path : null
     },
     controlDocuments,
@@ -309,6 +329,39 @@ function seedPointerChain(
     workItems,
     hasProjectDocument,
     hasPlanDocument
+  });
+}
+
+/**
+ * The Project-owned files a repository lacks, ready to write: never one it has.
+ *
+ * `registeredPath` is the Project's own checkout. Propagation inspects a
+ * throwaway worktree, and the committed context must name the real one.
+ * PROJECT.md needs an identity; without one it is left missing, not guessed.
+ */
+export function renderMissingProjectFiles(
+  repoPath: string,
+  options: { identity?: ProjectIdentity | null; registeredPath?: string } = {}
+): { path: string; content: string }[] {
+  const missing = missingProjectFiles(repoPath);
+  if (!missing.length) return [];
+  const [policyFile, repoContextFile, contextPolicyFile] = CONTEXT_FILES;
+  const needsContext = missing.includes(repoContextFile) || missing.includes(contextPolicyFile);
+  const context = needsContext ? inspectRepository(repoPath, null) : null;
+  // PROJECT.md is written beside the context, so the context must already list it.
+  if (context && options.identity && missing.includes(PROJECT_DOCUMENT)) {
+    context.important_docs = DOC_NAMES.filter((doc) => doc === PROJECT_DOCUMENT || context.important_docs.includes(doc));
+  }
+  const render: Record<string, () => string | null> = {
+    [PROJECT_DOCUMENT]: () => (options.identity ? renderStarterProjectDocument(options.identity) : null),
+    [policyFile]: renderAgentContextPolicy,
+    [repoContextFile]: () => renderRepoContext({ ...context!, repo_path: options.registeredPath ?? repoPath }),
+    [contextPolicyFile]: () => `${JSON.stringify(contextPolicyFromSummary(context!), null, 2)}\n`,
+    [NOTES_FILE]: renderStarterNotes
+  };
+  return missing.flatMap((file) => {
+    const content = render[file]();
+    return content === null ? [] : [{ path: file, content }];
   });
 }
 

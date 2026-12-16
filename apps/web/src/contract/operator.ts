@@ -107,7 +107,7 @@ export interface WayProject {
   projectName: string;
   repoPath: string | null;
   status: "current" | "stale" | "unknown";
-  files: { constitution: WayFileState; agentsRegion: WayFileState; continuationProtocol: WayFileState; guidanceResources: WayFileState; instructionBudget: WayFileState };
+  files: { constitution: WayFileState; agentsRegion: WayFileState; continuationProtocol: WayFileState; guidanceResources: WayFileState; instructionBudget: WayFileState; projectFiles: WayFileState };
   upgradePolicy: string | null;
   arcadiaSource: boolean;
 }
@@ -126,7 +126,8 @@ export const WAY_FILE_LABELS: Record<keyof WayProject["files"], string> = {
   agentsRegion: "AGENTS.md region",
   guidanceResources: "Indexed agent guidance",
   instructionBudget: "Instruction delivery budget",
-  continuationProtocol: "docs/agent-continuation-protocol.md"
+  continuationProtocol: "docs/agent-continuation-protocol.md",
+  projectFiles: "The project's own files (PROJECT.md, .arcadia/, docs/notes-to-self.md)"
 };
 
 /** What drifted, as `arcadia way` words it: "AGENTS.md region (differs), …". */

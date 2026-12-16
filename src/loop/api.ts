@@ -92,6 +92,9 @@ import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { checkPlaceLinks } from "./places.js";
 import { wayReport } from "./way.js";
 import type { WayStatus } from "../projects/wayDrift.js";
+import { ensureWorkspaceProject, type WorkspaceRegistration } from "../projects/registerProject.js";
+import { withDatabase } from "../db/connection.js";
+import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
 
@@ -763,13 +766,22 @@ export class LoopApi {
    * prints (src/loop/way.ts), over this loop's projects and the engine's.
    */
   wayStatus(): WayStatus {
-    let workspace: string | null;
+    return wayReport({ workspace: this.workspacePath(), stateDir: this.store.stateDir });
+  }
+
+  private workspacePath(): string | null {
     try {
-      workspace = resolveWorkspace({ env: this.env }).workspacePath ?? null;
+      return resolveWorkspace({ env: this.env }).workspacePath ?? null;
     } catch {
-      workspace = null;
+      return null;
     }
-    return wayReport({ workspace, stateDir: this.store.stateDir });
+  }
+
+  /** Puts a new Project in the workspace database, when this host has one (src/projects/registerProject.ts). */
+  addWorkspaceProject(entry: { slug: string; title: string; repoPath: string; goal: string }): WorkspaceRegistration | null {
+    const workspace = this.workspacePath();
+    if (!workspace || !existsSync(getWorkspacePaths(workspace).databaseFile)) return null;
+    return withDatabase(workspace, (db) => ensureWorkspaceProject(db, { slug: entry.slug, name: entry.title, repoPath: entry.repoPath, goal: entry.goal }));
   }
 
   /** The OFF switch. Running workers finish; nothing new starts. */

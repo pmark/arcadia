@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { CommandSuccess } from "../cli/response.js";
 import { createSuccess } from "../cli/response.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
@@ -7,6 +8,7 @@ import { allWayProjects, loopStateDirFor, wayReport } from "../loop/way.js";
 import { runWayPropagation, type WayPropagationSummary } from "../projects/wayPropagate.js";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { validationError } from "../cli/errors.js";
+import { ensureWorkspaceProject } from "../projects/registerProject.js";
 
 export type WayStatusCommandData = WayStatus;
 
@@ -25,7 +27,8 @@ const FILE_LABELS: Record<keyof WayDriftReport["files"], string> = {
   agentsRegion: "AGENTS.md region",
   guidanceResources: "Indexed agent guidance",
   instructionBudget: "Instruction delivery budget",
-  continuationProtocol: "docs/agent-continuation-protocol.md"
+  continuationProtocol: "docs/agent-continuation-protocol.md",
+  projectFiles: "The project's own files (PROJECT.md, .arcadia/, docs/notes-to-self.md)"
 };
 
 export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommandData>): string[] {
@@ -74,6 +77,8 @@ export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommand
 
 export interface WayPropagateCommandData {
   summary: WayPropagationSummary;
+  /** Projects only the Operator app knew, and what happened (or, on a dry run, would happen) to their workspace entry. */
+  workspaceEntries: { projectName: string; detail: string }[];
 }
 
 export function runWayPropagateCommand(options: {
@@ -91,22 +96,37 @@ export function runWayPropagateCommand(options: {
   const gitEnv = options.dryRun ? undefined : agentIdentityEnvironment(resolveAgentIdentity(options.agent!, options.tier!, "builder"));
   // The same projects `arcadia way` lists, so every stale one it shows can be brought current.
   const projects = allWayProjects({ workspace: workspacePath, stateDir: loopStateDirFor(workspacePath) });
-  const summary = withDatabase(workspacePath, (db) =>
-    runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv })
-  );
+  const wanted = options.project?.trim().toLowerCase();
+  const { summary, workspaceEntries } = withDatabase(workspacePath, (db) => {
+    const entries: WayPropagateCommandData["workspaceEntries"] = [];
+    for (const ref of options.learningOnly ? [] : projects) {
+      if (ref.registry !== "loop" || !ref.slug || !ref.repoPath || !existsSync(ref.repoPath)) continue;
+      if (wanted && ![ref.projectId, ref.projectName, ...(ref.aliases ?? [])].some((name) => name.toLowerCase() === wanted)) continue;
+      const result = ensureWorkspaceProject(db, { slug: ref.slug, name: ref.projectName, repoPath: ref.repoPath, goal: ref.goal }, { dryRun: options.dryRun });
+      if (result.status === "added") entries.push({ projectName: ref.projectName, detail: `Added to the workspace as ${result.slug}.` });
+      if (result.status === "missing") entries.push({ projectName: ref.projectName, detail: `Would be added to the workspace as ${ref.slug}.` });
+      if (result.status === "conflict") entries.push({ projectName: ref.projectName, detail: `Not added to the workspace: ${result.reason}.` });
+    }
+    return {
+      summary: runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv }),
+      workspaceEntries: entries
+    };
+  });
 
   return createSuccess({
     command: "way.propagate",
     workspace: workspacePath,
-    data: { summary }
+    data: { summary, workspaceEntries }
   });
 }
 
 export function renderWayPropagateSuccess(response: CommandSuccess<WayPropagateCommandData>): string[] {
-  const { summary } = response.data;
+  const { summary, workspaceEntries } = response.data;
   const lines: string[] = [
     `Arcadia Way propagation${summary.dryRun ? " (dry run)" : ""} — ${summary.results.length} project${summary.results.length === 1 ? "" : "s"}`,
-    ""
+    "",
+    ...workspaceEntries.map((entry) => `${entry.projectName}: ${entry.detail}`),
+    ...(workspaceEntries.length ? [""] : [])
   ];
 
   for (const result of summary.results) {

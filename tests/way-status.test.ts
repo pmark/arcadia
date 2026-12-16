@@ -35,7 +35,7 @@ function tempRepo(): string {
 
 /** Writes a repository whose adopted files exactly match Arcadia's own canonical text. */
 function writeCurrentAdoption(repo: string): void {
-  setupArcadiaProjectContext({ repoPath: repo });
+  setupArcadiaProjectContext({ repoPath: repo, identity: { slug: "fixture", name: "Fixture" } });
 }
 
 function writeAdoptionPolicy(repo: string, upgradePolicy: string): void {
@@ -55,7 +55,7 @@ describe("reportWayDrift", () => {
 
     expect(report.status).toBe("unknown");
     expect(report.repoPath).toBeNull();
-    expect(report.files).toEqual({ constitution: "unknown", agentsRegion: "unknown", continuationProtocol: "unknown", guidanceResources: "unknown", instructionBudget: "unknown" });
+    expect(report.files).toEqual({ constitution: "unknown", agentsRegion: "unknown", continuationProtocol: "unknown", guidanceResources: "unknown", instructionBudget: "unknown", projectFiles: "unknown" });
     expect(report.upgradePolicy).toBeNull();
   });
 
@@ -109,8 +109,17 @@ describe("reportWayDrift", () => {
     const [report] = withDatabase(workspace, (db) => reportWayDrift(db));
 
     expect(report.status).toBe("current");
-    expect(report.files).toEqual({ constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match" });
+    expect(report.files).toEqual({ constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match", projectFiles: "match" });
     expect(report.upgradePolicy).toBe("explicit-only");
+  });
+
+  it("reports an adopted repository without its own files as stale, naming them", () => {
+    const repo = tempRepo();
+    writeCurrentAdoption(repo);
+    rmSync(path.join(repo, "PROJECT.md"));
+    const [report] = reportWay([{ projectId: "p", projectName: "P", repoPath: repo }]);
+    expect(report.status).toBe("stale");
+    expect(report.files).toEqual({ constitution: "match", agentsRegion: "match", continuationProtocol: "match", guidanceResources: "match", instructionBudget: "match", projectFiles: "missing" });
   });
 
   it("names which managed region differs when the adopted Constitution has drifted", () => {
@@ -156,7 +165,7 @@ describe("reportWayDrift", () => {
     const [report] = withDatabase(workspace, (db) => reportWayDrift(db));
 
     expect(report.status).toBe("stale");
-    expect(report.files).toEqual({ constitution: "missing", agentsRegion: "missing", continuationProtocol: "missing", guidanceResources: "missing", instructionBudget: "differs" });
+    expect(report.files).toEqual({ constitution: "missing", agentsRegion: "missing", continuationProtocol: "missing", guidanceResources: "missing", instructionBudget: "differs", projectFiles: "missing" });
     expect(report.upgradePolicy).toBeNull();
   });
 
