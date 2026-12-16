@@ -133,7 +133,7 @@ describe("1. order: head and arrival, the thread list, the composer; only the ro
   it("Views holds History, the whole conversation with Find", () => {
     expect(parse("#/p/ppn/history")).toEqual({ name: "project", slug: "ppn", tab: "history", sheet: null });
     const html = wrap(createFixtureSource(), createElement(ViewsMenu, { slug: SLUG, onOpen: () => {} }));
-    expect(html).toContain('aria-label="Views: plans, docs, crew, learned, library, history and settings"');
+    expect(html).toContain('aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity"');
     const list: ConversationMessage[] = [
       { id: "1", project: SLUG, at: "2026-12-10T05:00:00Z", from: { kind: "operator" }, parts: [{ kind: "text", text: "Fix the invoice email" }] },
       { id: "2", project: SLUG, at: "2026-12-10T05:01:00Z", from: { kind: "persona", persona: "rowan" }, parts: [{ kind: "text", text: "On it" }], thread: { key: "task:t1", title: "Invoices" } }

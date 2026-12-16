@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DayTable, ProjectTable, VelocityPanel } from "./Velocity.tsx";
-import { viewsFor } from "./Project.tsx";
+import { VIEWS } from "./Project.tsx";
 import { href, parse } from "../client/router.ts";
 import { placeName } from "../client/back.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "../fixtures/velocity.ts";
@@ -91,8 +91,7 @@ describe("where Velocity lives", () => {
     expect(placeName({ name: "velocity" })).toBe("Velocity");
   });
 
-  it("joins the Project's views only behind its switch", () => {
-    expect(viewsFor(false)).not.toContain("velocity");
-    expect(viewsFor(true).at(-1)).toBe("velocity");
+  it("is one of every Project's views by default, with no switch", () => {
+    expect(VIEWS.at(-1)).toBe("velocity");
   });
 });
