@@ -53,6 +53,11 @@ export interface LabView {
   notice: string | null;
   /** The Lab's open pull requests on GitHub, to preview before merging. Empty off GitHub. */
   pulls: LabPull[];
+  /**
+   * Workers' own copies of the Lab on this host (the crew's git worktrees), to try
+   * their changes before any pull request exists. Gone once the worker's folder is.
+   */
+  copies: LabCopy[];
 }
 
 export interface LabPull {
@@ -62,9 +67,22 @@ export interface LabPull {
   url: string;
 }
 
-export interface PreviewRequest {
-  pr: number;
+/** A worker's copy of the Lab: a git worktree of the Lab's repository on this host. */
+export interface LabCopy {
+  /** Stable while the copy lives: 12 hex characters. */
+  id: string;
+  /** Its branch, or "" when detached. */
+  branch: string;
+  /** Its latest commit's subject, or "". */
+  subject: string;
+  /** When its latest commit was made (ISO), or null. */
+  at: string | null;
 }
+
+/** Preview a pull request by number, or a worker's copy by its id. */
+export type PreviewRequest = { pr: number } | { copy: string };
+
+export const COPY_ID = /^[0-9a-f]{12}$/;
 
 export interface LabSetUpRequest {
   /** The folder to make the Lab in; empty for the projects root. */
@@ -178,6 +196,8 @@ export function checkGraduate(input: unknown): GraduateRequest | string {
 }
 
 export function checkPreview(input: unknown): PreviewRequest | string {
-  const pr = (input as { pr?: unknown } | null)?.pr;
+  const body = (input ?? {}) as { pr?: unknown; copy?: unknown };
+  if (body.copy !== undefined) return typeof body.copy === "string" && COPY_ID.test(body.copy) ? { copy: body.copy } : "Say which worker's copy (its id).";
+  const pr = body.pr;
   return typeof pr === "number" && Number.isInteger(pr) && pr > 0 && pr < 10_000_000 ? { pr } : "Say which pull request (its number).";
 }
