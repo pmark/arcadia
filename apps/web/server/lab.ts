@@ -25,7 +25,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
-import { EXPERIMENT_NAME, experimentsChanged, namesExperiment, type GraduateRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { EXPERIMENT_NAME, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
@@ -118,6 +118,12 @@ export interface Lab {
    * worker's own copy (served as it stands), to try before merging or before any pull request.
    */
   preview(req: PreviewRequest): Promise<LabReport>;
+  /**
+   * The experiment page's message box: starts a task for Rowan's crew in the Lab
+   * Project with the operator's words, naming the experiment's folder so the task
+   * (and its thread's replies) show on that experiment's page.
+   */
+  ask(req: LabAskRequest): Promise<LabReport>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -414,13 +420,20 @@ export function createLab(opts: LabOptions): Lab {
     }
   }
 
-  /** The Lab Project's open tasks, each with the words that may name an experiment's folder. Empty when they can't be read. */
+  /**
+   * The Lab Project's open tasks, each with the words that may name an experiment's folder:
+   * those still under way, and those done whose work hasn't merged yet (their replies, the
+   * pull request among them, stay on the experiment's page). Empty when they can't be read.
+   */
   async function openTasks(lab: Found): Promise<{ task: LabTask; words: string }[]> {
     try {
       const tasks = (await opts.source.project(lab.slug)).tasks;
       if (!Array.isArray(tasks)) return [];
       return tasks
-        .filter((t): t is LoopTask & { status: LabTask["status"] } => !t.withdrawn && (t.status === "ready" || t.status === "running" || t.status === "needs-you" || t.status === "failed"))
+        .filter(
+          (t): t is LoopTask & { status: LabTask["status"] } =>
+            !t.withdrawn && (t.status === "ready" || t.status === "running" || t.status === "needs-you" || t.status === "failed" || (t.status === "done" && !t.mergedAt && (t.pendingMerges?.length ?? 0) > 0))
+        )
         .map((t) => ({ task: { id: t.id, title: t.title, status: t.status }, words: [t.title, t.ask ?? "", ...(t.acceptance ?? [])].join("\n") }));
     } catch {
       return [];
@@ -846,6 +859,21 @@ export function createLab(opts: LabOptions): Lab {
         }
         return { did, href: `/lab/${req.name}/` };
       });
+    },
+
+    async ask(req) {
+      const lab = await need();
+      if (!experimentNames(lab).includes(req.name)) throw new OperatorError("not_found", `No experiment called ${req.name} in the Lab.`);
+      const title = askTitle(req.words);
+      // The folder named in its words is what puts the task, and its replies, on the experiment's page.
+      const task = await opts.source.startTask(lab.slug, {
+        title,
+        ask: `${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
+        acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
+        persona: null
+      });
+      const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
+      return { did: [`Rowan's crew started on it (task ${task.id}). Its replies show here.`], href: null, task: { id: task.id, title: task.title || title, status } };
     },
 
     preview(req) {

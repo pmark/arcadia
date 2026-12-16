@@ -1,7 +1,7 @@
 /** Browser side of the Lab (src/contract/lab.ts, server/lab.ts). */
 import { useCallback, useEffect, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, type GraduateRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
+import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, askTitle, type GraduateRequest, type LabAskRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
 import { useOverHttp } from "./data.tsx";
 
 export interface LabClient {
@@ -11,6 +11,8 @@ export interface LabClient {
   newExperiment(input: NewExperimentRequest): Promise<LabReport>;
   graduate(input: GraduateRequest): Promise<LabReport>;
   preview(input: PreviewRequest): Promise<LabReport>;
+  /** The experiment page's message box: the operator's words to Rowan, as a task about that experiment. */
+  ask(input: LabAskRequest): Promise<LabReport>;
 }
 
 export function httpLab(base = ""): LabClient {
@@ -30,12 +32,14 @@ export function httpLab(base = ""): LabClient {
     setUp: (input) => post(LAB_SET_UP_PATH, input),
     newExperiment: (input) => post(LAB_EXPERIMENTS_PATH, input),
     graduate: (input) => post(LAB_GRADUATE_PATH, input),
-    preview: (input) => post(LAB_PREVIEW_PATH, input)
+    preview: (input) => post(LAB_PREVIEW_PATH, input),
+    ask: (input) => post(LAB_ASK_PATH, input)
   };
 }
 
 /** A Lab with two experiments, for the app on fixtures (no host). Changes stay in the page. */
 export function fixtureLab(): LabClient {
+  let asked = 0;
   let view: LabView = {
     lab: { slug: "lab", title: "Lab", shown: "~/Dev/lab", github: "octocat/lab", url: "https://lab.example.workers.dev/" },
     experiments: [
@@ -59,6 +63,11 @@ export function fixtureLab(): LabClient {
       return { did: [`Made experiments/${input.name}/ (on fixtures, only in this page).`], href: null };
     },
     graduate: async () => ({ did: ["The app is on fixtures: nothing was made."], href: null }),
+    async ask(input) {
+      const task = { id: `lab-t${++asked + 10}`, title: askTitle(input.words), status: "running" as const };
+      view = { ...view, experiments: view.experiments.map((x) => (x.name === input.name ? { ...x, tasks: [...(x.tasks ?? []), task] } : x)) };
+      return { did: [`Rowan's crew started on it (task ${task.id}, on fixtures, only in this page).`], href: null, task };
+    },
     preview: async (input) =>
       "copy" in input
         ? { did: ["A worker's copy (on fixtures, the merged page stands in)."], href: null, links: [{ title: "Hello, Lab", href: "/lab/hello/" }] }

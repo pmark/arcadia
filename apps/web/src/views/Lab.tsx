@@ -90,7 +90,7 @@ function Head({ view }: { view: LabView | null }) {
   );
 }
 
-function Report({ report, error }: { report: LabReport | null; error: string | null }) {
+export function Report({ report, error }: { report: LabReport | null; error: string | null }) {
   if (error)
     return (
       <p className="t-small lab-error" role="alert">
@@ -107,7 +107,7 @@ function Report({ report, error }: { report: LabReport | null; error: string | n
   );
 }
 
-function useAction(run: () => Promise<LabReport>, onDone: () => void) {
+export function useAction(run: () => Promise<LabReport>, onDone: () => void) {
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<LabReport | null>(null);
   const [error, setError] = useState<string | null>(null);

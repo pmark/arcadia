@@ -1,17 +1,21 @@
 /**
  * An experiment's own page, #/lab/<name> (docs/design/experiment-page/README.md):
- * its head with Open it and Share link, what Rowan's crew is working on for it,
- * the pull requests that change it with Preview, and Make it a project.
+ * its head with Open it and Share link, a message box that tells Rowan what to
+ * change (a task about it), what Rowan's crew is working on for it with each
+ * task's newest replies, the pull requests that change it with Preview, and
+ * Make it a project.
  */
-import { useEffect, useRef, type ReactNode } from "react";
-import type { LabExperiment, LabPull, LabTask, LabView } from "../contract/lab.ts";
-import { useLab } from "../client/lab.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LAB_ASK_MAX, type LabExperiment, type LabPull, type LabTask, type LabView } from "../contract/lab.ts";
+import type { ConversationMessage } from "../contract/operator.ts";
+import { useLab, type LabClient } from "../client/lab.ts";
+import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { taskStatus } from "../design/status.ts";
 import { NewTabLink } from "../components/NewTabLink.tsx";
 import { Reading } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
-import { Graduate, PullRow } from "./Lab.tsx";
+import { Graduate, PullRow, Report, useAction } from "./Lab.tsx";
 
 export function ExperimentPage({ name }: { name: string }) {
   const { view, state, client, reload } = useLab();
@@ -37,6 +41,7 @@ export function ExperimentPage({ name }: { name: string }) {
           </button>
         </p>
       )}
+      <TellRowan experiment={x} client={client} onDone={reload} />
       {tasks.length > 0 && (
         <section className="panel stack lab-list" aria-labelledby="x-tasks-head">
           <h2 className="t-heading" id="x-tasks-head">
@@ -44,11 +49,14 @@ export function ExperimentPage({ name }: { name: string }) {
           </h2>
           <ul className="stack lab-rows">
             {tasks.map((t) => (
-              <li key={t.id} className="panel-sunken row lab-row">
-                <StatusGlyph status={taskStatus(t.status)} size="sm" />
-                <a className="grow lab-title" href={href({ name: "project", slug: view.lab!.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
-                  {t.title}
-                </a>
+              <li key={t.id} className="panel-sunken stack lab-row">
+                <div className="row">
+                  <StatusGlyph status={taskStatus(t.status)} size="sm" />
+                  <a className="grow lab-title" href={href({ name: "project", slug: view.lab!.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
+                    {t.title}
+                  </a>
+                </div>
+                <Replies slug={view.lab!.slug} task={t} />
               </li>
             ))}
           </ul>
@@ -122,6 +130,75 @@ function Head({ experiment: x, line }: { experiment: LabExperiment; line: string
       </div>
     </header>
   );
+}
+
+/** The message box: the operator's words go to Rowan as a task about this experiment, which then shows under Being worked on. */
+function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperiment; client: LabClient; onDone: () => void }) {
+  const [words, setWords] = useState("");
+  const action = useAction(async () => {
+    const report = await client.ask({ name: x.name, words });
+    setWords("");
+    return report;
+  }, onDone);
+  return (
+    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="x-ask-head">
+      <h2 className="t-heading" id="x-ask-head">
+        Tell Rowan what to change
+      </h2>
+      <label className="stack">
+        <span className="t-label">Your words about {x.title}</span>
+        <textarea className="field" rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder="Make it…" maxLength={LAB_ASK_MAX} readOnly={action.busy} />
+      </label>
+      <div className="row">
+        <button type="submit" className="btn btn-primary" disabled={action.busy || !words.trim()}>
+          {action.busy ? "Sending…" : "Send to Rowan"}
+        </button>
+      </div>
+      <Report report={action.report} error={action.error} />
+    </form>
+  );
+}
+
+/** How many of a task's newest replies the page shows; the rest are in its thread in the Lab's room. */
+export const REPLIES_SHOWN = 3;
+
+/** A task's newest replies: its thread in the Lab's room, as plain lines. Nothing while there are none or they can't be read. */
+function Replies({ slug, task }: { slug: string; task: LabTask }) {
+  const read = useRead(`lab-replies:${slug}:${task.id}`, (s) => s.conversation(slug, { about: `task:${task.id}`, limit: 20 }));
+  const lines = replyLines(read.data ?? []);
+  if (lines.length === 0) return null;
+  return (
+    <ul className="stack t-small lab-replies" aria-label={`Replies on ${task.title}`}>
+      {lines.map((r) => (
+        <li key={r.id}>
+          <span className="t-label">{r.who}: </span>
+          {r.text}
+          {r.links.map((url) => (
+            <span key={url}>
+              {" "}
+              <NewTabLink href={url}>{url.replace(/^https:\/\/github\.com\//, "")}</NewTabLink>
+            </span>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The newest replies in a task's thread, each with who said it, its words and its links. */
+export function replyLines(messages: ConversationMessage[]): { id: string; who: string; text: string; links: string[] }[] {
+  return messages
+    .map((m) => ({
+      id: m.id,
+      who: m.from.kind === "operator" ? "You" : m.from.kind === "system" ? "Arcadia" : m.from.persona.charAt(0).toUpperCase() + m.from.persona.slice(1),
+      text: m.parts
+        .flatMap((p) => (p.kind === "text" ? [p.text.trim()] : []))
+        .filter(Boolean)
+        .join(" "),
+      links: [...new Set(m.parts.flatMap((p) => (p.kind === "link" ? [p.url] : p.kind === "outputs" ? p.items.flatMap((o) => (o.url ? [o.url] : [])) : [])))]
+    }))
+    .filter((r) => r.text || r.links.length)
+    .slice(-REPLIES_SHOWN);
 }
 
 function Missing({ children }: { children: ReactNode }) {

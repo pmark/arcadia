@@ -4992,6 +4992,13 @@ button.crew-persona {
   padding-left: 1.25em;
   color: var(--color-ink-secondary);
 }
+/* A task's newest replies on an experiment's page; long links wrap on a phone. */
+.lab-replies {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
 .lab-check {
   gap: var(--space-gap-related);
   align-items: center;
