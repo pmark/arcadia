@@ -727,7 +727,7 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; notifyOn?: () => boolean };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; files?: typeof githubPrFiles; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
   }): Promise<{

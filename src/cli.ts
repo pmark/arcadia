@@ -5326,14 +5326,16 @@ Origin: every item has "origin" (a string from a field its source records, else 
       .option("--learning-only", "Install only the Learn retrieval bootstrap and learning guidance in already compact adoptions")
       .option("--agent <agent>", "Commit identity agent (required for apply: codex, claude, or opencode)")
       .option("--tier <tier>", "Commit identity tier (required for apply: light, standard, or heavy)")
-  ).action((projectId: string | undefined, options: { workspace: string; dryRun?: boolean; ifDue?: boolean; learningOnly?: boolean; agent?: string; tier?: string; json?: boolean }) =>
-    runCliAction(
+  ).action((projectId: string | undefined, _options: unknown, cmd: Command) => {
+    // The parent `way` command also declares --workspace and --json and takes them first, so read the merged options.
+    const options: { workspace: string; dryRun?: boolean; ifDue?: boolean; learningOnly?: boolean; agent?: string; tier?: string; json?: boolean } = cmd.optsWithGlobals();
+    return runCliAction(
       "way.propagate",
       options,
       () => runWayPropagateCommand({ workspace: options.workspace, project: projectId, dryRun: options.dryRun, ifDue: options.ifDue, learningOnly: options.learningOnly, agent: options.agent, tier: options.tier }),
       renderWayPropagateSuccess
-    )
-  );
+    );
+  });
 
   const worker = program.command("worker").description("Background execution worker daemon");
 
