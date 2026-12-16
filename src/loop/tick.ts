@@ -92,7 +92,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
-  let returns: ReturnPing[] = [];
+  let returns: ReturnPing[];
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -923,7 +923,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
   let batch: CardBatch | null = null;
-  let returns: ReturnPing[] = [];
+  let returns: ReturnPing[];
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
