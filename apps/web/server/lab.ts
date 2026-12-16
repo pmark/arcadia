@@ -13,17 +13,19 @@
  *   opaque origin, so a page can't call the operator API), and
  *   /lab/_lab/kv/<name>/<key> is its key-value store, kept in the host's state
  *   folder. The deployed Lab answers the same paths from a Cloudflare Worker.
+ * - Previews: a pull request (checked out beside the Lab) or a worker's own copy
+ *   (its git worktree, before any pull request) opens under its own token and store.
  *
  * ARCADIA_LAB=0 turns all of it off.
  */
 import { execFile } from "node:child_process";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OperatorError, type OperatorSource } from "../src/contract/operator.ts";
-import { EXPERIMENT_NAME, type GraduateRequest, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { EXPERIMENT_NAME, type GraduateRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
@@ -111,7 +113,10 @@ export interface Lab {
   setUp(req: LabSetUpRequest): Promise<LabReport>;
   newExperiment(req: NewExperimentRequest): Promise<LabReport>;
   graduate(req: GraduateRequest): Promise<LabReport>;
-  /** Checks out a pull request of the Lab beside it and links its changed experiments, to try before merging. */
+  /**
+   * Links the changed experiments of a pull request (checked out beside the Lab) or of a
+   * worker's own copy (served as it stands), to try before merging or before any pull request.
+   */
   preview(req: PreviewRequest): Promise<LabReport>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
@@ -126,6 +131,22 @@ interface Found {
   title: string;
   path: string;
   url: string | null;
+}
+
+/** A worker's copy: a worktree of the Lab's repository, by its real path. */
+interface Copy {
+  id: string;
+  path: string;
+  branch: string;
+}
+
+/** The folder's real path, or the path as given when it can't be resolved. */
+function realOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 function readJson<T>(file: string): T | null {
@@ -388,6 +409,88 @@ export function createLab(opts: LabOptions): Lab {
     }
   }
 
+  /**
+   * Workers' copies: the Lab repository's other git worktrees (the loop makes one per
+   * worker), never the Lab's own folder or a pull request's preview. Looked up at most
+   * every few seconds for pages; a preview press always looks again.
+   */
+  let copiesSeen: { at: number; lab: string; copies: Promise<Copy[]> } | null = null;
+  function copiesOf(lab: Found, fresh = false): Promise<Copy[]> {
+    if (!fresh && copiesSeen && copiesSeen.lab === lab.path && Date.now() - copiesSeen.at < 10_000) return copiesSeen.copies;
+    const copies = (async () => {
+      const listed = await run("git", ["-C", lab.path, "worktree", "list", "--porcelain"], lab.path);
+      if (!listed.ok) return [];
+      const own = realOr(lab.path);
+      const previews = join(realOr(opts.stateDir), "lab-previews");
+      const found: Copy[] = [];
+      for (const block of listed.out.split(/\n\s*\n/)) {
+        const lines = block.split("\n");
+        const path = lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length);
+        if (!path || lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
+        const real = realOr(path);
+        if (real === own || inside(previews, real) || !existsSync(join(real, "experiments"))) continue;
+        const branch = lines.find((l) => l.startsWith("branch "))?.slice("branch ".length).replace(/^refs\/heads\//, "") ?? "";
+        found.push({ id: createHash("sha256").update(real).digest("hex").slice(0, 12), path: real, branch: branch.slice(0, 200) });
+      }
+      return found;
+    })();
+    copiesSeen = { at: Date.now(), lab: lab.path, copies };
+    return copies;
+  }
+
+  /** The view's line for each copy: its branch and latest commit, newest first (the loop keeps old workers' folders, so at most 20). */
+  async function copiesShown(lab: Found): Promise<LabCopy[]> {
+    const shown = await Promise.all(
+      (await copiesOf(lab, true)).map(async (c) => {
+        const last = await run("git", ["-C", c.path, "log", "-1", "--format=%cI%x00%s"], c.path);
+        const [at, subject] = last.ok && last.out ? last.out.split("\0") : [null, ""];
+        return { id: c.id, branch: c.branch, subject: (subject ?? "").slice(0, 120), at: at || null };
+      })
+    );
+    const when = (c: LabCopy) => (c.at ? Date.parse(c.at) || 0 : 0);
+    return shown.sort((a, b) => when(b) - when(a)).slice(0, 20);
+  }
+
+  /**
+   * The links a preview opens: under `dir`, each experiment `files` changes (with none,
+   * every experiment it has), each at /lab/_/<seg>.<token>/<name>/ with the token for `key`/<name>.
+   */
+  function previewLinks(dir: string, files: string[], seg: string, key: string): { title: string; href: string }[] {
+    const changed = [...new Set(files.map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
+    // Only folders really inside the checkout: a pull request can commit links.
+    const realDir = realpathSync(dir);
+    const within = (n: string) => {
+      try {
+        return inside(realDir, realpathSync(join(dir, "experiments", n)));
+      } catch {
+        return false;
+      }
+    };
+    const names = (changed.length ? changed : experimentNamesIn(dir)).filter((n) => within(n) && (existsSync(join(dir, "experiments", n, "experiment.json")) || existsSync(join(dir, "experiments", n, "index.html"))));
+    return names.map((name) => {
+      const meta = readJson<{ title?: unknown }>(join(dir, "experiments", name, "experiment.json")) ?? {};
+      return { title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name, href: `/lab/${KEYED}/${seg}.${tokenFor(`${key}/${name}`)}/${name}/` };
+    });
+  }
+
+  /** A worker's copy, served as it stands (committed or not): nothing is checked out or changed. */
+  async function previewCopy(lab: Found, id: string): Promise<LabReport> {
+    const copy = (await copiesOf(lab, true)).find((c) => c.id === id);
+    if (!copy) throw new OperatorError("not_found", "That worker's copy is gone: its work finished or was cleaned up. If it opened a pull request, preview that instead.");
+    const dir = copy.path;
+    const did: string[] = [];
+    const head = await run("git", ["-C", dir, "rev-parse", "--short", "HEAD"], dir);
+    did.push(`Opened the worker's own copy${copy.branch ? ` on ${copy.branch}` : ""}${head.ok ? ` at ${head.out}` : ""}, as it stands now, edits not yet committed included. Your Lab and its data are untouched.`);
+    // What it changes against the Lab's main: committed or not, and new files too.
+    const base = await run("git", ["-C", dir, "merge-base", "HEAD", "main"], dir);
+    const diff = base.ok ? await run("git", ["-C", dir, "diff", "-z", "--name-only", base.out, "--", "experiments"], dir) : null;
+    const added = await run("git", ["-C", dir, "ls-files", "-z", "--others", "--exclude-standard", "--", "experiments"], dir);
+    const files = [...(diff?.ok ? diff.out.split("\0") : []), ...(added.ok ? added.out.split("\0") : [])];
+    const links = previewLinks(dir, files, `w${id}`, `copy${id}`);
+    did.push(links.length ? "Open it below; reload the page to see the worker's newest changes. It keeps its own store, separate from the merged page's." : "It changes no experiment's page yet.");
+    return { did, href: links[0]?.href ?? null, links };
+  }
+
   function experimentsOf(lab: Found, titles: Map<string, string>): LabExperiment[] {
     const dir = join(lab.path, "experiments");
     const graduated = graduations();
@@ -593,6 +696,7 @@ export function createLab(opts: LabOptions): Lab {
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
         githubLogin: lab ? null : await login(),
         pulls: lab && github ? await pulls(github) : [],
+        copies: lab ? await copiesShown(lab) : [],
         notice: lab ? syncProblem : null
       };
     },
@@ -726,6 +830,7 @@ export function createLab(opts: LabOptions): Lab {
     },
 
     preview(req) {
+      if ("copy" in req) return need().then((lab) => previewCopy(lab, req.copy));
       return serial(async () => {
         const lab = await need();
         const github = await origin(lab.path);
@@ -752,21 +857,7 @@ export function createLab(opts: LabOptions): Lab {
         const main = await run("git", ["-C", dir, "fetch", "-q", "origin", "main"], dir);
         const base = await run("git", ["-C", dir, "merge-base", "HEAD", main.ok ? "FETCH_HEAD" : "main"], dir);
         const diff = base.ok ? await run("git", ["-C", dir, "diff", "-z", "--name-only", base.out, "HEAD", "--", "experiments"], dir) : null;
-        const changed = [...new Set((diff?.ok ? diff.out.split("\0") : []).map((f) => /^experiments\/([^/]+)\//.exec(f)?.[1]).filter((n): n is string => !!n && EXPERIMENT_NAME.test(n)))];
-        // Only folders really inside the checkout: a pull request can commit links.
-        const realDir = realpathSync(dir);
-        const within = (n: string) => {
-          try {
-            return inside(realDir, realpathSync(join(dir, "experiments", n)));
-          } catch {
-            return false;
-          }
-        };
-        const names = (changed.length ? changed : experimentNamesIn(dir)).filter((n) => within(n) && (existsSync(join(dir, "experiments", n, "experiment.json")) || existsSync(join(dir, "experiments", n, "index.html"))));
-        const links = names.map((name) => {
-          const meta = readJson<{ title?: unknown }>(join(dir, "experiments", name, "experiment.json")) ?? {};
-          return { title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name, href: `/lab/${KEYED}/p${req.pr}.${tokenFor(`pr${req.pr}/${name}`)}/${name}/` };
-        });
+        const links = previewLinks(dir, diff?.ok ? diff.out.split("\0") : [], `p${req.pr}`, `pr${req.pr}`);
         did.push(links.length ? "Open it below. It keeps its own store, separate from the merged page's." : "It changes no experiment's page.");
         return { did, href: links[0]?.href ?? null, links };
       });
@@ -885,14 +976,18 @@ export function createLab(opts: LabOptions): Lab {
       };
       if (decoded[0] === KEYED) {
         const seg = decoded[1] ?? "";
-        // A pull request's preview is "p<number>.<token>"; the Lab itself is the bare token.
+        // A pull request's preview is "p<number>.<token>", a worker's copy "w<id>.<token>"; the Lab itself is the bare token.
         const preview = /^p([1-9]\d{0,6})\.(.+)$/.exec(seg);
         const pr = preview ? Number(preview[1]) : null;
-        const token = preview ? preview[2] : seg;
-        const root = pr ? previewDir(pr) : lab.path;
-        const opens = (name: string) => tokenOk(pr ? `pr${pr}/${name}` : name, token);
+        const worker = preview ? null : /^w([0-9a-f]{12})\.(.+)$/.exec(seg);
+        const copy = worker ? ((await copiesOf(lab).catch(() => [])).find((c) => c.id === worker[1]) ?? null) : null;
+        if (worker && !copy) return notHere();
+        const token = preview ? preview[2] : worker ? worker[2] : seg;
+        const root = pr ? previewDir(pr) : copy ? copy.path : lab.path;
+        const key = pr ? `pr${pr}` : copy ? `copy${copy.id}` : null;
+        const opens = (name: string) => tokenOk(key ? `${key}/${name}` : name, token);
         const rest = decoded.slice(2);
-        if (pr && !existsSync(join(root, "experiments"))) return notHere();
+        if (key && !existsSync(join(root, "experiments"))) return notHere();
         if (rest[0] === "_lab" && rest[1] === "kv" && rest.length === 4) {
           if (!opens(rest[2])) {
             res.statusCode = 403;
@@ -901,8 +996,8 @@ export function createLab(opts: LabOptions): Lab {
             res.end(JSON.stringify({ message: "The Lab's store answers only its own pages. Reload the page." }));
             return true;
           }
-          // A preview keeps its own store, so trying a pull request never touches the merged page's data.
-          await store(req, res, root, pr ? `pr${pr}.${rest[2]}` : rest[2], rest[2], rest[3]);
+          // A preview keeps its own store, so trying a pull request or a worker's copy never touches the merged page's data.
+          await store(req, res, root, pr ? `pr${pr}.${rest[2]}` : copy ? `w${copy.id}.${rest[2]}` : rest[2], rest[2], rest[3]);
           return true;
         }
         if (req.method !== "GET" && req.method !== "HEAD") return false;
