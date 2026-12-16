@@ -764,9 +764,10 @@ export class LoopApi {
       if (patch.discord.enabled !== undefined) next.discord.enabled = patch.discord.enabled === true;
     }
     if (patch.agents) next.agents = checkAgentSettings(patch.agents);
-    this.store.writeConfig(next);
     // Saving the agents is a fresh start: one set aside for being out of usage is tried again.
+    // Cleared first, so a save that fails part way never keeps a new order with old limits.
     if (patch.agents) this.store.updateAgentState((state) => { state.limits = {}; });
+    this.store.writeConfig(next);
     return this.portfolioSettings();
   }
 

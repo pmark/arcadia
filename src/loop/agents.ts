@@ -32,10 +32,9 @@ export function agentSettings(store: LoopStore, env: NodeJS.ProcessEnv = process
 
 /** A save's value, checked; throws in plain words. */
 export function checkAgentSettings(value: AgentSettings): AgentSettings {
-  const order = Array.isArray(value.order) ? value.order.map(String) : [];
+  const order = Array.isArray(value.order) ? value.order.map((id) => harnessById(String(id)).id) : [];
   if (order.length === 0) throw new Error("Keep at least one coding agent on.");
   if (new Set(order).size !== order.length) throw new Error("Each coding agent goes in the order once.");
-  for (const id of order) harnessById(id);
   if (!AGENT_SPLITS.includes(value.split)) throw new Error(`The split is one of: ${AGENT_SPLITS.join(", ")}.`);
   return { order, split: value.split };
 }
@@ -62,11 +61,20 @@ function agentProblem(id: string, env: NodeJS.ProcessEnv): string | null {
 /** The setting as the Settings page shows it: what is saved, and each agent's state on this host. */
 export function agentSettingsView(store: LoopStore, env: NodeJS.ProcessEnv, at: Date): AgentSettingsView {
   const limits = store.readAgentState().limits;
+  let settings: AgentSettings;
+  let unset: string | null = null;
+  try {
+    settings = agentSettings(store, env);
+  } catch (error) {
+    // A bad ARCADIA_WORKER_HARNESS shows on this row, and never keeps the other settings from loading.
+    settings = { order: ["claude"], split: "in-order" };
+    unset = (error as Error).message;
+  }
   return {
-    ...agentSettings(store, env),
+    ...settings,
     available: HARNESSES.map((harness) => {
       const until = limits[harness.id];
-      return { id: harness.id, label: harness.label, problem: agentProblem(harness.id, env), limitedUntil: until && Date.parse(until) > at.getTime() ? until : null };
+      return { id: harness.id, label: harness.label, problem: (harness.id === "claude" ? unset : null) ?? agentProblem(harness.id, env), limitedUntil: until && Date.parse(until) > at.getTime() ? until : null };
     })
   };
 }
@@ -89,7 +97,13 @@ export class AgentRouter {
   /** The agent the next worker runs on, or why none can start. `only` asks about one agent (a session resumes where it ran). */
   choose(spendCheck: SpendCheck, at: Date, only?: string): AgentChoice {
     const reasons: string[] = [];
-    for (const id of only ? [only] : this.candidates()) {
+    let candidates: string[];
+    try {
+      candidates = only ? [only] : this.candidates();
+    } catch (error) {
+      return { ok: false, reason: (error as Error).message };
+    }
+    for (const id of candidates) {
       const reason = this.refusal(id, spendCheck, at);
       if (reason === null) return { ok: true, agent: id };
       reasons.push(reason);

@@ -119,9 +119,12 @@ export const claudeHarness: HarnessAdapter = {
   },
 
   usageLimitMessage(runDir: string): string | null {
-    // Print mode's whole output is then the message itself; a worker that only wrote about limits said more.
-    const text = claudeHarness.outcomeText(runDir).trim();
-    return text.length < 600 && saysUsageLimit(text) ? text : null;
+    // Print mode exits with a failure and the message as its last line; a worker that finished and only wrote about limits exits 0.
+    const exitFile = path.join(runDir, "exit");
+    const code = existsSync(exitFile) ? Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10) : 0;
+    if (!(code > 0)) return null;
+    const last = claudeHarness.outcomeText(runDir).trim().split("\n").at(-1)!.trim();
+    return last.length < 600 && saysUsageLimit(last) ? last : null;
   },
 
   transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
