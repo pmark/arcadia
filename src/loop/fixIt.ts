@@ -40,6 +40,17 @@ const TAILNET_CLOSES = "Tailscale serves the app to your phone";
 const TAILNET_FIXED = "Fixed: your phone can reach the app";
 const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
+/** The one step for Tailscale run as a background service (no app): its own command line, which needs the Mac's password. */
+const TAILNET_DAEMON_FIX: Record<string, { title: string; lead: string; text: (bin: string) => string }> = {
+  "daemon-down": {
+    title: "Tailscale isn't running on this Mac",
+    lead: IN_TERMINAL,
+    text: () => (process.platform === "linux" ? "sudo systemctl restart tailscaled" : "sudo brew services restart tailscale")
+  },
+  stopped: { title: "Tailscale is turned off on this Mac", lead: IN_TERMINAL, text: (bin) => `sudo ${bin} up` },
+  "signed-out": { title: "Tailscale is signed out on this Mac", lead: "On your Mac, in Terminal, then open the link it prints to sign in:", text: (bin) => `sudo ${bin} up` }
+};
+
 /** The card's words for a failing check. The tailnet's cause picks its one action. */
 export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWords {
   switch (result.check) {
@@ -71,6 +82,11 @@ export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWor
       const bin = result.bin ?? TAILSCALE_APP;
       const port = result.port ?? 443;
       const command = `${bin} status --json; ${bin} serve status --json`;
+      if (bin !== TAILSCALE_APP && TAILNET_DAEMON_FIX[result.cause]) {
+        // The background service has no app to open: each step is its own command.
+        const fix = TAILNET_DAEMON_FIX[result.cause];
+        return { title: fix.title, blocks: TAILNET_BLOCKS, action: { kind: "copy", lead: fix.lead, text: fix.text(bin) }, closesWhen: TAILNET_CLOSES, command };
+      }
       if (result.cause === "stopped") {
         return { title: "Tailscale isn't running on this Mac", blocks: TAILNET_BLOCKS, action: { kind: "copy", lead: "On your Mac, in Terminal, then turn it on:", text: "open -a Tailscale" }, closesWhen: TAILNET_CLOSES, command };
       }
@@ -219,9 +235,20 @@ export type Runner = (file: string, args: string[]) => Promise<RunResult>;
 
 const CHECK_TIMEOUT_MS = 15_000;
 
+/**
+ * The Mac app's one binary is both the app and its command line, and guesses
+ * which from the environment: without a terminal's TERM or SHLVL (a launchd
+ * job has neither) it tries to open the app and fails with "The Tailscale GUI
+ * failed to start ... CLIError error 3". TAILSCALE_BE_CLI=1 makes it the
+ * command line always; every other program ignores it.
+ */
+export function checkEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...env, TAILSCALE_BE_CLI: "1" };
+}
+
 export const runCommand: Runner = (file, args) =>
   new Promise((resolve) => {
-    execFile(file, args, { timeout: CHECK_TIMEOUT_MS, encoding: "utf8", env: process.env }, (error, stdout, stderr) => {
+    execFile(file, args, { timeout: CHECK_TIMEOUT_MS, encoding: "utf8", env: checkEnv() }, (error, stdout, stderr) => {
       const output = `${stdout ?? ""}${stderr ? `\n${stderr}` : ""}`.trim();
       const out = (stdout ?? "").trim();
       if (!error) return resolve({ code: 0, output, stdout: out });
@@ -313,11 +340,13 @@ export function tailscaleJson<T>(result: RunResult): T | null {
 const TS_SIGNED_OUT = new Set(["NeedsLogin", "NeedsMachineAuth"]);
 const TS_STOPPED = new Set(["Stopped", "NoState"]);
 /**
- * The CLI's own words, without JSON, when Tailscale is switched off. "Can't
- * reach tailscaled" is not among them: a CLI run from a background job can
- * fail that way while the app is up and connected.
+ * The CLI's own words, without JSON, when Tailscale is switched off. The Mac
+ * app's CLI failing to reach Tailscale is not among them: it can fail from a
+ * background job while the app is up and connected.
  */
 const TS_NOT_RUNNING = /Tailscale is stopped/i;
+/** The background service's CLI, when the service itself isn't there to answer. */
+const TS_NO_DAEMON = /failed to connect to local (tailscaled|Tailscale daemon)/i;
 
 export async function checkTailnet(appUrl: string | null, run: Runner = runCommand, bin: string = existsSync(TAILSCALE_APP) ? TAILSCALE_APP : "tailscale"): Promise<FixItResult | null> {
   const target = tailnetTarget(appUrl);
@@ -328,6 +357,7 @@ export async function checkTailnet(appUrl: string | null, run: Runner = runComma
   const parsed = tailscaleJson<{ BackendState?: string; Self?: { DNSName?: string }; CertDomains?: string[] | null }>(status);
   const broken = (cause: string, output: string): FixItResult => ({ check: "tailnet", ok: false, cause, output, port: target.port, bin });
   if (!parsed) {
+    if (bin !== TAILSCALE_APP && TS_NO_DAEMON.test(status.output)) return broken("daemon-down", status.output);
     // Only words that plainly say Tailscale isn't running count; anything else (a sandbox refusal, an odd build) can't tell.
     return TS_NOT_RUNNING.test(status.output) ? broken("stopped", status.output) : { check: "tailnet", ok: null, output: status.output };
   }
