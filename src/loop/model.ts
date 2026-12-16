@@ -123,7 +123,7 @@ export interface PlanDraftInput {
   /** The plan's "Done when", one check per line. */
   acceptance: string[];
   /** size: the planner's proposed T-shirt size (types.ts TASK_SIZES); absent leaves the step unsized. */
-  steps: { title: string; acceptance: string[]; persona?: PersonaId | null; size?: TaskSize | null }[];
+  steps: { title: string; acceptance: string[]; persona?: PersonaId | null; size?: TaskSize | null; owner?: TaskOwner; instructions?: unknown }[];
   /** Steps run one after another (each waits on the one before) unless false. */
   inOrder?: boolean;
   module?: string | null;
@@ -181,7 +181,17 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {
-    const task: LoopTask = addTask(project, { planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? undefined, size: taskSize(step.size), dependsOn: input.inOrder === false || !previous ? [] : [previous.id] }, now);
+    const task: LoopTask = addTask(project, {
+      planId: plan.id,
+      title: step.title,
+      acceptance: step.acceptance,
+      persona: step.persona ?? undefined,
+      size: taskSize(step.size),
+      dependsOn: input.inOrder === false || !previous ? [] : [previous.id],
+      // An operator's step (savePlan.ts): no worker starts for it; it carries its instructions.
+      ...(step.owner !== undefined ? { owner: step.owner } : {}),
+      ...(step.instructions !== undefined ? { instructions: step.instructions } : {})
+    }, now);
     previous = task;
   }
   return plan;

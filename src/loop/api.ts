@@ -69,6 +69,8 @@ import {
 import { foldDeploySteps } from "./deployStep.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
+import { planLink } from "./returns.js";
+import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
@@ -451,6 +453,25 @@ export class LoopApi {
    */
   parkPlan(slug: string, planId: string, input: { wake: unknown; why?: string; by?: "operator" | "arcadia" }): LoopPlan {
     return this.mutate(slug, (project) => parkPlan(project, requirePlan(project, planId), input.wake, input.why, input.by ?? "operator", this.clock()));
+  }
+
+  /**
+   * Saves a plan from any chat and places it, in one write (savePlan.ts):
+   * draft, queued, first in the queue, or the back burner with its way back.
+   * Queueing needs the operator's own words quoted; without them it stays a
+   * draft. A refusal saves nothing. Returns the result, its link in the
+   * operator app and the reply to read back.
+   */
+  savePlan(slug: string, input: SavePlanInput): SavePlanResult & { link: string | null; reply: string[] } {
+    let result: SavePlanResult;
+    try {
+      result = this.mutate(slug, (project) => savePlan(project, input, this.clock()));
+    } catch (error) {
+      throw new Error(`Nothing was saved. ${(error as Error).message}`, { cause: error });
+    }
+    const project = this.store.requireProject(slug);
+    const link = planLink(this.store.readConfig().appUrl, slug, result.plan.id);
+    return { ...result, link, reply: savePlanReply(project, result, link) };
   }
 
   /** Brings a parked plan back by hand, in the state it was parked in. No ping: it's the operator's own act. */
