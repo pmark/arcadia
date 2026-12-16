@@ -9,6 +9,7 @@
 import { withDatabase } from "../db/connection.js";
 import { ensureOperatorPingTable, queueOperatorPing } from "../ping/operatorPing.js";
 import { anyPushOn, guardedBackends, pushBackendsReporting, sendToAll, type PushBackend, type PushMessage } from "./push.js";
+import type { ReturnPing } from "./returns.js";
 import type { LoopConfig, LoopDiscordConfig } from "./store.js";
 import { pushAllows, type CardBatch, type DecisionCard, type RoomPush } from "./types.js";
 
@@ -141,6 +142,41 @@ export function digestBackends(config: LoopConfig, options: LoopNotifierOptions)
 /** Whether a digest would go anywhere: the Discord digest or any push backend is on. */
 export function anyDigestOn(config: LoopConfig): boolean {
   return config.discord.enabled || anyPushOn(config.push);
+}
+
+/**
+ * Sends each back-burner return's one ping (returns.ts) through the same
+ * backends as the digest, honouring each project's push choice. Undefined
+ * when nothing is switched on. Returns the pings that reached no backend
+ * (the project's pings are off, or every send failed), to be tried again.
+ */
+export function loopReturnPinger(config: LoopConfig, options: LoopNotifierOptions): ((pings: ReturnPing[]) => Promise<ReturnPing[]>) | undefined {
+  const backends = digestBackends(config, options);
+  if (!backends.length) return undefined;
+  return async (pings) => {
+    const unsent: ReturnPing[] = [];
+    for (const ping of pings) {
+      const choice = options.roomPush?.(ping.project);
+      const route = options.roomPush ? backends.filter((backend) => pushAllows(choice, backend.name)) : backends;
+      if (!route.length) {
+        options.log?.(`Return ping in ${ping.project}: its pings are off; nothing sent, kept for a later try`);
+        unsent.push(ping);
+        continue;
+      }
+      // Reaching one backend tells the operator; a ping is kept for another try only when none took it.
+      const sent: string[] = [];
+      for (const backend of route) {
+        try {
+          sent.push(...(await sendToAll([backend], { message: ping.message, link: ping.link, kind: ping.kind })));
+        } catch (error) {
+          options.log?.(`Return ping "${ping.message}": ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (sent.length) options.log?.(`Return ping "${ping.message}" sent through ${sent.join(", ")}`);
+      else unsent.push(ping);
+    }
+    return unsent;
+  };
 }
 
 /** The digest notifier for ticks and the app's worker watch, or undefined when nothing is switched on. */

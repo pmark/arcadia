@@ -9,7 +9,7 @@ import type { LoopPlan, LoopTask } from "../contract/operator.ts";
 
 export type PlanGroup = "needs-you" | "running" | "up-next" | "done";
 
-export type PlanState = "draft" | "up-next" | "running" | "needs-you" | "stuck" | "paused" | "done";
+export type PlanState = "draft" | "up-next" | "running" | "needs-you" | "stuck" | "paused" | "parked" | "done";
 
 export const PLAN_GROUPS: readonly PlanGroup[] = ["needs-you", "running", "up-next", "done"];
 
@@ -27,6 +27,7 @@ export const STATE_WORD: Record<PlanState, string> = {
   "needs-you": "Needs you",
   stuck: "Stuck",
   paused: "Paused",
+  parked: "Back burner",
   done: "Done"
 };
 
@@ -39,10 +40,11 @@ export function isHandLaunched(plan: Pick<LoopPlan, "source">): boolean {
 
 /**
  * The plan queue in Autopilot's order (src/loop/model.ts planQueue): plans not
- * done and not hand-launched, by priority, then approval time, then creation.
+ * done, not hand-launched and not on the back burner, by priority, then
+ * approval time, then creation.
  */
 export function planQueue(plans: readonly LoopPlan[]): LoopPlan[] {
-  return inQueueOrder(plans).filter((plan) => plan.status !== "done" && !isHandLaunched(plan));
+  return inQueueOrder(plans).filter((plan) => plan.status !== "done" && !plan.parked && !isHandLaunched(plan));
 }
 
 /** Plans sorted the way the queue reads (priority, approval, creation), whatever their state. */
@@ -89,6 +91,8 @@ export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState
   // Every step finished and merged: done, even if the plan was paused on the way.
   // A step whose PRs still wait to merge isn't settled yet (src/loop/model.ts).
   if (mine.length > 0 && mine.every((t) => (t.status === "done" && (t.pendingMerges ?? []).length === 0) || t.status === "skipped")) return "done";
+  // On the back burner: nothing of it starts until it comes back (src/loop/planBurner.ts).
+  if (plan.parked) return "parked";
   // Otherwise a paused plan says so, even while a step runs: the loop starts no next step until Resume.
   if (plan.status === "paused" && !isHandLaunched(plan)) return "paused";
   if (mine.some((t) => t.status === "running")) return "running";
@@ -117,6 +121,8 @@ export function planGroup(state: PlanState): PlanGroup {
 export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): boolean {
   // A paused plan always offers Resume, even when a step needs the operator.
   const paused = plan.status === "paused";
+  // A parked plan is brought back first (src/loop/api.ts startPlanRefusal).
+  if (plan.parked) return false;
   if (state === "done" || isHandLaunched(plan) || !(paused || state === "draft" || state === "up-next")) return false;
   const mine = tasks.filter((t) => t.planId === plan.id);
   if (!mine.some(live)) return false;
@@ -130,6 +136,7 @@ export function canStart(plan: LoopPlan, state: PlanState, tasks: readonly LoopT
  */
 export function startBlock(plan: LoopPlan, state: PlanState, tasks: readonly LoopTask[]): string | null {
   if (canStart(plan, state, tasks)) return null;
+  if (plan.parked && state === "parked") return "On the back burner. It comes back by itself, and you'll get a ping when it does.";
   if (state === "done" || isHandLaunched(plan) || !(plan.status === "paused" || state === "draft" || state === "up-next")) return null;
   const mine = tasks.filter((t) => t.planId === plan.id && live(t)).sort((a, b) => a.order - b.order);
   if (mine.length === 0) return "No steps yet. Ask Rowan to add steps to this plan.";
@@ -156,6 +163,8 @@ export function planLine(plan: LoopPlan, tasks: readonly LoopTask[], state: Plan
       return at >= 0 ? `${nameOf(mine[at].persona)} · step ${at + 1} of ${mine.length}` : steps;
     case "paused":
       return at >= 0 ? `Paused · step ${at + 1} of ${mine.length}` : `Paused · ${steps}`;
+    case "parked":
+      return `Back burner · ${steps}`;
     case "done":
       return `Done · ${steps}`;
     default:

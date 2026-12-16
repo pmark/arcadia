@@ -193,7 +193,10 @@ describe("1. receipts show under each operator bubble", () => {
   const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
   async function setting() {
-    const source = createFixtureSource();
+    // One instant for the whole test: the fixture's say() stores the message and its acknowledgement
+    // with two clock reads, and a millisecond tick between them would make the acknowledgement answer it.
+    const instant = new Date().toISOString();
+    const source = createFixtureSource({ now: () => instant });
     const project: FullProject = await source.project(SLUG);
     return { source, project, people: await source.personas(), cards: await source.cards({ project: SLUG }) };
   }

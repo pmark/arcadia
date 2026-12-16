@@ -10,6 +10,8 @@
  * loop. Everything here is plain JSON so the web app can consume it directly.
  */
 import type { AgentRouter } from "./agents.js";
+import type { BoardCameBack } from "./backBurner.js";
+import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -75,6 +77,15 @@ export interface LoopPlan {
   approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * On the back burner, and how it comes back (planBurner.ts). Its status and
+   * priority are kept as they were: it returns in the state it was parked in.
+   */
+  parked?: PlanParked | null;
+  /** How many times it has been parked. */
+  parkedTimes?: number;
+  /** Why it came back by itself, and when its one ping went (returns.ts). */
+  cameBack?: BoardCameBack | null;
 }
 
 export interface TaskAttempt {

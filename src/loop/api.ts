@@ -68,6 +68,7 @@ import {
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
@@ -438,6 +439,23 @@ export class LoopApi {
   /** The operator reorders the queue: Autopilot takes the next step from the first approved plan that has one. */
   movePlan(slug: string, planId: string, to: "up" | "down" | "top", past: string | null = null): LoopPlan[] {
     return this.mutate(slug, (project) => movePlan(project, planId, to, this.clock(), past));
+  }
+
+  /**
+   * Puts a draft, queued or paused plan on the back burner with one of the
+   * Focus Board's four ways back (planBurner.ts): {kind:"date", on} (a day, a
+   * day and time of day in the Project's zone, or a full ISO time),
+   * {kind:"after", plan}, {kind:"room"} or {kind:"someday"}. Its status and
+   * place are kept; it leaves the queue and Focus and starts nothing until
+   * it comes back, which pings once (returns.ts).
+   */
+  parkPlan(slug: string, planId: string, input: { wake: unknown; why?: string; by?: "operator" | "arcadia" }): LoopPlan {
+    return this.mutate(slug, (project) => parkPlan(project, requirePlan(project, planId), input.wake, input.why, input.by ?? "operator", this.clock()));
+  }
+
+  /** Brings a parked plan back by hand, in the state it was parked in. No ping: it's the operator's own act. */
+  bringBackPlan(slug: string, planId: string): LoopPlan {
+    return this.mutate(slug, (project) => bringBackPlan(requirePlan(project, planId), this.clock()));
   }
 
   /** The operator pauses a started plan; Start resumes it. */
@@ -1360,6 +1378,7 @@ export const HAND_LAUNCHED_SOURCES: ReadonlySet<string> = new Set(["board", "pr-
 export function startPlanRefusal(plan: LoopPlan): string | null {
   if (plan.status === "done") return `"${plan.title}" is already done.`;
   if (HAND_LAUNCHED_SOURCES.has(plan.source?.kind ?? "")) return `"${plan.title}" holds work you start one step at a time; start its steps from where they live.`;
+  if (plan.parked) return `"${plan.title}" is on the back burner. Bring it back first to start it.`;
   return null;
 }
 

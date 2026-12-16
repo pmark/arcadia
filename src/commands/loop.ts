@@ -11,10 +11,11 @@ import { Option, type Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
+import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
-import { digestBackends, loopDigestNotifier, prFlowPinger } from "../loop/notify.js";
+import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
 import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
@@ -280,6 +281,21 @@ export function registerLoopCommands(program: Command): void {
     .action((slug: string, planId: string, module: string, options: Opts) => run(() => {
       const plan = api(options).setPlanModule(slug, planId, module === "none" ? null : module);
       print(options, plan, () => [`Plan ${plan.id} works on ${plan.moduleId ?? "no single part (it waits for other running plans)"}.`]);
+    })());
+
+  common(loop.command("park <slug> <planId> <wake>").description("Put a draft, queued or paused plan on the back burner until it comes back by itself: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday. It starts nothing and leaves the queue and Focus until then; its return pings once")
+    .option("--why <text>", "One line on why"))
+    .action((slug: string, planId: string, wake: string, options: Opts & { why?: string }) => run(() => {
+      const loopApi = api(options);
+      const plan = loopApi.parkPlan(slug, planId, { wake: parsePlanWakeArg(wake), why: options.why });
+      const project = loopApi.store.requireProject(slug);
+      print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
+    })());
+
+  common(loop.command("unpark <slug> <planId>").description("Bring a plan back from the back burner now, in the state it was parked in"))
+    .action((slug: string, planId: string, options: Opts) => run(() => {
+      const plan = api(options).bringBackPlan(slug, planId);
+      print(options, plan, () => [`"${plan.title}" is back (${plan.status}).`]);
     })());
 
   common(loop.command("task <slug> <planId> <title>").description("Add a task with criteria to a plan")
@@ -634,6 +650,7 @@ export function registerLoopCommands(program: Command): void {
         assetsDir: workspaceAssetsDir(),
         launch: launching
           ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
+              returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
@@ -704,6 +721,9 @@ function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store"
     provider: options.provider ?? launcher.spendProvider,
     mergeCheck: githubMergeCheck,
     notify: digestNotifier(loopApi),
+    // A return from the back burner is marked pinged only when a ping can go somewhere.
+    notifyOn: () => digestDeliverable(loopApi),
+    returnPing: returnPinger(loopApi),
     fixItChecks: hostFixItChecks(() => loopApi.store.readConfig(), loopApi.store.stateDir)
   };
 }
@@ -724,6 +744,22 @@ function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
       roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
     });
     if (notify) await notify(batch, cards);
+  };
+}
+
+/** The back burner's return pings, through the digest's backends as config.json has them now. */
+function returnPinger(loopApi: LoopApi): NonNullable<TickDeps["returnPing"]> {
+  return async (pings) => {
+    const config = loopApi.store.readConfig();
+    const workspace = config.discord.enabled ? discordWorkspace(process.env) : null;
+    const send = loopReturnPinger(config, {
+      stateDir: loopApi.store.stateDir,
+      workspace,
+      log: (line) => process.stderr.write(`${line}\n`),
+      roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
+    });
+    // Nothing switched on now: every ping is kept for a later try.
+    return send ? send(pings) : pings;
   };
 }
 
@@ -753,7 +789,7 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
-    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; notifyOn?: () => boolean };
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */

@@ -17,6 +17,7 @@ import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
@@ -36,6 +37,14 @@ export interface TickDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
   notifyOn?: () => boolean;
+  /**
+   * Sends one ping for each plan or Focus Board step that came back from the
+   * back burner by itself (returns.ts). Absent: returns aren't pinged (and
+   * stay unpinged, so a later tick with a pinger can still send them).
+   * Returns the pings that reached no one (nothing returned: all were sent);
+   * those, and all of them when it throws, are tried again on a later tick.
+   */
+  returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
   /**
    * Reports a pull request's state. Without it, PRs a worker opened stay
    * pending: dependents never start on an unmerged change.
@@ -85,6 +94,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   const release = deps.store.acquireTickLock(now());
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
+  let returns: ReturnPing[];
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -94,6 +104,8 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        // A parked plan whose time came is back before anything starts, so it can start this tick.
+        wakeProjectPlans(deps.store, slug, now());
         if (gate.state === "killed") {
           report.skipped = gate.reason;
           continue;
@@ -110,12 +122,14 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
     } catch {
       // The board is a view; trouble writing it never stops the tick.
     }
+    returns = takeReturns(deps, now);
     applySetupChecks(deps, setup, now(), checkedFrom);
     batch = takeDigest(deps, now);
   } finally {
     release();
   }
 
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
@@ -877,6 +891,8 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
   if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
   if (isOperatorTask(task)) throw new Error(`"${task.title}" is your own step; no worker starts for it. Mark it done on the Focus Board when you've done it.`);
+  const parkedPlan = project.plans.find((item) => item.id === task.planId && item.parked);
+  if (parkedPlan) throw new Error(`"${parkedPlan.title}" is on the back burner. Bring it back first to launch its steps.`);
   if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
   const at = now();
@@ -908,6 +924,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
   let batch: CardBatch | null = null;
+  let returns: ReturnPing[];
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
@@ -917,16 +934,20 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
+        wakeProjectPlans(deps.store, slug, now());
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;
       }
     }
+    returns = takeReturns(deps, now);
     // With a notifier (the operator app passes one when asked to), hand-launched
     // work is digested here too, so a phone hears about it while the loop is off.
     if (deps.notify && (deps.notifyOn?.() ?? true)) batch = takeDigest(deps, now);
   } finally {
     release();
   }
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return reports;
 }
@@ -964,6 +985,42 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
     return batchPending(file, now());
   });
+}
+
+/**
+ * Brings back parked Focus Board steps whose time came, then takes one ping
+ * for each return not yet pinged (returns.ts), when a ping can go anywhere.
+ * Call under the tick lock: taking claims each return before it is sent, and
+ * deliverReturns releases any claim whose ping reached no one.
+ */
+function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
+  try {
+    wakeBoardSteps(deps.store, now());
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true)) return [];
+    return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
+  } catch (error) {
+    // The back burner never stops a tick.
+    process.stderr.write(`Back burner returns failed: ${(error as Error).message}\n`);
+    return [];
+  }
+}
+
+/** Sends the claimed pings; any that reached no one is released for a later tick to try again. */
+async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Date): Promise<void> {
+  if (!pings.length || !deps.returnPing) return;
+  let unsent: ReturnPing[];
+  try {
+    unsent = (await deps.returnPing(pings)) ?? [];
+  } catch (error) {
+    process.stderr.write(`Return ping failed, to be tried again: ${(error as Error).message}\n`);
+    unsent = pings;
+  }
+  if (!unsent.length) return;
+  try {
+    releaseReturnPings(deps.store, unsent, now());
+  } catch (error) {
+    process.stderr.write(`Return ping could not be released for another try: ${(error as Error).message}\n`);
+  }
 }
 
 async function deliverDigest(deps: TickDeps, batch: CardBatch | null): Promise<void> {

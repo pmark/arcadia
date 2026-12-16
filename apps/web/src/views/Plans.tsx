@@ -23,6 +23,7 @@ export const STATE_STATUS: Record<PlanState, Status> = {
   running: "working",
   "up-next": "waiting",
   paused: "idle",
+  parked: "idle",
   done: "done"
 };
 
