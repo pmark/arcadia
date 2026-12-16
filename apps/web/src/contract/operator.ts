@@ -390,6 +390,10 @@ export interface LoopTask {
   planId: string;
   title: string;
   acceptance: string[];
+  /** "operator": the operator's own step (src/loop/types.ts); no worker starts for it. Absent is an agent's. */
+  owner?: "agent" | "operator";
+  /** An operator step's instructions. */
+  instructions?: BoardInstruction[];
   persona: PersonaId;
   status: TaskStatus;
   dependsOn: string[];
@@ -555,6 +559,12 @@ export interface BoardInstruction {
   command?: string;
   /** https URL of where to do it. */
   link?: string;
+  /** Rough minutes of the operator's time. */
+  minutes?: number;
+  /** How to tell it worked. */
+  check?: string;
+  /** How to undo it. */
+  undo?: string;
 }
 
 /** A pull request as the board's last refresh read it. */
@@ -594,6 +604,8 @@ export interface BoardStep {
   allowTools?: string[];
   instructions?: BoardInstruction[];
   taskId?: string | null;
+  /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
+  planTask?: string | null;
   doneAt?: string | null;
   checked?: number[];
   /** Pull request URLs this step is about. */

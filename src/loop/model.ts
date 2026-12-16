@@ -18,8 +18,11 @@ import {
   type LoopProposal,
   type LoopTask,
   type PersonaId,
+  type StepInstruction,
+  type TaskOwner,
   type TaskSize
 } from "./types.js";
+import { parseStepInstructions } from "./instructions.js";
 
 export function newId(prefix: string): string {
   return `${prefix}_${randomBytes(5).toString("hex")}`;
@@ -320,6 +323,22 @@ export interface NewTaskInput {
   sourceId?: string | null;
   /** The proposed T-shirt size; null or absent leaves the task unsized. */
   size?: TaskSize | null;
+  /** "operator" makes it the operator's own step (types.ts LoopTask.owner); absent or "agent" is an agent's. */
+  owner?: TaskOwner;
+  /** An operator step's instructions (instructions.ts); required for one, refused on an agent's. */
+  instructions?: unknown;
+}
+
+/** An operator step's checked instructions; at least one. */
+export function operatorInstructions(value: unknown, title: string): StepInstruction[] {
+  const instructions = parseStepInstructions(value, `"${title}"`);
+  if (instructions.length === 0) throw new Error(`"${title}" is the operator's step; give it at least one instruction.`);
+  return instructions;
+}
+
+/** The operator's own step: no worker ever starts for it. */
+export function isOperatorTask(task: LoopTask | undefined): boolean {
+  return task?.owner === "operator";
 }
 
 /** A size given as text (any case), or null for "unsized" (absent, empty, "none"); anything else is refused in words. */
@@ -338,6 +357,10 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
   const siblings = project.tasks.filter((task) => task.planId === plan.id);
   const stamp = now.toISOString();
   const size = taskSize(input.size);
+  if (input.owner !== undefined && input.owner !== "agent" && input.owner !== "operator") throw new Error(`A task's owner is agent or operator, not ${String(input.owner)}.`);
+  const operator = input.owner === "operator";
+  if (!operator && input.instructions !== undefined) throw new Error("Only the operator's own steps carry instructions; an agent's step has acceptance criteria.");
+  const instructions = operator ? operatorInstructions(input.instructions, input.title.trim() || "This step") : undefined;
   const task: LoopTask = {
     id: newId("task"),
     planId: plan.id,
@@ -354,6 +377,8 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     sourceId: input.sourceId ?? null,
     // Absent when unsized, so older readers and saved tasks look the same.
     ...(size ? { size } : {}),
+    // Absent on an agent's step, likewise.
+    ...(instructions ? { owner: "operator" as const, instructions } : {}),
     createdAt: stamp,
     updatedAt: stamp
   };
@@ -542,10 +567,18 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
   return null;
 }
 
-/** The first task of one plan that may start now: ready, with criteria, all dependencies done or skipped. */
+/**
+ * The first task of one plan a worker may start now: an agent's, ready, with
+ * criteria, all dependencies done or skipped. An operator step is never one;
+ * every step after an operator step still to do waits for it.
+ */
 export function nextReadyTaskIn(project: LoopProject, planId: string): LoopTask | null {
   const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
   for (const task of tasks) {
+    if (isOperatorTask(task)) {
+      if (operatorStepOpen(task)) return null;
+      continue;
+    }
     if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
     const blocked = task.dependsOn.some((dep) => {
@@ -555,6 +588,37 @@ export function nextReadyTaskIn(project: LoopProject, planId: string): LoopTask 
     if (!blocked) return task;
   }
   return null;
+}
+
+/** An operator step still to do: not done, not set aside, not withdrawn. Steps after it wait. */
+function operatorStepOpen(task: LoopTask): boolean {
+  return task.status !== "done" && task.status !== "skipped" && !task.withdrawn;
+}
+
+/**
+ * The operator steps whose turn has come: in an approved plan, still to do,
+ * every dependency and every earlier step of the plan done (merged) or set
+ * aside. These are the ones the Focus Board shows as the operator's.
+ */
+export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: LoopTask }[] {
+  const due: { plan: LoopPlan; task: LoopTask }[] = [];
+  for (const plan of project.plans.filter((item) => item.status === "approved")) {
+    const tasks = project.tasks.filter((task) => task.planId === plan.id).sort((a, b) => a.order - b.order);
+    const finished = (task: LoopTask | undefined) => isSettled(task) || task?.status === "skipped" || task?.withdrawn === true;
+    tasks.forEach((task, index) => {
+      if (!isOperatorTask(task) || task.status !== "ready" || task.withdrawn) return;
+      if (!tasks.slice(0, index).every(finished)) return;
+      if (!task.dependsOn.every((dep) => finished(tasks.find((item) => item.id === dep)))) return;
+      due.push({ plan, task });
+    });
+  }
+  return due;
+}
+
+/** What the project waits on when an operator step is all that's in the way, said plainly; else null. */
+export function operatorWaitReason(project: LoopProject): string | null {
+  const [first] = operatorStepsDue(project);
+  return first ? `waiting for your step "${first.task.title}" (on the Focus Board)` : null;
 }
 
 /** Marks a plan done once every task in it is done or skipped. */

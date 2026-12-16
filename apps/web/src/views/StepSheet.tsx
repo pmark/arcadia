@@ -230,8 +230,13 @@ function Instruction({
         )}
       </button>
       <div className="instruction-body stack" style={{ gap: "var(--space-gap-tight)" }}>
-        <p className="instruction-text">{line.text}</p>
+        <p className="instruction-text">
+          {line.text}
+          {line.minutes ? <span className="t-small"> (about {line.minutes} min)</span> : null}
+        </p>
         {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
+        {!checked && line.check && <p className="t-small">It worked if: {line.check}</p>}
+        {!checked && line.undo && <p className="t-small">To undo: {line.undo}</p>}
         {!checked && line.link && host && (
           <a className="btn instruction-link" href={line.link} target="_blank" rel="noreferrer">
             Open {host}

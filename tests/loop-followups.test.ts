@@ -247,16 +247,15 @@ actions:
     const report = api.importGovernedPlan("ppn", "docs/plans/billing-v1.md", { module: "Billing" });
     expect(report.created).toBe(true);
     expect(report.plan).toMatchObject({ title: "Invoices go out on time", status: "draft", moduleId: "billing", source: { kind: "governed-plan", slug: "billing-v1", path: "docs/plans/billing-v1.md" } });
-    expect(report.skipped).toEqual([
-      { id: "approve-pricing", reason: "the operator owns it" },
-      { id: "launch", reason: "depends on approve-pricing, which the loop does not run" }
-    ]);
+    // The operator's Action comes in as their step, so the agent step after it is kept too.
+    expect(report.skipped).toEqual([]);
     const tasks = api.getProject("ppn").tasks;
     const byId = Object.fromEntries(tasks.map((task) => [task.sourceId, task]));
     expect(byId.schema.status).toBe("done");
     expect(byId.export).toMatchObject({ status: "ready", persona: "ellis", acceptance: ["CSV downloads", "Totals match the ledger"], dependsOn: [byId.schema.id] });
     expect(byId["review-export"]).toMatchObject({ persona: "sage", dependsOn: [byId.export.id] });
-    expect(byId.launch.status).toBe("skipped");
+    expect(byId["approve-pricing"]).toMatchObject({ owner: "operator", status: "ready", instructions: [{ text: "Approve pricing.", check: "Pricing approved" }] });
+    expect(byId.launch).toMatchObject({ status: "ready", dependsOn: [byId["approve-pricing"].id] });
   });
 
   it("refreshes on re-import without duplicating or touching started work", () => {
@@ -289,7 +288,7 @@ actions:
     expect(api.getProject("ppn").plans[0].status).toBe("draft");
   });
 
-  it("sets aside a task whose Action became operator-owned or was removed, and keeps an operator skip", async () => {
+  it("makes a task whose Action became operator-owned the operator's step, and keeps an operator skip", async () => {
     const { api, repo } = setup();
     const file = path.join(repo, "billing-v1.md");
     writeFileSync(file, PLAN);
@@ -301,9 +300,10 @@ actions:
     writeFileSync(file, edited);
     const report = api.importGovernedPlan("ppn", file);
     const byId = Object.fromEntries(api.getProject("ppn").tasks.map((task) => [task.sourceId, task]));
-    expect(byId.export.status).toBe("skipped");
+    expect(byId.export).toMatchObject({ status: "ready", owner: "operator" });
     expect(byId["review-export"].status).toBe("skipped");
-    expect(report.skipped.map((item) => item.id)).toContain("export");
+    expect(report.updated).toContain("export");
+    expect(report.skipped).toEqual([]);
   });
 
 

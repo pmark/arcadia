@@ -27,6 +27,9 @@ import {
   planQueue,
   settlePlanIfComplete,
   taskSize,
+  isOperatorTask,
+  operatorStepsDue,
+  operatorWaitReason,
   type NewProjectInput,
   type PlanDraftInput,
   type PlanRevisionInput,
@@ -64,6 +67,7 @@ import {
   type PrReader
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
+import { syncOperatorSteps } from "./operatorSteps.js";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
@@ -874,7 +878,69 @@ export class LoopApi {
 
   board(): BoardView {
     this.wakeBoard();
+    this.syncOperatorSteps();
     return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
+  syncOperatorSteps(): { added: string[]; closed: string[] } {
+    return syncOperatorSteps(this.store.stateDir, this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug)), this.clock());
+  }
+
+  /**
+   * The operator marks their own plan step done, or takes it back to not done.
+   * The only way an operator step becomes done: no worker, tick or import does it.
+   * Done lets the agent steps after it start.
+   */
+  markOperatorStep(slug: string, taskId: string, done: boolean): LoopTask {
+    const task = this.setOperatorTask(slug, taskId, done);
+    // The board follows: a done step shows done there too.
+    this.syncOperatorSteps();
+    if (!done) this.reopenOperatorBoardStep(taskId);
+    return task;
+  }
+
+  /** The plan step behind a board step the operator marked, when it is still in its plan; else null. */
+  private operatorTaskOf(step: BoardStep): LoopTask | null {
+    if (!step.planTask) return null;
+    const task = this.store.readProject(step.project)?.tasks.find((item) => item.id === step.planTask);
+    return task && isOperatorTask(task) && !task.withdrawn ? task : null;
+  }
+
+  private setOperatorTask(slug: string, taskId: string, done: boolean): LoopTask {
+    const at = this.clock();
+    return this.mutate(slug, (project) => {
+      const task = requireTask(project, taskId);
+      if (!isOperatorTask(task)) throw new Error(`"${task.title}" is an agent's step; it finishes when its worker does.`);
+      const plan = requirePlan(project, task.planId);
+      if (done) {
+        if (task.withdrawn) throw new Error(`"${task.title}" was taken out of its plan.`);
+        if (task.status === "done") return task;
+        if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}; only a step still to do can be marked done.`);
+        task.status = "done";
+        task.updatedAt = at.toISOString();
+        settlePlanIfComplete(project, task.planId, at);
+      } else {
+        if (task.status !== "done") return task;
+        if (plan.status === "done") throw new Error(`"${plan.title}" is done; its steps can't be reopened.`);
+        const later = project.tasks.find((other) => other.planId === task.planId && other.order > task.order && (other.status === "running" || other.status === "needs-you" || other.status === "done"));
+        if (later) throw new Error(`"${later.title}", after this step, has already started; it can't be taken back now.`);
+        task.status = "ready";
+        task.updatedAt = at.toISOString();
+      }
+      return task;
+    });
+  }
+
+  /** The board step of a plan operator step taken back to not done, reopened. */
+  private reopenOperatorBoardStep(taskId: string): void {
+    const board = readBoard(this.store.stateDir);
+    const step = board?.steps.find((item) => item.planTask === taskId);
+    if (!board || !step || !step.doneAt) return;
+    step.doneAt = null;
+    step.doneBy = null;
+    board.updatedAt = this.clock().toISOString();
+    writeBoard(this.store.stateDir, board);
   }
 
   /** A board step's task, when it was launched. */
@@ -994,6 +1060,18 @@ export class LoopApi {
     } else if (patch.park === null) {
       bringBack(step);
     }
+    // A plan's operator step: the operator's mark moves the plan step first, so a refusal leaves the board as it was.
+    const planTask = this.operatorTaskOf(step);
+    if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done);
+    if (planTask && patch.letGo && planTask.status === "ready") {
+      // Letting it go sets it aside in its plan, so the agent steps after it move on without it.
+      this.mutate(step.project, (project) => {
+        const task = requireTask(project, planTask.id);
+        task.status = "skipped";
+        task.updatedAt = at;
+        settlePlanIfComplete(project, task.planId, this.clock());
+      });
+    }
     if (patch.letGo) {
       if (this.boardStepDone(step)) throw new Error(`${step.code} is already done; there's nothing to let go.`);
       const status = this.boardTaskOf(step)?.status;
@@ -1022,6 +1100,8 @@ export class LoopApi {
     }
     board!.updatedAt = at;
     writeBoard(this.store.stateDir, board!);
+    // A plan operator step done (or let go) can bring the plan's next one onto the board.
+    if (planTask) this.syncOperatorSteps();
     return step;
   }
 
@@ -1200,7 +1280,11 @@ export class LoopApi {
       const plan = before.status === "approved" ? before : this.setPlanStatus(slug, planId, "approved");
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
-      if (!next) return { plan, launch: null, note: nothingToStart(project, planId) };
+      if (!next) {
+        // An operator step first in line goes on the Focus Board now, not at the next tick.
+        this.syncOperatorSteps();
+        return { plan, launch: null, note: nothingToStart(project, planId) };
+      }
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = { ...deps, store: this.store, env: this.env, now: this.clock };
       const inTheWay = planInTheWay(project, plan);
@@ -1250,7 +1334,7 @@ export class LoopApi {
       openProposals: project.proposals.filter((proposal) => proposal.status === "exploring").length,
       openCards: cards.filter((card) => card.project === project.slug && isOpen(card)).length,
       next: next ? { planId: next.plan.id, taskId: next.task.id, title: next.task.title, persona: next.task.persona } : null,
-      blockedBy: cap.ok ? (next ? null : heldReason(project) ?? "no ready task in an approved plan") : cap.reason
+      blockedBy: cap.ok ? (next ? null : heldReason(project) ?? operatorWaitReason(project) ?? "no ready task in an approved plan") : cap.reason
     };
   }
 }
@@ -1281,6 +1365,8 @@ function nothingToStart(project: LoopProject, planId: string): string {
   if (tasks.some((task) => task.status === "running")) return "A step is already running. The next one starts when it ends.";
   if (tasks.some((task) => task.status === "needs-you")) return "A step is waiting on you. Answer its card and the plan goes on.";
   if (tasks.some((task) => task.status === "failed")) return "A step failed. Open it to start it again or skip it.";
+  const yours = operatorStepsDue(project).find((due) => due.plan.id === planId);
+  if (yours) return `Your step "${yours.task.title}" is next. It's on the Focus Board; the agents' steps after it start once you mark it done.`;
   return "No step is ready to start yet.";
 }
 
