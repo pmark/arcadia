@@ -26,10 +26,10 @@
  * Merging (base revision B, head H):
  * - add: always applies; the new item's id comes from the request id, so a
  *   replay names the same item.
- * - edit: per field. A field nobody changed after B takes the new value (and
- *   clears that field's conflicts: its author saw them). A field someone else
- *   changed after B keeps its current value and preserves the new one as a
- *   conflict on the item, attributed. Equal values are no change.
+ * - edit: per field. A field nobody changed after B takes the new value and
+ *   clears its conflicts if the author saw them all. A new write that would
+ *   clear an unseen conflict is refused. A field someone else changed after B
+ *   keeps its value and preserves the new one as an attributed conflict.
  * - remove: refused as stale when anyone changed the item after B.
  * - title: the Design's title, merged like a field.
  * A request whose ops change nothing records no revision (coalesced).
@@ -325,8 +325,14 @@ function cloneState(state: DraftState): DraftState {
  * a clone, so a refusal changes nothing. Stored changes were accepted against
  * exactly this state, so replaying them never throws.
  */
-function applyChange(state: DraftState, change: Omit<DraftChange, "at">): ApplyResult {
+function applyChange(state: DraftState, change: Omit<DraftChange, "at">, isNewSubmit = false): ApplyResult {
   const { baseRevision: base, by, revision } = change;
+  // Older changes may have cleared an unseen conflict. Replay those as recorded.
+  const checkConflicts = (conflicts: DraftConflict[] | undefined, field: DraftConflict["field"]) => {
+    if (isNewSubmit && conflicts?.some((c) => c.field === field && c.revision > base && c.revision < revision)) {
+      throw new DraftRefusal("stale", `A newer proposal for ${field} arrived after revision ${base}. Review the draft before choosing again.`);
+    }
+  };
   const result: ApplyResult = { itemIds: [], conflicts: [], changed: false };
   change.ops.forEach((op, index) => {
     if (op.op === "title") {
@@ -336,6 +342,7 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">): ApplyR
         state.titleConflicts.push({ field: "title", value: op.text, by, revision });
         result.conflicts.push({ itemId: null, field: "title", kept: state.title, preserved: op.text });
       } else {
+        checkConflicts(state.titleConflicts, "title");
         state.title = op.text;
         state.titleRevision = revision;
         state.titleConflicts = [];
@@ -387,6 +394,7 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">): ApplyR
         (item.conflicts ??= []).push({ field, value, by, revision });
         result.conflicts.push({ itemId: item.id, field, kept: item.removed ? "(removed)" : item[field] ?? "", preserved: value });
       } else {
+        checkConflicts(item.conflicts, field);
         item[field] = value;
         item.fieldRevisions[field] = revision;
         if (item.conflicts) {
@@ -657,7 +665,7 @@ export class ProjectDrafts {
       if (base > state.revision) throw new DraftRefusal("stale", `baseRevision ${base} is ahead of the draft's head ${state.revision}; read the draft again.`);
       const revision = state.revision + 1;
       const next = cloneState(state);
-      const applied = applyChange(next, { revision, requestId: raw.requestId, baseRevision: base, by, ops });
+      const applied = applyChange(next, { revision, requestId: raw.requestId, baseRevision: base, by, ops }, true);
       const liveCount = [...next.items.values()].filter((item) => !item.removed).length;
       if (liveCount > MAX_LIVE_ITEMS) throw new DraftRefusal("invalid", `A draft holds at most ${MAX_LIVE_ITEMS} items; remove some first.`);
       let result: DraftReceipt;
