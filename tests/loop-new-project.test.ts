@@ -136,10 +136,10 @@ describe("new project: making it", () => {
   });
 
   it("adds it to the workspace database when there is one, once, with no work queued", async () => {
-    const { root, state } = setup();
+    const { root } = setup();
     const workspace = temp("loop-new-ws-db-");
     initWorkspace(workspace);
-    const loop = new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: workspace });
+    const loop = new LoopApi(path.join(workspace, "loop"), { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: workspace });
     const folder = path.join(root, "kite-club");
     mkdirSync(folder);
     const report = await loop.createProjectFromFolder({ ...base, path: folder });
@@ -161,6 +161,16 @@ describe("new project: making it", () => {
     const doc = parseDoc("PROJECT.md", path.join(folder, "PROJECT.md"), readFileSync(path.join(folder, "PROJECT.md"), "utf8"));
     expect(doc.errors).toEqual([]);
     expect(doc.doc).toMatchObject({ type: "project", slug: "kite-club", name: "Kite Club", activePlan: null });
+  });
+
+  it("never adds to a workspace from a loop state that isn't its own, as in a test or an experiment", async () => {
+    const { root, state } = setup();
+    const workspace = temp("loop-new-ws-db-");
+    initWorkspace(workspace);
+    const folder = path.join(root, "kite-club");
+    mkdirSync(folder);
+    await new LoopApi(state, { ARCADIA_PROJECTS_ROOT: root, ARCADIA_WORKSPACE: workspace }).createProjectFromFolder({ ...base, path: folder });
+    expect(withDatabase(workspace, (db) => listProjects(db))).toEqual([]);
   });
 
   it("makes a new folder when asked, and leaves git alone when told to", async () => {
