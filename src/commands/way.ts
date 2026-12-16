@@ -5,7 +5,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withDatabase } from "../db/connection.js";
 import type { WayDriftReport, WayStatus } from "../projects/wayDrift.js";
 import { allWayProjects, loopStateDirFor, wayReport } from "../loop/way.js";
-import { runWayPropagation, type CommandRunner, type WayPropagationSummary } from "../projects/wayPropagate.js";
+import { runWayPropagation, type CommandRunner, type WayPropagationResult, type WayPropagationSummary } from "../projects/wayPropagate.js";
 import { readWaySync, recordWaySync, unmergedWay, wayFingerprint, waySyncKey, wayUpdateDue, withWaySyncLock } from "../loop/waySync.js";
 import { arcadiaRepoRoot } from "../projects/contextSetup.js";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
@@ -135,6 +135,9 @@ function propagate(options: WayPropagateOptions, workspacePath: string): Command
   const fingerprint = wayFingerprint();
   const gitEnv = options.dryRun ? undefined : agentIdentityEnvironment(resolveAgentIdentity(options.agent!, options.tier!, "builder"));
   const known = readWaySync(stateDir).projects;
+  const keep = (results: WayPropagationResult[]): void => {
+    if (!options.dryRun && !options.learningOnly) recordWaySync(stateDir, results, { fingerprint, now, unattended: options.ifDue === true });
+  };
   // The same projects `arcadia way` lists, so every stale one it shows can be brought current.
   const projects = allWayProjects({ workspace: workspacePath, stateDir })
     .filter((ref) => !options.ifDue || (ref.repoPath !== null && wayUpdateDue(known[waySyncKey(ref.repoPath)], fingerprint, now)));
@@ -153,12 +156,12 @@ function propagate(options: WayPropagateOptions, workspacePath: string): Command
       if (result.status === "conflict") entries.push({ projectName: ref.projectName, detail: `Not added to the workspace: ${result.reason}.` });
     }
     return {
-      summary: runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv, runCommand: options.runCommand, discardCandidates: options.ifDue }),
+      summary: runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv, runCommand: options.runCommand, discardCandidates: options.ifDue, onResult: (result) => keep([result]) }),
       workspaceEntries: entries
     };
   });
 
-  if (!options.dryRun && !options.learningOnly) recordWaySync(stateDir, summary.results, { fingerprint, now, unattended: options.ifDue === true });
+  keep([]);
 
   return createSuccess({
     command: "way.propagate",

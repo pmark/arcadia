@@ -92,7 +92,7 @@ export interface PrFlowOptions {
    */
   autoMerge?: boolean;
   /** Projects whose Arcadia Way updates aren't getting through, one line each (src/loop/way.ts wayReport). */
-  wayProblems?: () => { slug: string; line: string }[];
+  wayProblems?: () => { slug: string | null; line: string }[];
   /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
   /**

@@ -90,6 +90,8 @@ export interface RunWayPropagationOptions {
   runCommand?: CommandRunner;
   /** Remove each candidate worktree when done, whatever happened: Arcadia's own runs repeat, and the work can always be made again. */
   discardCandidates?: boolean;
+  /** Told of each project as it finishes, so a run cut short keeps what it already did. */
+  onResult?: (result: WayPropagationResult) => void;
 }
 
 /** Every propagation branch starts with this, so an update already open is found again. */
@@ -113,10 +115,12 @@ export function runWayPropagation(options: RunWayPropagationOptions): WayPropaga
     // The list's own slug (an engine Project's wins over the loop's), else the engine's lookup.
     const row = getProject(options.db, project.id);
     const slug = project.slug ?? row?.slug ?? null;
-    return propagateOneProject(
+    const result = propagateOneProject(
       { id: project.id, name: project.name, repositoryPath: project.repositoryPath, slug, goal: project.goal ?? row?.goal ?? row?.mission ?? null, nameTaken: project.nameTaken },
       { dryRun, learningOnly: options.learningOnly === true, now, branchName: options.branchName, candidateDirectory: options.candidateDirectory, runCommand, arcadiaRoot, discardCandidates: options.discardCandidates === true }
     );
+    options.onResult?.(result);
+    return result;
   });
 
   const counts = Object.fromEntries(WAY_PROPAGATION_STATUSES.map((status) => [status, 0])) as Record<

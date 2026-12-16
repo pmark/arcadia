@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # arcadia-app: run and look after the operator app installed by install.sh.
 #
-#   arcadia-app serve     what the background service runs: update, then serve
+#   arcadia-app serve     what the background service runs: update, then serve,
+#                         and again whenever the app asks for a newer version
 #   arcadia-app restart   restart the service (it updates itself on the way up)
 #   arcadia-app status    is it running, and where
 #   arcadia-app logs      follow its log
@@ -99,8 +100,33 @@ ensure_built() {
   [ -f "$repo/apps/web/dist/index.html" ] || build_all "" || say "The web app isn't built and the build failed."
 }
 
+# The exit code the app uses to ask for an update (apps/web/server/selfRestart.ts RESTART_EXIT_CODE).
+APP_UPDATE_EXIT=75
+
+# Serves until the app stops. While updates are on, the app watches its channel
+# and exits with APP_UPDATE_EXIT once a newer version is out and nothing is
+# running. This process stays, so the workers it started live on; it updates,
+# then hands over to the new version of this script, which starts the app.
 serve() {
+  local child code=0 started
   update || say "Update step failed; serving the current version."
+  started="$(date +%s)"
+  ( serve_once ) &
+  child=$!
+  trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT
+  wait "$child" || code=$?
+  # A signal ends the wait early: wait again for the app itself to stop.
+  while kill -0 "$child" 2>/dev/null; do code=0; wait "$child" || code=$?; done
+  trap - TERM INT
+  [ "$code" = "$APP_UPDATE_EXIT" ] || return "$code"
+  # Never spin: an update that didn't take would otherwise restart the app at once, over and over.
+  [ $(($(date +%s) - started)) -ge "${ARCADIA_APP_MIN_RUN:-60}" ] || sleep "${ARCADIA_APP_MIN_RUN:-60}"
+  update || say "Update step failed; serving the current version."
+  exec /bin/bash "$repo/scripts/pilot/arcadia-app.sh" serve
+}
+
+serve_once() {
+  trap - TERM INT
   load_env
   cd "$repo"
   # app.env can turn the app off with ARCADIA_OPERATOR_APP=0; 'loop serve' then refuses.
@@ -108,6 +134,10 @@ serve() {
   local args=(loop serve --port "${ARCADIA_PORT:-3031}")
   local host
   for host in ${ARCADIA_ALLOW_HOSTS:-}; do args+=(--allow-host "$host"); done
+  if [ "${ARCADIA_AUTO_UPDATE:-1}" != 0 ]; then
+    export ARCADIA_APP_CHANNEL="${ARCADIA_CHANNEL:-beta}"
+    export ARCADIA_APP_BAD_UPDATE="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
+  fi
   say "Starting: arcadia ${args[*]}"
   exec mise exec -- pnpm --silent arcadia "${args[@]}"
 }

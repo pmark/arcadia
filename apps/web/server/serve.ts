@@ -36,6 +36,7 @@ import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 import type { WayStatus } from "../../../src/projects/wayDrift.ts";
 import { runGit, syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
+import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdate.ts";
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import { visitsPath } from "./visits.ts";
@@ -166,9 +167,10 @@ const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
 /** The Projects whose Way updates aren't getting through, from the same report Settings shows. */
-function wayProblems(api: unknown): { slug: string; line: string }[] {
+function wayProblems(api: unknown): { slug: string | null; line: string }[] {
   const status = (api as { wayStatus?: () => WayStatus }).wayStatus?.();
-  return (status?.projects ?? []).flatMap((p) => (p.updateProblem ? [{ slug: p.projectId, line: p.updateProblem }] : []));
+  const held = status?.automatic?.problem;
+  return [...(held ? [{ slug: null, line: `Arcadia Way updates are held for every project: ${held}` }] : []), ...(status?.projects ?? []).flatMap((p) => (p.updateProblem ? [{ slug: p.projectId, line: p.updateProblem }] : []))];
 }
 
 export function operatorAppEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -269,6 +271,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           log
         })
       : undefined;
+  // An installed app follows its release channel instead; arcadia-app.sh does the pull, build and start.
+  const started = !selfRestart && env[CHANNEL_ENV] ? await runGit(["rev-parse", "HEAD"], appRoot) : null;
+  const channelUpdate = started?.ok
+    ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
+    : undefined;
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -314,12 +321,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab, drafts }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, drafts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  server.once("close", () => channelUpdate?.stop());
   closeForRestart = () => {
     server.close();
     // Open event streams keep close() waiting; the supervisor starts the new app either way.
