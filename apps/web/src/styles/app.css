@@ -4880,8 +4880,8 @@ button.crew-persona {
 }
 .tmsg-pill {
   margin: 0;
-  padding: var(--space-gap-tight) var(--space-inset-control);
-  border-radius: var(--radius-round);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-control);
   background: var(--color-surface-sunken);
   color: var(--color-ink-secondary);
 }
