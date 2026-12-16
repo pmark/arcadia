@@ -90,7 +90,7 @@ import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFileP
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
 import { checkPlaceLinks } from "./places.js";
-import { wayReport } from "./way.js";
+import { loopStateDirFor, wayReport } from "./way.js";
 import type { WayStatus } from "../projects/wayDrift.js";
 import { ensureWorkspaceProject, type WorkspaceRegistration } from "../projects/registerProject.js";
 import { withDatabase } from "../db/connection.js";
@@ -780,7 +780,9 @@ export class LoopApi {
   /** Puts a new Project in the workspace database, when this host has one (src/projects/registerProject.ts). */
   addWorkspaceProject(entry: { slug: string; title: string; repoPath: string; goal: string }): WorkspaceRegistration | null {
     const workspace = this.workspacePath();
-    if (!workspace || !existsSync(getWorkspacePaths(workspace).databaseFile)) return null;
+    // Only for the workspace's own loop: a test or experiment on a throwaway state must never add to the real workspace.
+    if (!workspace || path.resolve(this.store.stateDir) !== path.resolve(loopStateDirFor(workspace, this.env))) return null;
+    if (!existsSync(getWorkspacePaths(workspace).databaseFile)) return null;
     return withDatabase(workspace, (db) => ensureWorkspaceProject(db, { slug: entry.slug, name: entry.title, repoPath: entry.repoPath, goal: entry.goal }));
   }
 
