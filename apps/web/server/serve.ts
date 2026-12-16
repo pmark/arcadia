@@ -90,7 +90,7 @@ export interface LaunchDeps {
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
   /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
-  returnPing?: (pings: ReturnPing[]) => Promise<void> | void;
+  returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
 }
 
 /** Turns on the PR flow: a sweep of every open pull request, the app's merge button, and (with a ping) escalating Discord pings. */

@@ -758,7 +758,8 @@ function returnPinger(loopApi: LoopApi): NonNullable<TickDeps["returnPing"]> {
       log: (line) => process.stderr.write(`${line}\n`),
       roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
     });
-    if (send) await send(pings);
+    // Nothing switched on now: every ping is kept for a later try.
+    return send ? send(pings) : pings;
   };
 }
 

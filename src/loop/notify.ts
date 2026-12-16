@@ -147,29 +147,35 @@ export function anyDigestOn(config: LoopConfig): boolean {
 /**
  * Sends each back-burner return's one ping (returns.ts) through the same
  * backends as the digest, honouring each project's push choice. Undefined
- * when nothing is switched on. Throws the first failure after trying them all.
+ * when nothing is switched on. Returns the pings that reached no backend
+ * (the project's pings are off, or every send failed), to be tried again.
  */
-export function loopReturnPinger(config: LoopConfig, options: LoopNotifierOptions): ((pings: ReturnPing[]) => Promise<void>) | undefined {
+export function loopReturnPinger(config: LoopConfig, options: LoopNotifierOptions): ((pings: ReturnPing[]) => Promise<ReturnPing[]>) | undefined {
   const backends = digestBackends(config, options);
   if (!backends.length) return undefined;
   return async (pings) => {
-    const failures: unknown[] = [];
+    const unsent: ReturnPing[] = [];
     for (const ping of pings) {
       const choice = options.roomPush?.(ping.project);
       const route = options.roomPush ? backends.filter((backend) => pushAllows(choice, backend.name)) : backends;
       if (!route.length) {
-        options.log?.(`Return ping in ${ping.project}: its pings are off; nothing sent`);
+        options.log?.(`Return ping in ${ping.project}: its pings are off; nothing sent, kept for a later try`);
+        unsent.push(ping);
         continue;
       }
-      try {
-        const sent = await sendToAll(route, { message: ping.message, link: ping.link, kind: ping.kind });
-        options.log?.(`Return ping "${ping.message}" sent through ${sent.join(", ") || "nothing"}`);
-      } catch (error) {
-        options.log?.(`Return ping "${ping.message}": ${error instanceof Error ? error.message : String(error)}`);
-        failures.push(error);
+      // Reaching one backend tells the operator; a ping is kept for another try only when none took it.
+      const sent: string[] = [];
+      for (const backend of route) {
+        try {
+          sent.push(...(await sendToAll([backend], { message: ping.message, link: ping.link, kind: ping.kind })));
+        } catch (error) {
+          options.log?.(`Return ping "${ping.message}": ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
+      if (sent.length) options.log?.(`Return ping "${ping.message}" sent through ${sent.join(", ")}`);
+      else unsent.push(ping);
     }
-    if (failures.length) throw failures[0];
+    return unsent;
   };
 }
 

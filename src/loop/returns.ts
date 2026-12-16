@@ -4,12 +4,14 @@
  * (and the app's worker watch) wakes whatever's time came, then takes one
  * ping for each return.
  *
- * One ping per return, never a second: a return's ping is marked taken
+ * One ping per return, never a second: a return's ping is claimed
  * (cameBack.pingedAt) in the same write that hands it out, under the tick
- * lock, before it is sent. Parking it again clears cameBack, so the next
- * return is a new one with its own ping. A return nobody could be told about
- * within RETURN_PING_HOURS (every channel off) is left unpinged rather than
- * pinged late.
+ * lock, before it is sent, so no other tick sends it too. A ping that didn't
+ * reach the operator (the project's pings are off, or every send failed) is
+ * released after the send (releaseReturnPings), so a later tick tries again.
+ * Parking it again clears cameBack, so the next return is a new one with its
+ * own ping. A return nobody could be told about within RETURN_PING_HOURS is
+ * left unpinged rather than pinged late.
  */
 import { wakeParked, type BoardCameBack } from "./backBurner.js";
 import { readBoard, writeBoard, type BoardStep } from "./board.js";
@@ -26,6 +28,8 @@ export interface ReturnPing {
   /** The plan's sheet or the step on the Focus Board, in the operator app; null without an app URL. */
   link: string | null;
   kind: "attention";
+  /** What came back, and when its ping was claimed: lets an undelivered ping be released. */
+  ref: { plan: string; claimedAt: string } | { step: string; claimedAt: string };
 }
 
 /** Whether a board step counts as done for the back burner, and whether its task is at work or waiting on the operator. */
@@ -116,7 +120,8 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
           project: slug,
           message: `Back from the back burner in ${project.title}: "${clip(plan.title)}". ${plan.cameBack.why} (${clock(plan.cameBack.at, project.settings.timeZone)})`,
           link: planLink(appUrl, slug, plan.id),
-          kind: "attention"
+          kind: "attention",
+          ref: { plan: plan.id, claimedAt: at }
         });
       }
     }, now);
@@ -131,13 +136,50 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
         project: step.project,
         message: `Back from the back burner in ${title}: "${clip(step.title)}". ${step.cameBack!.why} (${clock(step.cameBack!.at, zoneOf(step.project))})`,
         link: stepLink(appUrl, step.code),
-        kind: "attention"
+        kind: "attention",
+        ref: { step: step.code, claimedAt: at }
       });
     }
     board.updatedAt = at;
     writeBoard(store.stateDir, board);
   }
   return pings;
+}
+
+/**
+ * Releases the claim of each ping that never reached the operator, so the
+ * next tick takes it again. Only a claim still as taken is released: a return
+ * parked again (or claimed anew) since is left alone.
+ */
+export function releaseReturnPings(store: LoopStore, pings: ReturnPing[], now: Date): void {
+  const plans = new Map<string, ReturnPing[]>();
+  for (const ping of pings) if ("plan" in ping.ref) plans.set(ping.project, [...(plans.get(ping.project) ?? []), ping]);
+  for (const [slug, mine] of plans) {
+    if (!store.readProject(slug)) continue;
+    store.updateProject(slug, (project: LoopProject) => {
+      for (const ping of mine) {
+        const ref = ping.ref as { plan: string; claimedAt: string };
+        const back = project.plans.find((plan) => plan.id === ref.plan)?.cameBack;
+        if (back?.pingedAt === ref.claimedAt) delete back.pingedAt;
+      }
+    }, now);
+  }
+  const steps = pings.flatMap((ping) => ("step" in ping.ref ? [ping.ref] : []));
+  if (!steps.length) return;
+  const board = readBoard(store.stateDir);
+  if (!board) return;
+  let changed = false;
+  for (const ref of steps) {
+    const back = board.steps.find((step) => step.code === ref.step)?.cameBack;
+    if (back?.pingedAt === ref.claimedAt) {
+      delete back.pingedAt;
+      changed = true;
+    }
+  }
+  if (changed) {
+    board.updatedAt = now.toISOString();
+    writeBoard(store.stateDir, board);
+  }
 }
 
 /** One line, at most 120 characters. */

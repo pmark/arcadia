@@ -7,7 +7,8 @@ import { readBoard } from "../src/loop/board.js";
 import { nextReadyTask, planQueue } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import { parsePlanWakeArg, zonedInstant } from "../src/loop/planBurner.js";
-import type { ReturnPing } from "../src/loop/returns.js";
+import { loopReturnPinger } from "../src/loop/notify.js";
+import { releaseReturnPings, type ReturnPing } from "../src/loop/returns.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -214,7 +215,8 @@ describe("waking and the one ping", () => {
         project: "ppn",
         message: 'Back from the back burner in PPN: "Queued". Its time came. (10:05 AM PST)',
         link: `${APP}/#/p/ppn/plan/${queued.plan.id}`,
-        kind: "attention"
+        kind: "attention",
+        ref: { plan: queued.plan.id, claimedAt: "2026-12-16T18:05:00.000Z" }
       }
     ]);
     expect(planOf(api, queued.plan.id).cameBack?.pingedAt).toBe("2026-12-16T18:05:00.000Z");
@@ -255,7 +257,7 @@ describe("waking and the one ping", () => {
     expect(api.board().steps.find((s) => s.code === "P-1")?.parked).toBeUndefined();
     await tick();
     await tick();
-    expect(pings).toEqual([{ project: "ppn", message: 'Back from the back burner in PPN: "Pick icons". Its date came. (12:00 AM PST)', link: `${APP}/#/board/P-1`, kind: "attention" }]);
+    expect(pings).toEqual([{ project: "ppn", message: 'Back from the back burner in PPN: "Pick icons". Its date came. (12:00 AM PST)', link: `${APP}/#/board/P-1`, kind: "attention", ref: { step: "P-1", claimedAt: "2026-12-17T08:00:00.000Z" } }]);
     expect(readBoard(api.store.stateDir)?.steps.find((s) => s.code === "P-1")?.cameBack?.pingedAt).toBe("2026-12-17T08:00:00.000Z");
   });
 
@@ -284,6 +286,87 @@ describe("waking and the one ping", () => {
     await api.tick({ ...deps, returnPing: async (p: ReturnPing[]) => void sent.push(...p) });
     expect(sent).toHaveLength(2);
     expect(pings).toHaveLength(0);
+  });
+});
+
+describe("a ping that never reached the operator", () => {
+  it("a send that throws leaves the return unpinged, and the next tick sends it once", async () => {
+    const { api, tick, at, pings } = setup();
+    const queued = plan(api, "Queued", "draft");
+    api.parkPlan("ppn", queued.plan.id, { wake: { kind: "date", on: "2026-12-16T10:05" } });
+    at("2026-12-16T18:05:00Z");
+    let tries = 0;
+    await tick({ returnPing: async () => { tries++; throw new Error("ntfy down"); } });
+    expect(tries).toBe(1);
+    expect(planOf(api, queued.plan.id).cameBack?.pingedAt).toBeUndefined();
+    at("2026-12-16T18:10:00Z");
+    await tick();
+    await tick();
+    expect(pings.map((p) => p.link)).toEqual([`${APP}/#/p/ppn/plan/${queued.plan.id}`]);
+    expect(planOf(api, queued.plan.id).cameBack?.pingedAt).toBe("2026-12-16T18:10:00.000Z");
+  });
+
+  it("a ping handed back as unsent (its project's pings off) is kept and tried again; the sent one is not", async () => {
+    const { api, tick, at, pings } = setup();
+    const one = plan(api, "One", "draft");
+    const two = plan(api, "Two", "draft");
+    api.parkPlan("ppn", one.plan.id, { wake: { kind: "date", on: "2026-12-16T11:00" } });
+    api.parkPlan("ppn", two.plan.id, { wake: { kind: "date", on: "2026-12-16T11:00" } });
+    at("2026-12-16T19:00:00Z");
+    const first: ReturnPing[] = [];
+    await tick({ returnPing: async (p: ReturnPing[]) => { first.push(p[0]); return p.slice(1); } });
+    expect(first.map((p) => p.ref)).toEqual([{ plan: one.plan.id, claimedAt: "2026-12-16T19:00:00.000Z" }]);
+    expect(planOf(api, one.plan.id).cameBack?.pingedAt).toBe("2026-12-16T19:00:00.000Z");
+    expect(planOf(api, two.plan.id).cameBack?.pingedAt).toBeUndefined();
+    await tick();
+    expect(pings.map((p) => p.link)).toEqual([`${APP}/#/p/ppn/plan/${two.plan.id}`]);
+  });
+
+  it("a Focus Board step's failed ping is retried too", async () => {
+    const { api, tick, at, pings } = setup();
+    api.importBoard({
+      title: "Focus Board",
+      projects: [{ slug: "ppn", title: "PPN", goal: "Ship it.", stand: [] }],
+      steps: [{ code: "P-1", project: "ppn", group: "Later", kind: "you", title: "Pick icons", detail: "Choose." }]
+    });
+    api.markBoardStep("P-1", { park: { wake: { kind: "date", on: "2026-12-17T08:00:00.000Z" } } });
+    at("2026-12-17T08:00:00Z");
+    await tick({ returnPing: async () => { throw new Error("offline"); } });
+    expect(readBoard(api.store.stateDir)?.steps.find((s) => s.code === "P-1")?.cameBack?.pingedAt).toBeUndefined();
+    await tick();
+    expect(pings.map((p) => p.link)).toEqual([`${APP}/#/board/P-1`]);
+  });
+
+  it("a release never clears a newer claim: a return parked and back again keeps its own", () => {
+    const { api } = setup();
+    const again = plan(api, "Again", "draft");
+    api.parkPlan("ppn", again.plan.id, { wake: { kind: "date", on: "2026-12-16T11:00" } });
+    api.store.updateProject("ppn", (project) => {
+      project.plans.find((p) => p.id === again.plan.id)!.cameBack = { at: "2026-12-16T19:00:00.000Z", why: "Its time came.", pingedAt: "2026-12-16T19:30:00.000Z" };
+    });
+    releaseReturnPings(api.store, [{ project: "ppn", message: "m", link: null, kind: "attention", ref: { plan: again.plan.id, claimedAt: "2026-12-16T19:00:00.000Z" } }], new Date());
+    expect(planOf(api, again.plan.id).cameBack?.pingedAt).toBe("2026-12-16T19:30:00.000Z");
+  });
+});
+
+describe("the return pinger", () => {
+  const ping = (project: string): ReturnPing => ({ project, message: `back in ${project}`, link: null, kind: "attention", ref: { plan: "plan_1", claimedAt: "2026-12-16T19:00:00.000Z" } });
+  const config = (api: LoopApi) => ({ ...api.store.readConfig(), push: { ntfy: { enabled: true, server: "https://ntfy.sh", topic: "t1", token: null }, pushover: { enabled: false, user: null, token: null } } });
+
+  it("hands back a ping whose project's pings are off, and one no backend took", async () => {
+    const api = new LoopApi(tempDir(), {});
+    const failing = (async () => new Response("nope", { status: 500 })) as unknown as typeof fetch;
+    const send = loopReturnPinger(config(api), { stateDir: api.store.stateDir, workspace: null, fetchImpl: failing, roomPush: (slug) => (slug === "quiet" ? "quiet" : "follow") })!;
+    expect((await send([ping("quiet"), ping("loud")])).map((p) => p.project)).toEqual(["quiet", "loud"]);
+  });
+
+  it("counts a ping sent as delivered", async () => {
+    const api = new LoopApi(tempDir(), {});
+    const calls: string[] = [];
+    const ok = (async (url: string) => { calls.push(url); return new Response("{}", { status: 200 }); }) as unknown as typeof fetch;
+    const send = loopReturnPinger(config(api), { stateDir: api.store.stateDir, workspace: null, fetchImpl: ok })!;
+    expect(await send([ping("loud")])).toEqual([]);
+    expect(calls).toHaveLength(1);
   });
 });
 

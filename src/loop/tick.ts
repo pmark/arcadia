@@ -17,7 +17,7 @@ import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
-import { takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
+import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
@@ -41,8 +41,10 @@ export interface TickDeps {
    * Sends one ping for each plan or Focus Board step that came back from the
    * back burner by itself (returns.ts). Absent: returns aren't pinged (and
    * stay unpinged, so a later tick with a pinger can still send them).
+   * Returns the pings that reached no one (nothing returned: all were sent);
+   * those, and all of them when it throws, are tried again on a later tick.
    */
-  returnPing?: (pings: ReturnPing[]) => Promise<void> | void;
+  returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
   /**
    * Reports a pull request's state. Without it, PRs a worker opened stay
    * pending: dependents never start on an unmerged change.
@@ -127,7 +129,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
     release();
   }
 
-  await deliverReturns(deps, returns);
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
@@ -946,7 +948,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   } finally {
     release();
   }
-  await deliverReturns(deps, returns);
+  await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
   return reports;
 }
@@ -989,7 +991,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 /**
  * Brings back parked Focus Board steps whose time came, then takes one ping
  * for each return not yet pinged (returns.ts), when a ping can go anywhere.
- * Call under the tick lock: taking marks each return pinged before it is sent.
+ * Call under the tick lock: taking claims each return before it is sent, and
+ * deliverReturns releases any claim whose ping reached no one.
  */
 function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   try {
@@ -1003,13 +1006,21 @@ function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   }
 }
 
-async function deliverReturns(deps: TickDeps, pings: ReturnPing[]): Promise<void> {
+/** Sends the claimed pings; any that reached no one is released for a later tick to try again. */
+async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Date): Promise<void> {
   if (!pings.length || !deps.returnPing) return;
+  let unsent: ReturnPing[];
   try {
-    await deps.returnPing(pings);
+    unsent = (await deps.returnPing(pings)) ?? [];
   } catch (error) {
-    // Already marked pinged: a failed send is reported, never sent a second time.
-    process.stderr.write(`Return ping failed: ${(error as Error).message}\n`);
+    process.stderr.write(`Return ping failed, to be tried again: ${(error as Error).message}\n`);
+    unsent = pings;
+  }
+  if (!unsent.length) return;
+  try {
+    releaseReturnPings(deps.store, unsent, now());
+  } catch (error) {
+    process.stderr.write(`Return ping could not be released for another try: ${(error as Error).message}\n`);
   }
 }
 
