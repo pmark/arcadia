@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
-import { checkGraduate, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
+import { askTitle, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
 import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 
@@ -142,13 +142,14 @@ describe("setting up the Lab", () => {
       { number: 7, title: "Bigger numbers", url: "https://github.com/octo/lab/pull/7", files: [{ path: "experiments/tide/index.html" }, { path: "experiments/tide/app.js" }, { path: "README.md" }] },
       { number: 8, title: "Docs only", url: "https://github.com/octo/lab/pull/8", files: [{ path: "README.md" }] }
     ];
-    const task = (id: string, status: string, words: Partial<{ title: string; ask: string; acceptance: string[]; withdrawn: boolean }>) => ({ id, status, title: words.title ?? id, acceptance: words.acceptance ?? [], ...words });
+    const task = (id: string, status: string, words: Partial<{ title: string; ask: string; acceptance: string[]; withdrawn: boolean; mergedAt: string; pendingMerges: string[] }>) => ({ id, status, title: words.title ?? id, acceptance: words.acceptance ?? [], ...words });
     const labTasks = [
       task("t1", "running", { title: "Build the Tide experiment", acceptance: ["experiments/tide/index.html is the working experiment"] }),
       task("t2", "needs-you", { ask: "Change experiments/tide/ to show the moon" }),
-      task("t3", "done", { ask: "experiments/tide/ merged" }),
+      task("t3", "done", { ask: "experiments/tide/ merged", mergedAt: "2026-12-16T10:00:00Z", pendingMerges: [] }),
       task("t4", "ready", { ask: "experiments/tide/ again", withdrawn: true }),
-      task("t5", "ready", { ask: "experiments/tide-clock/ is another experiment" })
+      task("t5", "ready", { ask: "experiments/tide-clock/ is another experiment" }),
+      task("t6", "done", { ask: "experiments/tide/ waits to merge", pendingMerges: ["https://github.com/octo/lab/pull/7"] })
     ];
     const h = host({ pulls, labTasks });
     await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
@@ -159,10 +160,11 @@ describe("setting up the Lab", () => {
       { number: 7, title: "Bigger numbers", url: "https://github.com/octo/lab/pull/7", experiments: ["tide"] },
       { number: 8, title: "Docs only", url: "https://github.com/octo/lab/pull/8", experiments: [] }
     ]);
-    // Open tasks naming its folder: not the done one, the withdrawn one, or another experiment's.
+    // Open tasks naming its folder, and a done one whose pull request waits: not the merged one, the withdrawn one, or another experiment's.
     expect(view.experiments.find((e) => e.name === "tide")?.tasks).toEqual([
       { id: "t1", title: "Build the Tide experiment", status: "running" },
-      { id: "t2", title: "t2", status: "needs-you" }
+      { id: "t2", title: "t2", status: "needs-you" },
+      { id: "t6", title: "t6", status: "done" }
     ]);
     expect(view.experiments.find((e) => e.name === "hello")?.tasks).toEqual([]);
   });
@@ -614,5 +616,68 @@ describe("Lab pages and the store", () => {
     } finally {
       s.close();
     }
+  });
+});
+
+describe("telling Rowan what to change, from an experiment's page", () => {
+  it("checks what the page sends, and titles the task from the first line", () => {
+    expect(checkLabAsk({ name: "tide", words: "  Bigger moon  " })).toEqual({ name: "tide", words: "Bigger moon" });
+    expect(checkLabAsk({ name: "../x", words: "a" })).toMatch(/experiment's name/);
+    expect(checkLabAsk({ name: "tide", words: "   " })).toMatch(/what to change/);
+    expect(checkLabAsk({ name: "tide", words: "x".repeat(4001) })).toMatch(/under 4000/);
+    expect(askTitle("Make the moon bigger\nand blue too")).toBe("Make the moon bigger");
+    const long = askTitle(`${"word ".repeat(30)}end`);
+    expect(long.length).toBeLessThanOrEqual(80);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("starts a task for Rowan's crew naming the experiment's folder, so the task shows on its page", async () => {
+    const labTasks: Record<string, unknown>[] = [];
+    const h = host({
+      labTasks,
+      startTask: async (_slug, input) => {
+        const task = { id: "T9", planId: "talk", status: "running", ...input, attempts: [] };
+        labTasks.push(task);
+        return task as never;
+      }
+    });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    await h.lab.newExperiment({ name: "tide-clock", title: "Tide clock", idea: "" });
+    const s = await serve(h);
+    try {
+      const post = (body: unknown) => fetch(`${s.url}/api/v1/lab/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const res = await post({ name: "tide", words: "Make the moon bigger\nand blue." });
+      expect(res.status).toBe(200);
+      const report = await res.json();
+      expect(report.task).toEqual({ id: "T9", title: "Make the moon bigger", status: "running" });
+      expect(report.did.join(" ")).toMatch(/task T9/);
+      const asked = labTasks[0] as { title: string; ask: string; acceptance: string[]; persona: unknown };
+      expect(asked.title).toBe("Make the moon bigger");
+      expect(asked.ask).toMatch(/^Make the moon bigger\nand blue\.\n\nThis is about the Lab experiment experiments\/tide\//);
+      expect(asked.acceptance.join(" ")).toContain("experiments/tide/");
+      expect(asked.persona).toBeNull();
+      // The task (and so its thread's replies) is on that experiment's page, not on tide-clock's.
+      const view = await h.lab.view();
+      expect(view.experiments.find((e) => e.name === "tide")?.tasks).toEqual([{ id: "T9", title: "Make the moon bigger", status: "running" }]);
+      expect(view.experiments.find((e) => e.name === "tide-clock")?.tasks).toEqual([]);
+
+      expect((await post({ name: "nothing", words: "Hi" })).status).toBe(404);
+      expect((await post({ name: "tide", words: "" })).status).toBe(400);
+      expect(labTasks).toHaveLength(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("says why when launching is off, and starts nothing", async () => {
+    const h = host({
+      startTask: async () => {
+        throw new OperatorError("unavailable", "Launching is off on this host.");
+      }
+    });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    await expect(h.lab.ask({ name: "tide", words: "Bigger moon" })).rejects.toThrow(/Launching is off/);
   });
 });

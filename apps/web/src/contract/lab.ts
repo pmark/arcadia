@@ -11,6 +11,8 @@ export const LAB_SET_UP_PATH = "/lab/set-up";
 export const LAB_EXPERIMENTS_PATH = "/lab/experiments";
 export const LAB_GRADUATE_PATH = "/lab/graduate";
 export const LAB_PREVIEW_PATH = "/lab/preview";
+/** The experiment page's message box: the operator's words to Rowan about one experiment. */
+export const LAB_ASK_PATH = "/lab/ask";
 /** Where the host serves experiments, outside the API: /lab/<name>/. */
 export const LAB_PAGES_PREFIX = "/lab/";
 
@@ -42,7 +44,8 @@ export interface LabTask {
   /** The task's id in the Lab Project (its sheet is #/p/<lab slug>/task/<id>). */
   id: string;
   title: string;
-  status: "ready" | "running" | "needs-you" | "failed";
+  /** "done": finished, its work not merged yet (its pull request is waiting), so its replies stay on the page. */
+  status: "ready" | "running" | "needs-you" | "failed" | "done";
 }
 
 export interface LabView {
@@ -146,6 +149,26 @@ export interface LabReport {
   href: string | null;
   /** Pages to open, for a preview: one per experiment the pull request changes. */
   links?: { title: string; href: string }[];
+  /** The task a message to Rowan started, for the page to show at once. */
+  task?: LabTask;
+}
+
+/** The operator's words to Rowan about one experiment. */
+export interface LabAskRequest {
+  name: string;
+  words: string;
+}
+
+/** The longest message the page sends. */
+export const LAB_ASK_MAX = 4000;
+
+/** A task's title from the operator's words: their first line, cut at a word to 80 characters. */
+export function askTitle(words: string): string {
+  const line = words.trim().split("\n")[0].trim().replace(/\s+/g, " ");
+  if (line.length <= 80) return line;
+  const cut = line.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/, "")}…`;
 }
 
 /** "Mood Rings!" → "mood-rings". */
@@ -218,6 +241,14 @@ export function checkGraduate(input: unknown): GraduateRequest | string {
   } catch (error) {
     return (error as Error).message;
   }
+}
+
+export function checkLabAsk(input: unknown): LabAskRequest | string {
+  const body = (input ?? {}) as { name?: unknown; words?: unknown };
+  if (typeof body.name !== "string" || !EXPERIMENT_NAME.test(body.name)) return "That isn't an experiment's name.";
+  if (typeof body.words !== "string" || !body.words.trim()) return "Say what to change.";
+  if (body.words.length > LAB_ASK_MAX) return `Keep it under ${LAB_ASK_MAX} characters.`;
+  return { name: body.name, words: body.words.trim() };
 }
 
 export function checkPreview(input: unknown): PreviewRequest | string {
