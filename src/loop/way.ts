@@ -11,6 +11,7 @@ import { engineWayProjects, mergeWayProjects, wayStatus, type WayProjectRef, typ
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { readBoard } from "./board.js";
 import { LoopStore } from "./store.js";
+import { readWaySync, waySyncKey, wayUpdateProblem } from "./waySync.js";
 
 /** Where the loop keeps its state for a workspace: ARCADIA_LOOP_STATE wins, as in `arcadia loop` (src/commands/loop.ts resolveLoopStateDir). */
 export function loopStateDirFor(workspace: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -73,7 +74,15 @@ export function allWayProjects(input: { workspace: string | null; stateDir: stri
 export function wayReport(input: { workspace: string | null; stateDir: string | null }): WayStatus {
   const problems: string[] = [];
   const refs = allWayProjects(input, problems);
-  return wayStatus(refs, problems);
+  const status = wayStatus(refs, problems);
+  const sync = input.stateDir ? readWaySync(input.stateDir) : null;
+  for (const project of status.projects) {
+    const last = sync && project.repoPath ? sync.projects[waySyncKey(project.repoPath)] : undefined;
+    project.update = last ? { at: last.at, status: last.status, detail: last.detail, pullRequestUrl: last.pullRequestUrl } : null;
+    // A project that is current has nothing wrong, whatever an older try said.
+    project.updateProblem = project.status === "stale" ? wayUpdateProblem(project.projectName, last ?? null) : null;
+  }
+  return { ...status, automatic: { checkedAt: sync?.checkedAt ?? null, problem: sync?.problem ?? null } };
 }
 
 function message(error: unknown): string {

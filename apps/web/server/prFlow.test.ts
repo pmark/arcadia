@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; project?: string | null; fixing?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -99,6 +99,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     autoFix: opts.autoFix,
     autoMerge: opts.autoMerge,
     syncCheckouts: opts.sync ? async () => opts.sync!.map((result) => ({ slug: "storefront", result })) : undefined,
+    wayProblems: opts.way ? () => opts.way! : undefined,
     files: async () => {
       if (opts.files instanceof Error) throw opts.files;
       return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];
@@ -116,6 +117,11 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
 }
 
 describe("PR flow sweep", () => {
+  it("says which Projects aren't getting Arcadia Way updates", async () => {
+    const line = "Storefront isn't getting Arcadia Way updates: offline";
+    expect((await harness({ way: [{ slug: "storefront", line }, { slug: null, line: "held" }] }).flow.sweep()).problems).toEqual([line, "held"]);
+  });
+
   it("counts a ready pull request as waiting on the operator and escalates as it waits", async () => {
     const h = harness();
     const view = await h.flow.sweep();

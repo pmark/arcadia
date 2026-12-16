@@ -158,6 +158,9 @@ const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
   { test: /\.(entitlements|xcconfig)$|(^|\/)(fastlane\/|ExportOptions\.plist$)/i, why: "it changes app signing or release" }
 ];
 
+/** An Arcadia Way update changes what agents may do in a project, so a person always merges it (Decision 0024). */
+export const WAY_UPDATE_BRANCH = /^arcadia-way\//;
+
 /** Changed lines past which a merge is consequential by size alone. */
 export const LARGE_PR_LINES = 1500;
 
@@ -167,8 +170,9 @@ export const LARGE_PR_LINES = 1500;
  * labels first, then the paths it changes, then its size. Files that couldn't
  * be read (null) leave the merge to the operator.
  */
-export function operatorMergeReason(files: PrFile[] | null, labels: string[] = []): string | null {
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = ""): string | null {
   const names = labels.map((l) => l.toLowerCase());
+  if (WAY_UPDATE_BRANCH.test(headRef)) return "it updates the rules agents work by";
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
   if (!files) return "Arcadia couldn't read which files it changes";
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.

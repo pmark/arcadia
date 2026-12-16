@@ -34,7 +34,9 @@ import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
+import type { WayStatus } from "../../../src/projects/wayDrift.ts";
 import { runGit, syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
+import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdate.ts";
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import { visitsPath } from "./visits.ts";
@@ -104,6 +106,8 @@ export interface PrFlowDeps {
   autoFix?: boolean;
   /** Fast-forward each registered checkout's default branch every sweep (on unless ARCADIA_PR_FLOW_PULL=0). */
   pull?: boolean;
+  /** Brings every registered Project to the latest Arcadia Way by pull request (off with ARCADIA_WAY_SYNC=0). */
+  waySync?: () => Promise<void>;
   /** Merge ready pull requests without the operator unless consequential (ARCADIA_PR_FLOW_AUTO_MERGE=1). */
   autoMerge?: boolean;
   /** The files a pull request changes (src/loop/github.ts githubPrFiles). */
@@ -157,6 +161,16 @@ export interface Served {
   /** "off", or how the PR flow runs. */
   prFlow: string;
   built: boolean;
+}
+
+const WAY_FIRST_LOOK_MS = 60_000;
+const WAY_EVERY_MS = 60 * 60_000;
+
+/** The Projects whose Way updates aren't getting through, from the same report Settings shows. */
+function wayProblems(api: unknown): { slug: string | null; line: string }[] {
+  const status = (api as { wayStatus?: () => WayStatus }).wayStatus?.();
+  const held = status?.automatic?.problem;
+  return [...(held ? [{ slug: null, line: `Arcadia Way updates are held for every project: ${held}` }] : []), ...(status?.projects ?? []).flatMap((p) => (p.updateProblem ? [{ slug: p.projectId, line: p.updateProblem }] : []))];
 }
 
 export function operatorAppEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -257,6 +271,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           log
         })
       : undefined;
+  // An installed app follows its release channel instead; arcadia-app.sh does the pull, build and start.
+  const started = !selfRestart && env[CHANNEL_ENV] ? await runGit(["rev-parse", "HEAD"], appRoot) : null;
+  const channelUpdate = started?.ok
+    ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
+    : undefined;
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -290,6 +309,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                 return out;
               }
             : undefined,
+          wayProblems: opts.prFlow.waySync ? () => wayProblems(opts.api) : undefined,
           files: opts.prFlow.files,
           log: conversationLog,
           logFile: join(webState, "pr-flow-actions.jsonl"),
@@ -301,12 +321,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart, lab, drafts }));
+  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, drafts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  server.once("close", () => channelUpdate?.stop());
   closeForRestart = () => {
     server.close();
     // Open event streams keep close() waiting; the supervisor starts the new app either way.
@@ -359,6 +380,28 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     timer.unref();
     server.once("close", () => clearInterval(timer));
   }
+  if (prFlow && opts.prFlow!.waySync) {
+    // Keep every Project on the latest Arcadia Way. A first look soon after start (an app that just updated
+    // carries a newer Way), then hourly; src/loop/waySync.ts decides which Projects are due.
+    let running = false;
+    const look = () => {
+      if (running) return;
+      running = true;
+      void opts.prFlow!.waySync!()
+        .catch((error: unknown) => log(`Arcadia Way updates failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          running = false;
+        });
+    };
+    const first = setTimeout(look, WAY_FIRST_LOOK_MS);
+    const timer = setInterval(look, WAY_EVERY_MS);
+    first.unref();
+    timer.unref();
+    server.once("close", () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    });
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 3031;
   return {
@@ -368,7 +411,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     session: !!session,
     coordinatorActions: !!coordinator?.status().actions,
     sessions: !sessions ? "off" : resume ? "resume" : "read",
-    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}`,
+    prFlow: !prFlow ? "off" : `every ${Math.max(2, opts.prFlow!.everyMinutes)} minutes${opts.prFlow!.ping ? ", pings on" : ""}${opts.prFlow!.autoFix && opts.launch ? ", fixes start on their own" : ""}${opts.prFlow!.autoMerge ? ", Arcadia merges all but consequential ones" : ""}${opts.prFlow!.pull ? ", keeps local default branches current" : ""}${opts.prFlow!.waySync ? ", sends Arcadia Way updates" : ""}`,
     built: existsSync(join(distDir, "index.html"))
   };
 }

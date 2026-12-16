@@ -91,6 +91,8 @@ export interface PrFlowOptions {
    * of exactly its head, green checks and GitHub's clean mergeability.
    */
   autoMerge?: boolean;
+  /** Projects whose Arcadia Way updates aren't getting through, one line each (src/loop/way.ts wayReport). */
+  wayProblems?: () => { slug: string | null; line: string }[];
   /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
   /**
@@ -126,6 +128,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const autoFixed = new Set<string>();
   /** Pull problems already noted in a conversation. */
   const toldPull = new Set<string>();
+  /** Way update problems already noted in a conversation. */
+  const toldWay = new Set<string>();
   /** Heads the sweep has asked GitHub to update from their base. */
   const updated = new Set<string>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
@@ -207,6 +211,16 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         problems.push(`Keeping local branches current failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    try {
+      for (const { slug, line } of opts.wayProblems?.() ?? []) {
+        problems.push(line);
+        if (toldWay.has(line)) continue;
+        toldWay.add(line);
+        await note(slug, line);
+      }
+    } catch (error) {
+      problems.push(`Checking Arcadia Way updates failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const unread: string[] = [];
     const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
     for (const repo of repos) {
@@ -284,7 +298,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
             files = null;
           }
         }
-        const reason = operatorMergeReason(files, pr.labels);
+        const reason = operatorMergeReason(files, pr.labels, pr.headRef);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
         if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;

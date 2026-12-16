@@ -5,7 +5,9 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withDatabase } from "../db/connection.js";
 import type { WayDriftReport, WayStatus } from "../projects/wayDrift.js";
 import { allWayProjects, loopStateDirFor, wayReport } from "../loop/way.js";
-import { runWayPropagation, type WayPropagationSummary } from "../projects/wayPropagate.js";
+import { runWayPropagation, type CommandRunner, type WayPropagationResult, type WayPropagationSummary } from "../projects/wayPropagate.js";
+import { readWaySync, recordWaySync, unmergedWay, wayFingerprint, waySyncKey, wayUpdateDue, withWaySyncLock } from "../loop/waySync.js";
+import { arcadiaRepoRoot } from "../projects/contextSetup.js";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { validationError } from "../cli/errors.js";
 import { ensureWorkspaceProject } from "../projects/registerProject.js";
@@ -59,6 +61,8 @@ export function renderWayStatusSuccess(response: CommandSuccess<WayStatusCommand
     }
 
     lines.push(`  Repo: ${project.repoPath}`);
+    if (project.update?.pullRequestUrl) lines.push(`  Update: ${project.update.pullRequestUrl}`);
+    if (project.updateProblem) lines.push(`  Problem: ${project.updateProblem}`);
     if (project.arcadiaSource) {
       lines.push("  Arcadia's own repository: every other project copies its Way from here.");
       continue;
@@ -79,23 +83,64 @@ export interface WayPropagateCommandData {
   summary: WayPropagationSummary;
   /** Projects only the Operator app knew, and what happened (or, on a dry run, would happen) to their workspace entry. */
   workspaceEntries: { projectName: string; detail: string }[];
+  /** Why an unattended run looked at nothing, or null. */
+  held: string | null;
 }
 
-export function runWayPropagateCommand(options: {
+export interface WayPropagateOptions {
   workspace: string;
   project?: string;
   dryRun?: boolean;
   learningOnly?: boolean;
   agent?: string;
   tier?: string;
-}): CommandSuccess<WayPropagateCommandData> {
+  /** The app's own timer: only projects that are due, only merged rules, and nothing left on disk. */
+  ifDue?: boolean;
+  /** Test seams. */
+  now?: Date;
+  runCommand?: CommandRunner;
+  unmerged?: () => string | null;
+}
+
+export function runWayPropagateCommand(options: WayPropagateOptions): CommandSuccess<WayPropagateCommandData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
   if (!options.dryRun && (!options.agent || !options.tier)) {
     throw validationError("Way propagation apply requires --agent and --tier so commits never inherit the operator identity.");
   }
+  if (!options.ifDue) return propagate(options, workspacePath);
+  if (options.dryRun || options.learningOnly || options.project) {
+    throw validationError("--if-due works over every project for real; leave out the project, --dry-run and --learning-only.");
+  }
+  const stateDir = loopStateDirFor(workspacePath);
+  const now = options.now ?? new Date();
+  const held = (why: string): CommandSuccess<WayPropagateCommandData> =>
+    createSuccess({
+      command: "way.propagate",
+      workspace: workspacePath,
+      data: { summary: withDatabase(workspacePath, (db) => runWayPropagation({ db, projects: [] })), workspaceEntries: [], held: why }
+    });
+  return (
+    withWaySyncLock(stateDir, now, () => {
+      const why = (options.unmerged ?? (() => unmergedWay(arcadiaRepoRoot())))();
+      if (!why) return propagate(options, workspacePath);
+      recordWaySync(stateDir, [], { fingerprint: wayFingerprint(), now, unattended: true, problem: why });
+      return held(why);
+    }) ?? held("Another run is already bringing projects up to date.")
+  );
+}
+
+function propagate(options: WayPropagateOptions, workspacePath: string): CommandSuccess<WayPropagateCommandData> {
+  const stateDir = loopStateDirFor(workspacePath);
+  const now = options.now ?? new Date();
+  const fingerprint = wayFingerprint();
   const gitEnv = options.dryRun ? undefined : agentIdentityEnvironment(resolveAgentIdentity(options.agent!, options.tier!, "builder"));
+  const known = readWaySync(stateDir).projects;
+  const keep = (results: WayPropagationResult[]): void => {
+    if (!options.dryRun && !options.learningOnly) recordWaySync(stateDir, results, { fingerprint, now, unattended: options.ifDue === true });
+  };
   // The same projects `arcadia way` lists, so every stale one it shows can be brought current.
-  const projects = allWayProjects({ workspace: workspacePath, stateDir: loopStateDirFor(workspacePath) });
+  const projects = allWayProjects({ workspace: workspacePath, stateDir })
+    .filter((ref) => !options.ifDue || (ref.repoPath !== null && wayUpdateDue(known[waySyncKey(ref.repoPath)], fingerprint, now)));
   const wanted = options.project?.trim().toLowerCase();
   const { summary, workspaceEntries } = withDatabase(workspacePath, (db) => {
     const entries: WayPropagateCommandData["workspaceEntries"] = [];
@@ -111,20 +156,23 @@ export function runWayPropagateCommand(options: {
       if (result.status === "conflict") entries.push({ projectName: ref.projectName, detail: `Not added to the workspace: ${result.reason}.` });
     }
     return {
-      summary: runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv }),
+      summary: runWayPropagation({ db, projects, projectIdentifier: options.project, dryRun: options.dryRun, learningOnly: options.learningOnly, gitEnv, runCommand: options.runCommand, discardCandidates: options.ifDue, onResult: (result) => keep([result]) }),
       workspaceEntries: entries
     };
   });
 
+  keep([]);
+
   return createSuccess({
     command: "way.propagate",
     workspace: workspacePath,
-    data: { summary, workspaceEntries }
+    data: { summary, workspaceEntries, held: null }
   });
 }
 
 export function renderWayPropagateSuccess(response: CommandSuccess<WayPropagateCommandData>): string[] {
-  const { summary, workspaceEntries } = response.data;
+  const { summary, workspaceEntries, held } = response.data;
+  if (held) return [held];
   const lines: string[] = [
     `Arcadia Way propagation${summary.dryRun ? " (dry run)" : ""} — ${summary.results.length} project${summary.results.length === 1 ? "" : "s"}`,
     "",
