@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Experiment page: sketch</title>
+<!-- Throwaway UX sketch of docs/design/experiment-page/README.md. Sample data only (an invented experiment); it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Times are sample times in the operator's zone (Pacific). -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); max-width: 360px; }
+.phone { width: 360px; min-height: 760px; border-radius: 36px; border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group) var(--space-gap-related); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); align-content: start; }
+.laptop { width: 1280px; min-height: 720px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); padding: var(--space-gap-group); display: grid; gap: var(--space-gap-related); align-content: start; }
+.laptop .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: var(--space-gap-group); align-items: start; }
+.col { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); align-content: start; }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); }
+.sunken { background: var(--color-surface-sunken); border-radius: var(--radius-control); padding: var(--space-gap-tight) var(--space-inset-control); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); }
+.tight { gap: var(--space-gap-tight); }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.label { margin: 0; font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.heading { margin: 0; font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+p { margin: 0; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-tight); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+.btn-large { font-size: var(--type-body-size); }
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mono { font-family: var(--font-mono); font-size: var(--type-small-size); color: var(--color-ink-muted); }
+.ins { width: 24px; height: 24px; border-radius: var(--radius-round); display: grid; place-items: center; flex: none; background: var(--color-brand-tint); color: var(--color-brand-accent-text); font: 600 12px/1 var(--type-label-family); }
+.op { background: var(--color-surface-sunken); color: var(--color-ink-secondary); }
+.msg { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-gap-tight) var(--space-gap-related); align-items: start; }
+.bubble { background: var(--color-surface-bubble); border: 1px solid var(--color-line-bubble); border-radius: var(--radius-card); padding: var(--space-gap-tight) var(--space-inset-control); }
+.field { width: 100%; min-height: 88px; border-radius: var(--radius-control); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-muted); font: inherit; padding: var(--space-gap-tight) var(--space-inset-control); }
+.top { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); }
+.crumb { color: var(--color-ink-secondary); text-decoration: none; display: inline-flex; align-items: center; gap: var(--space-gap-tight); min-height: var(--size-target-min); }
+.accent-edge { border-left: 3px solid var(--color-brand-accent); }
+.thread-row { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); }
+.note { border: 1px dashed var(--color-line-strong); border-radius: var(--radius-card); padding: var(--space-inset-control); max-width: 360px; }
+.inset { width: 360px; border-radius: var(--radius-card); border: 1px solid var(--color-line-strong); background: var(--color-surface-canvas); padding: var(--space-gap-related); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); }
+details > summary { list-style: none; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="work" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-working);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="26 12"/></symbol>
+  <symbol id="wait" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-waiting);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="32 6"/></symbol>
+  <symbol id="out" viewBox="0 0 16 16"><g style="stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5"/><path d="M12 9.5v3.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5"/></g></symbol>
+  <symbol id="share" viewBox="0 0 16 16"><g style="stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round"><circle cx="4" cy="8" r="2"/><circle cx="12" cy="3.5" r="2"/><circle cx="12" cy="12.5" r="2"/><path d="M5.8 7 10.2 4.5M5.8 9l4.4 2.5"/></g></symbol>
+  <symbol id="back" viewBox="0 0 16 16"><path style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round" d="M10 3 5 8l5 5"/></symbol>
+  <symbol id="grad" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5;stroke-linejoin:round"><path d="M8 2 15 5.5 8 9 1 5.5z"/><path d="M4 7.2v3.6c1 1.2 2.4 1.8 4 1.8s3-.6 4-1.8V7.2"/></g></symbol>
+  <symbol id="mic" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.5;stroke-linecap:round"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></g></symbol>
+  <symbol id="flask" viewBox="0 0 16 16"><g style="stroke:var(--color-brand-accent-text);fill:none;stroke-width:1.5;stroke-linejoin:round"><path d="M6 1.8h4M6.6 1.8v4.6L2.6 13a1 1 0 0 0 .9 1.5h9a1 1 0 0 0 .9-1.5L9.4 6.4V1.8"/><path d="M4.4 10h7.2"/></g></symbol>
+</svg>
+
+<h1 class="sheet-title">An experiment's own page</h1>
+<div class="screens">
+
+<!-- ============ PHONE: the whole page, top to bottom ============ -->
+<div class="frame">
+  <p class="caption">Phone · #/lab/tide-clock · whole page</p>
+  <div class="phone" id="phone">
+    <!-- 1. Head. The header's Back is the app's BackButton: "Back to Lab". -->
+    <div class="top">
+      <a class="btn btn-quiet" href="#/lab" aria-label="Back to Lab"><svg class="g" aria-hidden="true"><use href="#back"/></svg></a>
+      <a class="crumb small" href="#/lab"><svg class="g" aria-hidden="true"><use href="#flask"/></svg>Lab</a>
+    </div>
+    <header class="panel accent-edge" aria-labelledby="xp-title">
+      <h1 class="title" id="xp-title">Tide clock</h1>
+      <p class="small sec">A clock face that shows high and low tide at Half Moon Bay.</p>
+      <p class="row tight small" role="status">
+        <svg class="g" role="img" aria-label="Working"><use href="#work"/></svg>
+        <span>Rowan is changing it · 1 waiting to merge</span>
+      </p>
+      <!-- 2. Open it + Share link: the two things to do with an experiment. -->
+      <div class="row wrap">
+        <a class="btn btn-primary btn-large grow" href="#" aria-label="Open Tide clock (opens in a new tab)">Open it<svg class="g" aria-hidden="true"><use href="#out"/></svg></a>
+        <a class="btn btn-large" href="#" aria-label="Share link for Tide clock (opens in a new tab)"><svg class="g" aria-hidden="true"><use href="#share"/></svg>Share link</a>
+      </div>
+    </header>
+
+    <!-- 3. Being worked on: Rowan's tasks for this experiment, status glyph first. -->
+    <section class="panel" aria-labelledby="xp-now">
+      <h2 class="label" id="xp-now">Being worked on</h2>
+      <ul>
+        <li class="row">
+          <svg class="g" role="img" aria-label="Working"><use href="#work"/></svg>
+          <a class="grow ellip" href="#/p/lab/task/t1">Make the numbers bigger at night</a>
+          <span class="ins" aria-hidden="true">E</span>
+        </li>
+      </ul>
+    </section>
+
+    <!-- 4. Tell Rowan: this experiment's thread of the Lab room, last few messages, then the box. -->
+    <section class="panel" aria-labelledby="xp-talk">
+      <div class="row">
+        <h2 class="label grow" id="xp-talk">Talk about it</h2>
+        <a class="small sec" href="#/p/lab/thread/topic%3Aexperiment.tide-clock">Whole thread in the Lab room</a>
+      </div>
+      <ol class="col" style="list-style:none;margin:0;padding:0" aria-label="Latest in this thread">
+        <li class="msg">
+          <span class="ins op" aria-hidden="true">You</span>
+          <p class="bubble small"><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">You, 9:12 AM: </span>The numbers are hard to read in the dark.</p>
+        </li>
+        <li class="msg">
+          <span class="ins" aria-hidden="true">R</span>
+          <p class="bubble small">On it: bigger numbers and a dark face after sunset. It'll show up below as a pull request to try.</p>
+        </li>
+      </ol>
+      <form class="col" aria-label="Tell Rowan what to change in Tide clock">
+        <label class="label" for="xp-box">Tell Rowan what to change</label>
+        <textarea class="field" id="xp-box" rows="3" placeholder="Make the waves move slower…"></textarea>
+        <div class="row">
+          <button type="button" class="btn" aria-label="Speak instead"><svg class="g" aria-hidden="true"><use href="#mic"/></svg></button>
+          <span class="grow"></span>
+          <button type="submit" class="btn btn-primary">Send</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 5. Waiting to merge: only the pull requests that change this experiment, with the Lab's Preview. -->
+    <section class="panel" aria-labelledby="xp-pulls">
+      <h2 class="label" id="xp-pulls">Waiting to merge</h2>
+      <ul>
+        <li class="sunken col">
+          <div class="row">
+            <svg class="g" role="img" aria-label="Waiting"><use href="#wait"/></svg>
+            <a class="grow ellip small" href="#" aria-label="Pull request 14, Bigger numbers at night (opens in a new tab)">#14 Bigger numbers at night</a>
+            <button class="btn">Preview</button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- 6. Latest changes: merged commits that touched experiments/tide-clock/. -->
+    <section class="panel" aria-labelledby="xp-done">
+      <h2 class="label" id="xp-done">Latest changes</h2>
+      <ul>
+        <li class="row small"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow ellip">Tide times from NOAA, not made up</span><span class="mono">Tue</span></li>
+        <li class="row small"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow ellip">Started from a page</span><span class="mono">Dec 12</span></li>
+      </ul>
+    </section>
+
+    <!-- 7. Make it a project: last, quiet, folded until asked. -->
+    <section class="panel" aria-labelledby="xp-grad">
+      <details>
+        <summary class="row" style="min-height:var(--size-target-min)">
+          <svg class="g" aria-hidden="true"><use href="#grad"/></svg>
+          <h2 class="heading small grow" id="xp-grad" style="font-size:var(--type-small-size)">Make it a project…</h2>
+        </summary>
+      </details>
+    </section>
+  </div>
+</div>
+
+<!-- ============ THE SAME THREAD, IN THE LAB ROOM ============ -->
+<div class="frame">
+  <p class="caption">Phone · the Lab room · the same thread</p>
+  <div class="inset" id="room">
+    <p class="label">Lab room · threads</p>
+    <div class="thread-row panel" style="padding-block:0">
+      <svg class="g" role="img" aria-label="Working"><use href="#work"/></svg>
+      <span class="grow ellip"><strong>Tide clock</strong> <span class="small sec">· On it: bigger numbers…</span></span>
+      <a class="btn btn-quiet small" href="#/lab/tide-clock" aria-label="Open Tide clock's page">Page</a>
+    </div>
+    <div class="thread-row panel" style="padding-block:0">
+      <svg class="g" role="img" aria-label="Done"><use href="#done"/></svg>
+      <span class="grow ellip"><strong>Mood rings</strong> <span class="small sec">· Merged: softer colours</span></span>
+      <a class="btn btn-quiet small" href="#/lab/mood-rings" aria-label="Open Mood rings' page">Page</a>
+    </div>
+    <div class="thread-row panel" style="padding-block:0">
+      <span class="g" aria-hidden="true"></span>
+      <span class="grow ellip"><strong>General</strong> <span class="small sec">· Set up the Lab</span></span>
+    </div>
+    <p class="note small sec">One conversation, two windows. Each experiment is one thread of the Lab room (<span class="mono">topic:experiment.&lt;name&gt;</span>), titled with the experiment's title. A message sent from its page lands here; Rowan's reply shows on both. The room's thread links back to the page.</p>
+  </div>
+
+  <p class="caption" style="margin-top:var(--space-gap-group)">Phone · the Lab · each row opens its page</p>
+  <div class="inset" id="lab">
+    <div class="row tight">
+      <a class="row grow" href="#/lab/tide-clock" style="color:inherit;text-decoration:none;min-height:var(--size-target-min)">
+        <svg class="g" role="img" aria-label="Working"><use href="#work"/></svg>
+        <span class="grow ellip"><strong>Tide clock</strong></span>
+        <span class="muted" aria-hidden="true">›</span>
+      </a>
+      <a class="btn" href="#" aria-label="Open Tide clock (opens in a new tab)"><svg class="g" aria-hidden="true"><use href="#out"/></svg></a>
+    </div>
+    <div class="row tight">
+      <a class="row grow" href="#/lab/mood-rings" style="color:inherit;text-decoration:none;min-height:var(--size-target-min)">
+        <svg class="g" role="img" aria-label="Done"><use href="#done"/></svg>
+        <span class="grow ellip"><strong>Mood rings</strong></span>
+        <span class="muted" aria-hidden="true">›</span>
+      </a>
+      <a class="btn" href="#" aria-label="Open Mood rings (opens in a new tab)"><svg class="g" aria-hidden="true"><use href="#out"/></svg></a>
+    </div>
+  </div>
+</div>
+
+<!-- ============ LAPTOP ============ -->
+<div class="frame">
+  <p class="caption">Laptop · #/lab/tide-clock · talk on the right</p>
+  <div class="laptop" id="laptop">
+    <div class="top">
+      <a class="btn btn-quiet" href="#/lab" aria-label="Back to Lab"><svg class="g" aria-hidden="true"><use href="#back"/></svg></a>
+      <a class="crumb small" href="#/lab"><svg class="g" aria-hidden="true"><use href="#flask"/></svg>Lab</a>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <header class="panel accent-edge">
+          <div class="row">
+            <h1 class="title grow">Tide clock</h1>
+            <a class="btn btn-primary btn-large" href="#">Open it<svg class="g" aria-hidden="true"><use href="#out"/></svg></a>
+            <a class="btn btn-large" href="#"><svg class="g" aria-hidden="true"><use href="#share"/></svg>Share link</a>
+          </div>
+          <p class="small sec">A clock face that shows high and low tide at Half Moon Bay.</p>
+          <p class="row tight small"><svg class="g" role="img" aria-label="Working"><use href="#work"/></svg>Rowan is changing it · 1 waiting to merge</p>
+        </header>
+        <section class="panel">
+          <h2 class="label">Being worked on</h2>
+          <ul><li class="row"><svg class="g" role="img" aria-label="Working"><use href="#work"/></svg><a class="grow" href="#">Make the numbers bigger at night</a><span class="ins" aria-hidden="true">E</span></li></ul>
+        </section>
+        <section class="panel">
+          <h2 class="label">Waiting to merge</h2>
+          <ul><li class="sunken row"><svg class="g" role="img" aria-label="Waiting"><use href="#wait"/></svg><a class="grow small" href="#">#14 Bigger numbers at night</a><button class="btn">Preview</button></li></ul>
+        </section>
+        <section class="panel">
+          <h2 class="label">Latest changes</h2>
+          <ul>
+            <li class="row small"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Tide times from NOAA, not made up</span><span class="mono">Tue</span></li>
+            <li class="row small"><svg class="g" role="img" aria-label="Done"><use href="#done"/></svg><span class="grow">Started from a page</span><span class="mono">Dec 12</span></li>
+          </ul>
+        </section>
+        <section class="panel"><div class="row" style="min-height:var(--size-target-min)"><svg class="g" aria-hidden="true"><use href="#grad"/></svg><span class="small grow">Make it a project…</span></div></section>
+      </div>
+      <section class="panel" aria-label="Talk about it">
+        <div class="row"><h2 class="label grow">Talk about it</h2><a class="small sec" href="#">Whole thread in the Lab room</a></div>
+        <ol class="col" style="list-style:none;margin:0;padding:0">
+          <li class="msg"><span class="ins op" aria-hidden="true">You</span><p class="bubble small">The numbers are hard to read in the dark.</p></li>
+          <li class="msg"><span class="ins" aria-hidden="true">R</span><p class="bubble small">On it: bigger numbers and a dark face after sunset. It'll show up as a pull request to try.</p></li>
+        </ol>
+        <label class="label" for="xp-box2">Tell Rowan what to change</label>
+        <textarea class="field" id="xp-box2" rows="3" placeholder="Make the waves move slower…"></textarea>
+        <div class="row"><button class="btn" aria-label="Speak instead"><svg class="g" aria-hidden="true"><use href="#mic"/></svg></button><span class="grow"></span><button class="btn btn-primary">Send</button></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

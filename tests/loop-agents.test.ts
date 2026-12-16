@@ -47,9 +47,14 @@ describe("reading a usage limit message", () => {
   it("takes Claude Code's from its output and Codex's only from its own error events", () => {
     const dir = tempDir();
     const log = (text: string) => writeFileSync(path.join(dir, "out.log"), text);
+    const exit = (code: number) => writeFileSync(path.join(dir, "exit"), `${code}\n`);
+    exit(1);
     log("You've hit your weekly limit · resets Dec 17 at 8pm\n");
     expect(claudeHarness.usageLimitMessage!(dir)).toContain("weekly limit");
-    log(`${"I wrote about limits. ".repeat(40)}You've hit your limit`);
+    // An earlier turn's long answer doesn't hide it; a worker that finished and only wrote about limits isn't one.
+    log(`${"Earlier turn. ".repeat(80)}\nYou've hit your session limit · resets 3pm\n`);
+    expect(claudeHarness.usageLimitMessage!(dir)).toBe("You've hit your session limit · resets 3pm");
+    exit(0);
     expect(claudeHarness.usageLimitMessage!(dir)).toBeNull();
     log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "\"error\": You've hit your usage limit" } }));
     expect(codexHarness.usageLimitMessage!(dir)).toBeNull();
@@ -75,10 +80,19 @@ describe("choosing the agent", () => {
     expect(save(api, ["codex", "claude"]).agents).toMatchObject({ order: ["codex", "claude"], split: "in-order" });
     expect(() => save(api, [])).toThrow(/at least one/);
     expect(() => save(api, ["codex", "codex"])).toThrow(/once/);
+    expect(() => save(api, ["codex", " Codex "])).toThrow(/once/);
+    expect(save(api, [" Codex", "claude"]).agents.order).toEqual(["codex", "claude"]);
     expect(() => save(api, ["robot"])).toThrow(/Unknown worker harness/);
     expect(() => save(api, ["codex"], "random" as never)).toThrow(/split/);
     // Another row's save leaves it alone.
     expect(api.updatePortfolioSettings({ digestEveryMinutes: 15 }).agents.order).toEqual(["codex", "claude"]);
+  });
+
+  it("shows a bad ARCADIA_WORKER_HARNESS on its own row, and keeps the other settings working", () => {
+    const api = new LoopApi(tempDir(), { ARCADIA_WORKER_HARNESS: "robot", PATH: "" }, () => NOW);
+    expect(api.updatePortfolioSettings({ digestEveryMinutes: 15 }).agents.available[0]).toMatchObject({ id: "claude", problem: expect.stringMatching(/Unknown worker harness "robot"/) });
+    const router = new AgentRouter(api.store, { env: { ARCADIA_WORKER_HARNESS: "robot" }, preflight: () => null, readUsage: () => null });
+    expect(router.choose(clear, NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/robot/) });
   });
 
   it("goes in order, passing over an agent that can't run, is out of usage or is refused by the spend guard", () => {
@@ -186,6 +200,19 @@ describe("a worker whose agent runs out of usage", () => {
       await w.api.tick(w.deps);
       expect(w.launcher.starts).toHaveLength(round + 1);
     }
+  });
+
+  it("still waits for the reset after an earlier stall used the last attempt", async () => {
+    const w = working(["claude"]);
+    w.api.updateSettings("demo", { maxAttempts: 1 });
+    await w.api.tick(w.deps);
+    w.api.store.updateProject("demo", (fresh) => {
+      const first = fresh.tasks[0].attempts[0];
+      fresh.tasks[0].attempts = [{ ...first, id: "att_stalled", outcome: "failed", summary: "Went quiet", endedAt: NOW.toISOString(), stalled: true }, { ...first, afterStall: true }];
+    }, NOW);
+    w.launcher.outcomes.set("w1", w.spent("claude", 60));
+    await w.api.tick(w.deps);
+    expect(w.task()).toMatchObject({ status: "ready", openCardId: null });
   });
 
   it("resumes a session only on the agent that ran it", async () => {

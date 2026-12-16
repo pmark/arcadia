@@ -221,7 +221,7 @@ Shared Settings → Coding agents (`config.json` `agents`, `src/loop/agents.ts`)
 
 - **Every start picks an agent.** One that is out of usage, can't run on this host (a Codex too old for the worker guard, say) or is refused by the spend guard is passed over. Codex's account limits are read live first, at most every 10 minutes, which also renews the credits reading its spend check needs; Claude Code's come from its last status line.
 - **Running out mid-task moves the task.** A run that ends on "You've hit your limit" sets that agent aside until the reset it names (an hour when it names none; `<state>/agents.json`), and a fresh worker on the next agent carries on at once from the same branch. Work the first agent hadn't committed stays in its own worktree. It never counts as a failed attempt. With no agent left, a loop task waits for the reset; one the operator launched raises its card.
-- **Sessions stay put.** Resume, and the restart after a stall, continue on the agent that ran the session.
+- **Sessions stay put.** Resume, and the restart after a stall, continue on the agent that ran the session. If that agent can't run after a stall, the task raises its card.
 - Saving the setting tries every agent afresh. `--harness`, `--provider` or `--worker` on a command turns the picker off for that command.
 
 This covers workers only: the coordinator chat, plan drafting and the pull request reviewer still run on Claude.
