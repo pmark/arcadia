@@ -43,7 +43,7 @@ export function countPhrases(c: ActivityCounts): { key: keyof ActivityCounts; va
     { key: "review", value: c.review, phrase: n(c.review, "task waiting to merge", "tasks waiting to merge") },
     { key: "needsYou", value: c.needsYou, phrase: n(c.needsYou, "task needs you", "tasks need you") },
     { key: "next", value: c.next, phrase: n(c.next, "task up next", "tasks up next") },
-    { key: "finished", value: c.finished, phrase: n(c.finished, "task finished today", "tasks finished today") }
+    { key: "finished", value: c.finished, phrase: n(c.finished, "task finished in 24 hours", "tasks finished in 24 hours") }
   ];
 }
 
