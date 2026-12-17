@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { LoopTask, PersonaId, WorkerOutcome } from "./types.js";
 import { parseWorkerOutcome } from "./workers.js";
+import { toolLogOf } from "./notes.js";
 import { redactSecrets, sanitizeOutput } from "../sessions/validationEvidence.js";
 
 export type SessionEntry =
@@ -141,11 +142,42 @@ function readTail(file: string, limit: number): { text: string; truncated: boole
     const buffer = Buffer.alloc(size - start);
     readSync(fd, buffer, 0, buffer.length, start);
     let text = buffer.toString("utf8");
-    if (start > 0) text = text.slice(text.indexOf("\n") + 1);
+    if (start > 0) {
+      const firstBreak = text.indexOf("\n");
+      text = firstBreak < 0 ? "" : text.slice(firstBreak + 1);
+    }
     return { text, truncated: start > 0 };
   } finally {
     closeSync(fd);
   }
+}
+
+const activityLogCache = new Map<string, { size: number; mtimeMs: number; stamps: string[]; truncated: boolean }>();
+
+/** Replay only timestamps from the worker's existing PostToolUse log. */
+export function recordedWorkerSteps(runDir: string): { stamps: string[]; truncated: boolean } {
+  const file = toolLogOf(runDir);
+  if (!existsSync(file)) return { stamps: [], truncated: false };
+  const stat = statSync(file);
+  const cached = activityLogCache.get(file);
+  if (cached?.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
+  const { text, truncated } = readTail(file, 128 * 1024);
+  const stamps = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      const row = JSON.parse(line) as { at?: unknown; tool?: unknown } | null;
+      if (typeof row?.tool === "string" && row.tool && typeof row.at === "string" && Number.isFinite(Date.parse(row.at))) {
+        stamps.add(new Date(row.at).toISOString());
+      }
+    } catch {
+      // A partially written line can be picked up on the next read.
+    }
+  }
+  if (activityLogCache.size >= 200) activityLogCache.delete(activityLogCache.keys().next().value!);
+  const result = { size: stat.size, mtimeMs: stat.mtimeMs, stamps: [...stamps], truncated };
+  activityLogCache.set(file, result);
+  return result;
 }
 
 const RESUME_LEAD = "The operator read this session and says:";

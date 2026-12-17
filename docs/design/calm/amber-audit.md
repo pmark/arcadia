@@ -30,7 +30,6 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/components/Companion.tsx` | 2 | The companion's asks (filtered by `needsYouNow`) | yes | keep; the filter now uses the predicate |
 | `src/components/Switcher.tsx` | 1 | Open cards in the switcher | yes | keep; filter now uses the predicate (was kind-based, missed nothing but could include a card with no options) |
 | `src/components/VoiceDock.tsx` | 1 | "Waiting for your yes" on a spoken action | yes: nothing happens until he says yes | keep |
-| `src/components/Activity.tsx` | 1 | Earcon when a new card arrives | yes: fed only open cards | keep |
 | `src/voice/activity.ts` | 2 | A newly raised open card in the activity feed | yes: fed only open cards | keep |
 | `src/components/MergeDock.tsx` | 3 | Merge button and rows for pull requests waiting on the operator | yes, by exception (above) | keep, flagged |
 | `src/views/Focus.tsx` | 2 | "Needs you" index of open cards | yes: now `needsYouNow` (was kind-based) | keep |

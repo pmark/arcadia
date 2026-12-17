@@ -78,7 +78,7 @@ import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js"
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { CliWorkerLauncher } from "./workers.js";
-import { readTaskSession, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
+import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
@@ -92,6 +92,7 @@ import type {
   LoopProposal,
   LoopTask,
   PlanStatus,
+  TaskAttempt,
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
@@ -894,8 +895,8 @@ export class LoopApi {
    * "Codex"), read from its run folder; null when unknown (a custom worker
    * command, no attempt yet, or the run folder is gone). Read-only.
    */
-  taskAgent(task: LoopTask): string | null {
-    const workerId = task.attempts.at(-1)?.workerId;
+  taskAgent(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
+    const workerId = attempt?.workerId;
     if (!workerId) return null;
     try {
       const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
@@ -904,6 +905,11 @@ export class LoopApi {
     } catch {
       return null;
     }
+  }
+
+  taskProgressHistory(attempt: TaskAttempt): ReturnType<typeof recordedWorkerSteps> {
+    if (!attempt.workerId || !/^[A-Za-z0-9_-]+$/.test(attempt.workerId)) return { stamps: [], truncated: false };
+    return recordedWorkerSteps(path.join(this.store.stateDir, "runs", attempt.workerId));
   }
 
   /**

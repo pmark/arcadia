@@ -4,6 +4,7 @@
  * (answering a card resolves the task's open card), and no further.
  */
 import { activeTasks, recentTasks } from "../design/activeTasks.ts";
+import { activityHistory } from "../design/activityHistory.ts";
 
 /** Which coding agent each fixture worker ran on; the rest are unknown, as a custom worker command would be. */
 const FIXTURE_AGENTS: Record<string, string> = { "talk-email": "Claude Code", "talk-typo": "Codex" };
@@ -390,6 +391,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         at: FIXTURE_NOW
       });
     },
+    activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
     portfolio: () =>
       wait({ id: "pmark", title: "Portfolio", brand: PORTFOLIO_BRAND, projects: [...projects.values()].map(summary) }),
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.

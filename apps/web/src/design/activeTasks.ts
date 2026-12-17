@@ -19,7 +19,8 @@ export function activeTasks(tasks: LoopTask[], settings?: LoopSettings): ActiveT
       activeAt: running ? task.activeAt : undefined,
       lastOutput: running ? task.lastOutput : undefined,
       session: attempt ? !!attempt.sessionId : undefined,
-      launchedBy: attempt?.launchedBy
+      launchedBy: attempt?.launchedBy,
+      attemptId: attempt?.id
     });
   }
   return items.sort((a, b) => Number(a.state === "review") - Number(b.state === "review"));

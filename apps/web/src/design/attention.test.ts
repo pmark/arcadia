@@ -29,7 +29,6 @@ const AUDITED: Record<string, number> = {
   "src/components/Companion.tsx": 2,
   "src/components/Switcher.tsx": 1,
   "src/components/VoiceDock.tsx": 1,
-  "src/components/Activity.tsx": 1,
   "src/voice/activity.ts": 2,
   "src/components/MergeDock.tsx": 3,
   "src/views/Focus.tsx": 2,

@@ -7,23 +7,22 @@
  * its session and its pull requests when they exist.
  *
  * It only watches: no Start, no answers (Focus holds what needs the operator)
- * and no rates (Velocity measures delivery). Everything comes from the one
- * portfolio read the chrome already polls; what the host doesn't know is
- * said plainly ("Progress unknown"), never drawn as progress.
+ * and no rates (Velocity measures delivery). The portfolio supplies current
+ * work. A separate bounded read replays history from the host's records.
  *
  * Accessible: one h1, the summary sentence first, counts as a labelled list of
  * full phrases, each row an article with its own heading and links that say
  * where they go. One column on a phone; nothing depends on hover or colour.
  */
 import { useEffect, useState } from "react";
-import type { ActiveTask, Persona, ProjectSummary, RecentTask, Status } from "../contract/operator.ts";
+import type { ActiveTask, ActivityEvent, ActivityQuery, Persona, ProjectSummary, RecentTask, Status } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
-import { OUTCOME_WORDS, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords } from "../design/activity.ts";
+import { OUTCOME_WORDS, activityAttention, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords } from "../design/activity.ts";
 
 // The Work list's one vocabulary (design/work.ts): amber stays for a task that needs the operator.
 const OUTCOME_STATUS: Record<RecentTask["outcome"], Status> = { done: WORK_STATUS.done, "needs-you": WORK_STATUS["needs-you"], failed: WORK_STATUS.failed };
@@ -41,7 +40,17 @@ function useNow(): number {
 export function ActivityPage() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const people = useRead("personas", (s) => s.personas());
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const [query, setQuery] = useState<ActivityQuery>({ hours: 24 });
+  const history = useRead(`activity:${JSON.stringify(query)}`, (s) => s.activity?.(query) ?? Promise.resolve(null));
   const now = useNow();
+  const projects = portfolio.data?.projects ?? [];
+  const { blockers, stalls } = activityAttention(projects, cards.data ?? []);
+  const agents = new Set([
+    ...(history.data?.agents ?? []),
+    ...projects.flatMap((p) => (p.activeTasks ?? []).flatMap((t) => t.agent ? [t.agent] : [])),
+    ...(query.agent && query.agent !== "unknown" ? [query.agent] : [])
+  ]);
   return (
     <div className="activity-page stack">
       <header className="row panel">
@@ -52,23 +61,71 @@ export function ActivityPage() {
       ) : (
         <>
           <Stale read={portfolio} />
-          <ActivityBody projects={portfolio.data.projects} people={people.data ?? []} now={now} />
+          <ActivityOverview projects={projects} />
+          {!!(blockers.length || stalls.length) && (
+            <section className="panel stack" aria-labelledby="activity-attention">
+              <h2 id="activity-attention" className="t-heading">Needs attention</h2>
+              <ul className="activity-rows">
+                {blockers.map((card) => <li key={card.id}><a href={href({ name: "board", step: null, focus: { kind: "card", id: card.id } })}>{card.title}</a></li>)}
+                {stalls.map(({ key, project, task }) => <li key={key}><a href={taskLink(project.slug, task.id)}>{project.title} · {task.title} is stalled</a></li>)}
+              </ul>
+            </section>
+          )}
+          <fieldset className="panel row activity-filters">
+            <legend>Filter Activity</legend>
+            <label>Project
+              <select value={query.project ?? ""} onChange={(e) => setQuery({ ...query, project: e.target.value || undefined })}>
+                <option value="">All Projects</option>
+                {projects.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+              </select>
+            </label>
+            <label>Coding agent
+              <select value={query.agent ?? ""} onChange={(e) => setQuery({ ...query, agent: e.target.value || undefined })}>
+                <option value="">All agents</option>
+                {[...agents].sort().map((agent) => <option key={agent}>{agent}</option>)}
+                <option value="unknown">Unknown agent</option>
+              </select>
+            </label>
+            <label>History period
+              <select value={query.hours} onChange={(e) => {
+                const value = Number(e.target.value);
+                if (value === 1 || value === 24 || value === 168) setQuery({ ...query, hours: value });
+              }}>
+                <option value={1}>Last hour</option>
+                <option value={24}>Last 24 hours</option>
+                <option value={168}>Last 7 days</option>
+              </select>
+            </label>
+          </fieldset>
+          <ActivityBody projects={projects} people={people.data ?? []} now={now} query={query} showOverview={false} showRecent={history.data === null || (history.state === "error" && !history.data)} />
+          <section className="stack" aria-labelledby="activity-history">
+            <h2 id="activity-history" className="t-heading">History</h2>
+            <Stale read={history} />
+            {history.data ? (
+              <>
+                <p className="t-small muted">Checked <time dateTime={history.data.asOf}>{new Date(history.data.asOf).toLocaleString()}</time></p>
+                {history.data.truncated && <p className="t-small">Some history is outside this result. Narrow the filters to see more.</p>}
+                {history.data.events.length ? (
+                  <ol className="activity-rows">
+                    {history.data.events.map((event) => (
+                      <li key={event.id} className="panel activity-row"><HistoryRow event={event} project={projects.find((p) => p.slug === event.project)?.title ?? event.project} /></li>
+                    ))}
+                  </ol>
+                ) : <p className="panel t-small">No recorded changes match these filters.</p>}
+              </>
+            ) : history.state === "error" ? <Failed error={history.error} /> : history.state === "ready" ? (
+              <p className="panel t-small">This host doesn't report Activity history.</p>
+            ) : <Reading what="history" />}
+          </section>
         </>
       )}
     </div>
   );
 }
 
-export function ActivityBody({ projects, people, now }: { projects: ProjectSummary[]; people: Persona[]; now: number }) {
+function ActivityOverview({ projects }: { projects: ProjectSummary[] }) {
   const counts = activityCounts(projects);
-  const current = projects.flatMap((p) => (p.activeTasks ?? []).map((task) => ({ p, task })));
-  const recent = projects
-    .flatMap((p) => (p.recentTasks ?? []).map((task) => ({ p, task })))
-    .sort((a, b) => b.task.endedAt.localeCompare(a.task.endedAt));
-  // An older host sends no recent list: say so, rather than claim nothing moved.
-  const recentKnown = projects.some((p) => p.recentTasks !== undefined);
   return (
-    <>
       <section className="panel stack activity-summary" aria-labelledby="activity-counts">
         <h2 id="activity-counts" className="t-heading">
           Across {projects.length} {projects.length === 1 ? "Project" : "Projects"}
@@ -91,13 +148,34 @@ export function ActivityBody({ projects, people, now }: { projects: ProjectSumma
           What needs your answer is on <a href={href({ name: "board", step: null })}>Focus</a>. Delivery over time is on <a href={href({ name: "velocity" })}>Velocity</a>.
         </p>
       </section>
+  );
+}
 
+export function ActivityBody({ projects, people, now, query, showOverview = true, showRecent = true }: {
+  projects: ProjectSummary[];
+  people: Persona[];
+  now: number;
+  query?: ActivityQuery;
+  showOverview?: boolean;
+  showRecent?: boolean;
+}) {
+  const selected = projects.filter((p) => !query?.project || p.slug === query.project);
+  const matches = (task: ActiveTask | RecentTask) => !query?.agent || (task.agent ?? "unknown") === query.agent;
+  const current = selected.flatMap((p) => (p.activeTasks ?? []).filter(matches).map((task) => ({ p, task })));
+  const recent = selected
+    .flatMap((p) => (p.recentTasks ?? []).filter(matches).map((task) => ({ p, task })))
+    .sort((a, b) => b.task.endedAt.localeCompare(a.task.endedAt));
+  // Older hosts may also lack the recent list.
+  const recentKnown = projects.some((p) => p.recentTasks !== undefined);
+  return (
+    <>
+      {showOverview && <ActivityOverview projects={projects} />}
       <section className="stack" aria-labelledby="activity-now">
         <h2 id="activity-now" className="t-heading">
           Now
         </h2>
         {current.length === 0 ? (
-          <p className="panel t-small">No worker is running and nothing waits to merge.</p>
+          <p className="panel t-small">{query?.project || query?.agent ? "No current work matches these filters." : "No worker is running and nothing waits to merge."}</p>
         ) : (
           <ul className="activity-rows">
             {current.map(({ p, task }) => (
@@ -109,7 +187,7 @@ export function ActivityBody({ projects, people, now }: { projects: ProjectSumma
         )}
       </section>
 
-      <section className="stack" aria-labelledby="activity-recent">
+      {showRecent && <section className="stack" aria-labelledby="activity-recent">
         <h2 id="activity-recent" className="t-heading">
           Last 24 hours
         </h2>
@@ -126,7 +204,38 @@ export function ActivityBody({ projects, people, now }: { projects: ProjectSumma
             ))}
           </ul>
         )}
-      </section>
+      </section>}
+    </>
+  );
+}
+
+const HISTORY_WORDS: Record<ActivityEvent["kind"], string> = {
+  started: "Started",
+  progress: "Worker step recorded",
+  asked: "Decision requested",
+  answered: "Decision answered",
+  closed: "Decision closed",
+  failed: "Couldn't finish",
+  finished: "Finished",
+  waiting: "Needs you"
+};
+
+function taskLink(slug: string, id: string) {
+  return href({ name: "project", slug, tab: "map", sheet: { kind: "task", id } });
+}
+
+function HistoryRow({ event, project }: { event: ActivityEvent; project: string }) {
+  const target = event.cardId
+    ? href({ name: "project", slug: event.project, tab: "map", sheet: { kind: "thread", id: `card:${event.cardId}` } })
+    : event.taskId ? taskLink(event.project, event.taskId) : null;
+  return (
+    <>
+      <h3 className="t-heading">{target ? <a href={target}>{event.title}</a> : event.title}</h3>
+      <p className="t-small">
+        {HISTORY_WORDS[event.kind]}
+        {` · ${project} · ${event.agent ?? "Coding agent unknown"}`}
+      </p>
+      <time className="t-small muted" dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
     </>
   );
 }
