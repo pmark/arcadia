@@ -222,8 +222,8 @@ describe("4. the composer answers in the thread; the card sheet route", () => {
         children: createElement(ThreadView, { project: s.project, people: s.people, thread: summary(), messages: [op("Hi")], cards: new Map(), coordinator: "rowan", onClose: () => {} })
       })
     );
-    const composer = /<div class="thread-composer">.*$/s.exec(html)![0];
-    expect(composer).toMatch(/^<div class="thread-composer"><span class="insignia-plate sz-md"><svg[^>]*aria-label="Rowan, /);
+    const composer = /<div class="thread-composer"[^>]*>.*$/s.exec(html)![0];
+    expect(composer).toMatch(/^<div class="thread-composer" data-composer="thread" data-slug="[^"]+"><span class="insignia-plate sz-md"><svg[^>]*aria-label="Rowan, /);
     expect(composer).toMatch(/<textarea(?![^>]*placeholder)[^>]*>/);
     expect(composer).toMatch(/<label class="sr-only"[^>]*>Reply to Rowan in Check the email<\/label>/);
     expect(composer).toMatch(/class="btn mic"/);

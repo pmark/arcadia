@@ -415,7 +415,7 @@ describe("6. no visible word describes the interface", () => {
 describe("7. no placeholder; glyph head; tokens only; 44 targets; names hold the words", () => {
   it("leaves the composer empty, with its name", async () => {
     const { html } = await room();
-    const composer = /<div class="room-composer">.*$/s.exec(html)![0];
+    const composer = /<div class="room-composer" data-composer="room" data-slug="[^"]+">.*$/s.exec(html)![0];
     expect(composer).toMatch(/<textarea(?![^>]*placeholder)[^>]*>/);
     expect(composer).toMatch(/<label class="sr-only"[^>]*>Talk to Rowan<\/label>/);
   });

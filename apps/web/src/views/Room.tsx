@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isOpenCard, type ConversationMessage, type DecisionCard, type Persona, type PersonaId } from "../contract/operator.ts";
+import { isOpenCard, type About, type ConversationMessage, type DecisionCard, type Persona, type PersonaId } from "../contract/operator.ts";
 import { threadKey, type ThreadSummary } from "../contract/threads.ts";
 import { readThreads, threadsKey } from "../client/threads.ts";
 import { go, href, type ThreadSheet } from "../client/router.ts";
@@ -14,6 +14,7 @@ import { useTalk, useTurn } from "../client/talk.tsx";
 import { usePrFlow } from "../client/prFlow.ts";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { AskBox } from "../components/AskBox.tsx";
+import { COMPOSER_ABOUT, type ComposerAbout } from "../client/composer.ts";
 import { DraftPanel } from "../components/DraftPanel.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
@@ -110,6 +111,16 @@ export function RoomView({
   /** The pair just sent, once folded into its row; and whether its question or menu holds it open. */
   const [folded, setFolded] = useState<string | null>(null);
   const [holding, setHolding] = useState(false);
+  /** "Ask about this" while the room is on screen: the item rides on this composer's chip, not a second one. */
+  const [askAbout, setAskAbout] = useState<{ about: About; label: string } | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<ComposerAbout>).detail;
+      if (d?.slug === slug) setAskAbout({ about: d.about, label: d.label });
+    };
+    window.addEventListener(COMPOSER_ABOUT, on);
+    return () => window.removeEventListener(COMPOSER_ABOUT, on);
+  }, [slug]);
 
   // What was already said when the room opened: anything newer from the operator is the pair just routed.
   const known = useRef<Set<string> | null>(before ? new Set(before) : null);
@@ -391,8 +402,17 @@ export function RoomView({
       </p>
 
       <DraftPanel project={slug} place="conversation" />
-      <div className="room-composer">
-        <AskBox slug={slug} about={null} name={coordinatorName} projectTitle={project.title} label={`Talk to ${coordinatorName}`} />
+      <div className="room-composer" data-composer="room" data-slug={slug}>
+        <AskBox
+          slug={slug}
+          about={askAbout?.about ?? null}
+          aboutLabel={askAbout?.label}
+          onClearAbout={() => setAskAbout(null)}
+          onSent={() => setAskAbout(null)}
+          name={coordinatorName}
+          projectTitle={project.title}
+          label={askAbout ? `Ask ${coordinatorName} about ${askAbout.label}` : `Talk to ${coordinatorName}`}
+        />
       </div>
       {error?.slug === slug && <Failed error={error.error} />}
 
