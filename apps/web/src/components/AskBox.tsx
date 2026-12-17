@@ -61,13 +61,49 @@ export interface AskBoxProps {
   /** The id of the textarea, for an outside label. */
   id?: string;
   rows?: number;
+  /**
+   * The way back to where "Ask about this" was pressed, drawn beside the
+   * chip: a link of its own, apart from the chip's Remove context, so taking
+   * the item off never leaves the room and going back never drops the draft.
+   */
+  back?: { href: string; label: string; about: About; onReturn: () => void; onEarlier?: () => void } | null;
+  /** Keeps what is typed across leaving and coming back (this tab only), under this key. */
+  draftKey?: string;
 }
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2 }: AskBoxProps) {
+/** What "Return to …" calls the place it goes back to. */
+export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
+
+const DRAFTS = "arcadia:composer-draft:";
+function readDraft(key: string | undefined): string {
+  if (!key) return "";
+  try {
+    return window.sessionStorage.getItem(DRAFTS + key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function keepDraft(key: string | undefined, text: string): void {
+  if (!key) return;
+  try {
+    if (text) window.sessionStorage.setItem(DRAFTS + key, text);
+    else window.sessionStorage.removeItem(DRAFTS + key);
+  } catch {
+    // Storage refused (private mode, full): the draft lives only while the box does.
+  }
+}
+
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey }: AskBoxProps) {
   const { send, busy } = useTalk();
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
-  const [text, setText] = useState("");
+  const [text, setTextNow] = useState(() => readDraft(draftKey));
+  const setText = (next: string | ((t: string) => string)) =>
+    setTextNow((t) => {
+      const v = typeof next === "function" ? next(t) : next;
+      keepDraft(draftKey, v);
+      return v;
+    });
   const [tray, setTray] = useState<Tray[]>([]);
   const trayNow = useRef<Tray[]>([]);
   trayNow.current = tray;
@@ -274,24 +310,55 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>
-      {about && aboutLabel && (
-        <span className="ask-about row-tight">
-          <span className="t-label">About</span>
-          <span className="ask-about-text">{aboutLabel}</span>
-          {to && (
-            <>
-              {" "}
-              <span className="t-label ask-about-to">To {to}</span>
-            </>
+      {((about && aboutLabel) || back) && (
+        <div className="ask-context">
+          {about && aboutLabel && (
+            <span className="ask-about row-tight">
+              <span className="t-label">About</span>
+              <span className="ask-about-text" title={aboutLabel}>
+                {aboutLabel}
+              </span>
+              {to && (
+                <>
+                  {" "}
+                  <span className="t-label ask-about-to">To {to}</span>
+                </>
+              )}
+              {onClearAbout && (
+                <button
+                  type="button"
+                  className="btn btn-quiet ask-x"
+                  onClick={() => {
+                    onClearAbout();
+                    // The field keeps focus and what is typed: only the item comes off.
+                    area.current?.focus();
+                  }}
+                  aria-label={`Remove context: ${aboutLabel}`}
+                  title="Remove context"
+                >
+                  <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+            </span>
           )}
-          {onClearAbout && (
-            <button type="button" className="btn btn-quiet ask-x" onClick={onClearAbout} aria-label={`Stop asking about ${aboutLabel}`}>
-              <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-            </button>
+          {back && (
+            <span className="ask-back row-tight">
+              <a className="btn btn-quiet ask-return" href={back.href} onClick={back.onReturn} aria-label={`Return to ${returnWord(back.about)}: ${back.label}`}>
+                <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Return to {returnWord(back.about)}</span>
+              </a>
+              {back.onEarlier && (
+                <button type="button" className="btn btn-quiet ask-earlier" onClick={back.onEarlier}>
+                  Earlier about this
+                </button>
+              )}
+            </span>
           )}
-        </span>
+        </div>
       )}
 
       {asking && (

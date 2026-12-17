@@ -64,7 +64,9 @@ For testing Arcadia as different kinds of people, read [behavioral testing with 
 
 ## The Focus Board: launch work from one screen
 
-Expand **Active work** at the top of Focus to see running tasks and tasks with pending pull requests grouped by project, including work started in conversation. Select a title to open the task or a pull request to see its checks. On each project page the same list starts open, with worker progress when available.
+Expand **Active work** at the top of Focus to see running tasks and tasks with pending pull requests grouped by project, including work started in conversation. Select a title to open the task or a pull request to see its checks. On each project page the same list starts open, with worker progress when available; while a request waits for you there it starts folded instead (its counts stay, and "Folded: N requests wait for you below" says why), and it stays as you leave it once you open or close it yourself.
+
+**A project's room.** The head has **Pause** and **Views** in words. Pause stops Autopilot starting new steps in that project, including restarts of stalled ones; steps already running finish, and you can still talk and answer requests (the same sentence is the button's description, and shows under the head while paused). The message box at the bottom is a solid card that prompts "Ask Rowan about this project". **Ask about this** on a step, task or Decision card brings you here with one chip by the field naming the item and who it goes to: **Remove context** (the ×) takes the item off and keeps what you typed, and **Return to task** (or step, card) goes back to where you pressed it, with focus on that button. What you typed is kept for this tab if you leave and come back.
 
 The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch** button that starts one loop worker now; your own steps open as numbered instructions you tick off (Copy buttons, links, read-aloud). Launching is off by default:
 

@@ -1,0 +1,177 @@
+/**
+ * The room's head and composer for the friends beta (plan "Make the first
+ * session clear and reliable", issue 3631), over the whole app in jsdom with
+ * fixture data and fixture replies only:
+ * 1. Active work folds while a request waits (counts kept, still opens by
+ *    hand, and stays as the operator left it); Pause and Views show their
+ *    words, and Pause's description says exactly what it affects.
+ * 4. On a phone the mic, names, Enter to send and the routed pair's tools
+ *    stay. The composer's contrast on every sky and the phone CSS (floating
+ *    buttons, scroll, keyboard) are proven in views/roomComposer.test.ts.
+ */
+import { viewport } from "./dom.ts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { OperatorSource, Persona } from "../contract/operator.ts";
+
+type Handler = ((e: unknown) => void) | null;
+class FakeRecognition {
+  lang = "";
+  continuous = false;
+  interimResults = false;
+  maxAlternatives = 1;
+  onresult: Handler = null;
+  onerror: Handler = null;
+  onend: (() => void) | null = null;
+  start() {}
+  stop() {
+    setTimeout(() => this.onend?.(), 10);
+  }
+  abort() {
+    setTimeout(() => this.onend?.(), 10);
+  }
+}
+const g = globalThis as Record<string, unknown>;
+const w = window as unknown as Record<string, unknown>;
+beforeEach(() => {
+  for (const target of [g, w]) {
+    target.webkitSpeechRecognition = FakeRecognition;
+    target.speechSynthesis = { speaking: false, speak: (u: { onend?: () => void }) => setTimeout(() => u.onend?.(), 0), cancel: () => {} };
+    target.SpeechSynthesisUtterance = class {
+      lang = "";
+      constructor(public text: string) {}
+    };
+  }
+});
+
+const { App } = await import("../App.tsx");
+const { SourceProvider } = await import("../client/data.tsx");
+const { createFixtureSource } = await import("../fixtures/source.ts");
+const { ActiveWork } = await import("../components/ActiveWork.tsx");
+const { PAUSE_EFFECT, PAUSED_EFFECT } = await import("../views/Project.tsx");
+
+let root: Root | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  viewport.phone = false;
+  document.body.innerHTML = "";
+  localStorage.clear();
+  sessionStorage.clear();
+  for (const target of [g, w]) {
+    delete target.webkitSpeechRecognition;
+    delete target.speechSynthesis;
+    delete target.SpeechSynthesisUtterance;
+  }
+});
+
+const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+async function until(ok: () => boolean, what: () => string, ms = 20_000) {
+  const end = performance.now() + ms;
+  while (!ok()) {
+    if (performance.now() > end) throw new Error(`Timed out. ${what()}`);
+    await wait(25);
+  }
+}
+async function mount(source: OperatorSource, hash = "#/p/ppn") {
+  window.location.hash = hash;
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById("root")!);
+  await act(async () =>
+    root!.render(
+      <SourceProvider source={source} pollMs={0}>
+        <App labs />
+      </SourceProvider>
+    )
+  );
+  await wait(300);
+}
+
+const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const toggle = (d: HTMLDetailsElement, open: boolean) =>
+  act(async () => {
+    d.open = open;
+    d.dispatchEvent(new Event("toggle"));
+  });
+
+describe("1. Active work folds while a request waits; Pause and Views say what they are", () => {
+  const people: Persona[] = [];
+  const work = [{ slug: "ppn", title: "PPN", activeTasks: [{ id: "t1", title: "Check the email", persona: "ellis", state: "working", pending: [] }] }] as never;
+  const details = () => document.querySelector<HTMLDetailsElement>("details.active-work")!;
+  const draw = (waiting: number) => act(async () => root!.render(<ActiveWork projects={work} people={people} single waiting={waiting} />));
+
+  it("opens with nothing waiting, folds when a request arrives, keeps its counts, and opens again by hand", async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    await draw(0);
+    expect(details().open).toBe(true);
+    await draw(1);
+    expect(details().open, "a waiting request folds it").toBe(false);
+    const summary = details().querySelector("summary")!;
+    expect(summary.textContent).toContain("1 running");
+    expect(summary.textContent).toContain("Folded: 1 request waits for you below");
+    // Its summary is the browser's own disclosure: reachable and named by its words.
+    expect(summary.parentElement).toBe(details());
+    await toggle(details(), true);
+    expect(details().open).toBe(true);
+    // Another request arriving doesn't take the operator's choice away.
+    await draw(2);
+    expect(details().open, "opened by hand, it stays open").toBe(true);
+  });
+
+  it("in the PPN room, where a Decision card waits, starts folded, with Pause and Views in words", async () => {
+    const source = createFixtureSource();
+    const open = (await source.cards({ project: "ppn" })).filter((c) => !c.answer);
+    expect(open.length, "the fixture room has a request waiting").toBeGreaterThan(0);
+    await mount(source);
+    await until(() => !!document.querySelector(".project-head .pause-button"), () => "No room head.");
+    await until(() => !!document.querySelector("details.active-work[data-folded]"), () => `Active work isn't folded: ${document.querySelector("details.active-work")?.outerHTML.slice(0, 200) ?? "none drawn"}`);
+    const fold = document.querySelector<HTMLDetailsElement>("details.active-work")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")!.textContent).toMatch(/Folded: \d+ requests? waits? for you below/);
+    const pause = document.querySelector<HTMLButtonElement>(".project-head .pause-button")!;
+    expect(pause.textContent).toBe("Pause");
+    const effect = document.getElementById(pause.getAttribute("aria-describedby")!)!;
+    expect(effect.textContent).toBe(PAUSE_EFFECT);
+    expect(document.querySelector(".project-head .views-button")!.textContent).toBe("Views");
+    // Nothing hides the words on a phone any more.
+    expect(css).not.toMatch(/\.pause-word \{[^}]*clip-path/);
+    expect(css).not.toMatch(/\.views-word \{[^}]*(display: none|clip-path)/);
+    // Paused, the effect shows on screen.
+    await act(async () => pause.click());
+    await until(() => document.querySelector(".project-head .pause-button")!.textContent === "Resume", () => "Pause didn't take.");
+    const shown = document.querySelector(".project-head .pause-effect")!;
+    expect(shown.textContent).toBe(PAUSED_EFFECT);
+    expect(shown.classList.contains("sr-only")).toBe(false);
+  }, 60_000);
+});
+
+describe("4. the phone keyboard, scroll and floating buttons leave the field clear", () => {
+  it("on a phone keeps the mic, the names and Enter to send, with a fixture reply", async () => {
+    viewport.phone = true;
+    const source = createFixtureSource();
+    await mount(source);
+    await until(() => !!document.querySelector('[data-composer="room"] textarea'), () => "No room composer.");
+    const field = document.querySelector<HTMLTextAreaElement>('[data-composer="room"] textarea')!;
+    expect(document.querySelector(`label[for="${field.id}"]`)!.textContent).toBe("Talk to Rowan");
+    expect(field.placeholder).toBe("Ask Rowan about this project");
+    const mic = document.querySelector<HTMLButtonElement>('[data-composer="room"] button.ask-talk')!;
+    expect(mic.getAttribute("aria-label")).toBe("Talk to Rowan. Hold to speak, let go to send");
+    expect(document.querySelector('[data-composer="room"] button[type="submit"]')!.getAttribute("aria-label")).toBe("Send");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Where are we?");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await until(
+      () => !!document.querySelector(".room-routed") && /Fixture reply/.test(document.querySelector(".room-routed")!.textContent ?? ""),
+      () => `No routed pair with the fixture reply: ${document.querySelector(".room-routed")?.textContent ?? "none"}`
+    );
+    expect(field.value).toBe("");
+    // The routed pair keeps its own tools (Move, New and Undo live under the said message's menu).
+    expect(document.querySelector(".room-routed .room-routed-said")).not.toBeNull();
+  }, 60_000);
+});
