@@ -40,6 +40,102 @@ describe("plain-language asks", () => {
     expect(plainForPermit("mcp__node_repl__js", { code: "nodeRepl.write(nodeRepl.cwd);" }, ppn).tier).toBe("never-routine");
   });
 
+  describe("GitHub checks on the project's own repository", () => {
+    const own = { ...ppn, repo: "pmark/arcadia", shellStartsInWorktree: true };
+    const gh = (command: string, context: typeof own | typeof ppn = own) => bash(command, context);
+
+    it("reads the project's own runs and pull requests as routine, with no card", () => {
+      for (const command of [
+        "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact",
+        "gh run watch 50140120308 -R pmark/arcadia -i 30",
+        "gh run watch 50140120308 --repo=github.com/PMark/Arcadia",
+        "gh run view 50140120308 --repo pmark/arcadia --log-failed",
+        "gh run view --job 154541861183 --repo pmark/arcadia --log",
+        "gh run view 50140120308 --json status,conclusion --jq '.conclusion'",
+        "gh run list --repo pmark/arcadia --branch loop/task-1 --limit 5 --json databaseId,status",
+        "gh run list --workflow ci.yml --status failure",
+        "gh pr view 3646 --repo pmark/arcadia --json state,mergeable",
+        "gh pr view https://github.com/pmark/arcadia/pull/3646 --comments",
+        "gh pr checks 3646 --repo pmark/arcadia --watch --interval 60",
+        "gh pr checks loop/task-1 --required",
+        "gh pr list --repo pmark/arcadia --state open --head loop/task-1",
+        "gh run watch 50140120308 --repo pmark/arcadia --exit-status && pnpm test",
+        "gh pr checks 3646 2>&1 | tail -20"
+      ]) {
+        const plain = gh(command);
+        expect(plain.tier, command).toBe("routine");
+        expect(plain.safe.optionId, command).toBe("allow");
+        expectPlainWords(plain);
+      }
+      expect(gh("gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact")).toMatchObject({
+        sentence: "The builder wants to check pull requests or test runs on GitHub on PPN.",
+        happens: "It reads from GitHub and changes nothing",
+        risk: "Low: it only reads the project's own repository on GitHub"
+      });
+      // The same reads through the GitHub tools a worker has.
+      for (const [tool, input] of [
+        ["mcp__codex_apps__github__get_pr_info", { repository_full_name: "pmark/arcadia", pr_number: 3637 }],
+        ["mcp__codex_apps__github__fetch_commit_workflow_runs", { repo_full_name: "pmark/arcadia", commit_sha: "0bd3f86bff29029059391906ca77369b7773a8dc" }],
+        ["mcp__codex_apps__github__fetch_workflow_job_logs", { job_id: 154541861183, repo_full_name: "PMark/arcadia" }]
+      ] as const) {
+        expect(plainForPermit(tool, input, own, askOptions(tool, input)).tier, tool).toBe("routine");
+      }
+    });
+
+    it("asks for writes, other repositories, unknown options and anything chained beside them, and says why", () => {
+      const asks = (command: string, why: RegExp | string, context: typeof own | typeof ppn = own) => {
+        const plain = gh(command, context);
+        expect(plain.tier, command).not.toBe("routine");
+        expect(plain.safe.optionId, command).toBe("deny");
+        if (typeof why === "string") expect(plain.why, command).toBe(why);
+        else expect(plain.why, command).toMatch(why);
+      };
+      const otherRepo = "It reads another repository (someone/else). Auto mode only approves reading the project's own, pmark/arcadia.";
+      asks("gh run watch 50140120308 --repo someone/else --exit-status", otherRepo);
+      asks("gh run watch 50140120308 -R someone/else", otherRepo);
+      asks("gh pr view 1 --repo pmark/arcadia --repo someone/else", otherRepo);
+      asks("gh pr view https://github.com/someone/else/pull/1", /another repository \(someone\/else\)/);
+      asks("gh run view 1 --repo ghe.example.com/pmark/arcadia", /another repository/);
+      asks("gh pr view 1 --web", "It uses the option --web, which auto mode doesn't know to be only reading.");
+      asks("gh pr list --search 'is:open'", /option --search/);
+      asks("gh run view 1 --log --output out.txt", /option --output/);
+      asks("gh run watch abc", /doesn't recognize as a run/);
+      asks("gh run view 1 --repo", /no value/);
+      asks("gh run watch 50140120308", /doesn't know this project's GitHub repository/, ppn);
+      asks("gh run watch 50140120308 --repo pmark/arcadia", /doesn't know this project's GitHub repository/, ppn);
+      asks("cd apps && gh pr checks 3646", /may run outside the top of the builder's own copy/);
+      asks("gh pr checks 3646", /may run outside the top/, { ...own, shellStartsInWorktree: false });
+      asks("gh issue view 12", /only checking pull requests and test runs/);
+      asks("gh api repos/pmark/arcadia/actions/runs", /gh api can read any part of GitHub/);
+      // Chained with a piece that isn't routine: the whole command asks.
+      expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
+      asks("gh run view 1 --repo pmark/arcadia && git log -p", /Another part of this command/);
+      expect(gh("gh run view 1 && curl https://example.com/?d=x").tier).not.toBe("routine");
+      expect(gh("gh run view 1 && rm -rf build").tier).toBe("never-routine");
+
+      // Writes: merges go live, posts are messages, reruns and API writes change GitHub, keys are keys.
+      expect(gh("gh pr merge 3646 --squash").tier).toBe("always-ask");
+      expect(gh("gh pr create --fill").tier).toBe("check");
+      for (const command of ["gh pr edit 1 --title x", "gh pr comment 1 --body hi"]) expect(gh(command).tier, command).toBe("always-ask");
+      for (const command of [
+        "gh run rerun 50140120308 --repo pmark/arcadia", "gh run cancel 50140120308",
+        "gh api -X POST repos/pmark/arcadia/issues -f title=x", "gh api repos/pmark/arcadia/issues -f title=x", "gh api --method=DELETE repos/pmark/arcadia/git/refs/heads/x"
+      ]) {
+        expect(gh(command), command).toMatchObject({ tier: "always-ask", safe: { optionId: "deny" }, why: "It changes something on GitHub. Auto mode only approves reading the project's own pull requests and test runs there." });
+      }
+      expect(gh("gh run view 1 && gh run rerun 1").tier).toBe("always-ask");
+      for (const command of ["gh auth token", "gh secret list", "gh release create v1", "gh release view v1"]) expect(gh(command).tier, command).not.toBe("routine");
+
+      // The GitHub tools: another repository, an unexpected field or no known repository all ask.
+      const tool = (input: Record<string, unknown>, context: typeof own | typeof ppn = own) => plainForPermit("mcp__codex_apps__github__get_pr_info", input, context);
+      expect(tool({ repository_full_name: "someone/else", pr_number: 1 })).toMatchObject({ tier: "check", why: otherRepo });
+      expect(tool({ repository_full_name: "pmark/arcadia", pr_number: 1, body: "x" }).tier).toBe("never-routine");
+      expect(tool({ repository_full_name: "pmark/arcadia", pr_number: "1" }).tier).toBe("never-routine");
+      expect(tool({ repository_full_name: "pmark/arcadia", pr_number: 1 }, ppn).tier).toBe("check");
+      expect(plainForPermit("mcp__codex_apps__github__update_pull_request", { repository_full_name: "pmark/arcadia", pr_number: 1 }, own).tier).toBe("never-routine");
+    });
+  });
+
   it("says what tests and builds do, and allows them once", () => {
     const test = bash("cd apps/web && pnpm test");
     expect(test).toMatchObject({ sentence: "The builder wants to test its work on PPN.", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: { optionId: "allow" } });
