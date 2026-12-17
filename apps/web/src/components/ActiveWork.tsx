@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { Persona, ProjectSummary } from "../contract/operator.ts";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
 import { href } from "../client/router.ts";
@@ -7,7 +8,20 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 
 type Group = Pick<ProjectSummary, "slug" | "title" | "activeTasks">;
 
-export function ActiveWork({ projects, people, single = false }: { projects: Group[]; people: Persona[]; single?: boolean }) {
+/**
+ * Work under way. In one Project's room it starts open, and folds while a
+ * request waits for the operator (`waiting` > 0) so the request is what
+ * shows first; the summary keeps its counts and says why it folded, and the
+ * operator can still open it. Once they open or close it by hand, their
+ * choice stands until they leave the room.
+ */
+export function ActiveWork({ projects, people, single = false, waiting: asks = 0 }: { projects: Group[]; people: Persona[]; single?: boolean; waiting?: number }) {
+  const want = single && asks === 0;
+  const [open, setOpen] = useState(want);
+  const byHand = useRef(false);
+  useEffect(() => {
+    if (!byHand.current) setOpen(want);
+  }, [want]);
   const groups = projects.filter((p) => p.activeTasks?.length);
   const items = groups.flatMap((p) => p.activeTasks ?? []);
   if (!items.length) return null;
@@ -16,10 +30,26 @@ export function ActiveWork({ projects, people, single = false }: { projects: Gro
   const waiting = items.length - running - stuck;
   const now = new Date();
   return (
-    <details className="panel active-work" open={single}>
+    <details
+      className="panel active-work"
+      open={open}
+      data-folded={single && asks > 0 && !open ? "" : undefined}
+      onToggle={(e) => {
+        const shown = e.currentTarget.open;
+        if (shown === open) return;
+        byHand.current = true;
+        setOpen(shown);
+      }}
+    >
       <summary>
         <strong>Active work</strong>
         <span className="t-small"> {[running && `${running} running`, stuck && `${stuck} stuck`, waiting && `${waiting} awaiting merge`].filter(Boolean).join(" · ")}</span>
+        {single && asks > 0 && !open && (
+          <span className="t-small active-work-why">
+            {" "}
+            · Folded: {asks} {asks === 1 ? "request waits" : "requests wait"} for you below
+          </span>
+        )}
         {!single && <span className="t-small work-projects">{groups.map((p) => `${p.title} (${p.activeTasks?.length})`).join(" · ")}</span>}
       </summary>
       {groups.map(({ slug, title, activeTasks }) => (

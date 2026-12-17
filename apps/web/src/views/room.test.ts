@@ -83,8 +83,8 @@ const summary = (over: Partial<ThreadSummary>): ThreadSummary => ({
 
 afterEach(() => setUi({ arrival: null }));
 
-describe("1. order: head and arrival, the thread list, the composer; only the routed pair; History holds the rest", () => {
-  it("draws the arrival row, a hidden 'Threads, N of M' heading, the list, then the composer, and no messages", async () => {
+describe("1. order: the thread list, then the composer with its context; only the routed pair; History holds the rest", () => {
+  it("draws a hidden 'Threads, N of M' heading, the list, then the composer with the way back beside its field, and no messages", async () => {
     setUi({ arrival: { slug: SLUG, about: { kind: "task", id: "talk-email" }, label: "PPN-3, Check the email", back: "#/" } });
     const { html, d } = await room();
     const rows = roomThreads(d.threads);
@@ -94,9 +94,13 @@ describe("1. order: head and arrival, the thread list, the composer; only the ro
       return i;
     };
     const heading = at(`<h2 id="threads-${SLUG}" class="sr-only">Threads, ${ROOM_FIRST} of ${rows.length}</h2>`);
-    expect(at('class="arrival')).toBeLessThan(heading);
+    // No bar over the work: the way back sits in the composer, just above its field.
+    expect(html).not.toContain('class="arrival');
     expect(heading).toBeLessThan(at('class="thread-list"'));
     expect(at('class="thread-list"')).toBeLessThan(at('class="room-composer"'));
+    expect(at('class="room-composer"')).toBeLessThan(at('class="ask-context'));
+    expect(at('class="ask-context')).toBeLessThan(at("<textarea"));
+    expect(html).toMatch(/<a class="btn btn-quiet ask-return" href="#\/" aria-label="Return to task: PPN-3, Check the email">/);
     // The section's label is hidden; nothing visible names the list.
     expect(visible(html)).not.toMatch(/\bThreads\b/);
     // No message is drawn: the conversation lives in History.
@@ -412,17 +416,28 @@ describe("6. no visible word describes the interface", () => {
   });
 });
 
-describe("7. no placeholder; glyph head; tokens only; 44 targets; names hold the words", () => {
-  it("leaves the composer empty, with its name", async () => {
+describe("7. a recipient-aware prompt; labelled head; tokens only; 44 targets; names hold the words", () => {
+  it("prompts with who answers and about what, keeping its name", async () => {
     const { html } = await room();
     const composer = /<div class="room-composer" data-composer="room" data-slug="[^"]+">.*$/s.exec(html)![0];
-    expect(composer).toMatch(/<textarea(?![^>]*placeholder)[^>]*>/);
+    expect(composer).toMatch(/<textarea[^>]*placeholder="Ask Rowan about this project"[^>]*>/);
     expect(composer).toMatch(/<label class="sr-only"[^>]*>Talk to Rowan<\/label>/);
   });
 
-  it("draws Views as a glyph, its word in its name", () => {
+  it("keeps a long title whole in the chip's words and the field's name, two lines on screen", async () => {
+    const long = "PPN-3, Check the email from the county permit office about the revised parking plan and the second inspection date";
+    setUi({ arrival: { slug: SLUG, about: { kind: "task", id: "talk-email" }, label: long, back: "#/p/ppn/task/talk-email" } });
+    // The room puts the arrival on its chip in an effect; on a static render, the way back shows with the long title.
+    const { html } = await room();
+    expect(html).toContain(`aria-label="Return to task: ${long}"`);
+    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    expect(css).toMatch(/\.room-composer \.ask-about-text \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;[^}]*-webkit-line-clamp: 2;/s);
+  });
+
+  it("draws Views with its word, and its whole list in its name", () => {
     const html = wrap(createFixtureSource(), createElement(ViewsMenu, { slug: SLUG, onOpen: () => {} }));
-    expect(visible(html)).toBe("");
+    expect(visible(html)).toBe("Views");
+    expect(html).toContain('aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity"');
     const project = readFileSync(fileURLToPath(new URL("./Project.tsx", import.meta.url)), "utf8");
     // Health is a lone glyph (its word is its name), no StatusPair word beside it.
     expect(project).toContain('<StatusGlyph status={health} size="md"');
