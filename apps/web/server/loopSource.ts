@@ -72,6 +72,7 @@ import { withCards } from "../src/contract/conversation.ts";
 import { checkThreadKey, foldMarks, noMarks, threadVerbs, withThreads } from "../src/contract/threads.ts";
 import { ThreadStore } from "./threads.ts";
 import { foundLinks } from "./places.ts";
+import type { DevServices } from "./devServices.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
 
 export { safePath };
@@ -190,6 +191,8 @@ export interface LoopSourceOptions {
   restart?: ConversationRestarter;
   /** Present only when launching is on, on a loop that has it: Detect services in Where it runs. */
   detect?: ServicesDetector;
+  /** Development services the host's own file lets a tap start (devServices.ts). Absent: no Start on any link. */
+  devServices?: DevServices;
   /** The plan card's Start. Absent (an older loop): Start only approves. */
   startPlan?: PlanStarter;
   /** What the board says when launch is absent. */
@@ -403,7 +406,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     project: (slug) =>
       Promise.resolve().then(() => {
         const p = project(slug);
-        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title) };
+        const launchers = opts.devServices?.list(slug) ?? [];
+        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
       }),
 
     personas: () =>
@@ -784,6 +788,19 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       if (!task) throw new OperatorError("not_found", "The task started, but it's no longer in the project.");
       return task;
     },
+
+    ...(opts.devServices
+      ? {
+          openDevService: async (slug: string, service: string) => {
+            project(slug);
+            return opts.devServices!.open(slug, service);
+          },
+          devServiceStatus: async (slug: string, service: string) => {
+            project(slug);
+            return opts.devServices!.status(slug, service);
+          }
+        }
+      : {}),
 
     detectServices: async (slug) => {
       if (!opts.detect) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);

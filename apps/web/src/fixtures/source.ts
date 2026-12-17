@@ -5,6 +5,7 @@
  */
 import { activeTasks } from "../design/activeTasks.ts";
 import { checkPlaceLinks, DETECT_SOURCE_ID, type PlaceLink } from "../contract/places.ts";
+import type { DevLauncherInfo } from "../contract/devServices.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
@@ -81,6 +82,11 @@ export interface FixtureSourceOptions {
   visits?: VisitMarks;
 }
 
+/** The development services the fixture host can start from a tap (server/devServices.ts on a real host). */
+export const FIXTURE_LAUNCHERS: Record<string, DevLauncherInfo[]> = {
+  ppn: [{ service: "design-system", url: "https://mac.example-tailnet.ts.net:4324/", port: 4324 }]
+};
+
 export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSource {
   const projects = new Map(fixtureProjects().map((p) => [p.slug, p]));
   // Seed attempts describe a snapshot. Only attempts started in this preview run on its clock.
@@ -89,6 +95,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   const conversations = new Map<string, ConversationMessage[]>();
   const now = opts.now ?? (() => new Date().toISOString());
   let seq = 0;
+  /** Each fixture dev service start, by "<slug>/<service>", and how many status reads it has had. */
+  const devStarts = new Map<string, { reads: number }>();
   const id = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq += 1)}`;
   /** A task id shaped like the loop's (task_<10 hex>), so what the app does with real ids is tried here too. */
   const taskId = () => `task_${(Date.now().toString(16) + (seq += 1).toString(16).padStart(4, "0")).slice(-10)}`;
@@ -382,7 +390,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
     project: (slug) => {
       const p = get(slug);
-      return wait({ ...p, tasks: withActivity(p), brand: brand(slug) });
+      return wait({ ...p, tasks: withActivity(p), brand: brand(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
     },
     personas: () => wait(PERSONAS),
     conversation: (slug, o) => {
@@ -980,6 +988,24 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       };
       p.tasks.push(task);
       return wait(task);
+    },
+    // One startable development service in the PPN fixture: the first tap starts it, two status reads later it is up.
+    openDevService: async (slug, service) => {
+      const launcher = FIXTURE_LAUNCHERS[slug]?.find((l) => l.service === service);
+      if (!launcher) throw new OperatorError("not_found", `Starting ${service} from here isn't set up.`);
+      const key = `${slug}/${service}`;
+      const at = devStarts.get(key);
+      if (at && at.reads >= 2) return wait({ service, state: "ready" as const, url: launcher.url, since: now(), relaunched: false });
+      if (!at) devStarts.set(key, { reads: 0 });
+      return wait({ service, state: "starting" as const, url: launcher.url, since: now() });
+    },
+    devServiceStatus: async (slug, service) => {
+      const launcher = FIXTURE_LAUNCHERS[slug]?.find((l) => l.service === service);
+      if (!launcher) throw new OperatorError("not_found", `Starting ${service} from here isn't set up.`);
+      const at = devStarts.get(`${slug}/${service}`);
+      if (!at) return wait({ service, state: "idle" as const, url: launcher.url });
+      at.reads += 1;
+      return wait(at.reads >= 2 ? { service, state: "ready" as const, url: launcher.url, since: now(), relaunched: true } : { service, state: "starting" as const, url: launcher.url, since: now() });
     },
     restartTask: async (slug, taskId) => {
       settleWorkers();

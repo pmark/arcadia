@@ -10,7 +10,7 @@ import type { OperatorSource } from "./operator.ts";
 describe("operator routes", () => {
   it("matches every route by its own path and fills it back", () => {
     for (const [name, def] of Object.entries(ROUTES)) {
-      const path = fillPath(def.path, { slug: "ppn", id: "x 1", code: "PPN-1", note: "n1", key: "task:t1" });
+      const path = fillPath(def.path, { slug: "ppn", id: "x 1", code: "PPN-1", note: "n1", key: "task:t1", service: "design-system" });
       expect(matchRoute(def.method, path)?.name).toBe(name);
     }
   });

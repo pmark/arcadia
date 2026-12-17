@@ -31,6 +31,7 @@ import {
   type PlaceKind,
   type PlaceLink
 } from "../contract/places.ts";
+import { launcherFor, runDevOpen, type DevLauncherInfo, type DevServiceState } from "../contract/devServices.ts";
 import { safeHref } from "../design/links.ts";
 import { useSource, useWrite } from "../client/data.tsx";
 import { Confirm, RowForm, useRowSave, type Saved } from "../views/Settings.tsx";
@@ -52,7 +53,10 @@ export function PlacesSection({ project }: { project: FullProject }) {
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
-  const links = allLinks(project.settings.links, project.found);
+  const source = useSource();
+  const startable = typeof source.openDevService === "function" && typeof source.devServiceStatus === "function";
+  const launchers = startable ? (project.launchers ?? []) : [];
+  const links = withLaunchers(allLinks(project.settings.links, project.found), launchers);
   const shown = all ? links : links.slice(0, PLACES_SHOWN);
   const away = openedAway();
   return (
@@ -86,11 +90,14 @@ export function PlacesSection({ project }: { project: FullProject }) {
       ) : (
         <>
           <ul className="library-list" aria-label="Links">
-            {shown.map((link) => (
-              <li key={link.url}>
-                <PlaceRow link={link} away={away} />
-              </li>
-            ))}
+            {shown.map((link) => {
+              const launcher = launcherFor(link, launchers);
+              return (
+                <li key={link.url}>
+                  {launcher ? <DevStartRow slug={project.slug} link={link} launcher={launcher} /> : <PlaceRow link={link} away={away} startUnset={startable && !!link.launch} />}
+                </li>
+              );
+            })}
           </ul>
           {links.length > PLACES_SHOWN && (
             <button type="button" className="btn btn-quiet places-more" aria-expanded={all} onClick={() => setAll((a) => !a)}>
@@ -161,8 +168,100 @@ export function DetectionLine({ project }: { project: FullProject }) {
   );
 }
 
+/**
+ * A development service the host can start: one tap shows Starting, the host
+ * starts it (or finds it already running) and waits until it answers, then
+ * the page opens at its stable Tailnet address. A failure says why, with Try
+ * again where another press may help. The new tab is opened in the tap itself
+ * (a phone blocks one opened later) and sent to the address once it is ready;
+ * where the phone blocked it anyway, an Open link takes its place.
+ */
+export function DevStartRow({ slug, link, launcher }: { slug: string; link: PlaceLink | FoundLink; launcher: DevLauncherInfo }) {
+  const source = useSource();
+  const [state, setState] = useState<DevServiceState | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const host = hostOf(launcher.url);
+  const tap = () => {
+    if (state?.state === "starting") return;
+    const tab = openPending(link.name);
+    setBlocked(false);
+    setState({ service: launcher.service, state: "starting", url: launcher.url, since: new Date().toISOString() });
+    void runDevOpen(slug, launcher, { open: (s, n) => source.openDevService!(s, n), status: (s, n) => source.devServiceStatus!(s, n), onState: setState }).then((end) => {
+      if (end.state !== "ready") return void tab?.close();
+      if (tab) tab.location.replace(end.url);
+      else setBlocked(true);
+    });
+  };
+  const line =
+    state?.state === "starting"
+      ? `Starting ${launcher.service}…`
+      : state?.state === "ready"
+        ? state.relaunched
+          ? `Started · ${host}`
+          : `Running · ${host}`
+        : state?.state === "failed"
+          ? state.message
+          : `${PLACE_KIND_WORD.dev} · ${host} · Starts if stopped`;
+  return (
+    <span className="stack" data-dev-start={state?.state ?? "idle"}>
+      <button type="button" className="library-row place-row" onClick={tap} aria-busy={state?.state === "starting"} aria-label={`${link.name}, dev server, ${host}, starts it if it is stopped, then opens in a new tab.`} data-place="dev">
+        <span className="output-tile" aria-hidden="true">
+          <PlaceGlyph kind="dev" />
+        </span>
+        <span className="library-row-text" aria-hidden="true">
+          <span className="output-name">{link.name}</span>
+          <span className="t-small library-who">{line}</span>
+        </span>
+      </button>
+      <span className="sr-only" role="status">
+        {state ? line : ""}
+      </span>
+      {state?.state === "ready" && blocked && (
+        <a className="btn btn-quiet" href={safeHref(state.url) ?? undefined} target="_blank" rel="noopener noreferrer">
+          Open {host}
+        </a>
+      )}
+      {state?.state === "failed" && state.retry && (
+        <button type="button" className="btn btn-quiet" onClick={tap}>
+          Try again
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** A blank tab opened inside the tap, saying what it waits for; null where the phone blocks it. */
+export function openPending(name: string): Window | null {
+  let tab: Window | null;
+  try {
+    tab = window.open("", "_blank");
+  } catch {
+    return null;
+  }
+  if (!tab) return null;
+  try {
+    tab.opener = null;
+    tab.document.title = `Starting ${name}`;
+    tab.document.body.textContent = `Starting ${name}…`;
+  } catch {
+    // A tab we can't write to still goes to the address when it is ready.
+  }
+  return tab;
+}
+
+/** The links, plus a Development row for each service the host can start that no link names yet. */
+export function withLaunchers(links: (PlaceLink | FoundLink)[], launchers: readonly DevLauncherInfo[]): (PlaceLink | FoundLink)[] {
+  const covered = new Set(links.map((l) => launcherFor(l, launchers)?.service).filter(Boolean));
+  const extra: PlaceLink[] = launchers
+    .filter((l) => !covered.has(l.service) && !links.some((x) => x.url === l.url))
+    .map((l) => ({ kind: "dev", name: `${l.service.charAt(0).toUpperCase()}${l.service.slice(1)} · Development`, url: l.url, service: l.service, env: "development" }));
+  if (!extra.length) return links;
+  const all = [...links, ...extra];
+  return PLACE_KINDS.flatMap((kind) => all.filter((l) => l.kind === kind));
+}
+
 /** One link: glyph, name and host. A loopback link opened from another device says where it opens instead. */
-export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: boolean }) {
+export function PlaceRow({ link, away, startUnset = false }: { link: PlaceLink | FoundLink; away: boolean; /** A development link the repo says how to start, with no launcher on the host. */ startUnset?: boolean }) {
   const mac = macOnly(link.url);
   const to = safeHref(link.url);
   const body = (
@@ -177,6 +276,7 @@ export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: bo
           {mac && away ? " · Opens on the Mac" : ""}
           {isFound(link) ? " · found by Arcadia" : ""}
           {unverified(link) ? " · Not verified" : ""}
+          {startUnset ? " · Starting from here isn't set up" : ""}
         </span>
       </span>
     </>

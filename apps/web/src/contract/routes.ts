@@ -11,7 +11,8 @@ import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
 type Params = Record<string, string>;
 
-const SETTINGS_OFF = "This host's loop can't change settings from the app yet; update the Arcadia checkout.";
+const DEV_SERVICES_OFF = "This host can't start development services; update the Arcadia checkout.";
+const SETTINGS_OFF ="This host's loop can't change settings from the app yet; update the Arcadia checkout.";
 const WHOLE_KEYS = new Set(["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes"]);
 
 /** One Settings row's save: known keys only, each of its own type. The loop's own checks (ranges, review skill) still run. */
@@ -585,6 +586,23 @@ export const ROUTES = {
     call: (s, pr) => {
       if (!s.detectServices) throw new OperatorError("unavailable", "This host's loop can't detect services yet; update the Arcadia checkout.");
       return s.detectServices(p(pr, "slug"));
+    }
+  },
+  // A tap is a JSON POST (the handler refuses any other write), so a link prefetch, always a GET, can't start a service.
+  openDevService: {
+    method: "POST",
+    path: "/projects/:slug/services/:service/open",
+    call: (s, pr) => {
+      if (!s.openDevService) throw new OperatorError("unavailable", DEV_SERVICES_OFF);
+      return s.openDevService(p(pr, "slug"), p(pr, "service"));
+    }
+  },
+  devServiceStatus: {
+    method: "GET",
+    path: "/projects/:slug/services/:service",
+    call: (s, pr) => {
+      if (!s.devServiceStatus) throw new OperatorError("unavailable", DEV_SERVICES_OFF);
+      return s.devServiceStatus(p(pr, "slug"), p(pr, "service"));
     }
   },
   resumeTask: {
