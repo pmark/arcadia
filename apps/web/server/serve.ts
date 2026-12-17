@@ -41,6 +41,10 @@ import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdat
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import { visitsPath } from "./visits.ts";
+import { createDevServices, devServicesFile } from "./devServices.ts";
+
+/** ARCADIA_DEV_SERVICES=0 turns off starting development services from the app, whatever the host file says. */
+export const DEV_SERVICES_OFF_ENV = "ARCADIA_DEV_SERVICES";
 import type { ConversationTaskInput, LoopPlan, TaskNote } from "../src/contract/operator.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
@@ -232,7 +236,22 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  // Development services a tap may start: only those the operator's own host file configures (devServices.ts).
+  const devServices =
+    env[DEV_SERVICES_OFF_ENV] === "0"
+      ? undefined
+      : createDevServices({
+          file: devServicesFile(env),
+          repoOf: (slug) => {
+            try {
+              return opts.api.getProject(slug).repoPath;
+            } catch {
+              return null;
+            }
+          },
+          logDir: join(opts.stateDir, "web", "dev-services")
+        });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

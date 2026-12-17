@@ -64,7 +64,7 @@ What the reference lacks, and an operator needs, is places that keep running: a 
   - Branch and pull request previews (environment `preview`) are counted and never listed, so they never displace a stable link.
   - An entry that fails its checks is named and skipped, and the rest still apply. A worker that fails, asks, or reports no list changes no link.
 - **What the room shows.** A summary line ("Detected: 5 configured, 3 not verified, 4 missing, 2 branch previews left out.") with the missing, unverified and conflicting entries listed under it, and "Not verified" on each such row and in its screen reader name. The done card says the same. The summary lives in `settings.placesDetection`, which only the loop writes.
-- **Not built here.** Starting a stopped development service from the phone, and the stable Tailnet address it opens at, are the next task of the PPN pilot plan. Removing a detected link doesn't stop the next detection from adding it again (revive: the operator removes the same detected link twice).
+- **Not built here.** Starting a stopped development service from the phone is §4.6a. Removing a detected link doesn't stop the next detection from adding it again (revive: the operator removes the same detected link twice).
 - R14. A deploy task's worker outcome that names its deployed URL updates the matching Live row's "deployed 2h ago" line, and the deploy reply's Outputs links to it. (Later. Revive after the first deploy through the app lands.)
 
 ### 4.4 Settings and workers (Beta)
@@ -81,7 +81,27 @@ What the reference lacks, and an operator needs, is places that keep running: a 
 
 ### 4.6 Dev servers (Later, on purpose)
 
-- R21. Start, stop and show the status of a dev server from the app (a supervised process per project, with a port the app proxies over the tailnet like Lab pages). (Later.) For beta, a Dev link is only a link. Running processes on the Mac for the operator is a new capability with its own safety questions (ports, sandboxing, what runs unattended). Revive when the operator asks to start one from his phone.
+- R21. Start, stop and show the status of a dev server from the app (a supervised process per project, with a port the app proxies over the tailnet like Lab pages). Start is built for the PPN pilot (§4.6a). Stop and a status dot are still Later. Revive them when the operator asks to stop one from his phone.
+
+### 4.6a Start from a tap (built 2026-12-16, PPN pilot)
+
+- **Only what the operator configured on the Mac.** A development service can start from the app only when the host's own file names a launcher for it: `~/.config/arcadia/dev-services.json` (or `ARCADIA_DEV_SERVICES_FILE`), owner-only (a file other users can write is refused). It sits outside every repo and workspace, so no worker, Detect services report or project setting can add one. A detected `launch` setting stays a hint: that row says "Starting from here isn't set up". `ARCADIA_DEV_SERVICES=0` turns the feature off. The file is read on every tap, so an edit applies at once. Shape (one entry per service, under the project's slug):
+
+  ```json
+  { "projects": { "ppn": { "design-system": {
+      "start": ["scripts/services.sh", "run-service", "design-system"],
+      "cwd": ".", "port": 4324, "readyPath": "/",
+      "url": "https://<mac>.<tailnet>.ts.net:4324/",
+      "owner": "apps/design-system-preview",
+      "dependsOn": [], "readyTimeoutSeconds": 60 } } } }
+  ```
+
+  `start` is an argument list run without a shell in `<repo>/<cwd>`, detached, with its output in `<loop state>/web/dev-services/<project>.<service>.log`. It gets `PATH`, `HOME` and a few basics plus its own `env`, never the app's keys. `url` is the stable address it opens at, cold or warm: the Mac's Tailscale Serve route for the port. Arcadia doesn't create that route. `dependsOn` names other services in the same project entry; each starts (or is reused) and must be ready first.
+- **The tap.** A Dev row with a launcher is a button (`src/components/Places.tsx` `DevStartRow`). It shows "Starting design-system…" and opens a blank tab within the tap, because a phone blocks a tab opened later. The host answers within 1.5 seconds: ready, or starting (`POST /projects/:slug/services/:service/open`). The app then follows `GET /projects/:slug/services/:service`, which never starts anything, and sends the tab to `url` once the service is ready. Where the phone blocked the tab, an "Open" link takes its place. Staging and Production rows stay plain links and open directly.
+- **Authority.** A start is a same-origin JSON POST through the operator API's guard: an allowed Host, the app's own Origin and `application/json`. A link prefetch, a GET of the open path, a form post, another site or a foreign host name starts nothing (`server/devServicesRoute.test.ts`).
+- **Ready, reuse and sharing** (`server/devServices.ts`). Ready means `http://127.0.0.1:<port><readyPath>` answers 2xx or 3xx within `readyTimeoutSeconds` (default 60, at most 600). An already ready service opens as it is, with nothing relaunched, even after the app restarts. Taps while a start is under way share it. With `owner`, the loopback listener's working folder must be `<repo>/<owner>` (`lsof`; Tailscale's own listener on the Tailnet address is ignored). Another checkout holding the port is reported as occupied and never opened. This is the pilot inventory's readiness rule.
+- **Failure.** A missing launcher says so, with no retry. An unreachable host ("Can't reach the Mac that runs Arcadia"), a launcher that exits before it is ready, a timeout (the start is stopped first) and an occupied port each show their reason with **Try again**. The next tap starts afresh.
+- **PPN pilot boundary** (from the pilot inventory, 2026-12-16). Tap-startable: `design-system` (the cold-start test service), `calibration-lab` and `nagel-full-review`, then `marketing` and `client-demos` once the strays on :4325 and :4322 are released. Never `intake` (it reads production data) or `keystatic` (it writes the checkout). Writing the host file, stopping the strays and changing Tailscale Serve are host changes that each need the operator's approval. Merging this code makes none of them.
 - R22. Health dots (up, down, slow) from a periodic check of Live links. (Later. Revive after the first time a site is down and nobody noticed.)
 
 ## 5. Acceptance for the Beta slice

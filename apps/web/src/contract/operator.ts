@@ -15,6 +15,7 @@
 import type { LearnedMark } from "./learned.ts";
 import type { Output } from "./outputs.ts";
 import type { FoundLink, PlaceLink, PlacesDetection } from "./places.ts";
+import type { DevLauncherInfo, DevServiceState } from "./devServices.ts";
 import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
@@ -487,6 +488,8 @@ export interface LoopProject {
   settings: LoopSettings;
   /** Links Arcadia found itself (its GitHub repo, the Lab's share address); never stored. Absent from older hosts. */
   found?: FoundLink[];
+  /** Development services this host can start from a tap (contract/devServices.ts); absent or empty: none. */
+  launchers?: DevLauncherInfo[];
   modules: LoopModule[];
   proposals: LoopProposal[];
   plans: LoopPlan[];
@@ -1301,6 +1304,16 @@ export interface OperatorSource {
    * project's links when it finishes. Absent on hosts whose loop can't.
    */
   detectServices?(slug: string): Promise<LoopTask>;
+  /**
+   * The operator's tap on a development service (contract/devServices.ts):
+   * starts the launcher the host's own file configures for it, and what it
+   * depends on, or reuses it when it already runs. Answers within a moment,
+   * `starting` or done; follow with devServiceStatus. A POST only, so a link
+   * prefetch can't start one. Absent on hosts that can't start services.
+   */
+  openDevService?(slug: string, service: string): Promise<DevServiceState>;
+  /** Where a development service's start stands. Never starts anything. */
+  devServiceStatus?(slug: string, service: string): Promise<DevServiceState>;
   /**
    * The operator's words to a task's worker. A running worker takes them as a
    * note after its next step (where the host supports it); a stopped one

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createOperatorHandler } from "./handler.ts";
 import { createHttpSource } from "../src/client/http.ts";
 import { ThreadStore, threadsFile } from "./threads.ts";
+import { createDevServices } from "./devServices.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, type LoopApiLike } from "./loopSource.ts";
@@ -425,6 +426,42 @@ describe("Detect services on the loop host", () => {
       refuse = "Detect services is already running in this project.";
       await expect(phone.detectServices!("ppn")).rejects.toMatchObject({ message: refuse });
       await expect(phone.detectServices!("nope")).rejects.toMatchObject({ code: "not_found" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("offers Start only for services the host file configures, and taps reach them over HTTP", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "repo-"));
+    const loop = fakeLoop(repo);
+    const dir = mkdtempSync(join(tmpdir(), "dev-"));
+    const file = join(dir, "dev-services.json");
+    writeFileSync(file, JSON.stringify({ projects: { ppn: { "design-system": { start: ["true"], port: 4324, url: "https://mac.example-tailnet.ts.net:4324/" } } } }), { mode: 0o600 });
+    let spawned = 0;
+    const devServices = createDevServices({
+      file,
+      repoOf: (slug) => (slug === "ppn" ? repo : null),
+      logDir: join(dir, "logs"),
+      probe: async () => 200,
+      spawn: () => {
+        spawned += 1;
+        throw new Error("a running service is never started again");
+      }
+    });
+    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    expect("openDevService" in off).toBe(false);
+    expect((await off.project("ppn")).launchers).toBeUndefined();
+    const source = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")), devServices });
+    expect((await source.project("ppn")).launchers).toEqual([{ service: "design-system", url: "https://mac.example-tailnet.ts.net:4324/", port: 4324 }]);
+    const server = createServer((req, res) => void createOperatorHandler(source)(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const phone = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      expect(await phone.openDevService!("ppn", "design-system")).toMatchObject({ state: "ready", relaunched: false, url: "https://mac.example-tailnet.ts.net:4324/" });
+      expect(await phone.devServiceStatus!("ppn", "design-system")).toMatchObject({ state: "ready" });
+      await expect(phone.openDevService!("ppn", "intake")).rejects.toMatchObject({ code: "not_found", message: expect.stringMatching(/isn't set up/) });
+      await expect(phone.openDevService!("nope", "design-system")).rejects.toMatchObject({ code: "not_found" });
+      expect(spawned).toBe(0);
     } finally {
       server.close();
     }
