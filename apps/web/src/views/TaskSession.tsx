@@ -9,6 +9,7 @@ import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { inline, Markdown } from "../components/Markdown.tsx";
 import { ChecklistList } from "../components/Checklist.tsx";
+import { recipientWords, workerOutcome, workerOutcomeWords, type WorkerOutcome } from "../design/delivery.ts";
 
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
@@ -555,34 +556,43 @@ const GROUP: Record<string, string> = {
  * next step ("Tell {who}"); once it has stopped, Resume starts a new attempt
  * that picks the same session back up. Both go through resumeTask.
  */
-function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; who: string; session: TaskSession }) {
+function Resume({ slug, task, who, session, coordinator = "Rowan" }: { slug: string; task: LoopTask; who: string; session: TaskSession; coordinator?: string }) {
   const { run, busy, error } = useWrite();
   const [text, setText] = useState("");
-  const [sent, setSent] = useState<string | null>(null);
+  /** What the last send did, read from the task the host handed back (design/delivery.ts). */
+  const [sent, setSent] = useState<WorkerOutcome | null>(null);
+  // A second Enter or tap before the page redraws sends nothing: no duplicate note, no second launch.
+  const inFlight = useRef(false);
   const live = session.running;
-  // "Sent" belongs to the running worker: once it stops, the Resume form's own hint returns.
-  useEffect(() => setSent(null), [live]);
+  // A queued note's line belongs to the running worker; a start stays said while its attempt is the session's.
+  useEffect(() => setSent((s) => (s?.kind === "started" && s.attemptId === session.attemptId ? s : null)), [live, session.attemptId]);
   // A running task's refusal still reads "running": check running first.
   if (!live && session.resumeRefusal) {
     return (
-      <p className="t-small" style={{ margin: 0 }}>
-        {session.resumeRefusal}
+      <p className="t-small" data-delivery="blocked" style={{ margin: 0 }}>
+        {recipientWords({ kind: "blocked", name: who, why: session.resumeRefusal })}
       </p>
     );
   }
   const send = async () => {
     const t = text.trim();
-    if (!t || busy) return;
+    if (!t || busy || inFlight.current) return;
+    inFlight.current = true;
     setText("");
     setSent(null);
-    const ok = await run((s) => s.resumeTask(slug, task.id, t));
-    if (!ok) setText(t);
-    // The note itself shows above the field, marked Queued; on a host that can't list notes, say so in words.
-    else if (live && !session.notes) setSent(`Sent. ${who} gets this after the next step.`);
-    else if (live) setSent(`Queued for ${who}.`);
+    try {
+      const after = await run((s) => s.resumeTask(slug, task.id, t));
+      if (!after) setText(t);
+      else setSent(workerOutcome(task, after));
+    } finally {
+      inFlight.current = false;
+    }
   };
   const id = `resume-${task.id}`;
   const label = live ? `Tell ${who}` : `Ask ${who} to keep going`;
+  const toLine = recipientWords(live ? { kind: "worker", name: who, coordinator } : { kind: "resume", name: who, coordinator });
+  const sentWords = sent ? workerOutcomeWords(sent, who) : null;
+  const taskHref = href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } });
   return (
     <>
       <form
@@ -614,16 +624,29 @@ function Resume({ slug, task, who, session }: { slug: string; task: LoopTask; wh
           aria-describedby={`${id}-hint`}
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
-          {live ? "Send" : "Resume"}
+          {live ? "Send note" : "Resume"}
         </button>
       </form>
-      <p id={`${id}-hint`} className={live && session.notes ? "sr-only" : "t-small"} style={{ margin: 0 }}>
-        {(live && session.notes ? null : sent) ?? (live ? `${who} is working and gets this after the next step.` : "Sending starts a new attempt that picks up this same session.")}
+      {/* Who gets it, before it is sent: the worker directly (a note) or its stopped session (a new attempt), never Rowan. */}
+      <p id={`${id}-hint`} className="t-small" data-recipient={live ? "worker" : "resume"} style={{ margin: 0 }}>
+        {toLine}
       </p>
-      <p className="sr-only" role="status">
-        {sent}
+      {/* What happened, only from the host's answer; the record it made is linked or drawn above. */}
+      <p className="t-small" role="status" data-delivery={sent?.kind} style={{ margin: 0 }}>
+        {sentWords}
+        {sent?.kind === "started" && (
+          <>
+            {" "}
+            <a href={taskHref}>Open the task</a>
+          </>
+        )}
+        {sent?.kind === "queued" && (session.notes ? " Your note is above the field, marked Queued until it's read." : ` This host can't list notes, so it won't show when ${who} reads it.`)}
       </p>
-      {error && <Failed error={error instanceof OperatorError ? error : new Error(error.message)} />}
+      {error && (
+        <div data-delivery="blocked">
+          <Failed error={new Error(`Blocked: ${error.message}`)} />
+        </div>
+      )}
     </>
   );
 }

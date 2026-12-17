@@ -1,7 +1,7 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { activeTasks } from "../design/activeTasks.ts";
 import { useEffect, useRef, useState } from "react";
-import type { Brand, LoopProject, Persona } from "../contract/operator.ts";
+import { isOpenCard, type Brand, type LoopProject, type Persona } from "../contract/operator.ts";
 import { useOverHttp, useRead, useWrite } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { Insignia } from "../components/Insignia.tsx";
@@ -26,6 +26,14 @@ import { SettingsView } from "./Settings.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null };
 
+/**
+ * What Pause affects, and what it leaves alone, as the loop applies it
+ * (src/loop/rails.ts projectCap, tick.ts restartAttempt): no new worker and
+ * no restart of a stalled one; running work, the room and requests go on.
+ */
+export const PAUSE_EFFECT = "Pause stops Autopilot starting new steps in this project, including restarts of stalled ones. Steps already running finish. You can still talk here and answer requests.";
+export const PAUSED_EFFECT = "Paused: Autopilot starts no new steps here and restarts none. Steps already running finish; talking and answering still work.";
+
 /** Views that a route opens straight into the views pane (Plans opens only when chosen). */
 const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings";
 
@@ -44,6 +52,9 @@ export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narro
 export function Project({ slug, tab, sheet, row = null, field = null }: { slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
+  // The same read as the room's: a request waiting here folds Active work above it.
+  const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
+  const waiting = (cards.data ?? []).filter((c) => isOpenCard(c)).length;
   const { run, busy, error: pauseError } = useWrite();
   // The room alone until a view is opened; then a desk shows both and a phone shows the view.
   const [pane, setPane] = useState<"talk" | "map">(inPane(tab) ? "map" : "talk");
@@ -106,18 +117,22 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
         <MemoryChip slug={slug} people={crew} onOpen={() => setPane("map")} />
         <button
           type="button"
-          className="btn"
+          className="btn pause-button"
           aria-pressed={p.settings.paused}
+          aria-describedby={`pause-effect-${slug}`}
           disabled={busy}
           onClick={() => void run((s) => s.setPaused(slug, !p.settings.paused))}
-          title={p.settings.paused ? "Resume: Autopilot may start this project's next steps again." : "Pause: Autopilot starts nothing new here. Running steps finish."}
         >
           <PauseGlyph paused={p.settings.paused} />
           <span className="pause-word">{p.settings.paused ? "Resume" : "Pause"}</span>
         </button>
         <ViewsMenu slug={slug} onOpen={() => show("map")} />
+        {/* Exactly what Pause does, in the button's description; shown while paused, so the state explains itself. */}
+        <p id={`pause-effect-${slug}`} className={`t-small pause-effect${p.settings.paused ? "" : " sr-only"}`}>
+          {p.settings.paused ? PAUSED_EFFECT : PAUSE_EFFECT}
+        </p>
       </header>
-      <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single />
+      <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single waiting={waiting} />
       {pauseError && <Failed error={pauseError} />}
 
       <section aria-label="Room" className="pane-talk">
@@ -243,13 +258,14 @@ export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity" title="Views" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
         </svg>
+        <span className="views-word">Views</span>
       </button>
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack views-panel" role="group" aria-label="Views">

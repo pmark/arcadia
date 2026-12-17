@@ -2,7 +2,7 @@
  * New project: five short questions, one per screen, then one press makes it
  * (UX-VISION.md: simple enough for a child, usable eyes closed).
  *
- *   1 Where does it live?   a folder on the host (browse, type a path, or make one)
+ *   1 Choose a folder      a folder on the Mac (browse, paste a path, or make one)
  *   2 What's it called?     the name, and a short name made from it
  *   3 How should it look?   a colour and a mark (DESIGN.md §4), seen live
  *   4 What's it for?        one sentence, optional; Rowan reads it first
@@ -11,11 +11,11 @@
  * Nothing is written until the last press. Each screen's heading takes focus
  * and is announced, so a screen reader or voice user always hears where they are.
  */
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Brand, FolderEntry, FolderFacts, NewProjectReport } from "../contract/operator.ts";
 import { BRAND_SWATCHES, MARK_CHOICES, SLUG_RE, folderNameIssue, githubFrom, markIssue, slugFrom } from "../contract/newProject.ts";
 import { useRead, useWrite } from "../client/data.tsx";
-import { go, href } from "../client/router.ts";
+import { go, href, parse } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Route } from "../components/Route.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -24,7 +24,9 @@ import { Failed, Reading } from "../components/Reading.tsx";
 import type { Status } from "../contract/operator.ts";
 import { useHoldReload } from "../client/reloadHolds.ts";
 
-const STEPS = ["Where does it live?", "What's it called?", "How should it look?", "What's it for?", "Ready to make it"] as const;
+const STEPS = ["Choose a folder on your Mac", "What's it called?", "How should it look?", "What's it for?", "Ready to make it"] as const;
+
+const EMPTY_PICKER = { path: "", typed: "", newName: "", making: false, pasting: false };
 
 export interface Draft {
   /** The folder picked, or the folder a new one goes in. */
@@ -127,21 +129,97 @@ export function plan(draft: Draft): string[] {
   ];
 }
 
-export function NewProject() {
+/** The shell owns the in-memory draft so stepping out of setup and going Forward restores it. */
+export function useNewProject(active: boolean) {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [picker, setPicker] = useState(EMPTY_PICKER);
   const [made, setMade] = useState<NewProjectReport | null>(null);
-  // A draft kept while its step is off screen is held against an automatic reload onto a new build.
-  useHoldReload("new-project", !made && draft !== EMPTY_DRAFT);
+  const session = useRef<number | null>(null);
+  const submitting = useRef(false);
+  const submittedSession = useRef<number | null>(null);
+  const write = useWrite();
+  const dirty = !made && (draft !== EMPTY_DRAFT || !!picker.typed.trim() || !!picker.newName.trim());
+
+  useHoldReload("new-project", dirty || write.busy);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const restore = () => {
+      if (parse(window.location.hash).name !== "new") return;
+      const entry = window.history.state?.arcadiaNewProject;
+      if (session.current !== null && entry?.session === session.current) {
+        setStep(entry.step);
+        return;
+      }
+      // Old entries after Cancel, and fresh visits, start at the folder picker.
+      session.current = Math.random();
+      window.history.replaceState({ ...window.history.state, arcadiaNewProject: { session: session.current, step: 0 } }, "");
+      setDraft(EMPTY_DRAFT);
+      setPicker(EMPTY_PICKER);
+      setMade(null);
+      setStep(0);
+    };
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [active]);
+
+  const advance = (next: number) => {
+    if (window.history.state?.arcadiaNewProject?.step === next) return;
+    window.history.pushState({ ...window.history.state, arcadiaNewProject: { session: session.current, step: next } }, "");
+    setStep(next);
+  };
+  const discard = () => {
+    session.current = null;
+    setDraft(EMPTY_DRAFT);
+    setPicker(EMPTY_PICKER);
+    go({ name: "portfolio" });
+  };
+  const make = async () => {
+    if (!draft.folder || submitting.current || made) return;
+    const f = draft.folder;
+    const hasRemote = !draft.makeFolder && !!(f.git.github || f.git.remote);
+    const githubUsed = ((!draft.makeFolder && f.git.repo) || draft.startGit) && !hasRemote;
+    const github = githubFrom(draft.github);
+    if (githubUsed && draft.github.trim() && !github) return;
+
+    submitting.current = true;
+    const owner = session.current;
+    submittedSession.current = owner;
+    try {
+      const report = await write.run((s) => {
+        if (!s.createProject) return Promise.reject(new Error("This app can't make projects here."));
+        return s.createProject({
+          path: f.path,
+          makeFolder: draft.makeFolder,
+          title: draft.title.trim(),
+          slug: draft.slug,
+          accent: draft.accent,
+          mark: draft.mark,
+          goal: draft.goal.trim(),
+          startGit: draft.startGit,
+          github: githubUsed ? github : null
+        });
+      });
+      if (report && session.current === owner) setMade(report);
+    } finally {
+      submitting.current = false;
+    }
+  };
+  return {
+    step: draft.folder ? step : 0, draft, setDraft, picker, setPicker, made, dirty, discard, advance, make,
+    busy: write.busy, error: submittedSession.current === session.current ? write.error : null
+  };
+}
+
+export function NewProject({ setup }: { setup: ReturnType<typeof useNewProject> }) {
+  const { step, draft, setDraft, picker, setPicker, made, dirty, discard, advance, make, busy, error } = setup;
   const heading = useRef<HTMLHeadingElement>(null);
-  const first = useRef(true);
+  const discardDialog = useRef<HTMLDialogElement>(null);
+  const back = () => window.history.back();
 
   useEffect(() => {
-    // The first screen keeps the page's own focus; every later one moves focus to its question.
-    if (first.current) {
-      first.current = false;
-      return;
-    }
     // The screen's own field takes focus when it has one (its question is announced from the heading); otherwise the heading does.
     const field = heading.current?.closest(".new-project")?.querySelector<HTMLElement>("[data-autofocus]");
     (field ?? heading.current)?.focus();
@@ -154,38 +232,49 @@ export function NewProject() {
   return (
     <Scope kind="project" brand={made ? previewBrand(draft) : brand} className="new-project stack-group">
       <header className="panel stack new-project-head">
+        {!made && <p className="t-label new-project-progress" aria-hidden="true">Step {step + 1} of {STEPS.length}</p>}
         <div className="row">
-          {/* The question is the heading; where it sits in the five is said, and drawn by the route below. */}
           <h1 className="t-title grow" ref={heading} tabIndex={-1} aria-live="polite">
             <span className="sr-only">{made ? "New project made: " : `New project, step ${step + 1} of ${STEPS.length}: `}</span>
             {title}
           </h1>
           {!made && (
-            <a className="btn btn-quiet" href={href({ name: "portfolio" })}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => dirty ? discardDialog.current?.showModal() : discard()}>
               Cancel
-            </a>
+            </button>
           )}
         </div>
         <Route stops={stops} label="New project" />
       </header>
+      <dialog className="panel new-project-discard" ref={discardDialog} aria-labelledby="discard-project-title" aria-describedby="discard-project-help">
+        <div className="stack">
+          <h2 className="t-heading" id="discard-project-title">Discard this setup?</h2>
+          <p id="discard-project-help">Your folder choice and edits will be cleared.</p>
+          <div className="row new-project-nav">
+            <button type="button" className="btn" onClick={() => discardDialog.current?.close()}>Keep editing</button>
+            <button type="button" className="btn btn-primary" onClick={() => { discardDialog.current?.close(); discard(); }}>Discard setup</button>
+          </div>
+        </div>
+      </dialog>
       {made ? (
         <Made report={made} />
       ) : step === 0 ? (
         <WhereStep
-          draft={draft}
+          picker={picker}
+          setPicker={setPicker}
           onPick={(folder, makeFolder) => {
             setDraft((d) => pickFolder(d, folder, makeFolder));
-            setStep(1);
+            advance(1);
           }}
         />
       ) : step === 1 ? (
-        <NameStep draft={draft} setDraft={setDraft} back={() => setStep(0)} next={() => setStep(2)} />
+        <NameStep draft={draft} setDraft={setDraft} back={back} next={() => advance(2)} />
       ) : step === 2 ? (
-        <LookStep draft={draft} setDraft={setDraft} back={() => setStep(1)} next={() => setStep(3)} />
+        <LookStep draft={draft} setDraft={setDraft} back={back} next={() => advance(3)} />
       ) : step === 3 ? (
-        <GoalStep draft={draft} setDraft={setDraft} back={() => setStep(2)} next={() => setStep(4)} />
+        <GoalStep draft={draft} setDraft={setDraft} back={back} next={() => advance(4)} />
       ) : (
-        <MakeStep draft={draft} setDraft={setDraft} jump={setStep} onMade={setMade} />
+        <MakeStep draft={draft} setDraft={setDraft} jump={advance} back={back} make={make} busy={busy} error={error} />
       )}
     </Scope>
   );
@@ -220,26 +309,28 @@ function FolderFactsLine({ folder }: { folder: FolderFacts }) {
   return <p className="t-small" style={{ margin: 0 }}>{facts.join(" · ")}</p>;
 }
 
-function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFacts, makeFolder: string | null) => void }) {
-  const [path, setPath] = useState<string>(draft.folder?.path ?? "");
-  const [typed, setTyped] = useState("");
-  const [making, setMaking] = useState(false);
-  const [newName, setNewName] = useState("");
+function WhereStep({ picker, setPicker, onPick }: {
+  picker: typeof EMPTY_PICKER;
+  setPicker: (next: typeof EMPTY_PICKER) => void;
+  onPick: (folder: FolderFacts, makeFolder: string | null) => void;
+}) {
+  const { path, typed, making, newName, pasting } = picker;
   const listing = useRead(`folders:${path}`, (s) => {
     if (!s.folders) return Promise.reject(new Error("This app can't make projects here."));
     return s.folders(path || undefined);
   });
   const l = listing.data;
   const atRoot = !!l && l.folder.path === l.root;
+  const parentLabel = l?.parent === l?.root && l?.rootShown === "~" ? "Home" : l?.parent?.split("/").pop();
+  const invalidPath = listing.state === "error" && typed.trim() === path;
   const nameIssue = making ? newFolderIssue(newName, l?.folders ?? []) : null;
   // Opening a folder replaces the list under the pressed button: move focus to the folder's name so
   // a keyboard or screen reader user stays in place and hears where they are.
   const pathHeading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
   const goTo = (next: string) => {
-    moved.current = true;
-    setMaking(false);
-    setPath(next);
+    moved.current = next !== path;
+    setPicker({ ...picker, path: next, making: false, newName: "" });
   };
   useEffect(() => {
     if (moved.current && l && listing.state !== "reading") {
@@ -255,28 +346,39 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
 
   return (
     <section className="stack-group" aria-label="Pick a folder">
-      <form className="panel row path-row" onSubmit={open} role="search" aria-label="Open a folder by its path">
-        <p id="new-project-where-help" className="sr-only">
-          Pick the folder on this computer that holds the project, or make a new one. Nothing changes until the last step.
-        </p>
-        <input
-          id="new-project-path-field"
-          className="field grow"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          placeholder="Paste a path, like ~/Sites/my-site"
-          aria-label="Type or paste a folder path"
-          aria-describedby="new-project-where-help"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-        />
-        <button type="submit" className="btn" disabled={!typed.trim()}>
-          Open
-        </button>
-      </form>
+      <div className="panel stack">
+        <p className="t-small new-project-progress">Open an existing folder or choose where to put a new one. Changes start when you press Make on step 5.</p>
+        <div>
+          <button type="button" className="btn btn-quiet btn-flush" aria-expanded={pasting} onClick={() => setPicker({ ...picker, pasting: !pasting })}>Paste a folder path</button>
+        </div>
+        {pasting && (
+          <form className="stack" onSubmit={open} role="search" aria-label="Open a folder by its path">
+            <label className="t-label" htmlFor="new-project-path-field">Folder path</label>
+            <p id="new-project-path-help" className="t-small new-project-progress">For example, <code>~/Sites/my-site</code>.</p>
+            <div className="row path-row">
+              <input
+                id="new-project-path-field"
+                className="field grow"
+                value={typed}
+                onChange={(e) => setPicker({ ...picker, typed: e.target.value })}
+                aria-describedby={invalidPath ? "new-project-path-help new-project-path-error" : "new-project-path-help"}
+                aria-invalid={invalidPath || undefined}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+              />
+              <button type="submit" className="btn" disabled={!typed.trim()}>Open</button>
+            </div>
+          </form>
+        )}
+      </div>
 
-      {listing.state === "error" && <Failed error={listing.error} />}
+      {listing.state === "error" && (
+        <div id="new-project-path-error" role="alert">
+          <Failed error={listing.error} />
+          <button type="button" className="btn" onClick={() => goTo("")}>Return to the starting folder</button>
+        </div>
+      )}
       {!l && listing.state !== "error" && <Reading what="folders" />}
       {l && (
         <div className="panel stack">
@@ -284,11 +386,11 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
             <FolderGlyph git={l.folder.git.repo} />
             <div className="grow">
               <h2 className="t-heading new-project-path" ref={pathHeading} tabIndex={-1} aria-live="polite" style={{ margin: 0 }}>
-                {l.folder.shown}
+                {atRoot && l.rootShown === "~" ? "Home" : l.folder.shown}
               </h2>
               {atRoot ? (
                 <p className="t-small" style={{ margin: 0 }}>
-                  {l.rootShown === "~" ? "Home" : "The top folder"} can't be a project. Open one inside, or make one.
+                  {l.rootShown === "~" ? "Home is your Mac user folder (~)." : "This is the starting folder."} Choose a project folder inside it.
                 </p>
               ) : (
                 <FolderFactsLine folder={l.folder} />
@@ -302,18 +404,16 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
               </button>
             )}
             {l.parent && (
-              <button type="button" className="btn" onClick={() => goTo(l.parent!)} aria-label={`Up to ${l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}`}>
+              <button type="button" className="btn" onClick={() => goTo(l.parent!)} aria-label={`Up to ${parentLabel}`}>
                 <span aria-hidden="true">↑ </span>
-                {l.parent === l.root ? l.rootShown : (l.parent.split("/").pop() ?? "")}
+                {parentLabel}
               </button>
             )}
-            <button type="button" className="btn" aria-expanded={making} aria-label="New folder here" onClick={() => setMaking((v) => !v)}>
-              <span aria-hidden="true">+ </span>New folder
-            </button>
+            <button type="button" className="btn" aria-expanded={making} onClick={() => setPicker({ ...picker, making: !making })}>New folder</button>
           </div>
           {making && (
             <form
-              className="row panel-sunken"
+              className="stack panel-sunken"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (newName.trim() && !nameIssue) onPick(l.folder, newName.trim());
@@ -321,14 +421,16 @@ function WhereStep({ draft, onPick }: { draft: Draft; onPick: (folder: FolderFac
             >
               <label className="grow">
                 <span className="t-label">New folder's name</span>
-                <input className="field" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="my-new-site" spellCheck={false} autoCapitalize="off" autoFocus aria-invalid={!!nameIssue || undefined} aria-describedby="new-folder-issue" />
+                <input className="field" value={newName} onChange={(e) => setPicker({ ...picker, newName: e.target.value })} placeholder="my-new-site" spellCheck={false} autoCapitalize="off" autoFocus aria-invalid={!!nameIssue || undefined} aria-describedby="new-folder-issue" />
               </label>
-              <button type="submit" className="btn btn-primary btn-large" disabled={!newName.trim() || !!nameIssue}>
-                Make it here
-              </button>
               <span id="new-folder-issue" className="t-small" role="status">
                 {nameIssue ?? ""}
               </span>
+              <div>
+                <button type="submit" className="btn btn-primary btn-large" disabled={!newName.trim() || !!nameIssue}>
+                  Choose this new folder
+                </button>
+              </div>
             </form>
           )}
           {l.folders.length > 0 ? (
@@ -379,7 +481,7 @@ function FolderGlyph({ git }: { git: boolean }) {
 
 function NameStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void; back: () => void; next: () => void }) {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
-  const [showSlug, setShowSlug] = useState(false);
+  const [showSlug, setShowSlug] = useState(draft.slugEdited);
   const taken = useMemo(() => (portfolio.data?.projects ?? []).map((p) => ({ slug: p.slug, title: p.title })), [portfolio.data]);
   const problem = nameProblem(draft, taken);
   const [tried, setTried] = useState(false);
@@ -419,7 +521,7 @@ function NameStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
           <label className="stack">
             <span className="t-label">Short name (small letters, numbers and dashes)</span>
             <input
-              className="field"
+              className="field new-project-short-name"
               value={draft.slug}
               spellCheck={false}
               autoCapitalize="off"
@@ -554,8 +656,18 @@ function GoalStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
   );
 }
 
-function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (fn: (d: Draft) => Draft) => void; jump: (step: number) => void; onMade: (r: NewProjectReport) => void }) {
-  const write = useWrite();
+function MakeStep({ draft, setDraft, jump, back, make, busy, error }: {
+  draft: Draft;
+  setDraft: (fn: (d: Draft) => Draft) => void;
+  jump: (step: number) => void;
+  back: () => void;
+  make: () => Promise<void>;
+  busy: boolean;
+  error: Error | null;
+}) {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  // Forward can reach this screen after an edit that never passed the name step.
+  const badName = nameProblem(draft, portfolio.data?.projects ?? []);
   const f = draft.folder!;
   const repo = !draft.makeFolder && f.git.repo;
   const hasRemote = !draft.makeFolder && !!(f.git.github || f.git.remote);
@@ -566,44 +678,23 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
   const brand = previewBrand(draft);
   const where = draft.makeFolder ? `${f.shown}/${draft.makeFolder}` : f.shown;
 
-  const make = async (e: FormEvent) => {
-    e.preventDefault();
-    if (githubBad || write.busy) return;
-    // run() keeps a refusal in write.error, shown below; the draft stays so the operator can change it and try again.
-    const report = await write.run((s) => {
-      if (!s.createProject) return Promise.reject(new Error("This app can't make projects here."));
-      return s.createProject({
-        path: f.path,
-        makeFolder: draft.makeFolder,
-        title: draft.title.trim(),
-        slug: draft.slug,
-        accent: draft.accent,
-        mark: draft.mark,
-        goal: draft.goal.trim(),
-        startGit: draft.startGit,
-        github: githubUsed ? github : null
-      });
-    });
-    if (report) onMade(report);
-  };
-
   return (
-    <form className="stack-group" onSubmit={(e) => void make(e)}>
+    <form className="stack-group" onSubmit={(e) => e.preventDefault()}>
       <dl className="panel summary-list">
-        <Row term="Folder" busy={write.busy} onChange={() => jump(0)}>
+        <Row term="Folder" busy={busy} onChange={() => jump(0)}>
           {where}
           {draft.makeFolder ? " (new)" : ""}
         </Row>
-        <Row term="Name" busy={write.busy} onChange={() => jump(1)}>
+        <Row term="Name" busy={busy} onChange={() => jump(1)}>
           {draft.title.trim()} <span className="t-small">({draft.slug})</span>
         </Row>
-        <Row term="Look" busy={write.busy} onChange={() => jump(2)}>
+        <Row term="Look" busy={busy} onChange={() => jump(2)}>
           <span className="row-tight">
             <Mark brand={brand} size="md" fallback={brand.name} />
             {BRAND_SWATCHES.find((s) => s.hex === draft.accent)?.name ?? draft.accent}
           </span>
         </Row>
-        <Row term="For" busy={write.busy} onChange={() => jump(3)}>
+        <Row term="For" busy={busy} onChange={() => jump(3)}>
           {draft.goal.trim() || <span className="t-small">Not said yet</span>}
         </Row>
       </dl>
@@ -658,14 +749,15 @@ function MakeStep({ draft, setDraft, jump, onMade }: { draft: Draft; setDraft: (
         </p>
       </details>
 
-      {write.error && <Failed error={write.error} />}
+      {badName && <p className="panel" role="alert">{badName}</p>}
+      {error && <Failed error={error} />}
       <div className="row new-project-nav">
-        <button type="button" className="btn btn-large" onClick={() => jump(3)} disabled={write.busy}>
+        <button type="button" className="btn btn-large" onClick={back} disabled={busy}>
           Back
         </button>
         <span className="grow" />
-        <button type="submit" className="btn btn-primary btn-large" disabled={write.busy || githubBad}>
-          {write.busy ? "Making it…" : `Make ${draft.title.trim()}`}
+        <button type="button" className="btn btn-primary btn-large" disabled={busy || githubBad || !!badName} onClick={() => void make()}>
+          {busy ? "Making it…" : `Make ${draft.title.trim()}`}
         </button>
       </div>
     </form>

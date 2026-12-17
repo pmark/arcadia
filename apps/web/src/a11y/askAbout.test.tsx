@@ -82,6 +82,7 @@ afterEach(() => {
   document.head.querySelectorAll("style[data-test]").forEach((s) => s.remove());
   document.body.innerHTML = "";
   localStorage.clear();
+  sessionStorage.clear();
   for (const target of [g, w]) {
     delete target.webkitSpeechRecognition;
     delete target.speechSynthesis;
@@ -126,8 +127,15 @@ const chip = () => document.querySelector<HTMLElement>('[data-composer="room"] .
 const composers = () => document.querySelectorAll("[data-composer] textarea, #companion-say, .ask-inline textarea").length;
 const nameOf = (el: Element | null) => (el?.id ? document.querySelector(`label[for="${el.id}"]`)?.textContent : null) ?? null;
 const askButton = (mark: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-ask-about]")].find((b) => b.dataset.askAbout === mark) ?? null;
-const back = () => document.querySelector<HTMLAnchorElement>(".arrival a");
+const back = () => document.querySelector<HTMLAnchorElement>('[data-composer="room"] .ask-return');
+const removeX = () => chip()?.querySelector<HTMLButtonElement>(".ask-x") ?? null;
 const click = (el: HTMLElement) => act(async () => el.click());
+async function type(field: HTMLTextAreaElement, words: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 async function speak(words: string): Promise<string> {
   const before = spoken.length;
@@ -164,12 +172,27 @@ async function askAndReturn(hash: string, mark: string, words: RegExp, phoneLayo
   const r = await axe.run({ include: [[".room"]] }, { rules: { "color-contrast": { enabled: false } } });
   expect(r.violations.map((v) => v.id)).toEqual([]);
 
+  // One context beside the field: the chip and the way back, two controls with two names.
+  const context = document.querySelector('[data-composer="room"] .ask-context')!;
+  expect(context.querySelectorAll(".ask-about")).toHaveLength(1);
+  expect(context.contains(back())).toBe(true);
+  expect(context.parentElement!.querySelector(":scope > form.ask-composer"), "the chip sits in the field's own box").not.toBeNull();
+  const kind = mark.split(":")[0];
+  expect(back()!.textContent).toBe(`Return to ${kind}`);
+  expect(back()!.getAttribute("aria-label")).toMatch(new RegExp(`^Return to ${kind}: `));
+  expect(removeX()!.getAttribute("aria-label")).toMatch(/^Remove context: /);
+  expect(removeX()!.getAttribute("aria-label")).not.toBe(back()!.getAttribute("aria-label"));
+
+  // A draft typed here survives going back and asking again.
+  await type(roomField()!, "Half a thought");
   // The source link: back to where it was pressed, focus on the same button.
   expect(back()!.getAttribute("href")).toBe(hash);
-  expect(back()!.textContent).toMatch(/^Back to /);
   await click(back()!);
   await until(() => document.activeElement === askButton(mark), () => `Focus didn't return to ${mark}; it is on ${document.activeElement?.outerHTML.slice(0, 120)}.`);
   expect(window.location.hash).toBe(hash);
+  await click(askButton(mark)!);
+  await until(() => !!chip() && document.activeElement === roomField(), () => `Asking again didn't land on the field.`);
+  expect(roomField()!.value, "the draft is kept").toBe("Half a thought");
 }
 
 for (const device of [
@@ -207,17 +230,31 @@ for (const device of [
       await until(() => document.activeElement === askButton(mark), () => "Focus didn't return to the card's Ask about this.");
     }, 60_000);
 
-    it("the chip comes off with its ×, and the room is plain Talk to Rowan again", async () => {
+    it("Remove context takes the chip off, keeps the draft, focus and the way back, and the message goes to the room, not the task", async () => {
       if (device.narrow) phone();
-      await mount(createFixtureSource(), "#/p/ppn/task/talk-email");
+      const source = createFixtureSource();
+      await mount(source, "#/p/ppn/task/talk-email");
       await until(() => !!askButton("task:talk-email"), () => "No Ask about this on the task.");
       await click(askButton("task:talk-email")!);
-      await until(() => !!chip(), () => "No chip.");
-      const x = chip()!.querySelector<HTMLButtonElement>(".ask-x")!;
-      expect(x.getAttribute("aria-label")).toMatch(/^Stop asking about /);
+      await until(() => !!chip() && document.activeElement === roomField(), () => "No chip.");
+      await type(roomField()!, "A general question");
+      const x = removeX()!;
+      expect(x.getAttribute("aria-label")).toMatch(/^Remove context: /);
       await click(x);
       expect(chip()).toBeNull();
       expect(nameOf(roomField())).toBe("Talk to Rowan");
+      expect(roomField()!.placeholder).toBe("Ask Rowan about this project");
+      expect(document.activeElement, "focus stays in the field").toBe(roomField());
+      expect(roomField()!.value, "the draft stays").toBe("A general question");
+      expect(back(), "the way back to the task stays").not.toBeNull();
+      // Sent now, it is about nothing: the room's general thread, not the task's.
+      await act(async () => void roomField()!.form!.requestSubmit());
+      await until(() => roomField()!.value === "", () => "The message didn't send.");
+      const said = (await source.conversation("ppn")).filter((m) => m.from.kind === "operator").at(-1)!;
+      const text = said.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+      expect(text).toBe("A general question");
+      expect(said.about ?? null).toBeNull();
+      expect(said.thread?.key ?? "topic:general").not.toBe("task:talk-email");
     }, 60_000);
   });
 }

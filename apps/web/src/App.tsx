@@ -24,7 +24,7 @@ import { StatusGlyph } from "./components/StatusGlyph.tsx";
 import { Portfolio } from "./views/Portfolio.tsx";
 import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
-import { NewProject } from "./views/NewProject.tsx";
+import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
@@ -73,6 +73,7 @@ export function App({ labs = false }: { labs?: boolean }) {
  */
 function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const place = usePlace();
+  const newProject = useNewProject(place.name === "new");
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const projectBrand: Brand | null =
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
@@ -111,7 +112,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "portfolio" ? (
               <Portfolio />
             ) : place.name === "new" ? (
-              <NewProject />
+              <NewProject setup={newProject} />
             ) : place.name === "remote" ? (
               <Remote />
             ) : place.name === "pair" ? (
