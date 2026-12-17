@@ -82,6 +82,38 @@ describe("plain-language asks", () => {
       }
     });
 
+    it("reads the project's own repository from a folder outside its copy only when the command names it", () => {
+      // The request that stopped a Codex worker on 2026-12-17: it was working on another pull request's branch in /private/tmp.
+      const outside = (command: string, workdir: unknown = "/private/tmp/arcadia-3647-att_0099abaa4d") =>
+        plainForPermit("Bash", { command, workdir }, { ...own, workspace: "/Users/op/runs/w1/worktree" });
+      for (const command of [
+        "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact",
+        "gh pr view 3647 -R pmark/arcadia --json state",
+        "gh pr checks https://github.com/pmark/arcadia/pull/3647"
+      ]) {
+        expect(outside(command), command).toMatchObject({ tier: "routine", safe: { optionId: "allow" } });
+      }
+      for (const command of [
+        "gh run watch 50140120308 --exit-status",
+        "gh run watch 50140120308 --repo someone/else",
+        "gh run view 1 --repo pmark/arcadia --web",
+        "gh run view 1 --repo pmark/arcadia && pnpm test",
+        "gh run view 1 --repo pmark/arcadia --log | tail -20",
+        "gh run view 1 --repo pmark/arcadia --log > out.txt",
+        "GH_HOST=ghe.example.com gh run view 1 --repo pmark/arcadia",
+        "gh run rerun 1 --repo pmark/arcadia",
+        "gh pr merge 1 --repo pmark/arcadia",
+        "gh api repos/pmark/arcadia/actions/runs",
+        "git status",
+        "pnpm test",
+        "cat README.md"
+      ]) {
+        expect(outside(command), command).toMatchObject({ tier: "never-routine", safe: { optionId: "deny" } });
+      }
+      expect(outside("gh run watch 1 --repo pmark/arcadia", 7).tier).toBe("never-routine");
+      expect(plainForPermit("Bash", { command: "gh run watch 1 --repo pmark/arcadia", workdir: "/private/tmp/x" }, { ...own, workspace: "/Users/op/runs/w1/worktree", repo: null }).tier).toBe("never-routine");
+    });
+
     it("asks for writes, other repositories, unknown options and anything chained beside them, and says why", () => {
       const asks = (command: string, why: RegExp | string, context: typeof own | typeof ppn = own) => {
         const plain = gh(command, context);

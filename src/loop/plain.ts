@@ -436,7 +436,12 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
-    if (!reached) return unknown();
+    if (!reached) {
+      // Outside its own copy nothing is approved, except one gh read that names the project's own repository:
+      // it reads GitHub, not the folder. Without a name, gh would read whatever repository that folder belongs to.
+      const read = pieces.length === 1 && program === "gh" ? classify(pieces[0], { ...where, confirmedCwd: false }) : null;
+      return read?.kind === "look" && read.routine ? bashRowFor(pieces, [read], context) : unknown();
+    }
     where.cwds = reached;
   }
   if (pieces.length === 1 && args.length === 0 && PWD_PROGRAMS.has(program)) {
