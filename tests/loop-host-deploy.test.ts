@@ -98,6 +98,14 @@ describe("Focus Board shared-host deploys", () => {
     expect(h.writes).toEqual([]);
   });
 
+  it("explains a missing supervisor before offering Allow or writing to the host", async () => {
+    const h = setup();
+    h.deployApp.owns = () => false;
+    await expect(h.launch()).rejects.toThrow("Deployment did not start: Launch this app release from the Focus Board");
+    expect(h.card()).toBeUndefined();
+    expect(h.writes).toEqual([]);
+  });
+
   it.each(["deny", "dirty", "frozen", "changed", "interrupted"])("does not deploy after %s", async (reason) => {
     const h = setup();
     await h.launch();

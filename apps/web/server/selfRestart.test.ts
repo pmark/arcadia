@@ -28,6 +28,17 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; 
 }
 
 describe("restarting the app to run newly pulled code", () => {
+  it("lets a new release retry the same revision after a transient build failure", async () => {
+    const options = { buildOk: false };
+    const h = harness(options);
+    expect(await h.restart.restart("bbbbbbb")).toContain("TS2322");
+    expect(h.exits()).toBe(0);
+    options.buildOk = true;
+    expect(await h.restart.restart("bbbbbbb")).toBeNull();
+    expect(h.exits()).toBe(1);
+    h.restart.stop();
+  });
+
   it("builds a Focus Board release without pulling another revision", async () => {
     const h = harness();
     expect(await h.restart.restart("bbbbbbb")).toBeNull();

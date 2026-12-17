@@ -865,10 +865,12 @@ async function startTask(
     return null;
   }
   let handle: { id: string; sessionId?: string | null };
+  let preparingRelease = true;
   try {
     const batch = sharedRelease(deps.store, project, task, deps.env);
     if (batch) {
       if (launchedBy !== "operator") throw new Error("Launch this release from the Focus Board.");
+      if (batch.app && !deps.deployApp?.owns(project.repoPath)) throw new Error("Launch this app release from the Focus Board served by its own checkout with ARCADIA_APP_SELF_RESTART=1.");
       const release = await prepareRelease(deps.store, project, task, attemptId, batch, deps.deployHost ?? deployHost, at);
       deps.store.updateProject(slug, (fresh) => {
         const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
@@ -877,10 +879,12 @@ async function startTask(
       }, at);
       return { taskId: task.id, attemptId, persona: task.persona };
     }
+    preparingRelease = false;
     handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior });
   } catch (error) {
-    applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);
-    report.skipped = launchedBy === "loop" ? "worker failed to start" : `The worker did not start: ${(error as Error).message}`;
+    const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
+    applyOutcome(deps.store, slug, task.id, { kind: "failed", summary, retryable: !preparingRelease }, at);
+    report.skipped = launchedBy === "loop" ? "worker failed to start" : summary;
     return null;
   }
   recordHandle(deps.store, slug, task.id, attemptId, handle, at);

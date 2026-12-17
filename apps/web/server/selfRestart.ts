@@ -231,7 +231,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
       // The loop already fast-forwarded to the approved revision. Never pull
       // again here, or a later merge could replace what the card showed.
       if (exiting || working || pressed || due || opts.busy()) return null;
-      if (failedAt === revision && failure) return failure;
+      // A failed attempt already returned its error to the loop. A new
+      // approved launch may retry that same revision after a transient error.
       failure = null;
       due = revision;
       await attempt();

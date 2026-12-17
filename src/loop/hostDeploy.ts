@@ -148,7 +148,9 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
   try {
     const card = store.readCards().cards.find((item) => item.id === release.cardId);
     if (!card || card.taskId !== task.id || card.project !== project.slug || card.questionKey !== `host-deploy:${attempt.id}`) throw new Error("Missing deployment card.");
-    if (at.getTime() - Date.parse(attempt.startedAt) >= project.settings.maxRunMinutes * 60_000) {
+    const deadline = project.settings.maxRunMinutes * 60_000;
+    const answered = card.answer ? Date.parse(card.answer.answeredAt) : at.getTime();
+    if (answered - Date.parse(attempt.startedAt) >= deadline || at.getTime() - answered >= deadline) {
       if (!card.answer) store.updateCards((file) => {
         const open = file.cards.find((entry) => entry.id === card.id);
         if (open && !open.answer) open.answer = { optionId: "deny", by: "arcadia", answeredAt: at.toISOString(), note: "This release expired." };

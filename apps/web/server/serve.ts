@@ -195,7 +195,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
     throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
   }
-  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, opts.launch!) : undefined;
+  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }) : undefined;
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
