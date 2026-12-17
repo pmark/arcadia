@@ -40,6 +40,8 @@ export interface AskBoxProps {
   aboutLabel?: string;
   /** Takes the item off (the companion's chip has an ×). Absent, the chip stays. */
   onClearAbout?: () => void;
+  /** Shown on the chip: who it goes to and in which Project, "Rowan · Arcadia". */
+  to?: string;
   /** Sent, to this Project (the routed one when slug was null). */
   onSent?: (slug: string) => void;
   /** Who answers, for labels: "Rowan". */
@@ -58,7 +60,7 @@ export interface AskBoxProps {
   rows?: number;
 }
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2 }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2 }: AskBoxProps) {
   const { send, busy } = useTalk();
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
@@ -239,6 +241,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, onSent, name, pr
         <span className="ask-about row-tight">
           <span className="t-label">About</span>
           <span className="ask-about-text">{aboutLabel}</span>
+          {to && (
+            <>
+              {" "}
+              <span className="t-label ask-about-to">To {to}</span>
+            </>
+          )}
           {onClearAbout && (
             <button type="button" className="btn btn-quiet ask-x" onClick={onClearAbout} aria-label={`Stop asking about ${aboutLabel}`}>
               <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">

@@ -105,6 +105,8 @@ export function useVoice(): VoiceCtx | null {
 }
 
 const asking = needsYouNow;
+/** The remote and Zen's calm home draw no message box: say how to reach one instead of claiming it opened. */
+export const NO_MESSAGES = "There's no message box on this screen. Say go to, then a project's name, to talk to Rowan in its room.";
 
 /** How long a read-back waits for "yes" once it has been said; then it lapses and nothing changes. Tests shorten it. */
 export const YES_WINDOW = { ms: 30_000 };
@@ -552,10 +554,11 @@ function Voice({ children }: { children: ReactNode }) {
         return say(said, said.startsWith("Pair") || said.startsWith("It's already") || said.startsWith("The shared") ? "refused" : undefined);
       }
       case "ask-about": {
-        // An open step or task sheet answers by opening its ask box (InlineAsk); otherwise the companion opens.
+        // An open step or task sheet presses its "Ask about this" (InlineAsk): the item goes on its room composer's chip.
         const handled = !window.dispatchEvent(new CustomEvent("arcadia:ask", { cancelable: true }));
         const went = handled ? null : openCompanion({ open: true });
-        return say(handled ? "Ask about this step. Type your question, or paste a screenshot." : went === "composer" ? "Ready. Type your question." : "Messages open. Type your question.");
+        if (went === "none") return say(NO_MESSAGES, "refused");
+        return say(handled ? "Asking about it. Type your question, or paste a screenshot." : went === "composer" ? "Ready. Type your question." : "Messages open. Type your question.");
       }
       case "open-thread": {
         const slug = currentSlug();
@@ -635,7 +638,14 @@ function Voice({ children }: { children: ReactNode }) {
           return say("Messages folded.");
         }
         // In a room or thread its own composer takes the ask: no second message box opens.
-        return say(openCompanion({ open: true }) === "composer" ? "Ready. Type your message, or say tell Rowan." : "Messages open. Type your message, or say tell Rowan.");
+        switch (openCompanion({ open: true })) {
+          case "none":
+            return say(NO_MESSAGES, "refused");
+          case "composer":
+            return say("Ready. Type your message, or say tell Rowan.");
+          default:
+            return say("Messages open. Type your message, or say tell Rowan.");
+        }
       case "unknown": {
         const slug = currentSlug();
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");

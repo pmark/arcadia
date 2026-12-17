@@ -82,9 +82,9 @@ export function StepSheet({
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : step.kind === "you" ? (
-            <Instructions key={step.code} step={step} ask={<StepAsk step={step} board={board} people={people} portfolio={portfolio} />} />
+            <Instructions key={step.code} step={step} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
-            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} people={people} portfolio={portfolio} />} />
+            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
         </div>
       </Scope>
@@ -93,14 +93,13 @@ export function StepSheet({
 }
 
 /** "Ask about this" for a step: its Project's coordinator gets the step, the line in focus and any screenshot. */
-function StepAsk({ step, board, people, portfolio }: { step: BoardStep; board: Board; people: Persona[]; portfolio: Portfolio | null }) {
+function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; portfolio: Portfolio | null }) {
   const summary = portfolio?.projects.find((p) => p.slug === step.project);
   const title = summary?.title ?? board.projects.find((p) => p.slug === step.project)?.title ?? step.project;
   const ticked = new Set(step.checked ?? []);
   const at = step.kind === "you" ? (step.instructions ?? []).findIndex((_, i) => !ticked.has(i)) : -1;
   const about = { kind: "step" as const, code: step.code, ...(at >= 0 ? { at } : {}) };
-  const name = people.find((p) => p.id === "rowan")?.name ?? "Rowan";
-  return <InlineAsk key={step.code} slug={step.project} projectTitle={title} registered={!!summary} about={about} label={aboutLabel(about, { step })} name={name} people={people} />;
+  return <InlineAsk key={step.code} slug={step.project} projectTitle={title} registered={!!summary} about={about} label={aboutLabel(about, { step })} />;
 }
 
 /* ---------- The operator's own step: the instruction view ---------- */
