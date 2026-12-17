@@ -175,8 +175,6 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
         registered
         about={{ kind: "task", id: task.id }}
         label={aboutLabel({ kind: "task", id: task.id }, { task })}
-        name={people.find((p) => p.id === "rowan")?.name ?? "Rowan"}
-        people={people}
       />
     </>
   );

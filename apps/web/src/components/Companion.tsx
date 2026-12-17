@@ -24,7 +24,7 @@ import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio }
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { href, usePlace } from "../client/router.ts";
-import { useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
+import { companionDrawn, useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
 import type { About } from "../contract/operator.ts";
 import { AskBox } from "./AskBox.tsx";
 import { PictureStrip, picturesOf } from "./AskParts.tsx";
@@ -287,7 +287,8 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     return () => window.removeEventListener("arcadia:pane", on);
   }, []);
 
-  // Others ask: the conversation's Reply button, voice, a card's "Ask about this".
+  useEffect(() => companionDrawn(), []);
+  // Others ask: the conversation's Reply button, voice.
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<CompanionAsk>).detail;

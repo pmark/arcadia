@@ -7,7 +7,7 @@ import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
-import { openCompanion } from "../client/talk.tsx";
+import { askAbout, askMark } from "../client/composer.ts";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "./Markdown.tsx";
 import { CopyBlock } from "./CopyBlock.tsx";
@@ -44,7 +44,7 @@ export function DecisionCardView({
   project?: Pick<ProjectSummary, "title" | "brand"> | null;
   people?: Persona[];
   compact?: boolean;
-  /** Show "Ask about this" (opens the companion on this card). Off inside a sheet, which has its own. */
+  /** Show "Ask about this" (the card goes on its room composer's chip). Off inside a sheet, which has its own. */
   ask?: boolean;
 }) {
   const { run, busy, error } = useWrite();
@@ -236,7 +236,9 @@ export function DecisionCardView({
                 <button
                   type="button"
                   className="btn btn-quiet"
-                  onClick={() => openCompanion({ open: true, slug: card.project, about: { kind: "card", id: card.id }, label: aboutLabel({ kind: "card", id: card.id }, { card }) })}
+                  data-ask-about={askMark({ kind: "card", id: card.id })}
+                  // A question about the card, never its answer: it goes to the room's composer; the options stay here.
+                  onClick={() => void askAbout({ slug: card.project, about: { kind: "card", id: card.id }, label: aboutLabel({ kind: "card", id: card.id }, { card }) })}
                 >
                   Ask about this
                 </button>

@@ -42,7 +42,7 @@ export type Command =
   | { kind: "move-view"; to: "stage" | "phone" | "here" | "other" }
   /** Open or fold the floating companion (components/Companion.tsx). */
   | { kind: "companion"; open: boolean }
-  /** "Ask about this": the open step or task's ask box, else the companion. */
+  /** "Ask about this": the open step or task's, onto its room composer's chip; else the composer on screen or the companion. */
   | { kind: "ask-about" }
   /** Threads (views/ThreadView.tsx): open one by name, read it, hear what came earlier, reply in it, go back to the room. */
   | { kind: "open-thread"; name: string }

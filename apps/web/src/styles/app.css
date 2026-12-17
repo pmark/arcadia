@@ -2602,6 +2602,10 @@ main[data-labs] {
 .ask-about-chip {
   align-self: flex-start;
 }
+/* Who it goes to, in which Project: "To Rowan · Arcadia". */
+.ask-about-to {
+  white-space: nowrap;
+}
 .ask-x {
   min-height: var(--size-target-min);
   min-width: var(--size-target-min);
@@ -3545,43 +3549,7 @@ main[data-labs] {
   padding-inline: 0;
   justify-content: center;
 }
-/* The last ask about this item: one line per message until More. */
-.ask-earlier {
-  gap: var(--space-gap-tight);
-}
-.ask-earlier-lines {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-gap-tight);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--type-small-size);
-  color: var(--color-ink-secondary);
-}
-.ask-earlier-lines li {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-.ask-earlier-who {
-  flex: none;
-  font-weight: var(--type-heading-weight);
-  color: var(--color-ink-primary);
-}
-.ask-earlier-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ask-earlier-pics {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--space-gap-tight) / 2);
-}
-/* Came here from a step: a slim way back, above the work. */
+/* Came here from "Ask about this" on a step, task or card: a slim way back, above the work. */
 /* Anchor jumps land below the sticky chrome (its height: a target plus its padding and edge). */
 html {
   scroll-padding-top: calc(var(--size-target-min) + 3 * var(--space-gap-related));

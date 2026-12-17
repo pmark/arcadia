@@ -14,7 +14,7 @@ import { useTalk, useTurn } from "../client/talk.tsx";
 import { usePrFlow } from "../client/prFlow.ts";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
 import { AskBox } from "../components/AskBox.tsx";
-import { COMPOSER_ABOUT, type ComposerAbout } from "../client/composer.ts";
+import { COMPOSER_ABOUT, focusWhenClear, returnFrom, type ComposerAbout } from "../client/composer.ts";
 import { DraftPanel } from "../components/DraftPanel.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
@@ -126,16 +126,18 @@ export function RoomView({
   const known = useRef<Set<string> | null>(before ? new Set(before) : null);
   if (!known.current && said) known.current = new Set(said.map((m) => m.id));
 
-  // Arriving from a step's or card's ask box: open its thread.
+  // Arriving from "Ask about this" (a step, task or card elsewhere): the item
+  // rides on this composer's chip, which takes focus; no thread sheet opens over it.
   const { arrival } = useUi();
   const here = arrival?.slug === slug ? arrival : null;
   const landed = useRef<Arrival | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!here || landed.current === here) return;
     landed.current = here;
-    const key = threadKey(here.about);
-    setOpenAt(key, placeFor(key));
-    setOpen(key);
+    setAskAbout({ about: here.about, label: here.label });
+    // After the sheet it came from has closed and given focus back, so the composer keeps it.
+    focusWhenClear(() => composer.current);
   }, [here]);
   // The way back is for this visit: leaving the room drops it (deferred, so a development remount keeps it).
   useEffect(() => {
@@ -282,13 +284,25 @@ export function RoomView({
     <div className="room">
       {here && (
         <p className="arrival row-tight panel">
-          <a className="row-tight grow" href={here.back} onClick={() => setUi({ arrival: null })}>
+          <a
+            className="row-tight grow"
+            href={here.back}
+            onClick={() => {
+              setUi({ arrival: null });
+              returnFrom(here);
+            }}
+          >
             <BackGlyph />
             <span>
               <span className="sr-only">Back to </span>
               {here.label}
             </span>
           </a>
+          {byKey.has(threadKey(here.about)) && (
+            <button type="button" className="btn btn-quiet" onClick={() => show(threadKey(here.about))}>
+              Earlier about this
+            </button>
+          )}
           <button type="button" className="btn btn-quiet" aria-label="Dismiss, stay here" title="Stay here" onClick={() => setUi({ arrival: null })}>
             <CloseGlyph />
           </button>
@@ -411,6 +425,8 @@ export function RoomView({
           onSent={() => setAskAbout(null)}
           name={coordinatorName}
           projectTitle={project.title}
+          to={`${coordinatorName} · ${project.title}`}
+          field={composer}
           label={askAbout ? `Ask ${coordinatorName} about ${askAbout.label}` : `Talk to ${coordinatorName}`}
         />
       </div>

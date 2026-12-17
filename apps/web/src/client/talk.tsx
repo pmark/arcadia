@@ -17,6 +17,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { replySentence } from "../voice/activity.ts";
 import { useHoldReload } from "./reloadHolds.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
+import { focusComposer } from "./composer.ts";
 
 export interface Pending {
   /** The operator's stored message, once the host confirms it. */
@@ -191,13 +192,27 @@ export interface CompanionAsk {
   label?: string;
 }
 
+/** How many companions are drawn: none on the remote or Zen's calm home (App.tsx). */
+let companions = 0;
+/** The companion counts itself while drawn, so a request it can't hear says so. */
+export function companionDrawn(): () => void {
+  companions += 1;
+  return () => {
+    companions -= 1;
+  };
+}
+
 /**
  * Ask the companion to open (optionally on one Project, or about one item) or
- * fold. Voice, cards and the conversation use this. While a room or thread is
- * on screen the companion doesn't open: the chat's own composer takes focus
- * (client/composer.ts). Says which happened: "composer" or "companion".
+ * fold. Voice and the conversation use this. While a room or thread is on
+ * screen the companion doesn't open: the chat's own composer takes focus
+ * (client/composer.ts). Says which happened: "composer", "companion", or
+ * "none" where neither is drawn (the remote, Zen's calm home), so no caller
+ * claims a panel opened that isn't there.
  */
-export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" {
+export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" | "none" {
+  if (detail.open !== false && focusComposer({ slug: detail.slug, about: detail.about, label: detail.label })) return "composer";
+  if (companions === 0) return "none";
   // The companion cancels the event when the chat's composer took the ask.
   const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail, cancelable: true }));
   return opened ? "companion" : "composer";

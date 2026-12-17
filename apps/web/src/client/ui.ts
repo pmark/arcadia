@@ -7,8 +7,12 @@ import type { About } from "../contract/operator.ts";
  * Ctrl+K switcher is showing. Lives outside React so the header's menu, the
  * mic and the dock can open each other without threading props through.
  */
-/** Where the operator came into a room from (a step's ask box), so the room can say so and lead back. */
-export type Arrival = { slug: string; about: About; label: string; back: string };
+/**
+ * Where the operator came into a room from ("Ask about this" on a step, task
+ * or card), so the room can say so and lead back: the address, the button's
+ * mark (client/composer.ts askMark) and the page's scroll then.
+ */
+export type Arrival = { slug: string; about: About; label: string; back: string; mark?: string; y?: number };
 type Ui = { dock: boolean; switcher: boolean; arrival: Arrival | null };
 let state: Ui = { dock: false, switcher: false, arrival: null };
 const subs = new Set<() => void>();
