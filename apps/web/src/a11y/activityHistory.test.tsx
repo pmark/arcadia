@@ -64,10 +64,14 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
     expect(div.textContent).not.toContain("Worker step recorded");
     const before = historyReads;
     moved = true;
+    await act(async () => { window.dispatchEvent(new window.PageTransitionEvent("pageshow")); });
+    expect(historyReads).toBe(before);
     await reconnect();
     expect(historyReads).toBe(before + 1);
     expect(div.textContent).toContain("Worker step recorded");
     expect(notice()).toBe("");
+    await act(async () => { window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(historyReads).toBe(before + 2);
 
     await change("Project", base.projects[1].slug);
     expect(div.textContent).not.toContain("Worker step recorded");

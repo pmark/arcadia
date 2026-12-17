@@ -19,14 +19,18 @@ export function createHttpSource(base = ""): OperatorSource {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
     const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.toString() ? `?${qs.toString()}` : ""}`;
+    const signal = name === "activity" ? AbortSignal.timeout(10_000) : undefined;
     const res = await fetch(url, {
       method: def.method,
       // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
       headers: def.method !== "GET" ? { "content-type": "application/json" } : undefined,
       body: def.method !== "GET" ? JSON.stringify(body ?? {}) : undefined,
-      signal: name === "activity" ? AbortSignal.timeout(10_000) : undefined,
+      signal,
       // A card answer is small and may be sent as the page goes away (client/answerSoon.ts): let it outlive the page.
       keepalive: name === "answerCard"
+    }).catch((error: unknown) => {
+      if (signal?.aborted) throw new OperatorError("unavailable", "Activity history took too long to load.");
+      throw error;
     });
     let json: { error?: string; message?: string };
     try {
