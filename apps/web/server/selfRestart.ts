@@ -79,7 +79,7 @@ export interface SelfRestart {
   root: string;
   /** This path is the app's own checkout. */
   owns(repoPath: string): boolean;
-  /** Told about each fast-forward of a checkout; acts only on the app's own. */
+  /** Check the app's fast-forward and queue any restart. Never build under the pull's lock. */
   moved(repoPath: string, from: string, to: string): Promise<void>;
   /** The commit a restart is waiting to run, if any. */
   pending(): string | null;
@@ -242,10 +242,11 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
       // The next poll collects this attempt's result. Never hold the loop
       // lock through install/build, or silently retry a failed build.
       release = { id: attemptId, problem: null };
-      if (working || due) return null;
+      if (due) return null;
       failure = null;
       due = revision;
-      if (pressed || opts.busy()) return null; // The idle timer owns this registered attempt.
+      // A finishing build can still be working after clearing its own target.
+      if (working || pressed || opts.busy()) return null; // The idle timer owns this registered attempt.
       void attempt().catch((error: unknown) => {
         if (release?.id === attemptId) release.problem = String(error);
         if (due === revision) due = null;
@@ -262,8 +263,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
       if (!diff.ok || !needsRestart(diff.out.split("\n").filter(Boolean))) return;
       due = to;
       failure = null;
+      // The caller holds the checkout lock. Only the idle timer starts this build.
       opts.log(`App: ${to.slice(0, 7)} changes the app; restarting once nothing is running.`);
-      await attempt();
     },
     pending: () => due,
     view,

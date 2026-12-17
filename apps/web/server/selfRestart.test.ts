@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createSelfRestart, needsRestart } from "./selfRestart.ts";
@@ -28,12 +28,38 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; 
 }
 
 describe("restarting the app to run newly pulled code", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("queues a new release even while the previous build is reporting failure", async () => {
+    let installs = 0;
+    let exits = 0;
+    const app = createSelfRestart({
+      root: tmpdir(), busy: () => false, exit: () => { exits++; },
+      log: (line) => {
+        if (line.includes("not restarting")) app.restart("bbbbbbb", "second");
+      },
+      run: async (_cmd, args) => {
+        if (args.includes("install")) installs++;
+        return { ok: installs > 1, out: "offline" };
+      }
+    });
+    app.restart("aaaaaaa", "first");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.pending()).toBe("bbbbbbb");
+    expect(app.restart("bbbbbbb", "second")).toBeNull();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(installs).toBe(2);
+    expect(exits).toBe(1);
+    app.stop();
+  });
+
   it("queues a busy release and reports the idle build failure to that attempt", async () => {
     const h = harness({ busy: true, buildOk: false });
     expect(h.restart.restart("bbbbbbb", "first")).toBeNull();
     expect(h.restart.pending()).toBe("bbbbbbb");
     h.setBusy(false);
-    await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.restart.restart("bbbbbbb", "first")).toContain("TS2322");
     h.restart.stop();
   });
@@ -61,9 +87,12 @@ describe("restarting the app to run newly pulled code", () => {
     h.restart.stop();
   });
 
-  it("installs, builds and exits when its own checkout moves and nothing is running", async () => {
+  it("returns from a checkout move before the idle timer installs, builds and exits", async () => {
     const h = harness();
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    expect(h.ran).toEqual(["git rev-parse HEAD", "git diff --name-only aaaaaaa bbbbbbb"]);
+    expect(h.restart.pending()).toBe("bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.ran).toEqual(["git rev-parse HEAD", "git diff --name-only aaaaaaa bbbbbbb", "pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
     expect(h.exits()).toBe(1);
     h.restart.stop();
@@ -72,6 +101,7 @@ describe("restarting the app to run newly pulled code", () => {
   it("waits while a review or sweep runs", async () => {
     const h = harness({ busy: true });
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBe("bbbbbbb");
     expect(h.restart.restart("ccccccc", "deploy")).toContain("Another app revision");
@@ -81,10 +111,11 @@ describe("restarting the app to run newly pulled code", () => {
   it("builds once, then waits for a quiet moment without building again", async () => {
     const h = harness({ busyAfterBuild: true });
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBe("bbbbbbb");
     h.setBusy(false);
-    await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.ran.filter((c) => c.startsWith("pnpm"))).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
     expect(h.exits()).toBe(1);
     h.restart.stop();
@@ -112,6 +143,7 @@ describe("restarting the app to run newly pulled code", () => {
   it("keeps the old app running when the build fails", async () => {
     const h = harness({ buildOk: false });
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    await vi.advanceTimersToNextTimerAsync();
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBeNull();
     expect(h.logs.at(-1)).toMatch(/not restarting; the build failed: error TS2322/);
