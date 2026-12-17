@@ -5,10 +5,12 @@
  * on "Hear it" or "brief me" at any time.
  */
 import "./dom.ts";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App.tsx";
+import { composeBrief } from "../design/brief.ts";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { FIXTURE_NOW } from "../fixtures/data.ts";
@@ -49,6 +51,131 @@ async function draw(source: OperatorSource, hash: string, labs: boolean) {
 const awaySource = () => createFixtureSource({ now: () => FIXTURE_NOW, visits: { lastSeenAt: new Date(Date.parse(FIXTURE_NOW) - 9 * 3_600_000).toISOString(), digestSince: null } });
 
 describe("the morning brief", () => {
+  async function noSteps(count: number) {
+    const s = awaySource();
+    const [board, portfolio, cards] = await Promise.all([s.board(), s.portfolio(), s.cards({ open: true })]);
+    const requests = Array.from({ length: count }, (_, i) => ({
+      ...cards[0], id: "request-" + i, title: i ? "Allow shell permission " + i : "Approve icon",
+      createdAt: new Date(Date.parse(FIXTURE_NOW) + i * 1000).toISOString()
+    }));
+    s.board = async () => ({ ...board, steps: [] });
+    s.portfolio = async () => ({ ...portfolio, projects: portfolio.projects.map(p => ({ ...p, activeTasks: [], counts: { ...p.counts, running: 0 } })) });
+    s.cards = async () => requests;
+    s.brief = async () => composeBrief([], requests, FIXTURE_NOW, new Date(FIXTURE_NOW));
+    return { s, requests };
+  }
+
+  it.each([1, 5])("accounts for all %i requests with the last selected on a stepless board", async count => {
+    const { s, requests } = await noSteps(count);
+    await draw(s, "#/focus/card/" + requests[count - 1].id, false);
+    expect(document.querySelector("#stage-title")?.textContent).toBe(requests[count - 1].title);
+    expect(document.querySelectorAll(".next-up .card")).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-labelledby="waiting-title"] li')).toHaveLength(count - 1);
+    expect(document.querySelector(".nav-badge")?.textContent).toBe(String(count));
+  });
+
+  it("keeps source rank across Show me and refresh, respects n, then handles a missing selection", async () => {
+    const { s, requests } = await noSteps(2);
+    const title = () => document.querySelector("#stage-title")?.textContent;
+    await draw(s, "#/brief", false);
+    expect(document.querySelector(".brief-lines")?.textContent).toContain("Approve icon");
+    expect(document.querySelector(".brief-panel time")).toBeTruthy();
+    const link = document.querySelector<HTMLAnchorElement>(".brief-actions a")!;
+    await draw(s, link.hash, false);
+    expect(title()).toBe("Approve icon");
+    await draw(s, "#/", false);
+    expect(title()).toBe("Approve icon");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })); });
+    await tick();
+    expect(title()).toBe("Allow shell permission 1");
+    requests.pop();
+    await draw(s, "#/focus/card/request-1", false);
+    expect(document.body.textContent).toContain("no longer open");
+    expect(document.querySelectorAll('[aria-labelledby="waiting-title"] li')).toHaveLength(1);
+    s.cards = async () => { throw new Error("503"); };
+    await draw(s, "#/focus/card/request-1", false);
+    expect(document.body.textContent).not.toMatch(/card is answered|Nothing needs you/i);
+    expect(document.body.textContent).toContain("couldn't be read");
+  });
+
+  it("retries a failed board without a write or dropping the readable request", async () => {
+    const { s } = await noSteps(1);
+    const read = s.board.bind(s);
+    s.board = async () => { throw new Error("503"); };
+    const answer = vi.spyOn(s, "answerCard");
+    const refresh = vi.spyOn(s, "refreshBoard");
+    await draw(s, "#/", false);
+    expect(document.querySelector(".focus h1")?.textContent).toContain("Focus Board couldn't load");
+    expect(document.querySelector('.focus a[href="#/projects"]')).toBeTruthy();
+    expect(document.querySelector(".next-up .card")).toBeTruthy();
+    expect(document.querySelector(".calm-stage")).toBeNull();
+    s.board = read;
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Retry")!.click());
+    await tick();
+    expect(document.querySelector("#stage-title")?.textContent).toBe("Approve icon");
+    expect(document.querySelector(".focus-header")?.textContent).toContain("Board updated");
+    expect(answer).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last board on a failed refresh and can read it again", async () => {
+    const { s } = await noSteps(1);
+    await draw(s, "#/", false);
+    vi.spyOn(s, "board").mockRejectedValueOnce(new Error("503"));
+    await act(async () => document.querySelector<HTMLButtonElement>('.focus [role="switch"]')!.click());
+    await tick();
+    expect(document.querySelector(".focus .stale")?.textContent).toContain("Not refreshed");
+    expect(document.querySelector("#stage-title")?.textContent).toBe("Approve icon");
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Refresh Focus")!.click());
+    await tick();
+    expect(document.querySelector(".focus .stale")).toBeNull();
+  });
+
+  it("gives the brief link a minimum target and backs the date and text with the theme canvas", () => {
+    const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
+    const link = css.match(/\.focus \.brief-link\s*\{([^}]+)/)?.[1];
+    expect(link).toContain("min-height: var(--size-target-min)");
+    expect(link).toContain("min-width: var(--size-target-min)");    expect(css).toMatch(/\.brief \.brief-panel\s*\{\s*background: var\(--color-surface-canvas\)/);
+  });
+
+  it("advances Focus and Brief together after a fixture answer", async () => {
+    const s = awaySource();
+    const [first, second] = (await s.cards({ open: true }));
+    await draw(s, "#/", false);
+    expect(document.querySelector("#stage-title")?.textContent).toBe(first.title);
+    await s.answerCard(first.id, { optionId: first.options[0].id });
+    await draw(s, "#/", false);
+    expect(document.querySelector("#stage-title")?.textContent).toBe(second.title);
+    expect((await s.brief!()).needYou[0].id).toBe(second.id);
+  });
+
+  it("offers one project action, an isolated sample and a disclosure for import", async () => {
+    const { s } = await noSteps(0);
+    const board = await s.board();
+    const portfolio = await s.portfolio();
+    s.board = async () => ({ ...board, projects: [] });
+    s.portfolio = async () => ({ ...portfolio, projects: [] });
+    await draw(s, "#/", false);
+    expect([...document.querySelectorAll(".focus a")].filter(a => a.textContent?.includes("New project"))).toHaveLength(1);
+    expect(document.body.textContent).toContain("connected Mac");
+    expect(document.querySelector('.focus a[href="?source=fixtures#/"]')).toBeTruthy();
+    const advanced = document.querySelector<HTMLDetailsElement>(".focus details")!;
+    expect(advanced.open).toBe(false);
+    advanced.querySelector("summary")!.click();
+    expect(advanced.open).toBe(true);
+    expect(advanced.textContent).toContain("board import");
+    window.history.replaceState(null, "", "?source=fixtures#/");
+    try {
+      const network = vi.spyOn(globalThis, "fetch");
+      await draw(createFixtureSource({ inBrowser: true }), "#/", false);
+      expect(document.querySelector('.focus a[href="/"]')?.textContent).toBe("Exit sample projects");
+      expect(network).not.toHaveBeenCalled();
+      network.mockRestore();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("opens from Focus at #/brief and shows the day's needs and the overnight results", async () => {
     const source = awaySource();
     const brief = await source.brief!();

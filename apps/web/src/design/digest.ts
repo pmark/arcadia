@@ -53,7 +53,7 @@ const newestFirst = (a: DigestRow, b: DigestRow) => (ms(b.at) ?? -Infinity) - (m
 const NEEDS_YOU: Status = "attention";
 
 /** The digest since `since` over the loop's projects and the open cards. Empty lists when there is no `since`. */
-export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], cards: DecisionCard[], since: string | null): Digest {
+export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], cards: DecisionCard[], since: string | null, order: "newest" | "source" = "newest"): Digest {
   const from = ms(since);
   if (since === null || from === null) return { since: null, merged: [], stuck: [], needYou: [] };
   const asking = cards.filter(needsYouNow);
@@ -71,7 +71,7 @@ export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], c
       }
     }
   }
-  return { since, merged: merged.sort(newestFirst), stuck: stuck.sort(newestFirst), needYou: needYou.sort(newestFirst) };
+  return { since, merged: merged.sort(newestFirst), stuck: stuck.sort(newestFirst), needYou: order === "source" ? needYou : needYou.sort(newestFirst) };
 }
 
 /** Rows in the order the open line lists them: need you, then stuck, then merged. */

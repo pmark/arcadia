@@ -10,12 +10,11 @@ const load = async () => {
 };
 
 describe("Focus Board, one focus", () => {
-  it("puts the board's pick on the stage by default, with its card", async () => {
+  it("puts the first ranked request ahead of the board's step pick", async () => {
     const { board, cards } = await load();
     const pick = boardPick(board);
     const stage = stageFor(null, board, cards, pick);
-    expect(stage.kind).toBe("step");
-    if (stage.kind === "step") expect(stage.step.code).toBe(pick?.code);
+    expect(stage).toEqual({ kind: "card", card: cards[0] });
   });
 
   it("keeps a chosen step on the stage, even once it's done, and says so when it's gone", async () => {
@@ -25,7 +24,8 @@ describe("Focus Board, one focus", () => {
     const stage = stageFor({ kind: "step", id: done!.code }, board, cards, boardPick(board));
     expect(stage.kind === "step" && stage.step.code).toBe(done!.code);
     expect(stageFor({ kind: "step", id: "NOPE-9" }, board, cards, null)).toEqual({ kind: "gone", what: "NOPE-9 is no longer on the board." });
-    expect(stageFor({ kind: "card", id: "answered" }, board, cards, null)).toEqual({ kind: "gone", what: "That card is answered." });
+    expect(stageFor({ kind: "card", id: "missing" }, board, cards, null)).toEqual({ kind: "gone", what: "That request is no longer open." });
+    expect(stageFor({ kind: "card", id: "missing" }, board, [], null, false)).toEqual({ kind: "gone", what: "That request couldn't be verified." });
   });
 
   it("walks cards first, then open steps, never a step's own card twice or a done step", async () => {

@@ -2,7 +2,7 @@ import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
-import { useRead, useSource, useWrite } from "../client/data.tsx";
+import { useRead, useSource, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -42,24 +42,47 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
   const calmSaid = useRef(false);
+  const { refresh } = useSourceWithRefresh();
   useSeen();
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
   const chosen = step === null ? focus : remembered.focus;
 
-  if (!board.data) return board.state === "error" ? <Failed error={board.error} /> : <Reading what="the Focus Board" />;
+  const allOpen = (cards.data ?? []).filter(needsYouNow);
+  const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
+  const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
+  if (!board.data) {
+    if (board.state !== "error") return <Reading what="the Focus Board" />;
+    const selected = chosen?.kind === "card" ? allOpen.find((c) => c.id === chosen.id) : allOpen[0];
+    const remaining = allOpen.filter((c) => c !== selected);
+    return (
+      <div className="stack-group focus">
+        {exit}
+        <section className="panel stack">
+          <h1 className="t-heading">Focus Board couldn't load</h1>
+          <Failed error={board.error} />
+          <div className="row">
+            <button className="btn" onClick={refresh}>Retry</button>
+            <a className="btn" href={href({ name: "portfolio" })}>Projects</a>
+          </div>
+        </section>
+        {cards.state === "error" && <Failed error={new Error("Requests couldn't refresh. " + cards.error.message)} />}
+        {selected && <section className="panel next-up"><DecisionCardView key={selected.id} card={selected} /></section>}
+        {remaining.length > 0 && <WaitingCards cards={remaining} portfolio={portfolio.data ?? null} />}
+      </div>
+    );
+  }
   // Parked steps live on the shelf alone: the stage, the counts, the routes and "n" never see them (docs/design/back-burner).
   const full = board.data;
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
-  const allOpen = (cards.data ?? []).filter(needsYouNow);
   const live = b.steps.filter((s) => !isStepDone(s));
   const pick = boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
-  const cardsKnown = cards.state === "ready" && portfolio.state === "ready";
+  const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
   const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
@@ -69,16 +92,18 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const focusedStep = stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
-  const empty = !hasFocusWork(b, portfolio.data);
+  const empty = stage.kind === "calm" && !hasFocusWork(b, portfolio.data);
   const calm = stage.kind === "calm" && !empty && !cardsUnknown ? calmWords(b, pick, portfolio.data) : null;
 
   return (
     <div className="stack-group focus">
+      {exit}
+      {[board, cards, portfolio].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
       <Stale read={board} />
       <Stale read={cards} />
       <Stale read={portfolio} />
       {cards.state === "error" && !cards.data && <Failed error={new Error(`Cards waiting for you couldn't be read: ${cards.error.message}`)} />}
-      {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read, so cards waiting for you can't be shown: ${portfolio.error.message}`)} />}
+      {portfolio.state === "error" && !portfolio.data && <Failed error={new Error(`Projects couldn't be read: ${portfolio.error.message}`)} />}
       {(cards.state === "reading" && !cards.data) || (portfolio.state === "reading" && !portfolio.data) ? <Reading what="cards waiting for you" /> : null}
       {/* One quiet line, not a big panel (text never sits on the bare sky): the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
       <header className="panel row focus-header">
@@ -94,9 +119,6 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
-      {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
-
-      <Notices board={b} />
 
       {empty ? (
         <EmptyBoard projects={b.projects.length} />
@@ -106,7 +128,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
 
+      {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
+      <Notices board={b} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
 
@@ -116,11 +140,11 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       <Shelf board={full} brandOf={brandOf} />
 
-      <div className="row">
+      {(!empty || b.projects.length > 0) && <div className="row">
         <a className="btn" href={href({ name: "new" })}>
           + New project
         </a>
-      </div>
+      </div>}
 
       <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
 
@@ -161,9 +185,11 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
   }
   if (focus?.kind === "card") {
     const card = cards.find((c) => c.id === focus.id);
-    return card ? { kind: "card", card } : { kind: "gone", what: "That card is answered." };
+    return card ? { kind: "card", card } : { kind: "gone", what: cardsKnown ? "That request is no longer open." : "That request couldn't be verified." };
   }
-  if (cardsKnown && !cards.some(needsYouNow)) return { kind: "calm" };
+  const first = cards.find(needsYouNow);
+  if (first) return { kind: "card", card: first };
+  if (cardsKnown) return { kind: "calm" };
   return pick ? withCard(pick) : { kind: "empty" };
 }
 
@@ -518,7 +544,7 @@ function Stage({
         <div className="row">
           <StatusGlyph status="done" size="lg" />
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-heading grow">
-            {stage.kind === "gone" ? stage.what : "Nothing open to act on: every step is done or running."}
+            {stage.kind === "gone" ? stage.what : "Waiting for up-to-date requests."}
           </h2>
         </div>
         {nextButton && <div className="row" style={{ justifyContent: "flex-end" }}>{nextButton}</div>}
@@ -725,9 +751,9 @@ function AsOf({ board }: { board: Board }) {
   const read = board.refreshedAt;
   const every = board.refresh.everyMinutes;
   const sentence = read
-    ? `Status as of ${ago(read)}${board.refresh.on && every ? `, checked every ${every} min` : ""}.`
+    ? `Board updated ${ago(read)}${board.refresh.on && every ? `, checked every ${every} min` : ""}.`
     : board.asOf
-      ? `Status as of ${clock(board.asOf)}, read by hand.`
+      ? `Board updated ${clock(board.asOf)}, read by hand.`
       : "";
   return (
     <div className="as-of">
@@ -737,13 +763,13 @@ function AsOf({ board }: { board: Board }) {
             "Reading GitHub…"
           ) : read ? (
             <>
-              <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
+              Board updated <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
                 {ago(read)}
               </time>
             </>
           ) : board.asOf ? (
             <>
-              <time dateTime={board.asOf} title={sentence}>
+              Board updated <time dateTime={board.asOf} title={sentence}>
                 {clock(board.asOf)}
               </time>
             </>
@@ -777,27 +803,33 @@ function AsOf({ board }: { board: Board }) {
 }
 
 function EmptyBoard({ projects }: { projects: number }) {
+  const advanced = (
+    <details>
+      <summary>Advanced</summary>
+      <p>Import a JSON board on the connected Mac, then refresh Focus.</p>
+      <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
+    </details>
+  );
   if (projects > 0) {
     return (
       <section className="panel stack">
         <h2 className="t-heading">No steps yet</h2>
-        <p style={{ margin: 0 }}>Open a project below and tell Rowan what you want first; that work shows in the project's room. Board steps come from a board file, loaded on the Mac:</p>
-        <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
+        <p>Open a project below and tell Rowan what you want first.</p>
+        {advanced}
       </section>
     );
   }
   return (
     <section className="panel stack">
       <h2 className="t-heading">Start with a project</h2>
-      <p style={{ margin: 0 }}>Make a project from a folder on this computer. It shows up here, and Rowan helps you plan its first steps.</p>
+      <p>Choose a folder on the connected Mac. Rowan will help you plan the first steps.</p>
       <div>
         <a className="btn btn-primary btn-large" href={href({ name: "new" })}>
           New project
         </a>
       </div>
-      <h2 className="t-heading">Or load a board</h2>
-      <p style={{ margin: 0 }}>A board is one JSON file listing each project's next steps. Load it on the Mac, then reload this page:</p>
-      <CopyBlock text="pnpm arcadia loop board import ~/focus-board.json" />
+      <a className="btn" href="?source=fixtures#/">Explore sample projects in this browser</a>
+      {advanced}
     </section>
   );
 }

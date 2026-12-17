@@ -74,6 +74,10 @@ Expand **Active work** at the top of Focus to see running tasks and tasks with p
 
 **A project's room.** The head has **Pause** and **Views** in words. Pause stops Autopilot starting new steps in that project, including restarts of stalled ones; steps already running finish, and you can still talk and answer requests (the same sentence is the button's description, and shows under the head while paused). The message box at the bottom is a solid card that prompts "Ask Rowan about this project". **Ask about this** on a step, task or Decision card brings you here with one chip by the field naming the item and who it goes to: **Remove context** (the ×) takes the item off and keeps what you typed, and **Return to task** (or step, card) goes back to where you pressed it, with focus on that button. What you typed is kept for this tab if you leave and come back.
 
+Choose **New project** to use a folder on your connected Mac. **Advanced** has the JSON import command. **Explore sample projects** opens a temporary copy in your browser. Return to Focus and choose **Exit sample projects** to leave it.
+
+Focus shows the first pending request even without board steps. **Today's brief → Show me** opens the same request. Choose another from **Needs you**, press **n** to move on or **Esc** to return to the board's pick. **Board updated** dates the board. If it fails to load, use **Retry** or open **Projects**. Requests can still arrive separately.
+
 The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch** button that starts one loop worker now; your own steps open as numbered instructions you tick off (Copy buttons, links, read-aloud). Launching is off by default:
 
 ```sh
