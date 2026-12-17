@@ -79,7 +79,7 @@ export interface SelfRestart {
   root: string;
   /** This path is the app's own checkout. */
   owns(repoPath: string): boolean;
-  /** Told about each fast-forward of a checkout; acts only on the app's own. */
+  /** Check the app's fast-forward and queue any restart. Never build under the pull's lock. */
   moved(repoPath: string, from: string, to: string): Promise<void>;
   /** The commit a restart is waiting to run, if any. */
   pending(): string | null;
@@ -90,7 +90,10 @@ export interface SelfRestart {
   stop(): void;
 }
 
-export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
+export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
+  running: string | null;
+  restart(revision: string, attemptId: string): string | null;
+} {
   const exec = opts.run ?? run;
   const same = (a: string, b: string) => {
     try {
@@ -109,6 +112,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
   let failure: string | null = null;
   /** The newest merged commit when that failure happened; newer merged code shows as an update again. */
   let failedAt: string | null = null;
+  let release: { id: string; problem: string | null } | null = null;
   /** The operator pressed Update: the view says "preparing" from the press, before the pull is done. */
   let pressed = false;
   let fetchedAt = 0;
@@ -135,6 +139,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
         if (due === target) due = null;
         const why = `${install.ok ? "the build" : "pnpm install"} failed: ${(build.out.split("\n").filter(Boolean).at(-1) ?? "no output").slice(0, 300)}`;
         failure = why[0].toUpperCase() + why.slice(1);
+        if (release) release.problem = failure;
         failedAt = target;
         opts.log(`App: not restarting; ${why}`);
         return;
@@ -199,6 +204,10 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
     failure = null;
     try {
       const synced = await (opts.sync?.() ?? Promise.resolve({ state: "skipped", why: "nothing pulls this checkout" }));
+      if (synced.state === "deferred") {
+        pressed = false;
+        return { ...await view(), state: "waiting", waitingOn: ["the current checkout update or release"] };
+      }
       const head = await exec("git", ["rev-parse", "HEAD"], opts.root, 60_000);
       const at = head.ok ? head.out.trim() : null;
       // A refused pull never restarts: the checkout may hold uncommitted or local work, not the merged code asked for.
@@ -223,6 +232,27 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
 
   return {
     root: opts.root,
+    running,
+    restart(revision, attemptId) {
+      // The loop already fast-forwarded to the approved revision. Never pull
+      // again here, or a later merge could replace what the card showed.
+      if (due && due !== revision) return "Another app revision is already queued for restart.";
+      if (release?.id === attemptId) return release.problem;
+      if (exiting) return null;
+      // The next poll collects this attempt's result. Never hold the loop
+      // lock through install/build, or silently retry a failed build.
+      release = { id: attemptId, problem: null };
+      if (due) return null;
+      failure = null;
+      due = revision;
+      // A finishing build can still be working after clearing its own target.
+      if (working || pressed || opts.busy()) return null; // The idle timer owns this registered attempt.
+      void attempt().catch((error: unknown) => {
+        if (release?.id === attemptId) release.problem = String(error);
+        if (due === revision) due = null;
+      });
+      return null;
+    },
     owns: (repoPath) => same(repoPath, opts.root),
     async moved(repoPath, from, to) {
       if (!same(repoPath, opts.root)) return;
@@ -233,8 +263,8 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
       if (!diff.ok || !needsRestart(diff.out.split("\n").filter(Boolean))) return;
       due = to;
       failure = null;
+      // The caller holds the checkout lock. Only the idle timer starts this build.
       opts.log(`App: ${to.slice(0, 7)} changes the app; restarting once nothing is running.`);
-      await attempt();
     },
     pending: () => due,
     view,

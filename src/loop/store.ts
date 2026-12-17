@@ -311,8 +311,17 @@ export class LoopStore {
    * one the moment it wakes.
    */
   acquireTickLock(now: Date = new Date(), staleMinutes = 60): (() => void) | null {
+    return this.acquireLock("tick.lock", now, staleMinutes);
+  }
+
+  /** Serialize updates to the app checkout without blocking worker polls. */
+  acquireCheckoutLock(): (() => void) | null {
+    return this.acquireLock("checkout.lock", new Date(), 60);
+  }
+
+  private acquireLock(name: string, now: Date, staleMinutes: number): (() => void) | null {
     mkdirSync(this.stateDir, { recursive: true });
-    const file = path.join(this.stateDir, "tick.lock");
+    const file = path.join(this.stateDir, name);
     if (existsSync(file)) {
       try {
         const age = Date.now() - statSync(file).mtimeMs;

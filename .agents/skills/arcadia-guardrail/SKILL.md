@@ -87,6 +87,11 @@ follow the PR procedure's review verification and round limits.
 
 ## Validate and converge
 
+- For an authorized isolated PR repair, `git clone --reference` can reuse
+  the verified primary checkout's objects read-only. Keep the clone inside
+  the assigned workspace. Fetch and detach at the requested PR head and
+  verify its SHA. In a single-branch clone, fetch main explicitly with
+  `git fetch origin main:refs/remotes/origin/main` before checking for drift.
 - When repairing a PR in an authorized separate clone, `check:operator-scripts`
   can mistake Arcadia's registered checkout for an adopter because the Git
   common directories differ. For `UNSUPPORTED_PROJECT_ENTRY`, first confirm

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
+import * as sync from "../../../src/loop/syncMain.ts";
+import * as restart from "./selfRestart.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
 import { serveOperatorApp } from "./serve.ts";
 
@@ -14,6 +16,66 @@ function loop() {
 }
 
 describe("arcadia loop serve", () => {
+  it("holds off a supervised restart until the worker poll has saved its receipts", async () => {
+    const { api, stateDir } = loop();
+    const supervisor = vi.spyOn(restart, "createSelfRestart");
+    let finish!: () => void;
+    const pending = new Promise<null>((resolve) => { finish = () => resolve(null); });
+    const poll = vi.spyOn(api, "pollWorkers").mockReturnValue(pending);
+    try {
+      const served = await serveOperatorApp({
+        api, stateDir, port: 0, watchEveryMs: 50,
+        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" },
+        launch: { launcher: new FakeLauncher(), provider: "claude" }
+      });
+      try {
+        const [opts] = supervisor.mock.calls[0];
+        await vi.waitFor(() => expect(poll).toHaveBeenCalled());
+        expect(opts.busy()).toBe(true);
+        finish();
+        await vi.waitFor(() => expect(opts.busy()).toBe(false));
+      } finally {
+        finish();
+        await new Promise((r) => served.server.close(r));
+      }
+    } finally {
+      poll.mockRestore();
+      supervisor.mockRestore();
+    }
+  });
+
+  it("continues pulling later projects if the app restart check fails", async () => {
+    const { api, stateDir } = loop();
+    const first = mkdtempSync(join(tmpdir(), "app-"));
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: first });
+    const later = api.store.requireProject("demo").repoPath;
+    const log = vi.fn();
+    const pull = vi.spyOn(sync, "syncDefaultBranch").mockResolvedValue({ state: "updated", branch: "main", from: "aaaaaaa", to: "bbbbbbb" });
+    const create = restart.createSelfRestart;
+    const supervisor = vi.spyOn(restart, "createSelfRestart").mockImplementation((opts) => ({
+      ...create(opts),
+      owns: (path) => path === first,
+      moved: async () => { throw new Error("restart check failed"); }
+    }));
+    try {
+      const served = await serveOperatorApp({
+        api, stateDir, port: 0, log,
+        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" },
+        prFlow: { pull: true, everyMinutes: 10, list: async () => [] }
+      });
+      try {
+        await vi.waitFor(() => expect(pull).toHaveBeenNthCalledWith(2, later));
+        expect(pull).toHaveBeenNthCalledWith(1, first);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("restart check failed"));
+      } finally {
+        await new Promise((r) => served.server.close(r));
+      }
+    } finally {
+      supervisor.mockRestore();
+      pull.mockRestore();
+    }
+  });
+
   it("refuses unless ARCADIA_OPERATOR_APP=1", async () => {
     const { api, stateDir } = loop();
     await expect(serveOperatorApp({ api, stateDir, port: 0, env: {} })).rejects.toThrow(/ARCADIA_OPERATOR_APP=1/);

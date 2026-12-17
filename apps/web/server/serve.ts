@@ -22,6 +22,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { createLab, labOn } from "./lab.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
@@ -88,6 +89,7 @@ export interface LaunchApiLike {
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
 export interface LaunchDeps {
+  deployApp?: ReturnType<typeof createSelfRestart> | null;
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
@@ -194,7 +196,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
     throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
   }
-  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, opts.launch!) : undefined;
+  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }) : undefined;
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
@@ -263,7 +265,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // The Library ledger: replies write it, the Library view reads it (workspace asset store, never git).
   const library = opts.assetsDir ? createOutputLedger(opts.assetsDir) : undefined;
   // Each Project's shared draft: one service for the app's views, the coordinator's draft verbs and the coding agents' CLI.
-  const drafts = new ProjectDrafts(new LoopStore(opts.stateDir));
+  const store = new LoopStore(opts.stateDir);
+  const drafts = new ProjectDrafts(store);
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
@@ -274,6 +277,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // The operator's Update press works under the supervisor too, with or without the PR flow's pull.
   let closeForRestart: () => void = () => process.exit(RESTART_EXIT_CODE);
   let flowBusy = () => false;
+  let pollingWorkers = false;
   const appRoot = fileURLToPath(new URL("../../../", import.meta.url));
   // Work that lives only in this process and would be cut off by a restart. Workers are separate processes
   // the next app adopts, and clocks (PR waits, escalation, stall checks) are kept on disk, so neither holds it.
@@ -282,6 +286,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     const reviewing = reviews?.active?.() ?? 0;
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
+    // A poll can be executing approved host commands and recording their receipts.
+    if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push("Rowan's reply");
     return out;
   };
@@ -292,11 +298,27 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           busy: () => waitingOn().length > 0,
           waitingOn,
           running: await runGit(["rev-parse", "HEAD"], appRoot).then((r) => (r.ok && r.out ? r.out : null)),
-          sync: () => syncDefaultBranch(appRoot),
+          sync: async () => (await syncOutsideRelease(store, selfProject(env), () => syncDefaultBranch(appRoot))) ?? { state: "deferred" },
           exit: () => closeForRestart(),
           log
         })
       : undefined;
+  // Keep the pull and its restart request together under the release lock.
+  const pullProject = (repoPath: string, slug: string) => {
+    if (slug !== selfProject(env) && !selfRestart?.owns(repoPath)) return syncDefaultBranch(repoPath);
+    return syncOutsideRelease(store, selfProject(env), async () => {
+      const result = await syncDefaultBranch(repoPath);
+      if (result.state === "updated" && selfRestart) {
+        try {
+          await selfRestart.moved(repoPath, result.from, result.to);
+        } catch (error) {
+          // The pull succeeded. Keep its receipt and continue the portfolio sweep.
+          log(`PR flow: ${slug} updated, but the restart check failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return result;
+    });
+  };
   // An installed app follows its release channel instead; arcadia-app.sh does the pull, build and start.
   const started = !selfRestart && env[CHANNEL_ENV] ? await runGit(["rev-parse", "HEAD"], appRoot) : null;
   const channelUpdate = started?.ok
@@ -322,15 +344,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                 for (const p of (await source.portfolio()).projects) {
                   const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
                   if (!repoPath) continue;
-                  const result = await syncDefaultBranch(repoPath);
-                  out.push({ slug: p.slug, result });
-                  if (result.state === "updated") void selfRestart?.moved(repoPath, result.from, result.to).catch(() => {});
+                  const result = await pullProject(repoPath, p.slug);
+                  if (result) out.push({ slug: p.slug, result });
                 }
                 // The app's own checkout is kept current too when it restarts itself, registered or not.
                 if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
-                  const result = await syncDefaultBranch(selfRestart.root);
-                  out.push({ slug: "arcadia-app", result });
-                  if (result.state === "updated") void selfRestart.moved(selfRestart.root, result.from, result.to).catch(() => {});
+                  const result = await pullProject(selfRestart.root, selfProject(env));
+                  if (result) out.push({ slug: "arcadia-app", result });
                 }
                 return out;
               }
@@ -366,18 +386,17 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.
     const deps = opts.launch;
     let polls = 0;
-    let busy = false;
     const timer = setInterval(() => {
-      if (busy) return;
-      busy = true;
+      if (pollingWorkers) return;
+      pollingWorkers = true;
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
-          busy = false;
+          pollingWorkers = false;
         });
     }, opts.watchEveryMs ?? WATCH_EVERY_MS);
     timer.unref();

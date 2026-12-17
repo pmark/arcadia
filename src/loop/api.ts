@@ -559,6 +559,9 @@ export class LoopApi {
    */
   async resetTask(slug: string, taskId: string, to: "ready" | "skipped", launcher?: Pick<WorkerLauncher, "stop">): Promise<LoopTask> {
     const current = requireTask(this.store.requireProject(slug), taskId);
+    if (current.status === "running" && current.attempts.at(-1)?.hostDeploy) {
+      throw new Error("A host deployment is running. Decline its open card or wait for its receipt before resetting.");
+    }
     const workerId = current.attempts.at(-1)?.workerId ?? null;
     if (current.status === "running" && workerId !== null) {
       const stopped = launcher?.stop ? await launcher.stop({ id: workerId }) : false;
@@ -1437,7 +1440,7 @@ export class LoopApi {
   private summarize(project: LoopProject, cards: DecisionCard[]): ProjectSummary {
     const counts = { ...EMPTY_COUNTS };
     for (const task of project.tasks) counts[task.status] += 1;
-    const next = nextReadyTask(project);
+    const next = nextReadyTask(project, this.env);
     const cap = projectCap(project, this.clock());
     return {
       slug: project.slug,
