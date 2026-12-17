@@ -9,7 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
-import { causeWords, concernLines, skillLines } from "./closeout.js";
+import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
@@ -19,10 +19,11 @@ import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKno
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
-import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
@@ -291,14 +292,23 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
           project: projectTitle(deps, slug),
+          slug,
           workspace: worktreeFor(deps, workerId),
-          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId)
+          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+          repo: projectRepo(deps, slug)
         }, options));
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
         const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
         if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && auto) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
+          continue;
+        }
+        // A request that names no danger, but that Arcadia can't read or approve, is turned down once, with how to do it another
+        // way, so the operator isn't shown shell they would have to decode. Nothing is allowed. The same request again means
+        // the worker needs it: that one gets a card.
+        if (plain && auto && worthAnotherWay(ask.tool, ask.input, plain) && !asks.some((other) => other !== ask && other.answer?.by === "auto" && other.answer.behavior === "deny" && sameRequest(other, ask))) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: `Arcadia turned this down without asking the operator. ${plain.why?.includes("asks you") ? "It isn't in a form auto mode approves." : plain.why ?? ""} ${ANOTHER_WAY}`, by: "auto" });
           continue;
         }
         // The card says why it reached the operator: with auto mode off, that is the reason, whatever the tier.
@@ -350,6 +360,14 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
   }
 }
 
+/** What a worker hears when a request is turned down before the operator is asked. */
+const ANOTHER_WAY = [
+  "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
+  "Keep scratch files in your own copy, uncommitted, and use your file-editing tools to write them.",
+  "Don't disguise the request or split it up to get it through.",
+  "If the task can't be finished without it, send exactly the same request once more and the operator will be asked."
+].join(" ");
+
 /** Everyday words are an extra: a fault in them never keeps a question from reaching the operator. */
 function plainWords(make: () => PlainAsk): PlainAsk | undefined {
   try {
@@ -365,6 +383,16 @@ function plainWords(make: () => PlainAsk): PlainAsk | undefined {
 function projectTitle(deps: TickDeps, slug: string): string | null {
   try {
     return deps.store.requireProject(slug).title || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The project's own GitHub repository (owner/name), from its checkout's origin, or null. */
+function projectRepo(deps: TickDeps, slug: string): string | null {
+  try {
+    const folder = deps.store.readProject(slug)?.repoPath;
+    return folder ? originRepo(folder) : null;
   } catch {
     return null;
   }
@@ -563,17 +591,19 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       if (imported.problems.length > 0) card.body = `${card.body}\n(Not shown: ${imported.problems.join("; ")}.)`;
     });
   };
+  const blocked = outcome.kind === "failed" && outcome.cause === "blocked";
+  const resumeConsequence = byOperator
+    ? "It's ready to launch again; press Launch when you want a fresh worker on it."
+    : "The task goes back in the queue for a fresh worker.";
   const failedWords = causeWords(outcome.kind === "failed" ? outcome.cause : undefined, task.title);
   const raiseFailed = (summary: string, recommended: "retry" | "skip" | null) => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
     title: failedWords.title, body: failedWords.line ? `${failedWords.line}\n${summary}` : summary, links,
-    options: [
-      byOperator
-        ? { id: "retry", label: "Try again", consequence: "It's ready to launch again; press Launch when you want a fresh worker on it." }
-        : { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
+    options: blocked ? blockedOptions(resumeConsequence) : [
+      { id: "retry", label: "Try again", consequence: resumeConsequence },
       { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
     ],
-    recommended
+    recommended: blocked ? "escalate" : recommended
   }, at)).card.id;
   const raiseFailedShowing = (summary: string, recommended: "retry" | "skip" | null): string => {
     const id = raiseFailed(summary, recommended);
@@ -632,8 +662,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const giveUp = outcome.retryable === false || notCode || byOperator || (!usageLimited && failedSince >= project.settings.maxAttempts) || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      // A step to revise or an outside block: neither button is the answer by itself, so none is recommended.
-      const pick = outcome.cause === "spec" || outcome.cause === "blocked" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
+      const pick = outcome.cause === "spec" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
       cardId = raiseFailedShowing(outcome.summary, pick);
     } else {
       nextStatus = "ready";
@@ -739,10 +768,11 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
 }
 
-/** Failed attempts after the operator last pressed "Try again" on this task. */
+/** Failed attempts since the operator last retried or cleared a blocker. */
 function failuresSinceLastRetry(store: LoopStore, slug: string, task: LoopTask): number {
   const retries = store.readCards().cards
-    .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed" && card.answer?.optionId === "retry")
+    .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed"
+      && (card.answer?.optionId === "retry" || card.answer?.optionId === "unblocked"))
     .map((card) => card.answer?.answeredAt ?? "");
   const since = retries.sort().at(-1) ?? "";
   return task.attempts.filter((attempt) => attempt.outcome === "failed" && !attempt.usageLimited && attempt.startedAt > since).length;

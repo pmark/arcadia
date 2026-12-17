@@ -49,13 +49,61 @@ export function neverAutoApproved(tier: PlainTier): boolean {
 
 export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
 
+const LOOK_SENTENCE = "The builder wants to look through its files";
+const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
+/** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
+const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+/**
+ * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
+ * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
+ */
+const DANGER_WORDS = new Set([
+  "rm", "rmdir", "unlink", "shred", "trash", "delete", "drop", "truncate", "kill", "pkill", "killall", "reset", "clean", "restore", "rebase", "force", "hard",
+  "deploy", "publish", "promote", "rollback", "release", "submit", "upload", "merge", "push", "rerun", "cancel",
+  "comment", "review", "close", "edit", "send", "mail", "sendmail", "post", "put", "patch",
+  "login", "logout", "auth", "secret", "secrets", "token", "password", "credential", "credentials", "keychain", "security", "ssh", "scp", "rsync", "env", "printenv",
+  "prod", "production", "apply", "destroy", "create", "stash", "checkout", "dd", "tofu", "terraform", "kubectl", "psql", "mysql", "stripe", "wrangler", "fastlane", "eas", "op", "gpg",
+  "sudo", "su", "chmod", "chown", "launchctl", "crontab", "osascript", "arcadia", "claude", "codex", "opencode"
+]);
+/** Whether a command Arcadia can't read holds a word that may be dangerous: a whole word, or the last name in a path. */
+function soundsDangerous(command: string): boolean {
+  // Asking where a program is doesn't run it.
+  const asked = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
+  // A quoted pattern right after rg or grep is only searched for. Any other quoted text may be run, sent or opened, so it is read.
+  const text = asked.replace(/(^|[\s;|&(])((?:rg|grep)(?:\s+-[\w-]+(?:[= ]\d+)?)*\s+)(?:'[^']*'|"[^"$`\\]*")/g, "$1$2").replace(/\\/g, "");
+  // curl that sends or uploads.
+  if (/(^|[\s;|&(/])curl\s/.test(text) && /\s(-[A-Za-z]*[dFT]|--(data|form|upload|json)[\w-]*)/.test(text)) return true;
+  return text.split(/[\s;|&(){}<>`"'$,\\]+/).some((word) => {
+    if (word === "") return false;
+    if (secretFile(word)) return true;
+    const danger = (name: string) => DANGER_WORDS.has(name) || KEY_PROGRAMS.has(name) || HOSTING.has(name);
+    if (word.includes("/")) return danger(word.slice(word.lastIndexOf("/") + 1).replace(/\.\w+$/, "").toLowerCase());
+    // "rmSync", "git branch -D": a name split at its capitals, and the one-letter flag that forces a delete.
+    return word === "-D" || danger(word.toLowerCase()) || word.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().split(/[-:=._@]+/).some(danger);
+  });
+}
+
+/**
+ * An ask that names no danger but isn't one auto mode approves: a command Arcadia can't read, or one that only reads in a
+ * form the templates don't cover. The worker is told to do it another way before the operator hears of it (tick.ts).
+ */
+export function worthAnotherWay(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier">): boolean {
+  if (tool !== "Bash") return plain.sentence === UNKNOWN_SENTENCE && LOCAL_TOOLS.test(tool);
+  if (plain.sentence === UNKNOWN_SENTENCE) return typeof input.command === "string" && !soundsDangerous(input.command);
+  return plain.tier === "check" && (plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE));
+}
+
 export interface PlainContext {
   /** The Project's name, as the operator knows it. */
   project?: string | null;
+  /** The Project's slug: a worker may search its own Project's lessons, no other's. */
+  slug?: string | null;
   /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
   workspace?: string | null;
   /** Whether Bash starts relative commands at the worktree root. */
   shellStartsInWorktree?: boolean;
+  /** The project's own GitHub repository, owner/name, when it has one: reads of it may be routine. */
+  repo?: string | null;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -145,6 +193,7 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
       happens: "It reads the current time in UTC"
     };
   }
+  if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
@@ -212,6 +261,37 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
   return unknown();
 }
 
+/**
+ * The GitHub tools a worker may have (Codex's GitHub app) that only read a
+ * pull request, a commit's test runs or a job's log. Each input must be
+ * exactly these keys: the repository and one number or commit.
+ */
+interface GithubTool {
+  repoKey: string;
+  key: string;
+  value: (value: unknown) => boolean;
+}
+
+const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+const GITHUB_TOOLS: Record<string, GithubTool> = {
+  mcp__codex_apps__github__get_pr_info: { repoKey: "repository_full_name", key: "pr_number", value: whole },
+  mcp__codex_apps__github__fetch_commit_workflow_runs: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) },
+  mcp__codex_apps__github__fetch_workflow_job_logs: { repoKey: "repo_full_name", key: "job_id", value: whole }
+};
+
+function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  const keys = Object.keys(input).sort();
+  const repo = input[spec.repoKey];
+  if (keys.length !== 2 || !keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
+  const row = githubReadRow(context);
+  if (!context.repo) return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository", why: "Arcadia doesn't know this project's GitHub repository, so it can't confirm the tool reads only that." };
+  if (ghRepoName(repo) !== context.repo.toLowerCase()) {
+    return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but from another repository", why: `It reads another repository (${quotable(repo, "one Arcadia can't name")}). Auto mode only approves reading the project's own, ${context.repo}.` };
+  }
+  return row;
+}
+
 function webRow(host: string): PlainAsk {
   return {
     sentence: `The builder wants to read pages on ${host}.`,
@@ -249,7 +329,7 @@ function loopbackRow(port: string, browser: boolean): PlainAsk {
 }
 
 function lookRow(context: PlainContext): PlainAsk {
-  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
+  return { sentence: `${LOOK_SENTENCE}${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
 }
 
 function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
@@ -308,6 +388,7 @@ type Kind =
   | "share"
   | "add"
   | "message"
+  | "github"
   | "live"
   | "publish"
   | "store"
@@ -318,7 +399,7 @@ type Kind =
   | "rules"
   | "unknown";
 
-const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "edit", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "script", "outside", "keys", "rules", "unknown"];
+const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "edit", "web", "files", "share", "add", "message", "github", "live", "publish", "store", "delete", "script", "outside", "keys", "rules", "unknown"];
 
 interface Piece {
   kind: Kind;
@@ -338,6 +419,10 @@ interface Piece {
   targets?: string[];
   /** For "script": the language it is written in. */
   language?: string;
+  /** A read on GitHub (gh), with why auto mode leaves it to the operator when it does. */
+  github?: { why?: string };
+  /** For "github": what changes there, in a few words. */
+  change?: string;
 }
 
 const ROUTINE_KINDS = new Set<Kind>(["look", "edit", "test", "check", "build", "setup", "catchup", "save"]);
@@ -358,6 +443,7 @@ const GO_LIVE: Kind[] = ["live", "publish", "store"];
 /** What a risky piece alongside going live adds to the card's "what happens". */
 const ALSO: Partial<Record<Kind, string>> = {
   message: "a message goes out",
+  github: "something on GitHub changes",
   edit: "files in its own copy change",
   delete: "files are deleted",
   outside: "files outside its job change",
@@ -391,11 +477,18 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     root: context.workspace ? path.resolve(context.workspace) : null,
     cwds: [""],
     confirmedCwd: directory !== undefined || context.shellStartsInWorktree === true,
-    scripts: read.scripts
+    scripts: read.scripts,
+    repo: context.repo ?? null,
+    slug: context.slug ?? null
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
-    if (!reached) return unknown();
+    if (!reached) {
+      // Outside its own copy nothing is approved, except one gh read that names the project's own repository:
+      // it reads GitHub, not the folder. Without a name, gh would read whatever repository that folder belongs to.
+      const read = pieces.length === 1 && program === "gh" ? classify(pieces[0], { ...where, confirmedCwd: false }) : null;
+      return read?.kind === "look" && read.routine ? bashRowFor(pieces, [read], context) : unknown();
+    }
     where.cwds = reached;
   }
   if (pieces.length === 1 && args.length === 0 && PWD_PROGRAMS.has(program)) {
@@ -499,15 +592,46 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
     }
     case "files":
       return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
+    case "github": {
+      const changes = [...new Set(classified.flatMap((piece) => (piece.change ? [piece.change] : [])))];
+      return {
+        sentence: "The builder wants to change something on the project's GitHub page.",
+        happens: changes.length > 0 ? changes.join("; ") : "Something on GitHub changes",
+        undo: "Maybe not",
+        cost: "Free",
+        seenBy: "People who can see the project on GitHub",
+        tier: "always-ask",
+        safe: DONT_ALLOW,
+        why: "It changes something on GitHub. Auto mode only approves reading the project's own pull requests and test runs there."
+      };
+    }
     default:
       break;
   }
   // Every piece is one the table can name: say what it does, in order, without the looking around.
   const kinds = [...new Set(classified.map((piece) => piece.kind))].filter((kind) => ROUTINE_KINDS.has(kind));
   const doing = kinds.filter((kind) => kind !== "look");
-  const plain = doing.length === 0 ? lookRow(context) : namedRow(doing, context);
-  // Outside the templates it is at most worth a look, and the safe pick is no.
-  return templated ? plain : { ...plain, tier: "check", safe: DONT_ALLOW };
+  const github = classified.some((piece) => piece.github);
+  const plain = doing.length > 0 ? namedRow(doing, context) : github ? githubReadRow(context) : lookRow(context);
+  if (templated) return plain;
+  // Outside the templates it is at most worth a look, and the safe pick is no. A GitHub read says what kept it from auto mode.
+  const why = classified.find((piece) => piece.github?.why)?.github?.why
+    ?? (github ? "Another part of this command isn't one auto mode approves, so the whole command asks you." : undefined);
+  const risk = github && doing.length === 0 ? { risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository" } : {};
+  return { ...plain, tier: "check", safe: DONT_ALLOW, ...risk, ...(why ? { why } : {}) };
+}
+
+function githubReadRow(context: PlainContext): PlainAsk {
+  return {
+    sentence: `${GITHUB_READ_SENTENCE}${on(context)}.`,
+    happens: "It reads from GitHub and changes nothing",
+    undo: "Nothing changes",
+    cost: "Free",
+    seenBy: "GitHub, which already holds the project",
+    tier: "routine",
+    risk: "Low: it only reads the project's own repository on GitHub",
+    safe: ALLOW_ONCE
+  };
 }
 
 /** Kinds a script's card can name beside the script itself; any other piece leaves the whole request unexplained. */
@@ -867,6 +991,10 @@ const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "
  */
 interface Where {
   root: string | null;
+  /** The Project's slug, or null when unknown. */
+  slug?: string | null;
+  /** The project's own GitHub repository, owner/name, or null when unknown. */
+  repo?: string | null;
   cwds: string[];
   confirmedCwd: boolean;
   /** Scripts readCommand lifted out of the command, by their placeholder's number. */
@@ -901,6 +1029,7 @@ function classify(raw: string[], where: Where): Piece {
 }
 
 function classifyProgram(name: string, args: string[], where: Where): Piece {
+  if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
@@ -926,7 +1055,9 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "find") return findPiece(args, where);
   if (name === "sed") return sedPiece(args, where);
   if (name === "git") return gitPiece(args);
-  if (name === "gh") return ghPiece(args);
+  // "command -v node" only says where a program is; any other form of it runs one.
+  if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  if (name === "gh") return ghPiece(args, where);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
   if (TEST_TOOLS.has(name)) return testPiece(args);
@@ -1029,6 +1160,15 @@ function rgPiece(args: string[], where: Where): Piece {
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
   const files = listing || explicitPattern ? positional : positional.slice(1);
   return routineRead(files.length ? files : ["."], where);
+}
+
+/**
+ * The two Arcadia commands every session is told to run before it edits, in exactly those forms, searching only its own
+ * Project's lessons. They change no Project record; the CLI only logs that they ran. No other arcadia command, flag or workspace: those change Arcadia's records.
+ */
+function arcadiaRead(args: string[], where: Where): boolean {
+  if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
+  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && Boolean(where.slug) && args[4] === `project:${where.slug}`;
 }
 
 function routineRead(files: string[], where: Where): Piece {
@@ -1248,18 +1388,162 @@ function pushPiece(rest: string[]): Piece {
   return { kind: "share" };
 }
 
-function ghPiece(args: string[]): Piece {
-  const [group, verb] = args;
+const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks or list, gh run view, watch or list) on the project's own repository.";
+
+function ghPiece(args: string[], where: Where): Piece {
+  const [group, verb, ...rest] = args;
   if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
-  if (group === "release") return verb === "view" || verb === "list" ? { kind: "look" } : { kind: "publish" };
+  if (group === "release") return verb === "view" || verb === "list" ? { kind: "look", github: { why: GH_OTHER_READS } } : { kind: "publish" };
   // Running a workflow or merging a pull request is how most projects go live.
   if (group === "workflow" && verb === "run") return { kind: "live" };
   if (group === "pr" && verb === "merge") return { kind: "live" };
-  if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look" };
-  if (group === "run" && (verb === "view" || verb === "list" || verb === "watch")) return { kind: "look" };
+  const read = group !== undefined && verb !== undefined && Object.hasOwn(GH_READS, `${group} ${verb}`) ? GH_READS[`${group} ${verb}`] : null;
+  if (read) {
+    const why = ghReadWhy(read, rest, where);
+    return why ? { kind: "look", github: { why } } : { kind: "look", routine: true, github: {} };
+  }
+  if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look", github: { why: GH_OTHER_READS } };
   if (group === "pr" && verb === "create") return { kind: "share" };
   if ((group === "pr" || group === "issue") && (verb === "comment" || verb === "create" || verb === "review" || verb === "close" || verb === "edit")) return { kind: "message" };
+  if (group === "run" && (verb === "rerun" || verb === "cancel" || verb === "delete")) {
+    return { kind: "github", change: verb === "rerun" ? "A test run starts again on GitHub" : verb === "cancel" ? "A test run on GitHub is stopped" : "A test run's record on GitHub is deleted" };
+  }
+  if (group === "workflow" && (verb === "enable" || verb === "disable")) return { kind: "github", change: "A GitHub workflow is switched on or off" };
+  if (group === "api") return ghApiPiece(args.slice(1));
   return { kind: "unknown" };
+}
+
+/**
+ * gh api reaches any part of GitHub, any repository. A request with a write
+ * method or fields to send changes something there; any other is a read, but
+ * one Arcadia can't confine to the project's own repository.
+ */
+function ghApiPiece(args: string[]): Piece {
+  let method = "";
+  let fields = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-X" || arg === "--method") method = (args[++index] ?? "").toUpperCase();
+    else if (/^--method=/.test(arg)) method = arg.slice("--method=".length).toUpperCase();
+    else if (/^-X./.test(arg)) method = arg.slice(2).toUpperCase();
+    else if (/^(-f|-F|--field|--raw-field|--input)(=|$)/.test(arg) || /^-[fF]./.test(arg)) fields = true;
+  }
+  // gh sends fields with POST unless the method says otherwise.
+  if ((method && method !== "GET" && method !== "HEAD") || (fields && !method)) return { kind: "github", change: "Something on GitHub changes through its programming interface" };
+  return { kind: "look", github: { why: "gh api can read any part of GitHub, not only the project's own repository, so auto mode leaves it to you." } };
+}
+
+interface GhRead {
+  /** Options that take no value. */
+  flags: RegExp;
+  /** Options that take a value, and what the value may be. */
+  valued: Record<string, RegExp>;
+  /** The one thing it may name (a run, a pull request), or null for none. */
+  target: RegExp | null;
+  /** A pull request may also be named by its address on GitHub. */
+  prAddress?: boolean;
+}
+
+const GH_RUN_ID = /^\d{1,20}$/;
+const GH_COUNT = /^\d{1,4}$/;
+/** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
+const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
+/** A jq filter, but never one that can print the environment, where keys live. */
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
+/** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
+const GH_FORMAT: Record<string, RegExp> = {
+  "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
+  "--jq": GH_JQ,
+  "-q": GH_JQ,
+  "--template": /^[^\r\n]{1,300}$/,
+  "-t": /^[^\r\n]{1,300}$/
+};
+
+/**
+ * Read-only checks of the project's pull requests and test runs: each option
+ * listed here only filters or formats what gh reads. Anything else (--web
+ * opens a browser, a search, an unknown option) leaves the check to the
+ * operator, as does naming any repository but the project's own.
+ */
+const GH_READS: Record<string, GhRead> = {
+  "run watch": { flags: /^(--exit-status|--compact)$/, valued: { "--interval": GH_COUNT, "-i": GH_COUNT }, target: GH_RUN_ID },
+  "run view": {
+    flags: /^(--exit-status|--log|--log-failed|--verbose|-v)$/,
+    valued: { "--job": GH_RUN_ID, "-j": GH_RUN_ID, "--attempt": GH_COUNT, "-a": GH_COUNT, ...GH_FORMAT },
+    target: GH_RUN_ID
+  },
+  "run list": {
+    flags: /^(--all|-a)$/,
+    valued: {
+      "--branch": GH_NAME, "-b": GH_NAME, "--workflow": GH_NAME, "-w": GH_NAME, "--user": GH_NAME, "-u": GH_NAME,
+      "--status": /^[a-z_]{1,20}$/, "-s": /^[a-z_]{1,20}$/, "--event": /^[a-z_]{1,40}$/, "-e": /^[a-z_]{1,40}$/,
+      "--commit": /^[0-9a-fA-F]{7,40}$/, "-c": /^[0-9a-fA-F]{7,40}$/, "--limit": GH_COUNT, "-L": GH_COUNT, ...GH_FORMAT
+    },
+    target: null
+  },
+  "pr view": { flags: /^(--comments|-c)$/, valued: { ...GH_FORMAT }, target: GH_NAME, prAddress: true },
+  "pr checks": { flags: /^(--watch|--fail-fast|--required)$/, valued: { "--interval": GH_COUNT, "-i": GH_COUNT, ...GH_FORMAT }, target: GH_NAME, prAddress: true },
+  "pr list": {
+    flags: /^(--draft|-d)$/,
+    valued: {
+      "--state": /^(open|closed|merged|all)$/, "-s": /^(open|closed|merged|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
+      "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--base": GH_NAME, "-B": GH_NAME,
+      "--head": GH_NAME, "-H": GH_NAME, "--label": GH_NAME, "-l": GH_NAME, ...GH_FORMAT
+    },
+    target: null
+  }
+};
+
+/** A worker's word as a card may quote it: plain characters only, or a stand-in. */
+function quotable(value: string, otherwise: string): string {
+  return /^[A-Za-z0-9_./:#-]{1,100}$/.test(value) ? value : otherwise;
+}
+
+/** A repository as gh takes it (owner/name, or github.com/owner/name), as owner/name in lower case, or null for another host. */
+function ghRepoName(value: string): string | null {
+  const bare = value.replace(/^https:\/\//, "").replace(/^github\.com\//i, "").replace(/\.git$/, "").replace(/\/$/, "");
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(bare) ? bare.toLowerCase() : null;
+}
+
+/** Why a gh read can't be approved by auto mode, or null when it only reads the project's own repository. */
+function ghReadWhy(read: GhRead, args: string[], where: Where): string | null {
+  const own = where.repo ? where.repo.toLowerCase() : null;
+  const repos: string[] = [];
+  const targets: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!arg.startsWith("-") || arg === "-") {
+      targets.push(arg);
+      continue;
+    }
+    const equals = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const flag = equals > 0 ? arg.slice(0, equals) : arg;
+    const attached = equals > 0 ? arg.slice(equals + 1) : undefined;
+    if (flag === "--repo" || flag === "-R" || Object.hasOwn(read.valued, flag)) {
+      const value = attached ?? args[++index];
+      if (value === undefined) return `It gives ${flag} no value, so Arcadia can't tell what it reads.`;
+      if (flag === "--repo" || flag === "-R") repos.push(value);
+      else if (!read.valued[flag].test(value)) return `It gives ${flag} a value auto mode doesn't recognize, so it can't be sure the command only reads.`;
+      continue;
+    }
+    if (attached === undefined && read.flags.test(flag)) continue;
+    return `It uses the option ${flag}, which auto mode doesn't know to be only reading.`;
+  }
+  if (targets.length > (read.target ? 1 : 0)) return "It names more than one thing to read, which auto mode doesn't expect.";
+  for (const target of targets) {
+    const address = read.prAddress ? /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/\d{1,7}$/i.exec(target) : null;
+    if (address) repos.push(address[1]);
+    else if (!read.target?.test(target)) return `It names ${quotable(target, "something")}, which auto mode doesn't recognize as a run or pull request.`;
+  }
+  if (!own) return "Arcadia doesn't know this project's GitHub repository, so it can't confirm the command reads only that.";
+  for (const repo of repos) {
+    if (ghRepoName(repo) !== own) return `It reads another repository (${quotable(repo, "one Arcadia can't name")}). Auto mode only approves reading the project's own, ${where.repo}.`;
+  }
+  // Without a repository named, gh reads the one its folder belongs to: only the top of its own copy is certain.
+  if (repos.length === 0 && !(where.confirmedCwd && where.cwds.every((cwd) => cwd === ""))) {
+    return `It doesn't name a repository and may run outside the top of the builder's own copy, so Arcadia can't confirm which one it reads. With --repo ${where.repo} it could.`;
+  }
+  return null;
 }
 
 /** Package-manager flags that take a value ("pnpm --filter web test"): the value isn't the verb. */
@@ -1397,6 +1681,7 @@ function fetchPiece(program: string, args: string[]): Piece {
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
+ *   which [-as] <names>; command -v <names>
  *   ls|cat|head|tail|wc [allowed flags] [words]; grep [allowed flags] <pattern> [words]
  *   rg and sed use their own argument and path checks.
  */
@@ -1429,6 +1714,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
 
 const READ_TEMPLATES: Record<string, Template> = {
   true: { flags: /^$/, max: 0 },
+  which: { flags: /^-[as]+$/ },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
   head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },

@@ -228,6 +228,13 @@ export function sameAsk(a: Pick<PermitAsk, "tool" | "input">, b: Pick<PermitAsk,
   return a.tool === b.tool && stableJson(a.input) === stableJson(b.input);
 }
 
+/** The same thing asked for again, however the worker describes it: for a shell command, its text and folder alone. */
+export function sameRequest(a: Pick<PermitAsk, "tool" | "input">, b: Pick<PermitAsk, "tool" | "input">): boolean {
+  if (a.tool !== "Bash" || b.tool !== "Bash") return sameAsk(a, b);
+  const folder = (input: Record<string, unknown>) => input.workdir ?? input.cwd;
+  return a.input.command === b.input.command && folder(a.input) === folder(b.input);
+}
+
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
