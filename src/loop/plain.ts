@@ -58,26 +58,28 @@ const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
  * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
  */
 const DANGER_WORDS = new Set([
-  "rm", "rmdir", "rmsync", "unlink", "unlinksync", "shred", "trash", "delete", "drop", "truncate", "kill", "pkill", "killall", "reset", "clean", "restore", "rebase", "force", "hard",
+  "rm", "rmdir", "unlink", "shred", "trash", "delete", "drop", "truncate", "kill", "pkill", "killall", "reset", "clean", "restore", "rebase", "force", "hard",
   "deploy", "publish", "promote", "rollback", "release", "submit", "upload", "merge", "push", "rerun", "cancel",
   "comment", "review", "close", "edit", "send", "mail", "sendmail", "post", "put", "patch",
   "login", "logout", "auth", "secret", "secrets", "token", "password", "credential", "credentials", "keychain", "security", "ssh", "scp", "rsync", "env", "printenv",
+  "prod", "production", "apply", "destroy", "create", "stash", "checkout", "dd", "tofu", "terraform", "kubectl", "psql", "mysql", "stripe", "wrangler", "fastlane", "eas", "op", "gpg",
   "sudo", "su", "chmod", "chown", "launchctl", "crontab", "osascript", "arcadia", "claude", "codex", "opencode"
 ]);
-/** Programs that run what a quoted word says, so quoted text is read for danger too. */
-const RUNS_TEXT = /(^|[\s;|&(/])(sh|bash|zsh|dash|eval|exec|xargs|source|node|python3?|ruby|perl|php|deno|bun)(?=\s|$)/;
-
 /** Whether a command Arcadia can't read holds a word that may be dangerous: a whole word, or the last name in a path. */
 function soundsDangerous(command: string): boolean {
   // Asking where a program is doesn't run it.
-  let text = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
-  // A quoted search pattern ('deploy|release') runs nothing, unless something here runs text.
-  if (!RUNS_TEXT.test(text)) text = text.replace(/'[^']*'|"[^"$`\\]*"/g, (quoted) => (/\s|\|/.test(quoted) ? " " : ` ${quoted.slice(1, -1)} `));
+  const asked = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
+  // A quoted pattern right after rg or grep is only searched for. Any other quoted text may be run, sent or opened, so it is read.
+  const text = asked.replace(/(^|[\s;|&(])((?:rg|grep)(?:\s+-[\w-]+(?:[= ]\d+)?)*\s+)(?:'[^']*'|"[^"$`\\]*")/g, "$1$2").replace(/\\/g, "");
+  // curl that sends or uploads.
+  if (/(^|[\s;|&(/])curl\s/.test(text) && /\s(-[A-Za-z]*[dFT]|--(data|form|upload|json)[\w-]*)/.test(text)) return true;
   return text.split(/[\s;|&(){}<>`"'$,\\]+/).some((word) => {
     if (word === "") return false;
     if (secretFile(word)) return true;
-    if (word.includes("/")) return DANGER_WORDS.has(word.slice(word.lastIndexOf("/") + 1).replace(/\.\w+$/, "").toLowerCase());
-    return word.toLowerCase().split(/[-:=._@]+/).some((part) => DANGER_WORDS.has(part));
+    const danger = (name: string) => DANGER_WORDS.has(name) || KEY_PROGRAMS.has(name) || HOSTING.has(name);
+    if (word.includes("/")) return danger(word.slice(word.lastIndexOf("/") + 1).replace(/\.\w+$/, "").toLowerCase());
+    // "rmSync", "git branch -D": a name split at its capitals, and the one-letter flag that forces a delete.
+    return word === "-D" || danger(word.toLowerCase()) || word.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().split(/[-:=._@]+/).some(danger);
   });
 }
 

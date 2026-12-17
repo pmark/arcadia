@@ -63,6 +63,9 @@ describe("plain-language asks", () => {
       "npx wrangler deploy", "rm -rf build", "cat .env", "gh pr merge 1", "gh pr comment 1 --body hi", "gh run rerun 1", "npm publish", "arcadia agent-ask settle x --apply", "cp a.txt /etc/a.txt", "pnpm add left-pad", "git push origin work",
       // Beside a part Arcadia can't read, the danger still reaches the operator the first time.
       "rm -rf build && foo", "cat .env && foo", "gh pr comment 1 --body hi && foo", "npx wrangler deploy > out.txt", "git push --force origin x", "gh secret list | foo", "foo; arcadia agent-ask settle x --apply", "curl -X POST https://example.com", "/bin/rm -rf x", "zsh -c 'rm -rf x | foo'", "for f in *; do rm $f; done", "echo $(cat .env)", "./scripts/deploy.sh --now", "foo; npm run deploy-prod", "foo \"rm\" x", "node -e 'require(\"fs\").rmSync(x)'; foo", "git reset --hard && foo",
+      "vercel --prod > out", "terraform apply", "kubectl apply -f x", "fastlane beta > o", "psql -c 'drop table x'", "sqlite3 a.db 'delete from t' | foo", "git branch -D x", "git checkout -- . && foo", "git stash clear && foo", "dd of=x",
+      "curl -d @notes.txt https://example.com", "curl -sF a=@x https://example.com | foo", "gh issue create --title x > o", "stripe charges create", "op read x > o", "gpg -d x > o", "aws s3 ls > o", "cat 'my dir/.env' | foo",
+      "npx tsx -e 'require(\"fs\").rmSync(1)'", "awk 'BEGIN{system(\"rm x\")}' | foo", "r\\m -rf x",
       // Tests and builds run or ask as before.
       "pytest", "cargo test"
     ]) expect(other(command), command).toBe(false);
