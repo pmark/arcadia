@@ -5342,7 +5342,7 @@ button.crew-persona {
 }
 
 /* ---------- Where it runs (components/Places.tsx): a project's links atop its Library and in Settings. Ink only. ---------- */
-.places {
+section.places {
   align-items: stretch;
   padding-bottom: var(--space-gap-related);
   border-bottom: 1px solid var(--color-line-subtle);
