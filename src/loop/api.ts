@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { answerCard as answerCardInFile, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
+import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -595,7 +595,7 @@ export class LoopApi {
   /**
    * Records the operator's answer and moves the task on. A needs-you answer
    * puts the task back in the queue with the answer in its next brief; a
-   * failed card's "retry" re-queues and "skip" sets the task aside.
+   * failed card can also be skipped or escalated without re-queuing.
    */
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
     const at = this.clock();
@@ -619,7 +619,18 @@ export class LoopApi {
         // Every task waiting on this card moves on, including tasks that asked the same question.
         for (const task of project.tasks.filter((item) => item.openCardId === card.id)) {
           task.openCardId = null;
-          task.status = (card.kind === "failed" && card.answer?.optionId === "skip") || task.withdrawn ? "skipped" : "ready";
+          const choice = card.kind === "failed" ? card.answer?.optionId : null;
+          if (task.withdrawn || choice === "skip") task.status = "skipped";
+          else if (choice === "escalate") {
+            task.status = "failed";
+            const plan = requirePlan(project, task.planId);
+            const answers = answersForTask(this.store.readCards(), card.project, task.id, task.askedKeys);
+            addProposal(project, {
+              module: plan.moduleId,
+              title: `Unblock: ${task.title}`,
+              body: [`${plan.title} (${task.id})`, card.body, ...card.links, ...answers, card.answer?.note].filter(Boolean).join("\n")
+            }, at);
+          } else task.status = "ready";
           task.updatedAt = at.toISOString();
           if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
         }

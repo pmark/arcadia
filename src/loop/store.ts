@@ -19,6 +19,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import path from "node:path";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
+import { blockedOptions } from "./closeout.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
@@ -213,7 +214,17 @@ export class LoopStore {
   }
 
   readCards(): CardsFile {
-    return readJson<CardsFile>(this.cardsFile) ?? { schema: LOOP_SCHEMA, cards: [], batches: [] };
+    const file = readJson<CardsFile>(this.cardsFile) ?? { schema: LOOP_SCHEMA, cards: [], batches: [] };
+    // Older open cards predate the escalation choice. Upgrade on read so even a
+    // queued answer from an old client can't silently retry a blocked task.
+    for (const card of file.cards) {
+      if (card.answer || card.kind !== "failed" || !card.title.startsWith("Blocked: ") || !card.questionKey.startsWith(`task:${card.taskId}:failed:`)) continue;
+      const retry = card.options.find((option) => option.id === "retry");
+      if (!retry) continue;
+      card.options = blockedOptions(retry.consequence);
+      card.recommended = "escalate";
+    }
+    return file;
   }
 
   updateCards<T>(mutate: (file: CardsFile) => T): T {
