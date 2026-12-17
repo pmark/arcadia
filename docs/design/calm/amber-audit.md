@@ -34,7 +34,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/voice/activity.ts` | 2 | A newly raised open card in the activity feed | yes: fed only open cards | keep |
 | `src/components/MergeDock.tsx` | 3 | Merge button and rows for pull requests waiting on the operator | yes, by exception (above) | keep, flagged |
 | `src/views/Focus.tsx` | 2 | "Needs you" index of open cards | yes: now `needsYouNow` (was kind-based) | keep |
-| `src/views/Portfolio.tsx` | 3 | Sort order; "Needs you" row; a project tile's count is amber only when its health is `attention` | yes | keep; the row's cards now use the predicate |
+| `src/views/Portfolio.tsx` | 2 | Sort order; "Needs you" row (its total in words; tiles carry no badge, their count is in the status line) | yes | keep; the row's cards now use the predicate |
 | `src/views/Plans.tsx` | 1 | A plan in state `needs-you` (a task holds an open card) | yes | keep |
 | `src/views/Crew.tsx` | 1 | A persona's count turns amber when one of its tasks is at `needs-you` | yes | keep |
 | `src/views/crewGraph.ts` | 1 | Rollup order | — | keep (vocabulary) |
@@ -65,7 +65,7 @@ Every rule in `apps/web/src/styles/app.css` whose body uses `--color-status-atte
 | Selector | Drawn when |
 |---|---|
 | `0%` | The ▲ glyph's one arrival pulse (`@keyframes glyph-arrive`) |
-| `.count` | A count with no `data-tone`: only beside a needs-you heading or an `attention` project |
+| `.count` | A count with no `data-tone`: only beside a needs-you heading (no longer on Portfolio tiles or its Needs you row) |
 | `.card` | A decision card's 4 px edge |
 | `.taskbar-seg[data-status="attention"]` | Tasks at `needs-you` in a project's bar |
 | `.merge-fab[data-loud]` | Merge button after 4 hours of waiting on the operator |

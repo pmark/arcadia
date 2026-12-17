@@ -39,6 +39,12 @@ up when you need it.
   repository. The visibility is set at GitHub. Everything in the repository is
   as visible as the repository, so keep client work in a private repository as a
   precaution, and keep pasted client text out of any public one.
+- **Reading the Projects page.** In the Operator app, **Needs you** at the top
+  goes to Focus and says how many cards are waiting; the amber number on the
+  Focus tab is the same total. Each project's tile says its state and its own
+  card count in words, and under its bar lists every segment's count and name
+  (for example "2 working, 3 waiting, 5 done"). **What the bars mean** above the
+  tiles explains each segment; Escape or Close puts it away.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a
