@@ -25,6 +25,8 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 - [plans/](plans/): governed Plans, one file each, with Actions and acceptance criteria in YAML front matter. `arcadia loop import` brings one into the loop.
 - [proposals/](proposals/): ideas not yet promoted to Plans.
 - [proposals/front-doors.md](proposals/front-doors.md): many chat front doors (Discord, Slack, Telegram, GitHub Projects) into one Relay, with answerable decisions. Not planned yet; read before adding a chat adapter.
+- [proposals/offline-capture.md](proposals/offline-capture.md): 80/20 offline mode so nothing the operator types or says is lost (keep unsent text, outbox, offline shell). Read before changing composers or sending.
+- [proposals/lab-idea-board.md](proposals/lab-idea-board.md): Lab idea board: loose ideas and pictures that aren't requests, debounced, which Iris batches into change requests at a chosen level of involvement. Read before changing Lab input.
 - [decisions/](decisions/): the operator's numbered Decisions. They are authoritative.
 - [strategy/current.md](strategy/current.md): the current strategy, the engine freeze and the PRs admitted through it.
 - [strategy/studies/](strategy/studies/): ongoing studies. [how-arcadia-makes-money.md](strategy/studies/how-arcadia-makes-money.md) holds the conclusions, experiments and decision date behind the 2026-12-13 North Star.
