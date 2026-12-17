@@ -18,6 +18,7 @@
  *
  * Nothing here starts a service: a launch setting is saved as data.
  */
+import { spawnSync } from "node:child_process";
 import { checkPlaceLinks, devLaunch, EVIDENCE_MAX, oneLine, placeService, placeUrl } from "./places.js";
 import { ensureConversationPlan } from "./conversation.js";
 import { addTask } from "./model.js";
@@ -39,10 +40,14 @@ export const DETECT_CHECK_TIMEOUT_MS = 10_000;
  */
 export type AddressCheck = (url: string) => Promise<number | null>;
 
-/** The loop's own check: one GET with no body and no credentials, redirects followed, its page discarded. */
+/**
+ * The loop's own check: one GET of an origin, with no body and no
+ * credentials, its page discarded. Redirects are not followed (a 3xx answers),
+ * so a check never hops to a host nobody named.
+ */
 export const fetchAddressCheck: AddressCheck = async (url) => {
   try {
-    const response = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(DETECT_CHECK_TIMEOUT_MS) });
+    const response = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(DETECT_CHECK_TIMEOUT_MS) });
     void response.body?.cancel().catch(() => undefined);
     return response.status;
   } catch {
@@ -54,46 +59,89 @@ export const fetchAddressCheck: AddressCheck = async (url) => {
 export const answered = (status: number | null): boolean => status !== null && ((status >= 200 && status < 400) || status === 401 || status === 403);
 
 /**
- * The address the loop checks for a reported one: scheme, host, port and path
- * only. A query or fragment is never sent, so a report can't carry data out in
- * one; a stable service address doesn't need them.
+ * What the loop requests for a reported address: its origin only (scheme,
+ * host and port, path "/"). No path, query or fragment is ever sent, so a
+ * report can't carry data out in one.
  */
 export function checkTarget(url: string): string {
-  const target = new URL(url);
-  target.search = "";
-  target.hash = "";
-  return target.href;
+  return `${new URL(url).origin}/`;
+}
+
+/** Answers whether the repo itself names a host. The loop checks no host the repo doesn't name. */
+export type HostKnown = (host: string) => boolean;
+
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
+/** Link-local and cloud metadata hosts: never requested, whatever the repo says. */
+const NEVER = /^(169\.254(?:\.\d{1,3}){2}|\[fe80:[^\]]*\]|metadata\.google\.internal|metadata)$/;
+
+/**
+ * A host the project's tracked files name (`git grep -F`, case-insensitive,
+ * no untracked file such as .env). A host has to be in the repo already, so a
+ * worker can't encode data into one: the only hosts the loop contacts are
+ * ones the repo's own evidence gives.
+ */
+export function repoHostKnown(repoPath: string): HostKnown {
+  return (host) => {
+    // A dotted name, matched as a whole word: a bare "e", or "acme.ex" inside "acme.example", never counts.
+    if (!/^[a-z0-9.-]+\.[a-z0-9-]+$/i.test(host)) return false;
+    const result = spawnSync("git", ["-C", repoPath, "grep", "-q", "-F", "-w", "-i", "-I", "-e", host, "--"], { encoding: "utf8", timeout: 10_000 });
+    return result.status === 0;
+  };
+}
+
+export interface CheckOptions {
+  check?: AddressCheck;
+  /** Absent: no non-loopback host is requested. */
+  hostKnown?: HostKnown;
 }
 
 /**
  * Replaces every entry's `verified` with the loop's own check, ignoring what
- * the worker claimed. Each distinct address is checked once, all at once,
- * within DETECT_CHECK_TIMEOUT_MS each. An entry that isn't a valid address
+ * the worker claimed. Each distinct origin is checked once, all at once,
+ * within DETECT_CHECK_TIMEOUT_MS each. Loopback origins are checked as they
+ * are (a development server); any other host only when the repo names it,
+ * and link-local or metadata hosts never. An entry that isn't a valid address
  * keeps verified false and is reported later by parseDetected.
  */
-export async function checkDetected(value: unknown, check: AddressCheck = fetchAddressCheck): Promise<unknown> {
+export async function checkDetected(value: unknown, options: CheckOptions = {}): Promise<unknown> {
   if (!Array.isArray(value)) return value;
+  const check = options.check ?? fetchAddressCheck;
   const entries = value.slice(0, DETECT_ENTRIES_MAX);
-  const targetOf = (raw: unknown): string | null => {
+  const known = new Map<string, boolean>();
+  const allowed = (host: string): boolean => {
+    if (NEVER.test(host)) return false;
+    if (LOOPBACK.test(host)) return true;
+    if (!options.hostKnown) return false;
+    if (!known.has(host)) known.set(host, options.hostKnown(host));
+    return known.get(host)!;
+  };
+  /** The origin to request, or why none is: null for an entry with nothing to check. */
+  const targetOf = (raw: unknown): { target: string } | { skipped: string } | null => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
     if (record.environment === "preview" || record.url === null || record.url === undefined || record.url === "") return null;
+    let target: string;
     try {
-      return checkTarget(placeUrl(record.url));
+      target = checkTarget(placeUrl(record.url));
     } catch {
       return null;
     }
+    const host = new URL(target).hostname.toLowerCase();
+    return allowed(host) ? { target } : { skipped: `not checked: the repo doesn't name ${host}` };
   };
-  const targets = [...new Set(entries.map(targetOf).filter((target): target is string => target !== null))];
+  const plans = entries.map(targetOf);
+  const targets = [...new Set(plans.flatMap((plan) => (plan && "target" in plan ? [plan.target] : [])))];
   const statuses = new Map(await Promise.all(targets.map(async (target) => [target, await check(target).catch(() => null)] as const)));
-  const checked = entries.map((raw) => {
+  const checked = entries.map((raw, index) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-    const target = targetOf(raw);
-    const status = target ? statuses.get(target) ?? null : null;
     const record = raw as Record<string, unknown>;
-    if (!target) return { ...record, verified: false };
+    const plan = plans[index];
+    const evidence = typeof record.evidence === "string" ? record.evidence : "";
+    if (!plan) return { ...record, verified: false };
+    if ("skipped" in plan) return { ...record, verified: false, evidence: `${plan.skipped}; ${evidence}` };
+    const status = statuses.get(plan.target) ?? null;
     const seen = status === null ? "no answer" : `answered ${status}`;
-    return { ...record, verified: answered(status), evidence: `${seen}; ${typeof record.evidence === "string" ? record.evidence : ""}` };
+    return { ...record, verified: answered(status), evidence: `${seen}; ${evidence}` };
   });
   return value.length > entries.length ? [...checked, ...value.slice(entries.length)] : checked;
 }

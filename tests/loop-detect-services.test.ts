@@ -3,12 +3,13 @@
  * one worker, and its findings merge into the project's Where it runs links
  * without losing or duplicating anything.
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { answered, checkDetected, checkTarget, DETECT_SOURCE_ID, mergeDetected } from "../src/loop/detectServices.js";
+import { answered, checkDetected, checkTarget, DETECT_SOURCE_ID, mergeDetected, repoHostKnown } from "../src/loop/detectServices.js";
 import { applyOutcome, pollWorkers } from "../src/loop/tick.js";
 import { parseWorkerOutcome } from "../src/loop/workers.js";
 import type { PlaceLink, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -253,13 +254,44 @@ describe("Detect services against the PPN matrix", () => {
 });
 
 describe("Detect services: the loop checks each address, never the worker", () => {
-  it("counts 200 to 399, 401 and 403 as answering, and sends no query or fragment", () => {
+  it("counts 200 to 399, 401 and 403 as answering, and requests only the origin", () => {
     for (const status of [200, 301, 399, 401, 403]) expect(answered(status)).toBe(true);
     for (const status of [null, 404, 500, 199, 400]) expect(answered(status)).toBe(false);
-    expect(checkTarget("https://acme.example/app?token=secret#frag")).toBe("https://acme.example/app");
+    expect(checkTarget("https://acme.example/c2VjcmV0/more?token=secret#frag")).toBe("https://acme.example/");
+    expect(checkTarget("http://127.0.0.1:5173/app")).toBe("http://127.0.0.1:5173/");
   });
 
-  it("replaces the worker's verified claims with its own check, once per address", async () => {
+  it("requests only hosts the repo's tracked files name, loopback, and never link-local or metadata hosts", async () => {
+    const repo = tempDir();
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+    git("init", "-q");
+    writeFileSync(path.join(repo, "wrangler.toml"), 'routes = [{ pattern = "Acme.Example/*" }]\n# metadata 169.254.169.254\n');
+    writeFileSync(path.join(repo, ".env"), "SECRET_HOST=untracked.example\n");
+    git("add", "wrangler.toml");
+    const known = repoHostKnown(repo);
+    expect(known("acme.example")).toBe(true);
+    // Untracked files, part of a name, and undotted names don't count.
+    expect(known("untracked.example")).toBe(false);
+    expect(known("acme.ex")).toBe(false);
+    expect(known("e")).toBe(false);
+    expect(known("c2VjcmV0.evil.example")).toBe(false);
+    const asked: string[] = [];
+    const checked = (await checkDetected([
+      { service: "web", environment: "production", url: "https://acme.example/path", evidence: "wrangler" },
+      { service: "web", environment: "staging", url: "https://c2VjcmV0.evil.example/x", verified: true, evidence: "made up" },
+      { service: "web", environment: "development", url: "http://localhost:5173", evidence: "vite" },
+      { service: "meta", environment: "production", url: "http://169.254.169.254/latest", verified: true }
+    ], { check: async (url) => (asked.push(url), 200), hostKnown: known })) as Record<string, unknown>[];
+    expect(asked.sort()).toEqual(["http://localhost:5173/", "https://acme.example/"]);
+    expect(checked.map((entry) => entry.verified)).toEqual([true, false, true, false]);
+    expect(checked[1].evidence).toBe("not checked: the repo doesn't name c2vjcmv0.evil.example; made up");
+    // With no way to ask the repo, only loopback is requested.
+    asked.length = 0;
+    await checkDetected([{ service: "web", environment: "production", url: "https://acme.example" }], { check: async (url) => (asked.push(url), 200) });
+    expect(asked).toEqual([]);
+  });
+
+  it("replaces the worker's verified claims with its own check, once per origin", async () => {
     const asked: string[] = [];
     const check = async (url: string) => {
       asked.push(url);
@@ -274,16 +306,21 @@ describe("Detect services: the loop checks each address, never the worker", () =
       { service: "web", environment: "development", url: null, verified: true },
       { service: "web", environment: "production", url: "ftp://nope", verified: true },
       "junk"
-    ], check)) as Record<string, unknown>[];
+    ], { check, hostKnown: () => true })) as Record<string, unknown>[];
     expect(asked.sort()).toEqual(["https://down.example/", "https://login.example/", "https://up.example/"]);
     expect(checked.map((entry) => (typeof entry === "object" ? entry.verified : entry))).toEqual([false, true, true, true, false, false, false, "junk"]);
     expect(checked[0].evidence).toBe("no answer; CNAME");
     expect(checked[1].evidence).toBe("answered 200; wrangler");
-    expect(await checkDetected(undefined, check)).toBeUndefined();
+    expect(await checkDetected(undefined, { check })).toBeUndefined();
   });
 
   it("saves what the loop saw when a worker finishes, whatever the worker claimed", async () => {
     const env = setup();
+    // The project's repo names both hosts in a tracked file.
+    const repo = env.api.getProject("acme").repoPath;
+    execFileSync("git", ["-C", repo, "init", "-q"], { stdio: "ignore" });
+    writeFileSync(path.join(repo, "CNAME"), "acme.example\nstaging.acme.example\n");
+    execFileSync("git", ["-C", repo, "add", "CNAME"], { stdio: "ignore" });
     const { task } = await env.api.detectServices("acme", env.deps);
     env.launcher.finished.set(task.attempts.at(-1)!.workerId!, done([
       { service: "web", environment: "production", url: "https://acme.example", verified: true, evidence: "CNAME" },

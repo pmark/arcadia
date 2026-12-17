@@ -14,7 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
-import { checkDetected, detectionWords, isDetectTask, mergeDetected, type AddressCheck } from "./detectServices.js";
+import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
@@ -220,7 +220,8 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     }
     if (outcome.kind === "done" && isDetectTask(task) && outcome.services !== undefined) {
       // The loop checks each reported address itself; what the worker claimed about it is replaced.
-      outcome = { ...outcome, services: (await checkDetected(outcome.services, deps.checkAddress)) as unknown[] };
+      // Only origins, and only hosts the repo's tracked files name (or loopback): a worker can't send data out through the check.
+      outcome = { ...outcome, services: (await checkDetected(outcome.services, { check: deps.checkAddress, hostKnown: repoHostKnown(project.repoPath) })) as unknown[] };
     }
     applyOutcome(deps.store, slug, task.id, outcome, now());
   }
