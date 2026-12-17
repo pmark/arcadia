@@ -33,7 +33,7 @@ const AUDITED: Record<string, number> = {
   "src/voice/activity.ts": 2,
   "src/components/MergeDock.tsx": 3,
   "src/views/Focus.tsx": 2,
-  "src/views/Portfolio.tsx": 3,
+  "src/views/Portfolio.tsx": 2,
   "src/views/Plans.tsx": 1,
   "src/views/Crew.tsx": 1,
   "src/views/crewGraph.ts": 1,

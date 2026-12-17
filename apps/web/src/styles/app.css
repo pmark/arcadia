@@ -1194,6 +1194,67 @@ a {
 .taskbar-seg[data-status="attention"] { background: var(--color-status-attention); }
 .taskbar-seg[data-status="failed"] { background: var(--color-status-failed); }
 .taskbar-seg[data-status="idle"] { background: var(--color-line-subtle); }
+/* A project tile's bar and, under it, each segment's count and name (Portfolio.tsx TaskBar). */
+.taskbar-block {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.taskbar-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink-secondary);
+}
+.taskbar-key > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+/* Long titles wrap inside the tile instead of pushing it wider than a phone. */
+.tile-head > .grow {
+  min-width: 0;
+}
+.tile-title {
+  overflow-wrap: anywhere;
+}
+/* "What the bars mean": a disclosure above the project tiles, never inside one. */
+.bar-key {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-gap-related);
+  margin-block-end: var(--space-gap-related);
+}
+.bar-key-toggle {
+  min-height: var(--size-target-min);
+}
+.bar-key-panel {
+  justify-self: stretch;
+  display: grid;
+  gap: var(--space-gap-related);
+  justify-items: start;
+}
+.bar-key-list {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bar-key-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.taskbar-swatch {
+  display: inline-block;
+  flex: none;
+  width: calc(var(--size-glyph-status) * 2.5);
+  height: var(--size-glyph-status);
+  border-radius: var(--radius-round);
+}
 @media (max-width: 700px) {
   .wordmark {
     display: none;
