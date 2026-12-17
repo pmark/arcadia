@@ -61,7 +61,7 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
           </summary>
           <div className="activity-list panel">
             <p className="t-small" style={{ margin: 0 }}>
-              {crewLine}.
+              {crewLine}. <a href={href({ name: "activity" })}>Open Activity</a>
             </p>
             {events.length === 0 ? (
               <p className="t-small muted" style={{ margin: 0 }}>

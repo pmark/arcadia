@@ -84,7 +84,8 @@ function ppn(): LoopProject {
     task("talk", "Use the practice's name in the confirmation email", "ellis", "running", ["The email shows the practice's own name, not ours", "A test sends one and checks the name"], {
       id: "talk-email",
       ask: "New clients say the confirmation email shows our company name instead of their therapist's practice. Can you fix it?",
-      progress: { done: 2, total: 4, now: "Running the tests" }
+      progress: { done: 2, total: 4, now: "Running the tests" },
+      lastOutput: "The template now reads the practice name from settings; running the email tests."
     }),
     // A worker that went quiet a day and a half ago, which no loop tick stopped: the Work list calls it stuck.
     task("talk", "Add the practice's logo to the intake email", "ellis", "running", ["The logo shows at the top of the email"], { id: "talk-logo", activeAt: t(36) }),

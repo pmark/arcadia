@@ -175,6 +175,7 @@ const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/lab/hello" },
   { hash: "#/lab/tide-clock" },
   { hash: "#/velocity" },
+  { hash: "#/activity" },
   { hash: "#/remote" },
   { hash: "#/pair" },
   { hash: "#/p/ppn" },

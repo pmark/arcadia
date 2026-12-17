@@ -78,7 +78,8 @@ import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js"
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { CliWorkerLauncher } from "./workers.js";
-import { readTaskSession, taskActiveAt, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
+import { readTaskSession, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
+import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
@@ -881,6 +882,28 @@ export class LoopApi {
   /** How far a running task's worker is through its own to-do list (null when it keeps none). Read-only. */
   taskProgress(task: LoopTask, opts: { configDir?: string } = {}): TaskProgress | null {
     return taskProgress(task, opts);
+  }
+
+  /** What a running task's worker last wrote, one trimmed line, or null when unknown. Read-only. */
+  taskLastOutput(task: LoopTask, opts: { configDir?: string } = {}): string | null {
+    return taskLastOutput(task, opts);
+  }
+
+  /**
+   * The coding agent the task's latest attempt ran on ("Claude Code",
+   * "Codex"), read from its run folder; null when unknown (a custom worker
+   * command, no attempt yet, or the run folder is gone). Read-only.
+   */
+  taskAgent(task: LoopTask): string | null {
+    const workerId = task.attempts.at(-1)?.workerId;
+    if (!workerId) return null;
+    try {
+      const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
+      const id = launcher.agentOf({ id: workerId });
+      return id ? harnessById(id).label : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

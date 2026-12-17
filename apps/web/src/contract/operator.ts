@@ -475,6 +475,8 @@ export interface LoopTask {
   progress?: TaskProgress;
   /** When a running worker last wrote to its transcript; added by the host on read, absent when unknown. */
   activeAt?: string;
+  /** What a running worker last wrote, one line; added by the host on read, absent when unknown. */
+  lastOutput?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -895,11 +897,40 @@ export interface ActiveTask {
   startedAt?: string;
   pending: string[];
   progress?: TaskProgress;
+  /** When the worker last did something (a host fact); absent when unknown. */
+  activeAt?: string;
+  /** The coding agent it runs on ("Claude Code", "Codex"); absent or null when unknown. */
+  agent?: string | null;
+  /** The worker's session can be opened in the app (its attempt kept a session id). */
+  session?: boolean;
+  /** The worker's last written words, one line (a host fact); absent when unknown. */
+  lastOutput?: string;
+  /** Who started it: the loop, or the operator's own launch. */
+  launchedBy?: "loop" | "operator";
+}
+
+/** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
+export interface RecentTask {
+  id: string;
+  title: string;
+  persona: PersonaId;
+  outcome: "done" | "needs-you" | "failed";
+  startedAt: string;
+  endedAt: string;
+  /** The worker's own closing summary, its last output; null when it gave none. */
+  summary: string | null;
+  /** Pull requests and other links the attempt produced. */
+  links: string[];
+  session: boolean;
+  agent?: string | null;
+  launchedBy?: "loop" | "operator";
 }
 
 /** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
   activeTasks?: ActiveTask[];
+  /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
+  recentTasks?: RecentTask[];
   slug: string;
   title: string;
   brand: Brand | null;

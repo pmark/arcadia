@@ -1,5 +1,5 @@
 import { workState } from "./work.ts";
-import type { ActiveTask, LoopTask, LoopSettings } from "../contract/operator.ts";
+import type { ActiveTask, LoopTask, LoopSettings, RecentTask } from "../contract/operator.ts";
 
 /** A finished worker can still have work awaiting merge. A resumed worker can have an older merge time. */
 export function activeTasks(tasks: LoopTask[], settings?: LoopSettings): ActiveTask[] {
@@ -11,11 +11,49 @@ export function activeTasks(tasks: LoopTask[], settings?: LoopSettings): ActiveT
     const running = state !== "review";
     const pending = task.mergedAt ? [] : (task.pendingMerges ?? []);
     if (!running && !pending.length) continue;
+    const attempt = task.attempts.at(-1);
     items.push({
       id: task.id, title: task.title, persona: task.persona, state, pending,
-      startedAt: running ? task.attempts.at(-1)?.startedAt : undefined,
-      progress: running ? task.progress : undefined
+      startedAt: running ? attempt?.startedAt : undefined,
+      progress: running ? task.progress : undefined,
+      activeAt: running ? task.activeAt : undefined,
+      lastOutput: running ? task.lastOutput : undefined,
+      session: attempt ? !!attempt.sessionId : undefined,
+      launchedBy: attempt?.launchedBy
     });
   }
   return items.sort((a, b) => Number(a.state === "review") - Number(b.state === "review"));
+}
+
+/** How far back Activity's "Recent" looks, and how many rows a Project gives it. */
+export const RECENT_HOURS = 24;
+export const RECENT_PER_PROJECT = 5;
+
+/**
+ * Tasks whose latest attempt ended in the last RECENT_HOURS, newest first, at
+ * most RECENT_PER_PROJECT: what moved. Running tasks are Active work, not here.
+ */
+export function recentTasks(tasks: LoopTask[], now = Date.now()): RecentTask[] {
+  const since = now - RECENT_HOURS * 3_600_000;
+  const items: RecentTask[] = [];
+  for (const task of tasks) {
+    if (task.withdrawn || task.status === "running") continue;
+    const attempt = task.attempts.at(-1);
+    if (!attempt?.endedAt || !attempt.outcome) continue;
+    const ended = Date.parse(attempt.endedAt);
+    if (!Number.isFinite(ended) || ended < since || ended > now + 60_000) continue;
+    items.push({
+      id: task.id,
+      title: task.title,
+      persona: task.persona,
+      outcome: attempt.outcome,
+      startedAt: attempt.startedAt,
+      endedAt: attempt.endedAt,
+      summary: attempt.summary,
+      links: attempt.links,
+      session: !!attempt.sessionId,
+      launchedBy: attempt.launchedBy
+    });
+  }
+  return items.sort((a, b) => b.endedAt.localeCompare(a.endedAt)).slice(0, RECENT_PER_PROJECT);
 }

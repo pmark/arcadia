@@ -12,6 +12,7 @@
  *   #/p/:slug/settings/:row[/:field]  one Settings row open (design/settingsRows.ts), optionally one field
  *   #/settings[/:row[/:field]] the portfolio's Settings, shared by every project (design/settingsRows.ts)
  *   #/velocity                 the portfolio's velocity, and each Project's
+ *   #/activity                 who is working on what now, and what moved in the last day, across Projects
  *   #/brief                    the morning brief: what needs the operator, and what happened overnight
  *   #/learned                  what Arcadia has learned, across the portfolio
  *   #/lab                      the Lab: quick experiments, each a page to try at once
@@ -36,7 +37,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -53,6 +54,7 @@ export function parse(hash: string): Place {
   // An experiment's own page; the view says plainly when the Lab has no such experiment.
   if (parts[0] === "lab" && parts.length === 2) return { name: "lab", experiment: parts[1] };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
+  if (parts[0] === "activity" && parts.length === 1) return { name: "activity" };
   if (parts[0] === "brief" && parts.length === 1) return { name: "brief" };
   // Like a project's Settings, the row and field stay as written: the view says plainly when it has no such row.
   if (parts[0] === "settings") return { name: "settings", row: parts[1] ?? null, field: (parts[1] && parts[2]) || null };
@@ -90,6 +92,7 @@ export function href(place: Place): string {
   if (place.name === "learned") return "#/learned";
   if (place.name === "lab") return place.experiment ? `#/lab/${encodeURIComponent(place.experiment)}` : "#/lab";
   if (place.name === "velocity") return "#/velocity";
+  if (place.name === "activity") return "#/activity";
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;
