@@ -13,6 +13,7 @@ import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
+import type { VisionScope, VisionView } from "../loop/visions.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
@@ -270,6 +271,7 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   registerDraftCommands(loop, common);
+  registerVisionCommands(loop, common);
 
   common(loop.command("plan <slug> <planId> <status>").description("Set a plan's status: draft, approved, paused or done"))
     .action((slug: string, planId: string, status: string, options: Opts) => run(() => {
@@ -958,5 +960,84 @@ function registerDraftCommands(loop: Command, common: (command: Command) => Comm
       }
       const view = api(options).drafts.setConsent(slug, scope as never, state as never, "cli");
       print(options, view.consent, () => [`${slug}: capture from the Operator app ${view.consent.operator ?? "not asked"}, from coding agents ${view.consent.agents ?? "not asked"}.`]);
+    })());
+}
+
+/**
+ * `arcadia loop vision …`: the operator's declared portfolio vision and one
+ * per Project (src/loop/visions.ts). Anyone may read. Declaring or revising
+ * takes the operator's own terminal: a coding agent can't declare a vision
+ * for them. Nothing here approves, starts or reprioritizes work.
+ */
+function registerVisionCommands(loop: Command, common: (command: Command) => Command): void {
+  const vision = loop.command("vision").description("The operator's own portfolio vision and per-Project visions (read by anyone; written only from the operator's terminal)");
+  type Scoped = Opts & { project?: string; portfolio?: boolean };
+  const scoped = (command: Command) => common(command)
+    .option("--project <slug>", "A Project's vision")
+    .option("--portfolio", "The portfolio vision");
+  const scopeOf = (options: Scoped): VisionScope => {
+    if (Boolean(options.project) === Boolean(options.portfolio)) throw new Error("Name one scope: --project <slug> or --portfolio.");
+    return options.portfolio ? { kind: "portfolio" } : { kind: "project", slug: options.project as string };
+  };
+  const operatorOnly = () => {
+    if (!(process.stdin.isTTY && process.stdout.isTTY)) throw new Error("Declaring or revising a vision takes the operator's own terminal; a coding agent can't declare one for them.");
+  };
+  const textOf = (options: { text?: string; textFile?: string }) => options.textFile !== undefined ? readFileSync(path.resolve(options.textFile), "utf8") : options.text;
+  const lines = (view: VisionView): string[] => [
+    `${view.scope.kind === "portfolio" ? "Portfolio" : view.scope.slug} vision: ${view.declared ? `revision ${view.revision}` : "not declared"}${view.consent !== undefined ? ` (capture ${view.consent ?? "not asked"})` : ""}`,
+    ...(view.current ? [`  ${view.current.text}`, `  by ${view.current.by.surface}${view.current.by.name ? ` (${view.current.by.name})` : ""} via ${view.current.source} at ${view.current.at}${view.current.shareable ? ", shareable" : ""}`] : []),
+    ...(view.revisions.length > 1 ? [`  ${view.revisions.length - 1} earlier revision(s) kept`] : [])
+  ];
+
+  scoped(vision.command("show", { isDefault: true }).description("Show a vision and its revisions; with --portfolio also the shareable Project visions"))
+    .action((options: Scoped) => run(() => {
+      if (!options.project && !options.portfolio) options.portfolio = true;
+      const scope = scopeOf(options);
+      const loopApi = api(options);
+      if (scope.kind === "portfolio") {
+        const view = loopApi.visions.portfolio();
+        print(options, view, () => [...lines(view), ...view.contributions.map((c) => `  ${c.project} (shared, revision ${c.revision}): ${c.text}`)]);
+      } else {
+        const view = loopApi.visions.view(scope);
+        print(options, view, () => lines(view));
+      }
+    })());
+
+  const writer = (name: string, description: string) => scoped(vision.command(name).description(description))
+    .requiredOption("--request-id <id>", "Retry-safe id: the same id and content replays; new content needs a new id")
+    .option("--text <words>", "The vision, in the operator's own words")
+    .option("--text-file <file>", "Read the words from a file")
+    .option("--name <label>", "A short label for who wrote it")
+    .option("--shareable <yesNo>", "Project only: yes lets the portfolio show it; no keeps it in the Project")
+    .option("--cites <slugs>", "Portfolio only: comma-separated Projects whose shareable visions this draws on");
+  type WriteOptions = Scoped & { requestId: string; text?: string; textFile?: string; name?: string; shareable?: string; cites?: string };
+  const visionWrite = (options: WriteOptions) => ({
+    requestId: options.requestId,
+    by: { surface: "operator" as const, ...(options.name ? { name: options.name } : {}) },
+    source: "cli",
+    ...(options.shareable === undefined ? {} : { shareable: options.shareable === "yes" ? true : options.shareable === "no" ? false : (() => { throw new Error("--shareable is yes or no."); })() }),
+    ...(options.cites === undefined ? {} : { cites: options.cites.split(",").map((s) => s.trim()).filter(Boolean) })
+  });
+
+  writer("declare", "Declare a vision for the first time")
+    .action((options: WriteOptions) => run(() => {
+      operatorOnly();
+      const text = textOf(options);
+      if (text === undefined) throw new Error("Give the words with --text or --text-file.");
+      const receipt = api(options).visions.declare(scopeOf(options), { ...visionWrite(options), text });
+      print(options, receipt, () => [`${receipt.outcome}${receipt.replayed ? " (replayed)" : ""}: revision ${receipt.headRevision}`, ...receipt.nonActions]);
+    })());
+
+  writer("revise", "Revise or correct a vision; earlier revisions are kept")
+    .requiredOption("--base <revision>", "The revision you read")
+    .option("--corrects <revision>", "Mark this as a correction of that revision")
+    .action((options: WriteOptions & { base: string; corrects?: string }) => run(() => {
+      operatorOnly();
+      const text = textOf(options);
+      const receipt = api(options).visions.revise(scopeOf(options), {
+        ...visionWrite(options), ...(text === undefined ? {} : { text }), baseRevision: Number(options.base),
+        ...(options.corrects === undefined ? {} : { corrects: Number(options.corrects) })
+      });
+      print(options, receipt, () => [`${receipt.outcome}${receipt.replayed ? " (replayed)" : ""}: revision ${receipt.headRevision}`, ...receipt.nonActions]);
     })());
 }
