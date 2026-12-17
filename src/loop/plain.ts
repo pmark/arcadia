@@ -138,6 +138,13 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     if (directory !== undefined && (typeof directory !== "string" || !context.workspace)) return unknown();
     return bashRow(text("command"), context, directory);
   }
+  if (tool === "clockcurr_time" && Object.keys(input).length === 0) {
+    return {
+      ...lookRow(context),
+      sentence: "The builder wants to check the current time.",
+      happens: "It reads the current time in UTC"
+    };
+  }
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
@@ -369,6 +376,8 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
   share: "its work is sent to the shared copy"
 };
 
+const PWD_PROGRAMS = new Set(["pwd", "/bin/pwd"]);
+
 function bashRow(command: string, context: PlainContext, directory?: string): PlainAsk {
   const read = readCommand(command);
   if (!read?.pieces?.length) return unknown();
@@ -388,6 +397,13 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     const reached = resolveAll(directory, where);
     if (!reached) return unknown();
     where.cwds = reached;
+  }
+  if (pieces.length === 1 && args.length === 0 && PWD_PROGRAMS.has(program)) {
+    return {
+      ...lookRow(context),
+      sentence: "The builder wants to check which folder it is in.",
+      happens: "It reads the path of its current folder"
+    };
   }
   const classified = pieces.map((words) => classify(words, where));
   const { composed, ...row } = bashRowFor(pieces, classified, context);
@@ -871,6 +887,7 @@ function classify(raw: string[], where: Where): Piece {
     return script ? scriptPiece(script, where) : { kind: "unknown" };
   }
   const [program, ...args] = words;
+  if (PWD_PROGRAMS.has(program)) return lookPiece("pwd", args, where);
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
   if (program === "cd") return cdPiece(args, where);
@@ -1049,7 +1066,8 @@ function sedPiece(args: string[], where: Where): Piece {
   return { kind: "edit", routine: !checksBuild && (where.confirmedCwd || files.every((file) => path.isAbsolute(file))) };
 }
 
-const SED_PRINT = /^(?:\d+(?:,(?:\d+|\$))?|\/[^/\\\r\n]+\/(?:,\/[^/\\\r\n]+\/)?)p$/;
+const SED_ADDRESS = String.raw`(?:\d+|\$|/[^/\\\r\n]+/)`;
+const SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:,${SED_ADDRESS})?p$`);
 
 function existingRegularFile(file: string): boolean {
   try {
@@ -1484,6 +1502,7 @@ export function routineTemplate(raw: string[]): boolean {
   }
   const [program, ...args] = words;
   if (program === undefined) return false;
+  if (PWD_PROGRAMS.has(program)) return args.length === 0;
   if (program === "cd") return args.length === 1 && insideWord(args[0]);
   if (program === "npm" || program === "pnpm" || program === "yarn") return packageTemplate(program, args);
   if (program === "npx") return toolTemplate(args);
