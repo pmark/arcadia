@@ -118,7 +118,7 @@ describe("live announcements", () => {
     window.location.hash = "#/";
     const source = createFixtureSource();
     live.source = source;
-    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    let send: ((slug: string, text: string) => Promise<unknown>) | null = null;
     function Sender() {
       send = useTalk().send;
       return null;
@@ -155,7 +155,7 @@ describe("live announcements", () => {
     window.location.hash = "#/";
     const source = createFixtureSource();
     live.source = source;
-    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    let send: ((slug: string, text: string) => Promise<unknown>) | null = null;
     function Sender() {
       send = useTalk().send;
       return null;
@@ -196,7 +196,7 @@ describe("live announcements", () => {
     const source = createFixtureSource();
     live.source = source;
     live.raise = "Ship the landing page";
-    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    let send: ((slug: string, text: string) => Promise<unknown>) | null = null;
     function Sender() {
       send = useTalk().send;
       return null;
@@ -230,7 +230,7 @@ describe("live announcements", () => {
     live.source = source;
     live.raise = "Pick the launch day";
     live.keepWords = true;
-    let send: ((slug: string, text: string) => Promise<boolean>) | null = null;
+    let send: ((slug: string, text: string) => Promise<unknown>) | null = null;
     function Sender() {
       send = useTalk().send;
       return null;
