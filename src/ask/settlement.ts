@@ -412,6 +412,49 @@ export function settleAgentAsk(db: Database.Database, input: {
     const plan = discovered.docs.find(
       (doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug && doc.slug === projectDoc?.activePlan
     );
+    const createDraftPlan = () => {
+      if (input.placement || input.anchor) throw validationError("A draft Plan cannot be placed in the execution queue before activation.");
+      const proposedActions = proposal.normalized.actions;
+      if (proposedActions.length > 0 && !input.responsibility) {
+        throw validationError("Creating Actions in a draft Plan requires --responsibility autonomous or agent.");
+      }
+      if (proposedActions.length === 0 && input.responsibility) {
+        throw validationError("Responsibility applies only when the Plan Ask creates Actions.");
+      }
+      if (proposedActions.some((action) => action.targetRef)) {
+        throw validationError("A new draft Plan cannot amend an existing Action target_ref.");
+      }
+      if (proposedActions.some((action) => action.acceptance.length === 0)) {
+        throw validationError("Every draft Plan Action requires at least one observable acceptance criterion.");
+      }
+      for (const action of proposedActions) assertCheckableAcceptance(action.acceptance);
+      const planSlug = uniquePlanSlug(discovered.docs.filter((doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug), slugify(proposal.normalized.desiredResult));
+      const targetPath = path.join(repoRoot, "docs", "plans", `${planSlug}.md`);
+      const takenIds = new Set<string>();
+      const actionIds = proposedActions.map((action) => (action.id
+        ? claimExplicitActionId(takenIds, action.id)
+        : allocateUniqueActionId(takenIds, deriveActionId(action.desiredResult))));
+      const availableIds = new Set(actionIds);
+      const actions = proposedActions.map((action, index) => {
+        const dependencies = normalizeDependencies(action.dependencies, project.slug);
+        const unknownDependencies = dependencies.filter((dependency) => !availableIds.has(dependency));
+        if (unknownDependencies.length > 0) {
+          throw validationError("Draft Plan Action dependencies must name another Action in the same Ask.", { action: actionIds[index], dependencies: unknownDependencies });
+        }
+        return { ...action, id: actionIds[index], dependencies, references: uniqueStrings([...proposal.normalized.references, ...action.references]) };
+      });
+      const orderedIds = dependencyOrderedActionIds(actions.map((action) => ({ id: action.id, dependencies: action.dependencies })));
+      const orderedActions = orderedIds.map((id) => actions.find((action) => action.id === id)!);
+      fileMutations.push({ path: targetPath, before: null, after: newDraftPlan(project.slug, planSlug,
+        proposal.normalized.desiredResult, proposal.normalized.requestId, input.responsibility, orderedActions) });
+      effects.push(`Created draft Plan ${planSlug} with ${orderedActions.length} governed Action${orderedActions.length === 1 ? "" : "s"}: ${orderedActions.map((action) => `${project.slug}/${action.id}`).join(", ") || "none"}.`);
+      effects.push("Kept the draft inactive; active Plan, Project pointer, dispatch authority, and execution queue are unchanged.");
+    };
+    const firstDraft = proposal.normalized.intent === "plan" && !proposal.normalized.targetRef &&
+      !projectDoc?.activePlan && !projectDoc?.currentAction && !input.activate;
+    if (projectDoc && !plan && firstDraft) {
+      createDraftPlan();
+    } else {
     if (!projectDoc || !plan) throw validationError("Agent Ask Project has no resolvable active managed Plan.");
     const projectPath = path.join(repoRoot, projectDoc.relativePath);
     const activePlanPath = path.join(repoRoot, plan.relativePath);
@@ -854,42 +897,7 @@ export function settleAgentAsk(db: Database.Database, input: {
             effects.push(`Preserved Plan ${target.slug} activation, pointer, and queue position.`);
           }
         } else {
-          if (input.placement || input.anchor) throw validationError("A draft Plan cannot be placed in the execution queue before activation.");
-          const proposedActions = proposal.normalized.actions;
-          if (proposedActions.length > 0 && !input.responsibility) {
-            throw validationError("Creating Actions in a draft Plan requires --responsibility autonomous or agent.");
-          }
-          if (proposedActions.length === 0 && input.responsibility) {
-            throw validationError("Responsibility applies only when the Plan Ask creates Actions.");
-          }
-          if (proposedActions.some((action) => action.targetRef)) {
-            throw validationError("A new draft Plan cannot amend an existing Action target_ref.");
-          }
-          if (proposedActions.some((action) => action.acceptance.length === 0)) {
-            throw validationError("Every draft Plan Action requires at least one observable acceptance criterion.");
-          }
-          for (const action of proposedActions) assertCheckableAcceptance(action.acceptance);
-          const planSlug = uniquePlanSlug(discovered.docs.filter((doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug), slugify(proposal.normalized.desiredResult));
-          const targetPath = path.join(repoRoot, "docs", "plans", `${planSlug}.md`);
-          const takenIds = new Set<string>();
-          const actionIds = proposedActions.map((action) => (action.id
-            ? claimExplicitActionId(takenIds, action.id)
-            : allocateUniqueActionId(takenIds, deriveActionId(action.desiredResult))));
-          const availableIds = new Set(actionIds);
-          const actions = proposedActions.map((action, index) => {
-            const dependencies = normalizeDependencies(action.dependencies, project.slug);
-            const unknownDependencies = dependencies.filter((dependency) => !availableIds.has(dependency));
-            if (unknownDependencies.length > 0) {
-              throw validationError("Draft Plan Action dependencies must name another Action in the same Ask.", { action: actionIds[index], dependencies: unknownDependencies });
-            }
-            return { ...action, id: actionIds[index], dependencies, references: uniqueStrings([...proposal.normalized.references, ...action.references]) };
-          });
-          const orderedIds = dependencyOrderedActionIds(actions.map((action) => ({ id: action.id, dependencies: action.dependencies })));
-          const orderedActions = orderedIds.map((id) => actions.find((action) => action.id === id)!);
-          fileMutations.push({ path: targetPath, before: null, after: newDraftPlan(project.slug, planSlug,
-            proposal.normalized.desiredResult, proposal.normalized.requestId, input.responsibility, orderedActions) });
-          effects.push(`Created draft Plan ${planSlug} with ${orderedActions.length} governed Action${orderedActions.length === 1 ? "" : "s"}: ${orderedActions.map((action) => `${project.slug}/${action.id}`).join(", ") || "none"}.`);
-          effects.push("Kept the draft inactive; active Plan, Project pointer, dispatch authority, and execution queue are unchanged.");
+          createDraftPlan();
         }
         break;
       }
@@ -1523,6 +1531,7 @@ export function settleAgentAsk(db: Database.Database, input: {
         effects.push("Accepted the proposal as preserved evidence; created no executable Action or parallel Project record.");
         break;
       }
+    }
     }
   }
 
