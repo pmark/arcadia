@@ -225,7 +225,7 @@ export function RoomView({
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
   const coordinatorName = people.find((p) => p.id === coordinatorId)?.name ?? "Rowan";
   // What has happened to each of the operator's messages, under its bubble and said once when voice is on.
-  const receipts = said ? receiptsOf(said, project.tasks, pending) : null;
+  const receipts = said ? receiptsOf(said, project.tasks, pending, coordinator.known && !coordinator.live) : null;
   useReceiptVoice(slug, receipts, people, coordinatorId);
   const openThread = open ? byKey.get(open) : undefined;
 

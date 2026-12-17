@@ -63,8 +63,9 @@ export function HistoryView({
   const newDay = (i: number) => dayOf(found[i].at) !== (i > 0 ? dayOf(found[i - 1].at) : null);
   const marked = markedMessages(found.flatMap((m, i): MarkEntry[] => [...(newDay(i) ? [{ kind: "day" as const }] : []), { kind: "message", id: m.id, thread: m.thread?.key ?? null }]));
   const summaries = new Map(threads.map((t) => [t.key, t]));
-  const coordinator: PersonaId = useCoordinatorStatus(useOverHttp()).persona ?? "rowan";
-  const receipts = receiptsOf(messages, project.tasks, useTalk().pending[slug]);
+  const status = useCoordinatorStatus(useOverHttp());
+  const coordinator: PersonaId = status.persona ?? "rowan";
+  const receipts = receiptsOf(messages, project.tasks, useTalk().pending[slug], status.known && !status.live);
   useReceiptVoice(slug, receipts, people, coordinator);
 
   return (

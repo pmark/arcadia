@@ -13,7 +13,10 @@
  * it went to) is announced politely; the question takes focus.
  */
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { About } from "../contract/operator.ts";
+import type { About, ConversationMessage } from "../contract/operator.ts";
+import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
+import { href } from "../client/router.ts";
+import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
 import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
@@ -75,12 +78,25 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const [dragging, setDragging] = useState(false);
   /** Where the last worked-out message went, said on screen. */
   const [went, setWent] = useState<string | null>(null);
+  /** The last message was only stored (no live coordinator): what to say, and its thread. */
+  const [saved, setSaved] = useState<{ words: string; href: string } | null>(null);
+  /** A send in flight: a second Enter or tap before the page redraws sends nothing. */
+  const inFlight = useRef(false);
   const own = useRef<HTMLTextAreaElement>(null);
   const area = field ?? own;
   const file = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
   const uid = useId();
   const hintId = `${uid}-hint`;
+  const toId = `${uid}-to`;
+  const reach = reachOf(status);
+  // Who gets it, before it is sent. The chip already names the recipient when it shows one; then only Rowan being away is added.
+  const chipNamesTo = !!(about && aboutLabel && to);
+  const toLine = chipNamesTo
+    ? reach === "stored"
+      ? `${name} isn't running here, so this is saved for later, not answered now.`
+      : null
+    : recipientWords({ kind: "coordinator", name, project: slug ? (projectTitle ?? slug) : null, reach });
   const questionId = `${uid}-q`;
 
   // Object URLs are released when a picture leaves the tray or the box goes.
@@ -152,25 +168,39 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     const keep = said;
     setText("");
     setAsking(null);
-    const ok = await send(to, words, { about: what ?? undefined, pictures: ready });
-    if (!ok) {
+    const sent = await send(to, words, { about: what ?? undefined, pictures: ready });
+    if (!sent) {
       setText(keep);
       return;
     }
     tray.forEach((p) => URL.revokeObjectURL(p.url));
     setTray([]);
+    if (sent.storedOnly) {
+      const words = storedOnlyWords(name, titleOf?.(to) ?? (to === slug ? projectTitle : undefined) ?? to);
+      setSaved({ words, href: threadHref(to, sent.said, what) });
+      setAnnounce(words);
+    }
     if (!slug) setWent(`Sent to ${titleOf?.(to) ?? to}${what?.kind === "step" ? `, about ${what.code}` : ""}.`);
     onSent?.(to);
   };
 
   /** `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard. */
   const submit = async (said = text) => {
-    if (!(said.trim() || ready.length > 0) || busy || uploading || routing) return;
+    if (!(said.trim() || ready.length > 0) || busy || uploading || routing || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await submitNow(said);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  const submitNow = async (said: string) => {
     // On a failure the message goes back in the field; anything typed meanwhile stays after it.
     const before = text;
     const restore = () => setText((t) => (t === before ? said : t.startsWith(before) ? `${said}${t.slice(before.length)}` : t));
     setProblem(null);
     setWent(null);
+    setSaved(null);
     if (slug) return deliver(slug, about ?? undefined, said);
     if (!status.route) {
       // Spoken words aren't in the field yet; put them there so nothing said is lost.
@@ -198,7 +228,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     }
   };
 
-  const pick = (c: AskChoice) => void deliver(c.slug, c.about);
+  const pick = (c: AskChoice) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaved(null);
+    void deliver(c.slug, c.about).finally(() => {
+      inFlight.current = false;
+    });
+  };
 
   // Push-to-talk: hold Talk, speak, let go, and the words are sent like typed ones.
   const voice = useVoice();
@@ -348,7 +385,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           rows={rows}
           value={text}
           placeholder={placeholder}
-          aria-describedby={canPicture ? hintId : undefined}
+          aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const files = picturesIn(e.clipboardData);
@@ -411,6 +448,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           </svg>
         </button>
       </form>
+      {toLine && (
+        <p id={toId} className="t-small ask-to" data-reach={reach} style={{ margin: 0 }}>
+          {toLine}
+        </p>
+      )}
+      {saved && (
+        <p className="t-small ask-saved" data-delivery="saved" style={{ margin: 0 }}>
+          {saved.words} <a href={saved.href}>Open the message</a>
+        </p>
+      )}
       {canPicture && (
         <p id={hintId} className="sr-only">
           Paste or drop a screenshot here, or use Add a picture. Up to {MAX_PICTURES}.
@@ -439,4 +486,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       )}
     </div>
   );
+}
+
+/** The thread a stored message sits in: its own, or the one its item files to. */
+function threadHref(slug: string, said: ConversationMessage | null, about: About | undefined): string {
+  const key = said?.thread?.key ?? (said?.about ? threadKey(said.about) : about ? threadKey(about) : GENERAL_KEY);
+  return href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: key } });
 }

@@ -20,8 +20,14 @@ export function coordinatorStatus(base = ""): Promise<CoordinatorStatus> {
     .catch(() => OFF));
 }
 
-export function useCoordinatorStatus(enabled: boolean): CoordinatorStatus {
-  const [status, setStatus] = useState<CoordinatorStatus>(OFF);
+/**
+ * The host's coordinator status. `known` is true only once a host has
+ * answered the lookup over HTTP, so nothing claims the coordinator is
+ * unavailable on a guess: before the answer, and off HTTP (fixtures, with no
+ * host to ask), it is false.
+ */
+export function useCoordinatorStatus(enabled: boolean): CoordinatorStatus & { known: boolean } {
+  const [status, setStatus] = useState<CoordinatorStatus | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -30,7 +36,7 @@ export function useCoordinatorStatus(enabled: boolean): CoordinatorStatus {
       live = false;
     };
   }, [enabled]);
-  return status;
+  return status ? { ...status, known: true } : { ...OFF, known: false };
 }
 
 /** One turn: posts the operator's words (with what they are about and their pictures) and yields the coordinator's events as they arrive. */
