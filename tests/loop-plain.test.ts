@@ -130,6 +130,8 @@ describe("plain-language asks", () => {
       asks("gh run view 1 --repo ghe.example.com/pmark/arcadia", /another repository/);
       asks("gh pr view 1 --web", "It uses the option --web, which auto mode doesn't know to be only reading.");
       asks("gh pr list --search 'is:open'", /option --search/);
+      // A jq filter can print the environment, where keys live.
+      for (const filter of ["--jq env", "--jq=env.GH_TOKEN", "-q '$ENV.GH_TOKEN'", "--jq '.jobs | env'"]) asks(`gh run view 1 --repo pmark/arcadia --json jobs ${filter}`, /value auto mode doesn't recognize/);
       asks("gh run view 1 --log --output out.txt", /option --output/);
       asks("gh run watch abc", /doesn't recognize as a run/);
       asks("gh run view 1 --repo", /no value/);

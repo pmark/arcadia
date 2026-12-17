@@ -216,8 +216,8 @@ class AskingLauncher implements WorkerLauncher {
   }
 }
 
-function ask(dir: string, id: string, command: string) {
-  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString() }));
+function ask(dir: string, id: string, command: string, workdir?: string) {
+  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command, workdir }, at: new Date().toISOString() }));
 }
 
 describe("the loop and a worker's questions", () => {
@@ -361,13 +361,15 @@ describe("the loop and a worker's questions", () => {
     await api.launchTask("ppn", task.id, deps);
     ask(asks, "watch", "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact");
     ask(asks, "checks", "gh pr checks 3646 -R pmark/arcadia");
+    // A Codex worker often runs these from another folder it made, outside its own copy.
+    ask(asks, "watch_outside", "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact", "/private/tmp/arcadia-3647-att_0099abaa4d");
     writeFileSync(path.join(asks, "logs.json"), JSON.stringify({
       id: "logs", tool: "mcp__codex_apps__github__fetch_workflow_job_logs", input: { job_id: 154541861183, repo_full_name: "pmark/arcadia" }, at: new Date().toISOString()
     }));
     ask(asks, "other_repo", "gh run watch 50140120308 --repo someone/else --exit-status");
     ask(asks, "rerun", "gh run rerun 50140120308 --repo pmark/arcadia");
     await api.pollWorkers(deps);
-    for (const id of ["watch", "checks", "logs"]) {
+    for (const id of ["watch", "checks", "watch_outside", "logs"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
