@@ -5476,9 +5476,37 @@ section.places {
 
 /* ---------- Phone header and Focus line (2026-12-14) ---------- */
 /* The Focus line's link never breaks inside its words (it wrapped one letter a line). */
-.brief-link {
-  flex: none;
-  white-space: nowrap;
+.focus .brief-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: max(44px, var(--size-target-min));
+  min-width: 44px;
+}
+.focus .panel.focus-header {
+  background: var(--color-surface-raised);
+  flex-wrap: wrap;
+  gap: 0 var(--space-gap-tight);
+  padding-block: 0;
+}
+.focus .active-work {
+  padding-block: 0;
+}
+.focus .active-work:not([open]) .work-projects {
+  display: none;
+}
+.brief .brief-panel {
+  background: var(--color-surface-canvas);
+}
+.focus .stage-eyebrow, .brief .brief-panel {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .focus.stack-group, .focus .next-up, .focus .next-up .card {
+    gap: var(--space-gap-tight);
+  }
+  .focus .next-up, .focus .next-up .card {
+    padding: var(--space-gap-related);
+  }
 }
 @media (max-width: 700px) {
   /* Header: Back is the arrow alone (its name stays in aria-label), the places take what is left, and the tools never lay over them. */

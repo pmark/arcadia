@@ -92,6 +92,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // Seed attempts describe a snapshot. Only attempts started in this preview run on its clock.
   const seeded = new Set([...projects.values()].flatMap((p) => p.tasks.flatMap((task) => task.attempts)));
   const cards = fixtureCards();
+  const rankedCards = () => [...cards].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const conversations = new Map<string, ConversationMessage[]>();
   const now = opts.now ?? (() => new Date().toISOString());
   let seq = 0;
@@ -442,10 +443,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     cards: (o) =>
       wait(
-        cards
+        rankedCards()
           .filter((c) => (o?.project ? c.project === o.project : true))
           .filter((c) => (o?.open === undefined ? true : o.open ? isOpenCard(c) : !!c.answer))
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       ),
     answerCard: (cardId, input) => {
       const card = cards.find((c) => c.id === cardId);
@@ -748,7 +748,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       return wait(next);
     },
     digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
-    brief: (opts) => wait(composeBrief([...projects.values()], cards, briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
+    brief: (opts) => wait(composeBrief([...projects.values()], rankedCards(), briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
     portfolioSettings: () => wait(shared),
     updatePortfolioSettings: (patch) => {

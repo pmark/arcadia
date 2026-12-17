@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { OperatorError, type Brief } from "../contract/operator.ts";
-import { useRead } from "../client/data.tsx";
+import { useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
@@ -18,6 +18,7 @@ import { useSeen } from "./Focus.tsx";
 const OFF = "This host can't compose the morning brief yet.";
 
 export function BriefView() {
+  const { refresh } = useSourceWithRefresh();
   const read = useRead("brief", (s) => (s.brief ? s.brief() : Promise.reject(new OperatorError("unavailable", OFF))));
   // Opening the brief is a look, as Focus is (§3.3).
   useSeen();
@@ -25,6 +26,7 @@ export function BriefView() {
   return (
     <>
       <Stale read={read} />
+      {read.state === "error" && <button className="btn" onClick={refresh}>Refresh brief</button>}
       <BriefPanel brief={read.data} />
     </>
   );
@@ -56,13 +58,10 @@ function BriefPanel({ brief }: { brief: Brief }) {
 
   return (
     <article className="brief stack-group" aria-labelledby="brief-headline">
-      <header className="row">
-        <span className="grow" />
+      <section className="panel stack brief-panel">
         <time className="t-small muted" dateTime={brief.at}>
           {day}
         </time>
-      </header>
-      <section className="panel stack brief-panel">
         <div className="row" style={{ alignItems: "flex-start" }}>
           <StatusGlyph status={first ? first.status : "done"} size="lg" />
           <h1 id="brief-headline" className="t-title grow">

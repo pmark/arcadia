@@ -44,7 +44,8 @@ const count = (n: number) => (n === 1 ? "1 thing needs you." : `${n} things need
  * what is next.
  */
 export function composeBrief(projects: Pick<LoopProject, "slug" | "title" | "tasks">[], cards: DecisionCard[], since: string, now: Date, timeZone?: string): Brief {
-  const digest = composeDigest(projects, cards, since);
+  // Focus takes the first actionable card in server order, even when an older request ranks first.
+  const digest = composeDigest(projects, cards, since, "source");
   const titleOf = (slug: string) => projects.find((p) => p.slug === slug)?.title ?? slug;
   const headline = `${greeting(now, timeZone)} ${digest.needYou.length === 0 ? "Nothing needs you." : count(digest.needYou.length)}`;
 
