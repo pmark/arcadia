@@ -4,7 +4,7 @@ type: decision
 id: "0324"
 slug: decide-whether-to-start-the-continuous-simplified-production-loop-across-the
 project: arcadia
-status: open
+status: approved
 question: Decide whether to start the continuous simplified production loop across the shared portfolio.
 gap_type: missing-decision
 gate_question: approval_boundary
@@ -18,7 +18,9 @@ options:
     recommended: false
 confidence: high
 plan: track-10-standby-test-pins-20261129
-updated: 2026-12-17
+updated: 2026-12-16
+answer: Start the shared loop
+decided: 2026-12-16
 ---
 
 # Decision 0324: Decide whether to start the continuous simplified production loop across the shared portfolio.
