@@ -14,7 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
-import { detectionWords, isDetectTask, mergeDetected } from "./detectServices.js";
+import { checkDetected, detectionWords, isDetectTask, mergeDetected, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
@@ -57,6 +57,11 @@ export interface TickDeps {
    * Absent: no setup is checked.
    */
   fixItChecks?: () => Promise<FixItResult[]>;
+  /**
+   * Checks one address a Detect services worker reported (detectServices.ts).
+   * Absent: the loop's own GET (fetchAddressCheck). The worker never checks.
+   */
+  checkAddress?: AddressCheck;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -212,6 +217,10 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       const moved = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now());
       if (moved.ok) continue;
       outcome = { ...outcome, summary: `${outcome.summary} No other coding agent could take over: ${moved.reason}` };
+    }
+    if (outcome.kind === "done" && isDetectTask(task) && outcome.services !== undefined) {
+      // The loop checks each reported address itself; what the worker claimed about it is replaced.
+      outcome = { ...outcome, services: (await checkDetected(outcome.services, deps.checkAddress)) as unknown[] };
     }
     applyOutcome(deps.store, slug, task.id, outcome, now());
   }

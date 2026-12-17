@@ -2,10 +2,11 @@
  * Detect services (docs/design/library/where-it-runs.md R13, built as a
  * worker): the operator presses Detect services in Where it runs, and one
  * worker reads the project's repo for its browser-accessible services, finds
- * each one's stable Development, Staging and Production address, checks that
- * each answers, and reads how a development service starts. It changes no
- * file. It reports what it found as a `services` list on its outcome line,
- * and the loop merges that into the project's links here:
+ * each one's stable Development, Staging and Production address, and reads
+ * how a development service starts. It changes no file and requests no
+ * address. It reports what it found as a `services` list on its outcome line;
+ * the loop checks that each address answers (checkDetected) and merges the
+ * list into the project's links here:
  *
  * - a link the operator wrote or edited (no `detected` mark) is never changed;
  *   a different address for the same service and environment is a conflict;
@@ -25,10 +26,77 @@ import { LINKS_MAX, PLACE_ENVS, type LoopProject, type LoopTask, type PlaceEnv, 
 /** The task's source id: one Detect services task per project, run again by each press. */
 export const DETECT_SOURCE_ID = "places:detect";
 export const DETECT_TITLE = "Detect services for Where it runs";
-/** The one command a detect worker gets beyond the default allow list: a status check that keeps no page. */
-export const DETECT_ALLOW = ["Bash(curl -sS -o /dev/null:*)"];
 /** More entries than this in one report are cut off; a project has at most LINKS_MAX links anyway. */
 export const DETECT_ENTRIES_MAX = 120;
+/** How long the loop waits for one address to answer. */
+export const DETECT_CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * Answers one address's HTTP status, or null when it doesn't answer. The loop
+ * checks addresses itself: the worker gets no network command, because a
+ * Claude Code allow rule is a prefix match and any curl rule would also let a
+ * prompt-injected worker send a repo file anywhere.
+ */
+export type AddressCheck = (url: string) => Promise<number | null>;
+
+/** The loop's own check: one GET with no body and no credentials, redirects followed, its page discarded. */
+export const fetchAddressCheck: AddressCheck = async (url) => {
+  try {
+    const response = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(DETECT_CHECK_TIMEOUT_MS) });
+    void response.body?.cancel().catch(() => undefined);
+    return response.status;
+  } catch {
+    return null;
+  }
+};
+
+/** Verified: it answers 200 to 399, or 401 or 403 (it exists behind a sign-in). */
+export const answered = (status: number | null): boolean => status !== null && ((status >= 200 && status < 400) || status === 401 || status === 403);
+
+/**
+ * The address the loop checks for a reported one: scheme, host, port and path
+ * only. A query or fragment is never sent, so a report can't carry data out in
+ * one; a stable service address doesn't need them.
+ */
+export function checkTarget(url: string): string {
+  const target = new URL(url);
+  target.search = "";
+  target.hash = "";
+  return target.href;
+}
+
+/**
+ * Replaces every entry's `verified` with the loop's own check, ignoring what
+ * the worker claimed. Each distinct address is checked once, all at once,
+ * within DETECT_CHECK_TIMEOUT_MS each. An entry that isn't a valid address
+ * keeps verified false and is reported later by parseDetected.
+ */
+export async function checkDetected(value: unknown, check: AddressCheck = fetchAddressCheck): Promise<unknown> {
+  if (!Array.isArray(value)) return value;
+  const entries = value.slice(0, DETECT_ENTRIES_MAX);
+  const targetOf = (raw: unknown): string | null => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const record = raw as Record<string, unknown>;
+    if (record.environment === "preview" || record.url === null || record.url === undefined || record.url === "") return null;
+    try {
+      return checkTarget(placeUrl(record.url));
+    } catch {
+      return null;
+    }
+  };
+  const targets = [...new Set(entries.map(targetOf).filter((target): target is string => target !== null))];
+  const statuses = new Map(await Promise.all(targets.map(async (target) => [target, await check(target).catch(() => null)] as const)));
+  const checked = entries.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const target = targetOf(raw);
+    const status = target ? statuses.get(target) ?? null : null;
+    const record = raw as Record<string, unknown>;
+    if (!target) return { ...record, verified: false };
+    const seen = status === null ? "no answer" : `answered ${status}`;
+    return { ...record, verified: answered(status), evidence: `${seen}; ${typeof record.evidence === "string" ? record.evidence : ""}` };
+  });
+  return value.length > entries.length ? [...checked, ...value.slice(entries.length)] : checked;
+}
 
 export const ENV_WORD: Record<PlaceEnv, string> = { development: "Development", staging: "Staging", production: "Production" };
 const ENV_KIND: Record<PlaceEnv, PlaceKind> = { development: "dev", staging: "preview", production: "live" };
@@ -59,13 +127,13 @@ export function prepareDetectTask(project: LoopProject, now: Date): string {
     existing.status = "ready";
     existing.openCardId = null;
     existing.acceptance = detectAcceptance();
-    existing.allowTools = [...DETECT_ALLOW];
+    // No extra permission: an earlier version's curl allowance is cleared here.
+    delete existing.allowTools;
     existing.updatedAt = now.toISOString();
     return existing.id;
   }
   const task = addTask(project, { planId: plan.id, title: DETECT_TITLE, acceptance: detectAcceptance(), persona: "quinn", sourceId: DETECT_SOURCE_ID }, now);
   task.ask = "Detect services (pressed in Where it runs).";
-  task.allowTools = [...DETECT_ALLOW];
   return task.id;
 }
 
@@ -82,7 +150,7 @@ export function detectAcceptance(): string[] {
     "Change no file, commit nothing, push nothing, open no pull request. Deploy nothing, start no server and sign in nowhere: this task only reads and checks.",
     "Read the repository's own evidence for every service a browser can open: deploy configs (wrangler.toml/json/jsonc routes, custom domains and env blocks, Pages projects, vercel.json, netlify.toml, CNAME, Capacitor), each app's package.json scripts and its dev server port (vite/astro/next config), and its deployment docs.",
     "For each service, give its stable Development, Staging and Production address. A per-branch or per-pull-request preview, or an immutable deployment hash address, is environment \"preview\", never staging or production.",
-    "Check each address you report once with curl -sS -o /dev/null -w '%{http_code}' -L --max-time 10 <url>. It is verified when it answers 200 to 399, or 401 or 403 (it exists behind a sign-in). A loopback development address is verified only if it already answers; never start it to check.",
+    "Don't request any address yourself: the loop checks each address you report once it has your list, and sets verified from what it sees.",
     "For each development service, give how it starts as the repo says: its package script command (like \"pnpm --filter web dev\"), the folder to run it in relative to the repo root, and its port.",
     "End with the outcome line described under \"Detect services: how to report\", with one services entry per service and environment, including an entry with url null for each environment the repo doesn't configure."
   ];
@@ -93,9 +161,9 @@ export function detectBrief(): string[] {
   return [
     "## Detect services: how to report",
     "Add a \"services\" list to your done outcome line, beside summary, links and report. The loop merges it into the project's Where it runs links: it keeps every link the operator wrote, updates links an earlier detection wrote, and never lists one address twice.",
-    'Each entry: {"service":"<short name, like marketing or api>","environment":"development"|"staging"|"production"|"preview","url":"https://…" or null,"verified":true|false,"evidence":"<file and key it came from; the status code you saw>","launch":{"command":"pnpm --filter <app> dev","cwd":"apps/<app>","port":4321}}',
+    'Each entry: {"service":"<short name, like marketing or api>","environment":"development"|"staging"|"production"|"preview","url":"https://…" or null,"evidence":"<file and key it came from>","launch":{"command":"pnpm --filter <app> dev","cwd":"apps/<app>","port":4321}}',
     "launch goes on development entries only, with no shell operators (no &&, ;, |, > or $). url null means the repo configures no such environment for that service. Preview entries are counted and left out of the list, so report them but don't promote one to staging.",
-    'Example: "services":[{"service":"web","environment":"production","url":"https://example.com","verified":true,"evidence":"apps/web/wrangler.jsonc routes; 200"},{"service":"web","environment":"staging","url":null,"evidence":"no staging env in apps/web/wrangler.jsonc"},{"service":"web","environment":"development","url":"http://127.0.0.1:4321","verified":false,"evidence":"apps/web/astro.config.mjs port; not running","launch":{"command":"pnpm --filter web dev","cwd":".","port":4321}}]',
+    'Example: "services":[{"service":"web","environment":"production","url":"https://example.com","evidence":"apps/web/wrangler.jsonc routes"},{"service":"web","environment":"staging","url":null,"evidence":"no staging env in apps/web/wrangler.jsonc"},{"service":"web","environment":"development","url":"http://127.0.0.1:4321","evidence":"apps/web/astro.config.mjs port","launch":{"command":"pnpm --filter web dev","cwd":".","port":4321}}]',
     ""
   ];
 }

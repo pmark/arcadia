@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { DETECT_ALLOW, DETECT_SOURCE_ID, mergeDetected } from "../src/loop/detectServices.js";
-import { applyOutcome } from "../src/loop/tick.js";
+import { answered, checkDetected, checkTarget, DETECT_SOURCE_ID, mergeDetected } from "../src/loop/detectServices.js";
+import { applyOutcome, pollWorkers } from "../src/loop/tick.js";
 import { parseWorkerOutcome } from "../src/loop/workers.js";
 import type { PlaceLink, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -66,7 +66,10 @@ describe("Detect services: the press", () => {
     const env = setup();
     const { task, launch } = await env.api.detectServices("acme", env.deps);
     expect(launch).not.toBeNull();
-    expect(task).toMatchObject({ sourceId: DETECT_SOURCE_ID, status: "running", persona: "quinn", allowTools: DETECT_ALLOW });
+    expect(task).toMatchObject({ sourceId: DETECT_SOURCE_ID, status: "running", persona: "quinn" });
+    // No extra permission: the worker gets no curl (or any network) allowance; the loop checks addresses itself.
+    expect(task.allowTools).toBeUndefined();
+    expect(env.launcher.started[0].task.allowTools ?? []).toEqual([]);
     expect(task.attempts[0].launchedBy).toBe("operator");
     const plan = env.api.getProject("acme").plans.find((p) => p.id === task.planId)!;
     expect(plan).toMatchObject({ status: "paused", source: { kind: "conversation" } });
@@ -76,6 +79,8 @@ describe("Detect services: the press", () => {
     expect(brief).toContain("environment \"preview\", never staging or production");
     // A non-mutating persona: the worker is told not to change code.
     expect(brief).toContain("Do not change code or push.");
+    expect(brief).toContain("Don't request any address yourself");
+    expect(brief).not.toMatch(/curl/);
     // One at a time; a refused press changes nothing.
     await expect(env.api.detectServices("acme", env.deps)).rejects.toThrow(/already running/);
     expect(env.api.getProject("acme").tasks).toHaveLength(1);
@@ -244,5 +249,63 @@ describe("Detect services against the PPN matrix", () => {
     })();
     expect(project.settings.links).toHaveLength(1);
     expect(project.settings.placesDetection!.missing).toEqual(["game · Development (not reported)", "game · Staging (not reported)"]);
+  });
+});
+
+describe("Detect services: the loop checks each address, never the worker", () => {
+  it("counts 200 to 399, 401 and 403 as answering, and sends no query or fragment", () => {
+    for (const status of [200, 301, 399, 401, 403]) expect(answered(status)).toBe(true);
+    for (const status of [null, 404, 500, 199, 400]) expect(answered(status)).toBe(false);
+    expect(checkTarget("https://acme.example/app?token=secret#frag")).toBe("https://acme.example/app");
+  });
+
+  it("replaces the worker's verified claims with its own check, once per address", async () => {
+    const asked: string[] = [];
+    const check = async (url: string) => {
+      asked.push(url);
+      return url.startsWith("https://up.example") ? 200 : url.startsWith("https://login.example") ? 401 : null;
+    };
+    const checked = (await checkDetected([
+      { service: "web", environment: "production", url: "https://down.example", verified: true, evidence: "CNAME" },
+      { service: "web", environment: "staging", url: "https://up.example/?leak=1", verified: false, evidence: "wrangler" },
+      { service: "api", environment: "staging", url: "https://up.example/", evidence: "same address again" },
+      { service: "api", environment: "production", url: "https://login.example" },
+      { service: "web", environment: "preview", url: "https://pr-1.example", verified: true },
+      { service: "web", environment: "development", url: null, verified: true },
+      { service: "web", environment: "production", url: "ftp://nope", verified: true },
+      "junk"
+    ], check)) as Record<string, unknown>[];
+    expect(asked.sort()).toEqual(["https://down.example/", "https://login.example/", "https://up.example/"]);
+    expect(checked.map((entry) => (typeof entry === "object" ? entry.verified : entry))).toEqual([false, true, true, true, false, false, false, "junk"]);
+    expect(checked[0].evidence).toBe("no answer; CNAME");
+    expect(checked[1].evidence).toBe("answered 200; wrangler");
+    expect(await checkDetected(undefined, check)).toBeUndefined();
+  });
+
+  it("saves what the loop saw when a worker finishes, whatever the worker claimed", async () => {
+    const env = setup();
+    const { task } = await env.api.detectServices("acme", env.deps);
+    env.launcher.finished.set(task.attempts.at(-1)!.workerId!, done([
+      { service: "web", environment: "production", url: "https://acme.example", verified: true, evidence: "CNAME" },
+      { service: "web", environment: "staging", url: "https://staging.acme.example", verified: false, evidence: "wrangler env" }
+    ]));
+    const asked: string[] = [];
+    await pollWorkers({ ...env.deps, store: env.api.store, now: () => AT, checkAddress: async (url) => (asked.push(url), url.includes("staging") ? 200 : null) });
+    const links = byName(env.api.getProject("acme").settings.links);
+    expect(asked.sort()).toEqual(["https://acme.example/", "https://staging.acme.example/"]);
+    expect(links["Web · Production"].detected).toMatchObject({ verified: false, evidence: "no answer; CNAME" });
+    expect(links["Web · Staging"].detected).toMatchObject({ verified: true, evidence: "answered 200; wrangler env" });
+  });
+
+  it("clears an earlier version's curl allowance on the next press", async () => {
+    const env = setup();
+    await detect(env, done([]));
+    const taskId = env.api.getProject("acme").tasks[0].id;
+    env.api.store.updateProject("acme", (project) => {
+      project.tasks.find((t) => t.id === taskId)!.allowTools = ["Bash(curl -sS -o /dev/null:*)"];
+    }, AT);
+    const { task } = await env.api.detectServices("acme", env.deps);
+    expect(task.allowTools).toBeUndefined();
+    expect(env.launcher.started.at(-1)!.task.allowTools ?? []).toEqual([]);
   });
 });
