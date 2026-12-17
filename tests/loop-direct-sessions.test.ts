@@ -357,7 +357,10 @@ describe("the CLI", () => {
     }
   }
 
-  it("watch, report, link and list", async () => {
+  it("watch, report, link and list", async ({ onTestFinished }) => {
+    // The CLI creates its own LoopApi, so match its discovery window to the fixture's timestamps.
+    vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+    onTestFinished(() => { vi.useRealTimers(); });
     const { env, stateDir, worktree, task } = setUp();
     for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
     expect((await cli(["sessions", "watch", "claude", "on", "--state", stateDir])).out).toBe("Claude Code sessions: watching on.\n");
