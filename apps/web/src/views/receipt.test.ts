@@ -64,6 +64,20 @@ describe("3. each state", () => {
     expect(words(receiptOf(asked, { messages: [asked] })!)).toEqual(["Sent"]);
   });
 
+  it("Saved only: the host said its coordinator isn't running and nothing has come of the message; unknown claims nothing", () => {
+    const off = receiptOf(asked, { messages: [asked], coordinatorOff: true })!;
+    expect(off).toMatchObject({ steps: ["sent"], storedOnly: true });
+    expect(words(off)).toEqual(["Saved only: Rowan isn't running here"]);
+    // Not yet known (or live): plain Sent.
+    expect(receiptOf(asked, { messages: [asked] })!.storedOnly).toBeUndefined();
+    // Something came of it (an answer from earlier, when Rowan ran): what happened is said, not "Saved only".
+    const reply = from("r1", 1, "rowan", "On it.");
+    const answered = receiptOf(asked, { messages: [asked, reply], coordinatorOff: true })!;
+    expect(answered.storedOnly).toBeUndefined();
+    expect(words(answered)).toEqual(["Sent", "Seen by Rowan", "Answered"]);
+    expect(receiptsOf([asked], [], null, true).get("m1")!.storedOnly).toBe(true);
+  });
+
   it("only the operator's own messages carry a receipt", () => {
     const reply = from("r1", 1, "rowan", "On it.");
     expect(receiptOf(reply, { messages: [asked, reply] })).toBeNull();

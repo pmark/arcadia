@@ -63,14 +63,15 @@ export function StepSheet({
       <div className="scrim" onClick={close} aria-hidden="true" />
       <Scope kind="project" brand={brand}>
         <div className="sheet sheet-wide stack-group" role="dialog" aria-modal="true" aria-labelledby="step-title" tabIndex={-1} ref={ref}>
-          <div className="spread">
+          {/* One line at any width: Back and Close keep their room, only the project's name truncates (visually). */}
+          <div className="spread sheet-head">
             <span className="row-tight">
               <SheetBack />
               <Mark brand={brand} size="md" fallback={project?.title ?? code} />
-              <span className="t-label">
+              <span className="t-label sheet-place" title={project?.title}>
                 {project?.title ?? ""}
-                {shownCode(code) ? ` · ${code}` : ""}
               </span>
+              {shownCode(code) && <span className="t-label">{` · ${code}`}</span>}
             </span>
             <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
               <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
@@ -78,7 +79,6 @@ export function StepSheet({
               </svg>
             </button>
           </div>
-          {step && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : step.kind === "you" ? (
@@ -86,6 +86,8 @@ export function StepSheet({
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
+          {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
+          {step && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
         </div>
       </Scope>
     </>

@@ -13,12 +13,11 @@ import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { usePrFlow } from "../client/prFlow.ts";
 import { setUi, uiNow, useUi, type Arrival } from "../client/ui.ts";
-import { AskBox } from "../components/AskBox.tsx";
+import { AskBox, returnWord } from "../components/AskBox.tsx";
 import { COMPOSER_ABOUT, focusWhenClear, returnFrom, type ComposerAbout } from "../client/composer.ts";
 import { DraftPanel } from "../components/DraftPanel.tsx";
 import { Insignia } from "../components/Insignia.tsx";
 import { ThreadCard } from "../components/ThreadCard.tsx";
-import { CloseGlyph } from "../components/VoiceDock.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
 import { ageWords, answeredByYou, asks, findThreads, kindWord, roomPage, roomThreads, ROOM_FIRST, ROOM_MAX, ROOM_STEP, seenMark, shippedThreads, threadGroups } from "../design/room.ts";
 import { markOf, type MarkOf } from "./Conversation.tsx";
@@ -225,7 +224,7 @@ export function RoomView({
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
   const coordinatorName = people.find((p) => p.id === coordinatorId)?.name ?? "Rowan";
   // What has happened to each of the operator's messages, under its bubble and said once when voice is on.
-  const receipts = said ? receiptsOf(said, project.tasks, pending) : null;
+  const receipts = said ? receiptsOf(said, project.tasks, pending, coordinator.known && !coordinator.live) : null;
   useReceiptVoice(slug, receipts, people, coordinatorId);
   const openThread = open ? byKey.get(open) : undefined;
 
@@ -282,33 +281,6 @@ export function RoomView({
 
   return (
     <div className="room">
-      {here && (
-        <p className="arrival row-tight panel">
-          <a
-            className="row-tight grow"
-            href={here.back}
-            onClick={() => {
-              setUi({ arrival: null });
-              returnFrom(here);
-            }}
-          >
-            <BackGlyph />
-            <span>
-              <span className="sr-only">Back to </span>
-              {here.label}
-            </span>
-          </a>
-          {byKey.has(threadKey(here.about)) && (
-            <button type="button" className="btn btn-quiet" onClick={() => show(threadKey(here.about))}>
-              Earlier about this
-            </button>
-          )}
-          <button type="button" className="btn btn-quiet" aria-label="Dismiss, stay here" title="Stay here" onClick={() => setUi({ arrival: null })}>
-            <CloseGlyph />
-          </button>
-        </p>
-      )}
-
       <section className="room-threads panel" aria-labelledby={`threads-${slug}`}>
         <h2 id={`threads-${slug}`} className="sr-only">
           Threads, {shown} of {rows.length}
@@ -428,6 +400,22 @@ export function RoomView({
           to={`${coordinatorName} · ${project.title}`}
           field={composer}
           label={askAbout ? `Ask ${coordinatorName} about ${askAbout.label}` : `Talk to ${coordinatorName}`}
+          placeholder={askAbout ? `Ask ${coordinatorName} about this ${returnWord(askAbout.about)}` : `Ask ${coordinatorName} about this project`}
+          draftKey={`room:${slug}`}
+          back={
+            here
+              ? {
+                  href: here.back,
+                  label: here.label,
+                  about: here.about,
+                  onReturn: () => {
+                    setUi({ arrival: null });
+                    returnFrom(here);
+                  },
+                  onEarlier: byKey.has(threadKey(here.about)) ? () => show(threadKey(here.about)) : undefined
+                }
+              : null
+          }
         />
       </div>
       {error?.slug === slug && <Failed error={error.error} />}

@@ -10,7 +10,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { About, ConversationMessage } from "../contract/operator.ts";
-import { streamTurn, useCoordinatorStatus } from "./coordinator.ts";
+import { coordinatorStatus, streamTurn, useCoordinatorStatus } from "./coordinator.ts";
 import { useOverHttp, useRead, useWrite } from "./data.tsx";
 import { useAnnouncer } from "./announcer.tsx";
 import { plainText } from "../components/Markdown.tsx";
@@ -30,15 +30,24 @@ export interface Pending {
   reply: ConversationMessage | null;
 }
 
+/** What the host did with a message, from its own answer. */
+export interface Sent {
+  /** The stored message, when the host handed it back. */
+  said: ConversationMessage | null;
+  /** Stored with the plain say verb: no live coordinator will read it now. */
+  storedOnly: boolean;
+}
+
 interface TalkCtx {
   /** The turn in flight per Project slug. */
   pending: Record<string, Pending | undefined>;
   /**
    * Sends the words, with what they are about and held pictures (ids) when
    * the host is live; resolves false when nothing was stored, so the caller
-   * can put them back.
+   * can put them back. Otherwise it says what the host stored and whether it
+   * was only stored (no live coordinator to read it).
    */
-  send: (slug: string, text: string, extra?: { about?: About; pictures?: string[] }) => Promise<boolean>;
+  send: (slug: string, text: string, extra?: { about?: About; pictures?: string[] }) => Promise<Sent | false>;
   busy: boolean;
   error: { slug: string; error: Error } | null;
   /** The refetched thread now carries the turn: stop drawing it separately. */
@@ -49,7 +58,8 @@ const Ctx = createContext<TalkCtx | null>(null);
 
 export function TalkProvider({ children }: { children: ReactNode }) {
   const { run, busy, error } = useWrite();
-  const coordinator = useCoordinatorStatus(useOverHttp());
+  const overHttp = useOverHttp();
+  const coordinator = useCoordinatorStatus(overHttp);
   const [pending, setPending] = useState<Record<string, Pending | undefined>>({});
   const [failedSlug, setFailedSlug] = useState<string | null>(null);
   // A turn on its way would be cut off by a reload, and the coordinator's reply with it.
@@ -112,21 +122,27 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const send = useCallback(
-    async (slug: string, t: string, extra: { about?: About; pictures?: string[] } = {}): Promise<boolean> => {
+    async (slug: string, t: string, extra: { about?: About; pictures?: string[] } = {}): Promise<Sent | false> => {
       setFailedSlug(slug);
+      // Sent before the host answered its status: ask it (the same cached lookup), never guess.
+      const live = overHttp && coordinator.known === false ? (await coordinatorStatus()).live : coordinator.live;
       // Without the live coordinator, the item rides along in words; pictures need the live host.
-      if (!coordinator.live) return !!(await run((s) => s.say(slug, extra.about ? `${t}\n\n(${aboutWords(extra.about)})` : t)));
+      if (!live) {
+        const stored = await run((s) => s.say(slug, extra.about ? `${t}\n\n(${aboutWords(extra.about)})` : t));
+        // A host stored it and no coordinator turn ran. Off HTTP (fixtures) there is no host to say so.
+        return stored ? { said: stored, storedOnly: overHttp } : false;
+      }
       const abort = new AbortController();
       turns.current.get(slug)?.abort();
       turns.current.set(slug, abort);
       setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null } }));
-      let said = false;
+      let said: ConversationMessage | null = null;
       let stored: ConversationMessage | null = null;
       await run(async () => {
         try {
           for await (const ev of streamTurn(slug, { text: t, ...(extra.about ? { about: extra.about } : {}), ...(extra.pictures?.length ? { pictures: extra.pictures } : {}) }, abort.signal)) {
             if (ev.kind === "said") {
-              said = true;
+              said = ev.message;
               const message = ev.message;
               patch(slug, (p) => ({ ...p, said: message }));
             } else if (ev.kind === "delta") patch(slug, (p) => ({ ...p, text: p.text + ev.text, tool: null }));
@@ -148,9 +164,9 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       if (turns.current.get(slug) === abort) turns.current.delete(slug);
       // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
       if (!stored) settle(slug);
-      return said;
+      return said ? { said, storedOnly: false } : false;
     },
-    [coordinator.live, run, patch, settle, announceReply]
+    [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply]
   );
 
   return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle }}>{children}</Ctx.Provider>;

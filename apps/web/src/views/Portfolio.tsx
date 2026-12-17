@@ -1,7 +1,9 @@
-import type { DecisionCard, Portfolio as PortfolioT, ProjectSummary, Status, TaskStatus } from "../contract/operator.ts";
+import type { DecisionCard, Portfolio as PortfolioT, ProjectSummary, Status } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { STATUS_WORD, taskStatus } from "../design/status.ts";
+import { taskStatus } from "../design/status.ts";
+import { barParts, tileLabel, tileStatusWord, TASK_MEANING, TASK_ORDER, TASK_WORD, type BarPart } from "../design/taskBar.ts";
+import { useMenu } from "../components/useMenu.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -38,6 +40,7 @@ export function Portfolio() {
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
       <section aria-label="Projects">
+        <BarKey />
         <div className="portfolio-grid">
           {projects.map((proj) => (
             <ProjectTile key={proj.slug} project={proj} />
@@ -81,10 +84,13 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   const n = cards.length;
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
+      {/* The route to Needs you. Its total is said in words: the one amber badge is Focus's, in the header. */}
       <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>{" "}
-        <span className="count" aria-hidden="true">{n}</span>
+        <span className="t-label needs-total">
+          {n} {n === 1 ? "card" : "cards"}
+        </span>
         <span className="chevron" aria-hidden="true" />
       </a>
       {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}
@@ -92,46 +98,98 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   );
 }
 
-const COUNT_ORDER: TaskStatus[] = ["needs-you", "failed", "running", "ready", "done", "skipped"];
-
-function ProjectTile({ project }: { project: ProjectSummary }) {
-  const total = Object.values(project.counts).reduce((a, b) => a + b, 0);
+/**
+ * A project as a room: its mark, title and one status line (the cards that
+ * need the operator said in words, not a second badge), then its task bar
+ * with the count and name of every segment written under it. The whole tile
+ * is one link; nothing inside it is interactive.
+ */
+export function ProjectTile({ project }: { project: ProjectSummary }) {
+  const parts = barParts(project.counts);
   return (
     <Scope kind="project" brand={project.brand}>
-      <a
-        className="panel tile"
-        href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}
-        data-paused={project.paused ? "" : undefined}
-        aria-label={`${project.title}: ${project.paused ? "Paused" : STATUS_WORD[project.health]}${project.openCards ? `, ${project.openCards} ${project.openCards === 1 ? "card" : "cards"}` : ""}.${project.summary ? ` ${project.summary}` : ""}`}
-      >
+      <a className="panel tile" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })} data-paused={project.paused ? "" : undefined} aria-label={tileLabel(project)}>
         <div className="tile-head">
           <Mark brand={project.brand} size="lg" fallback={project.title} decorative />
           <div className="grow">
-            <div className="t-heading">{project.title}</div>
-            <StatusPair status={project.health} size="sm" word={project.paused ? "Paused" : undefined} />
+            <div className="t-heading tile-title">{project.title}</div>
+            <StatusPair status={project.health} size="sm" word={tileStatusWord(project)} />
           </div>
-          {project.openCards > 0 && (
-            <span className="count" data-tone={project.health === "attention" ? undefined : "quiet"} aria-hidden="true">
-              {project.openCards}
-            </span>
-          )}
         </div>
-        <TaskBar counts={project.counts} total={total} />
+        <TaskBar parts={parts} />
         {project.summary && <p className="t-small tile-summary">{project.summary}</p>}
       </a>
     </Scope>
   );
 }
 
-/** How much: one bar of task states, a segment per state, colour + order. */
-function TaskBar({ counts, total }: { counts: Record<TaskStatus, number>; total: number }) {
-  if (!total) return null;
-  const label = COUNT_ORDER.filter((k) => counts[k]).map((k) => `${counts[k]} ${STATUS_WORD[taskStatus(k)].toLowerCase()}`).join(", ");
+/**
+ * How much: one bar of task states, a segment per state (striped for
+ * waiting, solid for the rest), and under it each segment's count and name
+ * beside its status shape. The tile's own name already says the same.
+ */
+function TaskBar({ parts }: { parts: BarPart[] }) {
+  if (!parts.length)
+    return (
+      <p className="t-small taskbar-key" aria-hidden="true">
+        No tasks yet
+      </p>
+    );
   return (
-    <div className="taskbar" role="img" aria-label={label} title={label}>
-      {COUNT_ORDER.filter((k) => counts[k]).map((k) => (
-        <span key={k} className="taskbar-seg" data-status={taskStatus(k)} style={{ flexGrow: counts[k] }} />
-      ))}
+    <div className="taskbar-block" aria-hidden="true">
+      <div className="taskbar">
+        {parts.map((p) => (
+          <span key={p.state} className="taskbar-seg" data-status={p.look} style={{ flexGrow: p.count }} />
+        ))}
+      </div>
+      <ul className="t-small taskbar-key">
+        {parts.map((p) => (
+          <li key={p.state} data-status={p.look}>
+            <StatusGlyph status={p.look} size="sm" label={p.word} />
+            <span>
+              {p.count} {p.word}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * What the bars mean, for anyone who wants it said once: a disclosure beside
+ * the project list (never inside a tile, so no control nests in a link).
+ * Escape, a press outside or Close puts it away; Escape and Close return
+ * focus to the button.
+ */
+export function BarKey() {
+  const { open, setOpen, close, button, panel, id } = useMenu();
+  return (
+    <div className="bar-key">
+      <button ref={button} type="button" className="btn bar-key-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        What the bars mean
+      </button>
+      {open && (
+        <div ref={panel} id={id} className="panel bar-key-panel" role="region" aria-label="What the bars mean">
+          <p className="t-small" style={{ margin: 0 }}>
+            Each project's bar has one segment per task state; the longer the segment, the more tasks. The words under the bar give the counts.
+          </p>
+          <ul className="bar-key-list">
+            {TASK_ORDER.map((k) => (
+              <li key={k}>
+                <span className="taskbar-seg taskbar-swatch" data-status={taskStatus(k)} aria-hidden="true" />
+                <StatusGlyph status={taskStatus(k)} size="sm" label={TASK_WORD[k]} />
+                <span>
+                  <strong>{TASK_WORD[k][0].toUpperCase() + TASK_WORD[k].slice(1)}</strong>: {TASK_MEANING[k]}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn btn-quiet" onClick={() => close()}>
+            Close
+          </button>
+        </div>
+      )}
     </div>
   );
 }

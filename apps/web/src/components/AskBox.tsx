@@ -13,7 +13,10 @@
  * it went to) is announced politely; the question takes focus.
  */
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { About } from "../contract/operator.ts";
+import type { About, ConversationMessage } from "../contract/operator.ts";
+import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
+import { href } from "../client/router.ts";
+import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
 import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
@@ -58,13 +61,49 @@ export interface AskBoxProps {
   /** The id of the textarea, for an outside label. */
   id?: string;
   rows?: number;
+  /**
+   * The way back to where "Ask about this" was pressed, drawn beside the
+   * chip: a link of its own, apart from the chip's Remove context, so taking
+   * the item off never leaves the room and going back never drops the draft.
+   */
+  back?: { href: string; label: string; about: About; onReturn: () => void; onEarlier?: () => void } | null;
+  /** Keeps what is typed across leaving and coming back (this tab only), under this key. */
+  draftKey?: string;
 }
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2 }: AskBoxProps) {
+/** What "Return to …" calls the place it goes back to. */
+export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
+
+const DRAFTS = "arcadia:composer-draft:";
+function readDraft(key: string | undefined): string {
+  if (!key) return "";
+  try {
+    return window.sessionStorage.getItem(DRAFTS + key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function keepDraft(key: string | undefined, text: string): void {
+  if (!key) return;
+  try {
+    if (text) window.sessionStorage.setItem(DRAFTS + key, text);
+    else window.sessionStorage.removeItem(DRAFTS + key);
+  } catch {
+    // Storage refused (private mode, full): the draft lives only while the box does.
+  }
+}
+
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey }: AskBoxProps) {
   const { send, busy } = useTalk();
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
-  const [text, setText] = useState("");
+  const [text, setTextNow] = useState(() => readDraft(draftKey));
+  const setText = (next: string | ((t: string) => string)) =>
+    setTextNow((t) => {
+      const v = typeof next === "function" ? next(t) : next;
+      keepDraft(draftKey, v);
+      return v;
+    });
   const [tray, setTray] = useState<Tray[]>([]);
   const trayNow = useRef<Tray[]>([]);
   trayNow.current = tray;
@@ -75,12 +114,25 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const [dragging, setDragging] = useState(false);
   /** Where the last worked-out message went, said on screen. */
   const [went, setWent] = useState<string | null>(null);
+  /** The last message was only stored (no live coordinator): what to say, and its thread. */
+  const [saved, setSaved] = useState<{ words: string; href: string } | null>(null);
+  /** A send in flight: a second Enter or tap before the page redraws sends nothing. */
+  const inFlight = useRef(false);
   const own = useRef<HTMLTextAreaElement>(null);
   const area = field ?? own;
   const file = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
   const uid = useId();
   const hintId = `${uid}-hint`;
+  const toId = `${uid}-to`;
+  const reach = reachOf(status);
+  // Who gets it, before it is sent. The chip already names the recipient when it shows one; then only Rowan being away is added.
+  const chipNamesTo = !!(about && aboutLabel && to);
+  const toLine = chipNamesTo
+    ? reach === "stored"
+      ? `${name} isn't running here, so this is saved for later, not answered now.`
+      : null
+    : recipientWords({ kind: "coordinator", name, project: slug ? (projectTitle ?? slug) : null, reach });
   const questionId = `${uid}-q`;
 
   // Object URLs are released when a picture leaves the tray or the box goes.
@@ -152,25 +204,39 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     const keep = said;
     setText("");
     setAsking(null);
-    const ok = await send(to, words, { about: what ?? undefined, pictures: ready });
-    if (!ok) {
+    const sent = await send(to, words, { about: what ?? undefined, pictures: ready });
+    if (!sent) {
       setText(keep);
       return;
     }
     tray.forEach((p) => URL.revokeObjectURL(p.url));
     setTray([]);
+    if (sent.storedOnly) {
+      const words = storedOnlyWords(name, titleOf?.(to) ?? (to === slug ? projectTitle : undefined) ?? to);
+      setSaved({ words, href: threadHref(to, sent.said, what) });
+      setAnnounce(words);
+    }
     if (!slug) setWent(`Sent to ${titleOf?.(to) ?? to}${what?.kind === "step" ? `, about ${what.code}` : ""}.`);
     onSent?.(to);
   };
 
   /** `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard. */
   const submit = async (said = text) => {
-    if (!(said.trim() || ready.length > 0) || busy || uploading || routing) return;
+    if (!(said.trim() || ready.length > 0) || busy || uploading || routing || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await submitNow(said);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  const submitNow = async (said: string) => {
     // On a failure the message goes back in the field; anything typed meanwhile stays after it.
     const before = text;
     const restore = () => setText((t) => (t === before ? said : t.startsWith(before) ? `${said}${t.slice(before.length)}` : t));
     setProblem(null);
     setWent(null);
+    setSaved(null);
     if (slug) return deliver(slug, about ?? undefined, said);
     if (!status.route) {
       // Spoken words aren't in the field yet; put them there so nothing said is lost.
@@ -198,7 +264,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     }
   };
 
-  const pick = (c: AskChoice) => void deliver(c.slug, c.about);
+  const pick = (c: AskChoice) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaved(null);
+    void deliver(c.slug, c.about).finally(() => {
+      inFlight.current = false;
+    });
+  };
 
   // Push-to-talk: hold Talk, speak, let go, and the words are sent like typed ones.
   const voice = useVoice();
@@ -237,24 +310,55 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
       </p>
-      {about && aboutLabel && (
-        <span className="ask-about row-tight">
-          <span className="t-label">About</span>
-          <span className="ask-about-text">{aboutLabel}</span>
-          {to && (
-            <>
-              {" "}
-              <span className="t-label ask-about-to">To {to}</span>
-            </>
+      {((about && aboutLabel) || back) && (
+        <div className="ask-context">
+          {about && aboutLabel && (
+            <span className="ask-about row-tight">
+              <span className="t-label">About</span>
+              <span className="ask-about-text" title={aboutLabel}>
+                {aboutLabel}
+              </span>
+              {to && (
+                <>
+                  {" "}
+                  <span className="t-label ask-about-to">To {to}</span>
+                </>
+              )}
+              {onClearAbout && (
+                <button
+                  type="button"
+                  className="btn btn-quiet ask-x"
+                  onClick={() => {
+                    onClearAbout();
+                    // The field keeps focus and what is typed: only the item comes off.
+                    area.current?.focus();
+                  }}
+                  aria-label={`Remove context: ${aboutLabel}`}
+                  title="Remove context"
+                >
+                  <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+            </span>
           )}
-          {onClearAbout && (
-            <button type="button" className="btn btn-quiet ask-x" onClick={onClearAbout} aria-label={`Stop asking about ${aboutLabel}`}>
-              <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-            </button>
+          {back && (
+            <span className="ask-back row-tight">
+              <a className="btn btn-quiet ask-return" href={back.href} onClick={back.onReturn} aria-label={`Return to ${returnWord(back.about)}: ${back.label}`}>
+                <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>Return to {returnWord(back.about)}</span>
+              </a>
+              {back.onEarlier && (
+                <button type="button" className="btn btn-quiet ask-earlier" onClick={back.onEarlier}>
+                  Earlier about this
+                </button>
+              )}
+            </span>
           )}
-        </span>
+        </div>
       )}
 
       {asking && (
@@ -348,7 +452,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           rows={rows}
           value={text}
           placeholder={placeholder}
-          aria-describedby={canPicture ? hintId : undefined}
+          aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const files = picturesIn(e.clipboardData);
@@ -411,6 +515,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           </svg>
         </button>
       </form>
+      {toLine && (
+        <p id={toId} className="t-small ask-to" data-reach={reach} style={{ margin: 0 }}>
+          {toLine}
+        </p>
+      )}
+      {saved && (
+        <p className="t-small ask-saved" data-delivery="saved" style={{ margin: 0 }}>
+          {saved.words} <a href={saved.href}>Open the message</a>
+        </p>
+      )}
       {canPicture && (
         <p id={hintId} className="sr-only">
           Paste or drop a screenshot here, or use Add a picture. Up to {MAX_PICTURES}.
@@ -439,4 +553,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       )}
     </div>
   );
+}
+
+/** The thread a stored message sits in: its own, or the one its item files to. */
+function threadHref(slug: string, said: ConversationMessage | null, about: About | undefined): string {
+  const key = said?.thread?.key ?? (said?.about ? threadKey(said.about) : about ? threadKey(about) : GENERAL_KEY);
+  return href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: key } });
 }

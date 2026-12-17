@@ -23,12 +23,15 @@ export function ReceiptLine({ receipt, people, coordinator, className = "" }: { 
   );
 }
 
-/** Every operator message's receipt, by message id. The turn's own message counts before the refetched log carries it. */
-export function receiptsOf(messages: ConversationMessage[], tasks: LoopTask[], turn: (TurnLike & { said: ConversationMessage | null }) | null | undefined): Map<string, Receipt> {
+/**
+ * Every operator message's receipt, by message id. The turn's own message counts before the refetched log carries it.
+ * `coordinatorOff`: the host's status lookup answered "not live" (client/coordinator.ts `known`), never a guess.
+ */
+export function receiptsOf(messages: ConversationMessage[], tasks: LoopTask[], turn: (TurnLike & { said: ConversationMessage | null }) | null | undefined, coordinatorOff = false): Map<string, Receipt> {
   const all = turn?.said && !messages.some((m) => m.id === turn.said!.id) ? [...messages, turn.said] : messages;
   const out = new Map<string, Receipt>();
   for (const m of all) {
-    const r = receiptOf(m, { messages: all, tasks, turn });
+    const r = receiptOf(m, { messages: all, tasks, turn, coordinatorOff });
     if (r) out.set(m.id, r);
   }
   return out;

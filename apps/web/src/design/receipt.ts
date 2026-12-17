@@ -18,6 +18,10 @@
  *   one, not this. A system note (a failed turn, "the operator left") is not
  *   an answer.
  *
+ * When the host's status lookup says the coordinator isn't running, a message
+ * nothing has come of reads "Saved only: Rowan isn't running here" instead of
+ * Sent, so a stored message never looks delivered.
+ *
  * Pure, so each state is tested without a browser.
  */
 import type { ConversationMessage, LoopTask, PersonaId } from "../contract/operator.ts";
@@ -31,6 +35,11 @@ export interface Receipt {
   steps: ReceiptStep[];
   /** Who it was handed to, when it was. */
   worker: PersonaId | null;
+  /**
+   * The host's own status says the coordinator isn't running, and nothing has
+   * come of the message yet: it is only stored. Its Sent reads "Saved only".
+   */
+  storedOnly?: true;
 }
 
 /** The live turn, as client/talk.tsx holds it (only what a receipt reads). */
@@ -46,6 +55,11 @@ export interface ReceiptContext {
   messages: ConversationMessage[];
   tasks?: LoopTask[];
   turn?: TurnLike | null;
+  /**
+   * The host answered its coordinator status lookup with "not live". Unset
+   * (not yet known, or live) claims nothing; it never comes from a guess.
+   */
+  coordinatorOff?: boolean;
 }
 
 const keyOf = (m: ConversationMessage): ThreadKey => m.thread?.key ?? (m.about ? threadKey(m.about) : GENERAL_KEY);
@@ -91,14 +105,16 @@ export function receiptOf(message: ConversationMessage, ctx: ReceiptContext): Re
   if (seen) steps.push("seen");
   if (task) steps.push("handed");
   if (answered) steps.push("answered");
-  return { steps, worker: task?.persona ?? null };
+  const receipt: Receipt = { steps, worker: task?.persona ?? null };
+  if (ctx.coordinatorOff && steps.length === 1) receipt.storedOnly = true;
+  return receipt;
 }
 
 /** One step's words, the same on screen, in captions and in speech. */
 export function stepWords(step: ReceiptStep, receipt: Receipt, nameOf: (id: PersonaId) => string, coordinator: PersonaId): string {
   switch (step) {
     case "sent":
-      return "Sent";
+      return receipt.storedOnly ? `Saved only: ${nameOf(coordinator)} isn't running here` : "Sent";
     case "seen":
       return `Seen by ${nameOf(coordinator)}`;
     case "handed":
