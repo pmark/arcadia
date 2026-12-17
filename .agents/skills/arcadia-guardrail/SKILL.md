@@ -87,6 +87,15 @@ follow the PR procedure's review verification and round limits.
 
 ## Validate and converge
 
+- When repairing a PR in an authorized separate clone, `check:operator-scripts`
+  can mistake Arcadia's registered checkout for an adopter because the Git
+  common directories differ. For `UNSUPPORTED_PROJECT_ENTRY`, first confirm
+  the same origin and unchanged operator library. Compare the registered
+  checkout's check with the clone's. If this is the cause, use
+  `ARCADIA_OPERATOR_SCRIPT_PROJECT_LIBRARIES` for that `pnpm pre-pr` process:
+  map the slugs from `discoverProjectOperatorLibraries` to their repository
+  roots, changing only Arcadia's root to the clone. Verify the same projects
+  and counts are checked. Never turn discovery off to pass a check.
 - Run the narrowest deterministic check that covers the change first
   (a focused test file, not the whole suite), then the checks the task and
   governing procedures require; run the full suite only when the PR
