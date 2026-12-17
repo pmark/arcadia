@@ -7,6 +7,7 @@ import { readBoard, writeBoard } from "../src/loop/board.js";
 import { answersForTask } from "../src/loop/cards.js";
 import { addDeployStep } from "../src/loop/deployStep.js";
 import { syncOutsideRelease, type DeployHost } from "../src/loop/hostDeploy.js";
+import { launchTaskLocked } from "../src/loop/tick.js";
 
 const revision = "a".repeat(40);
 const install = "pnpm arcadia go-broker install";
@@ -59,10 +60,32 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
   const answer = (optionId = "allow") => api.answerCard(card().id, { optionId });
   const poll = () => api.pollWorkers(deps);
   const task = () => api.store.requireProject("arcadia").tasks.at(-1)!;
-  return { api, dir, launch, card, answer, poll, task, writes, reads, settings, launcher, deployApp };
+  return { api, dir, launch, card, answer, poll, task, writes, reads, settings, launcher, deployApp, deps };
 }
 
 describe("Focus Board shared-host deploys", () => {
+  it("does not consume a hand launch when automation tries a deploy task", async () => {
+    const h = setup();
+    const task = h.task();
+    h.api.store.updateProject("arcadia", (p) => { p.tasks.at(-1)!.boardCode = "DEPLOY-ABC"; });
+    await expect(launchTaskLocked({ ...h.deps, store: h.api.store }, "arcadia", task.id, "loop")).rejects.toThrow("wait for Launch");
+    expect(h.task().attempts).toHaveLength(0);
+    expect(h.task().status).toBe("ready");
+  });
+
+  it("ends missing supervision with the completed command receipts, without replaying them", async () => {
+    const h = setup();
+    await h.launch();
+    h.answer();
+    await h.poll();
+    h.api.store.updateProject("arcadia", (p) => { p.tasks.at(-1)!.attempts[0].hostDeploy!.checkingSince = "2000-01-01T00:00:00Z"; });
+    await h.api.pollWorkers({ ...h.deps, deployApp: undefined });
+    expect(h.task().attempts[0].summary).toContain("App verification timed out");
+    expect(h.task().attempts[0].summary).toContain("Installed protected broker");
+    expect(h.task().status).not.toBe("running");
+    expect(h.writes).toHaveLength(3);
+  });
+
   it("ships five merged changes once, across an app restart, even without worker permission cards", async () => {
     const h = setup();
     await h.launch();

@@ -28,6 +28,16 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; 
 }
 
 describe("restarting the app to run newly pulled code", () => {
+  it("queues a busy release and reports the idle build failure to that attempt", async () => {
+    const h = harness({ busy: true, buildOk: false });
+    expect(h.restart.restart("bbbbbbb", "first")).toBeNull();
+    expect(h.restart.pending()).toBe("bbbbbbb");
+    h.setBusy(false);
+    await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
+    expect(h.restart.restart("bbbbbbb", "first")).toContain("TS2322");
+    h.restart.stop();
+  });
+
   it("lets a new release retry the same revision after a transient build failure", async () => {
     const options = { buildOk: false };
     const h = harness(options);

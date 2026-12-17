@@ -101,6 +101,7 @@ export interface TaskAttempt {
     revision: string;
     workspace: string;
     phase: "waiting" | "executing" | "checking-app";
+    checkingSince?: string;
     output: string[];
   };
   id: string;

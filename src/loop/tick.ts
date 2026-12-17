@@ -872,6 +872,10 @@ async function startTask(
   }
   const attemptId = newId("att");
   const brief = briefFor(deps, project, plan, task, attemptId);
+  if (launchedBy !== "operator" && task.boardCode?.startsWith("DEPLOY-")) {
+    report.skipped = "Deployments wait for Launch on the Focus Board.";
+    return null;
+  }
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -899,17 +903,21 @@ async function startTask(
   try {
     const batch = sharedRelease(deps.store, project, task, deps.env);
     if (batch) {
-      if (launchedBy !== "operator") throw new Error("Launch this release from the Focus Board.");
       if (batch.app && !deps.deployApp?.owns(project.repoPath)) throw new Error("Launch this app release from the Focus Board served by its own checkout with ARCADIA_APP_SELF_RESTART=1.");
       const unlock = deps.store.acquireCheckoutLock();
       if (!unlock) throw new Error("The app is updating this checkout. Launch again after the update.");
+      let cardId: string | undefined;
       try {
         const release = await prepareRelease(deps.store, project, task, attemptId, batch, deps.deployHost ?? deployHost, at);
+        cardId = release.cardId;
         deps.store.updateProject(slug, (fresh) => {
           const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
           if (attempt?.id !== attemptId || attempt.endedAt) throw new Error("Deployment cancelled.");
           attempt.hostDeploy = release;
         }, at);
+      } catch (error) {
+        if (cardId) closeAskCard(deps.store, cardId, "Deployment cancelled before approval.", at);
+        throw error;
       } finally {
         unlock();
       }

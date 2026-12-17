@@ -80,6 +80,7 @@ export function sharedRelease(store: LoopStore, project: LoopProject, task: Loop
   const step = readBoard(store.stateDir)?.steps.find((item) => item.project === project.slug && item.code === task.boardCode && item.taskId === task.id);
   if (!step || step.group !== DEPLOY_GROUP || step.revisions?.length) return null;
   const changes = stepDeploys(step);
+  if (!changes.length || changes.some(({ ship }) => !ship.trim())) throw new Error("Deployment instructions are missing.");
   // Recognize whole instructions only. A deploy note is untrusted prose,
   // never a command line to execute or a reason to ignore an extra step.
   const parts = changes.flatMap(({ ship }) => ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((s) => s.trim()));
@@ -170,7 +171,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
   const save = (phase: Release["phase"]) => store.updateProject(project.slug, (fresh) => {
     const current = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
     if (current?.id !== attempt.id || current.endedAt) throw new Error("The deployment was cancelled.");
-    current.hostDeploy = { ...release, phase };
+    current.hostDeploy = { ...release, phase, ...(phase === "checking-app" ? { checkingSince: new Date().toISOString() } : {}) };
   }, at);
   try {
     const card = store.readCards().cards.find((item) => item.id === release.cardId);
@@ -190,11 +191,20 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     if (!batch || host.workspace() !== workspace || body(batch, revision, project.repoPath, workspace) !== card.body) throw new Error("Deployment changed. Launch again for a fresh Allow.");
     if (store.isKilled()) throw new Error("The loop's OFF switch is set.");
     if (release.phase === "executing") throw new Error("Interrupted during deployment. Check the host before retrying.");
+    // The approval deadline no longer applies once the host has changed.
+    // Bound missing supervision separately, allowing the full install and
+    // build timeouts plus an idle window. Keep all completed receipts.
+    if (release.phase === "checking-app" && app?.running !== revision &&
+        at.getTime() - Date.parse(release.checkingSince ?? attempt.startedAt) >= Math.max(deadline, 30 * 60_000)) {
+      throw new Error("App verification timed out after host changes. Check the running revision before approving any further deployment.");
+    }
     if (batch.app && app === null) throw new Error("This host needs ARCADIA_APP_SELF_RESTART=1 for an operator app release.");
     if (batch.app && !app) return null; // The app's own poll owns its supervised restart.
     if (batch.app && !app?.owns(project.repoPath)) throw new Error("This app does not supervise the registered checkout.");
     if (batch.app && app?.pending()) {
       if (app.pending() !== revision) throw new Error("A different app revision is already queued. Launch again after that update.");
+      const problem = app.restart(revision, attempt.id);
+      if (problem) throw new Error(problem);
       return null;
     }
     const run: Run = (cmd, ...args) => host.run(project.repoPath, workspace, cmd, args);

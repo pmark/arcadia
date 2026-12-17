@@ -238,12 +238,14 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
       // again here, or a later merge could replace what the card showed.
       if (due && due !== revision) return "Another app revision is already queued for restart.";
       if (release?.id === attemptId) return release.problem;
-      if (exiting || working || pressed || due || opts.busy()) return null;
+      if (exiting) return null;
       // The next poll collects this attempt's result. Never hold the loop
       // lock through install/build, or silently retry a failed build.
       release = { id: attemptId, problem: null };
+      if (working || due) return null;
       failure = null;
       due = revision;
+      if (pressed || opts.busy()) return null; // The idle timer owns this registered attempt.
       void attempt().catch((error: unknown) => {
         if (release?.id === attemptId) release.problem = String(error);
         if (due === revision) due = null;
