@@ -18,6 +18,7 @@ import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKno
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
@@ -283,7 +284,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
           project: projectTitle(deps, slug),
           workspace: worktreeFor(deps, workerId),
-          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId)
+          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+          repo: projectRepo(deps, slug)
         }, options));
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
@@ -356,6 +358,16 @@ function plainWords(make: () => PlainAsk): PlainAsk | undefined {
 function projectTitle(deps: TickDeps, slug: string): string | null {
   try {
     return deps.store.requireProject(slug).title || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The project's own GitHub repository (owner/name), from its checkout's origin, or null. */
+function projectRepo(deps: TickDeps, slug: string): string | null {
+  try {
+    const folder = deps.store.readProject(slug)?.repoPath;
+    return folder ? originRepo(folder) : null;
   } catch {
     return null;
   }

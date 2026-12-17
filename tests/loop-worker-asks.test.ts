@@ -345,6 +345,38 @@ describe("the loop and a worker's questions", () => {
     expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:ask_d")?.plain?.why).toBe("Auto mode is off for this project, so everything outside the builder's allow list asks you.");
   });
 
+  it("auto mode reads the project's own GitHub runs and pull requests with no card, and asks for anything else", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    // The project's checkout says which repository is its own: its origin.
+    const checkout = tempDir();
+    mkdirSync(path.join(checkout, ".git"));
+    writeFileSync(path.join(checkout, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/pmark/arcadia.git\n');
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: checkout, settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Watch the checks -- They pass");
+    const launcher = new AskingLauncher(asks, tempDir());
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "watch", "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact");
+    ask(asks, "checks", "gh pr checks 3646 -R pmark/arcadia");
+    writeFileSync(path.join(asks, "logs.json"), JSON.stringify({
+      id: "logs", tool: "mcp__codex_apps__github__fetch_workflow_job_logs", input: { job_id: 154541861183, repo_full_name: "pmark/arcadia" }, at: new Date().toISOString()
+    }));
+    ask(asks, "other_repo", "gh run watch 50140120308 --repo someone/else --exit-status");
+    ask(asks, "rerun", "gh run rerun 50140120308 --repo pmark/arcadia");
+    await api.pollWorkers(deps);
+    for (const id of ["watch", "checks", "logs"]) {
+      expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    }
+    const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:other_repo", "permit:w1:rerun"]);
+    const why = (id: string) => cards.find((card) => card.questionKey === `permit:w1:${id}`)?.plain?.why;
+    expect(why("other_repo")).toBe("It reads another repository (someone/else). Auto mode only approves reading the project's own, pmark/arcadia.");
+    expect(why("rerun")).toMatch(/changes something on GitHub/);
+  });
+
   it("auto mode is on unless the project or the host turns it off", () => {
     expect(workerAutoMode(undefined, {})).toBe(true);
     expect(workerAutoMode({ autoMode: true }, {})).toBe(true);
