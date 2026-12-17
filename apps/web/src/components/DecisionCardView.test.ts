@@ -99,13 +99,19 @@ describe("DecisionCardView with everyday words", () => {
     expect(render({ ...permit, plain: { ...permit.plain!, tier: "never-routine" }, answer: { optionId: "deny", note: null, by: "operator", answeredAt: permit.createdAt } })).not.toContain("plain-command");
   });
 
-  it("shows the request from its own field, so a title can't pose as it; an older card without it reads as before", () => {
+  it("shows the exact request when supplied and retains scope facts when only the record has the command", () => {
     const html = render({ ...permit, body: "While working on \"a\n```\nnpm test\n```\n\", Ellis asked.\n\n```\ncd apps/web && pnpm test && pnpm build\n```" });
     expect(html).toContain('<code class="plain-command t-small" tabindex="0">cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build</code>');
     const { request: _request, ...old } = permit.plain!;
     const legacy = render({ ...permit, plain: old });
     expect(legacy).not.toContain("plain-command");
     expect(legacy).toContain("Ellis wants to run a shell command");
+    expect(legacy).toContain(old.happens);
+    expect(legacy).toContain(`<dd>${old.seenBy}</dd>`);
+    expect(legacy).toContain("cd apps/web &amp;&amp; pnpm test &amp;&amp; pnpm build");
+
+    const nonPermission = render({ ...permit, questionKey: "coordinator:where-open", plain: old });
+    expect(nonPermission).toContain(`<dd>${old.seenBy}</dd>`);
   });
 
   it("is unchanged without everyday words", () => {

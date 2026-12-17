@@ -461,10 +461,9 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
 /** The scope and exact request come from the card, including where its effects may reach. */
 export function DecisionScope({ card }: { card: DecisionCard }) {
   const plain = card.plain;
-  if (!plain?.request) {
-    return card.questionKey.startsWith("permit:") && card.body ? <Markdown text={card.body} compact className="t-small" /> : null;
-  }
   const permit = card.questionKey.startsWith("permit:");
+  const legacyRequest = permit && !plain?.request && card.body ? <Markdown text={card.body} compact className="t-small" /> : null;
+  if (!plain) return legacyRequest;
   const rows: [string, string][] = [
     ...(plain.risk ? [["Risk", plain.risk] as [string, string]] : []),
     [permit ? "What happens and where" : "Happens", plain.happens],
@@ -495,9 +494,11 @@ export function DecisionScope({ card }: { card: DecisionCard }) {
           </div>
         )}
       </dl>
-      <code className="plain-command t-small" tabIndex={0}>
-        {plain.request}
-      </code>
+      {plain.request ? (
+        <code className="plain-command t-small" tabIndex={0}>
+          {plain.request}
+        </code>
+      ) : legacyRequest}
     </>
   );
 }
