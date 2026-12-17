@@ -22,9 +22,12 @@ up when you need it.
   game's folder, `game-settings.js` holds the emoji, speeds, colours and
   sounds, so it's the file to change together. Describe your idea in the box
   and Rowan's crew builds it from there (details in the Lab's README).
-- **Adding a Project (including a client's).** In the Operator app, press
-  Projects → **New project**: pick the folder, give it a name, a colour and a
-  mark, say what it's for, and press Make (details in
+- **Adding a Project (including a client's).** In the Operator app, open
+  Projects → **New project**. Browse folders on your Mac, choose **New folder**,
+  or use **Paste a folder path**. Give the project a name, a colour and a mark,
+  then say what it's for. Back and Forward keep your setup while you move
+  between steps. Use **Cancel** and confirm **Discard setup** to clear a draft.
+  Review the changes on step 5 and press **Make** to apply them (details in
   [New projects](docs/loop.md#new-projects)). Or ask your agent to add it. For an
   existing repository the agent uses `arcadia project import`, then
   `arcadia project metadata` to link the repository, then

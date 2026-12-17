@@ -2874,6 +2874,21 @@ main[data-labs] {
   margin-inline: auto;
   /* The last row (Next, Make) clears the companion's button in the corner. */
   padding-bottom: calc(var(--size-target-min) * 1.75);
+  overflow-wrap: anywhere;
+}
+.new-project-progress {
+  margin: 0;
+}
+.new-project .new-project-short-name,
+.new-project-discard {
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+}
+.new-project-discard {
+  max-width: min(28rem, 90vw);
+}
+.new-project .grow {
+  min-width: 0;
 }
 .new-project fieldset {
   border: 0;
