@@ -25,7 +25,7 @@ import { usageResetAt } from "./harness/limits.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
-import { notesDirOf } from "./notes.js";
+import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -179,6 +179,18 @@ export class CliWorkerLauncher implements WorkerLauncher {
       id = typeof resumes === "string" ? resumes : null;
     }
     return null;
+  }
+
+  shellStartsInWorktree(workerId: string): boolean {
+    if (!/^[A-Za-z0-9_-]+$/.test(workerId) || this.options.command) return false;
+    const dir = path.join(this.options.runsDir, workerId);
+    if (this.harnessOf(dir).id !== "claude") return false;
+    try {
+      const settings = JSON.parse(readFileSync(path.join(dir, "settings.json"), "utf8"));
+      return settings?.env?.[CLAUDE_FIXED_SHELL_DIRECTORY] === "1";
+    } catch {
+      return false;
+    }
   }
 
   canResume(resume: NonNullable<WorkerStartRequest["resume"]>): string | null {

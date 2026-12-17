@@ -198,7 +198,7 @@ describe("permit flags", () => {
 class AskingLauncher implements WorkerLauncher {
   readonly name = "asking";
   result: WorkerOutcome | null = null;
-  constructor(readonly asks: string) {}
+  constructor(readonly asks: string, readonly worktree: string | null = null) {}
   async start(_request: WorkerStartRequest): Promise<WorkerHandle> {
     return { id: "w1", sessionId: null };
   }
@@ -207,6 +207,12 @@ class AskingLauncher implements WorkerLauncher {
   }
   asksDir(): string | null {
     return this.asks;
+  }
+  worktreeOf(): string | null {
+    return this.worktree;
+  }
+  shellStartsInWorktree(): boolean {
+    return this.worktree !== null;
   }
 }
 
@@ -300,18 +306,25 @@ describe("the loop and a worker's questions", () => {
     const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
     api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
     const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
-    const launcher = new AskingLauncher(asks);
+    const worktree = tempDir();
+    writeFileSync(path.join(worktree, "fixture.txt"), "old\n");
+    const launcher = new AskingLauncher(asks, worktree);
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
     ask(asks, "ask_a", "pnpm test");
     ask(asks, "ask_b", "npx wrangler deploy");
     ask(asks, "ask_c", "python3 - <<'EOF'\nprint(1)\nEOF");
+    const sed = process.platform === "darwin" ? "sed -i '' -e" : "sed --in-place -e";
+    ask(asks, "search", "rg --files -g '!vendor/**'");
+    ask(asks, "edit", sed + " 's/old/new/g' fixture.txt");
+    ask(asks, "side_effect", sed + " 's/old/new/w output.txt' fixture.txt");
     await api.pollWorkers(deps);
-    expect(readAsks(asks).find((item) => item.id === "ask_a")?.answer).toMatchObject({ behavior: "allow", by: "auto" });
-    expect(readAsks(asks).find((item) => item.id === "ask_a")?.cardId).toBeNull();
+    for (const id of ["ask_a", "search", "edit"]) {
+      expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    }
     // Going live and anything Arcadia can't read still come to the operator.
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
-    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c"]);
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c", "permit:w1:side_effect"]);
     // Each card says how risky it is and why auto mode left it to the operator.
     for (const card of cards) {
       expect(card.plain?.risk, card.questionKey).toMatch(/^(Medium|High|Unknown): /);

@@ -5,8 +5,7 @@
  *
  * It is a deterministic table, matched on the ask's kind and, for a worker's
  * tool ask, on the programs and arguments it runs. No model is called. It
- * changes words, never authority: nothing here allows or answers anything, and
- * a card's options and answers are exactly what they were without it.
+ * gives the loop its routine tier for auto mode.
  *
  * Rules (pmark, 2026-12-12): going live, publishing or deploying always has
  * "Not yet" as its safe pick. Money, going live, deleting, passwords and
@@ -55,6 +54,8 @@ export interface PlainContext {
   project?: string | null;
   /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
   workspace?: string | null;
+  /** Whether Bash starts relative commands at the worktree root. */
+  shellStartsInWorktree?: boolean;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -132,10 +133,18 @@ function exactRequest(tool: string, input: Record<string, unknown>): string {
 
 function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
   const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
-  if (tool === "Bash") return bashRow(text("command"), context);
+  if (tool === "Bash") {
+    const directory = input.workdir ?? input.cwd;
+    if (directory !== undefined && (typeof directory !== "string" || !context.workspace)) return unknown();
+    return bashRow(text("command"), context, directory);
+  }
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
+  }
+  if (tool === "mcp__chrome_devtools__new_page") {
+    const port = loopbackPort(text("url"));
+    return port === null ? unknown() : loopbackRow(port, true);
   }
   if (tool === "WebSearch") {
     return {
@@ -209,6 +218,29 @@ function webRow(host: string): PlainAsk {
   };
 }
 
+function loopbackPort(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol) || !["127.0.0.1", "[::1]"].includes(url.hostname) || url.username || url.password) return null;
+    return url.port || (url.protocol === "http:" ? "80" : "443");
+  } catch {
+    return null;
+  }
+}
+
+function loopbackRow(port: string, browser: boolean): PlainAsk {
+  return {
+    sentence: browser ? "The builder wants to open a page served on this computer." : "The builder wants to read a web address served on this computer.",
+    happens: browser ? "It opens a browser tab and loads the requested page" : "It asks the local service for a response",
+    undo: browser ? "The tab can be closed" : "The request has already been sent once it runs",
+    cost: "Unknown until the service is identified",
+    seenBy: "The local service on port " + port,
+    tier: "never-routine",
+    safe: DONT_ALLOW,
+    why: "Auto mode can't verify which service owns this port or what it does when contacted."
+  };
+}
+
 function lookRow(context: PlainContext): PlainAsk {
   return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
 }
@@ -257,6 +289,7 @@ function keysRow(): PlainAsk {
  */
 type Kind =
   | "look"
+  | "edit"
   | "test"
   | "check"
   | "build"
@@ -278,10 +311,12 @@ type Kind =
   | "rules"
   | "unknown";
 
-const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "script", "outside", "keys", "rules", "unknown"];
+const GRAVITY: Kind[] = ["look", "test", "check", "build", "setup", "catchup", "save", "edit", "web", "files", "share", "add", "message", "live", "publish", "store", "delete", "script", "outside", "keys", "rules", "unknown"];
 
 interface Piece {
   kind: Kind;
+  /** This command passed its own routine argument and path checks. */
+  routine?: boolean;
   /** For "web": the site it reads. */
   host?: string;
   /** For "add": the building blocks it names. */
@@ -298,7 +333,7 @@ interface Piece {
   language?: string;
 }
 
-const ROUTINE_KINDS = new Set<Kind>(["look", "test", "check", "build", "setup", "catchup", "save"]);
+const ROUTINE_KINDS = new Set<Kind>(["look", "edit", "test", "check", "build", "setup", "catchup", "save"]);
 
 const PHRASE: Partial<Record<Kind, string>> = {
   catchup: "catch up with the latest changes",
@@ -306,6 +341,7 @@ const PHRASE: Partial<Record<Kind, string>> = {
   test: "test its work",
   build: "build its work",
   check: "check its work for mistakes",
+  edit: "replace text in its own copy",
   save: "save its work"
 };
 
@@ -315,6 +351,7 @@ const GO_LIVE: Kind[] = ["live", "publish", "store"];
 /** What a risky piece alongside going live adds to the card's "what happens". */
 const ALSO: Partial<Record<Kind, string>> = {
   message: "a message goes out",
+  edit: "files in its own copy change",
   delete: "files are deleted",
   outside: "files outside its job change",
   keys: "a password or key is used",
@@ -332,13 +369,30 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
   share: "its work is sent to the shared copy"
 };
 
-function bashRow(command: string, context: PlainContext): PlainAsk {
-  const { composed, ...row } = bashRowFor(command, context);
+function bashRow(command: string, context: PlainContext, directory?: string): PlainAsk {
   const read = readCommand(command);
-  const pieces = read?.pieces;
-  if (!read || !pieces || pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
-  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""], scripts: read.scripts };
-  const kinds = pieces.map((words) => classify(words, where).kind);
+  if (!read?.pieces?.length) return unknown();
+  const { pieces } = read;
+  const [program, ...args] = pieces[0];
+  if (pieces.length === 1 && program === "curl" && args.slice(0, -1).every((flag) => /^-[fsS]+$/.test(flag))) {
+    const port = loopbackPort(args.at(-1) ?? "");
+    if (port !== null) return loopbackRow(port, false);
+  }
+  const where: Where = {
+    root: context.workspace ? path.resolve(context.workspace) : null,
+    cwds: [""],
+    confirmedCwd: directory !== undefined || context.shellStartsInWorktree === true,
+    scripts: read.scripts
+  };
+  if (directory !== undefined) {
+    const reached = resolveAll(directory, where);
+    if (!reached) return unknown();
+    where.cwds = reached;
+  }
+  const classified = pieces.map((words) => classify(words, where));
+  const { composed, ...row } = bashRowFor(pieces, classified, context);
+  if (pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
+  const kinds = classified.map(({ kind }) => kind);
   // A script's row already names every piece beside it.
   if (kinds.some((kind) => GO_LIVE.includes(kind)) || composed) return row;
   const gravest = kinds.reduce((worst, kind) => (GRAVITY.indexOf(kind) > GRAVITY.indexOf(worst) ? kind : worst));
@@ -346,12 +400,7 @@ function bashRow(command: string, context: PlainContext): PlainAsk {
   return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
 }
 
-function bashRowFor(command: string, context: PlainContext): PlainAsk & { composed?: boolean } {
-  const read = readCommand(command);
-  const pieces = read?.pieces;
-  if (!read || !pieces || pieces.length === 0) return unknown();
-  const where: Where = { root: context.workspace ? path.resolve(context.workspace) : null, cwds: [""], scripts: read.scripts };
-  const classified = pieces.map((words) => classify(words, where));
+function bashRowFor(pieces: string[][], classified: Piece[], context: PlainContext): PlainAsk & { composed?: boolean } {
   const gravest = classified.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst));
   // Going live comes first: "Not yet" is its safe pick whatever else is chained to it.
   const live = classified.filter((piece) => GO_LIVE.includes(piece.kind));
@@ -361,7 +410,7 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk & { compos
     return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
   }
   // Only a piece that matches a routine template exactly may be allowed for the whole job.
-  const templated = pieces.every((words) => routineTemplate(words));
+  const templated = pieces.every((words, index) => classified[index].routine || routineTemplate(words));
   switch (gravest.kind) {
     case "unknown":
       return unknown();
@@ -429,8 +478,8 @@ function bashRowFor(command: string, context: PlainContext): PlainAsk & { compos
       // Reading a page alongside anything but looking around is more than one sentence can say plainly.
       const hosts = [...new Set(classified.flatMap((piece) => (piece.host ? [piece.host] : [])))];
       if (hosts.length !== 1 || classified.some((piece) => piece.kind !== "web" && piece.kind !== "look")) return unknown();
-      const others = pieces.filter((_, index) => classified[index].kind !== "web");
-      return others.every((words) => routineTemplate(words)) ? webRow(hosts[0]) : { ...webRow(hosts[0]), tier: "check", safe: DONT_ALLOW };
+      const routineReads = pieces.every((words, index) => classified[index].kind === "web" || classified[index].routine || routineTemplate(words));
+      return routineReads ? webRow(hosts[0]) : { ...webRow(hosts[0]), tier: "check", safe: DONT_ALLOW };
     }
     case "files":
       return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
@@ -471,6 +520,9 @@ function scriptRow(classified: Piece[], context: PlainContext): PlainAsk & { com
     } else if (piece.kind === "files") {
       words = "make, copy or move files";
       happens.push("files in its own copy move or appear");
+    } else if (piece.kind === "edit") {
+      words = PHRASE.edit!;
+      happens.push("files in its own copy change");
     } else if (PHRASE[piece.kind]) {
       words = PHRASE[piece.kind]!;
       if (piece.kind !== "look") happens.push(piece.kind === "save" ? "its work is saved" : piece.kind === "catchup" ? "it takes in the newest saved changes" : piece.kind === "setup" ? "it downloads what the project already lists" : "its checks run");
@@ -505,7 +557,8 @@ function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
   const merged = phrases.includes(PHRASE.test!) && phrases.includes(PHRASE.build!)
     ? phrases.filter((phrase) => phrase !== PHRASE.build).map((phrase) => (phrase === PHRASE.test ? "test and build its work" : phrase))
     : phrases;
-  const changes = doing.some((kind) => kind === "catchup" || kind === "save" || kind === "setup");
+  const edit = doing.includes("edit");
+  const changes = edit || doing.some((kind) => kind === "catchup" || kind === "save" || kind === "setup");
   const happens = doing.includes("catchup")
     ? "Its own copy takes in the newest saved changes"
     : doing.includes("save")
@@ -515,8 +568,8 @@ function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
         : "It runs its checks in its own copy";
   return {
     sentence: `The builder wants to ${joinWords(merged)}${on(context)}.`,
-    happens,
-    undo: changes ? "Yes" : "Nothing changes",
+    happens: edit ? `Text changes in its own copy${doing.length > 1 ? `. ${happens}` : ""}` : happens,
+    undo: edit ? "Yes, if the previous text was saved" : changes ? "Yes" : "Nothing changes",
     cost: "Free",
     seenBy: "Nobody",
     tier: "routine",
@@ -688,7 +741,7 @@ export function splitCommand(command: string): string[][] | null {
       quoted = true;
       continue;
     }
-    if (char === "$" || char === "`" || char === "\\" || char === "(" || char === ")" || char === "{" || char === "}") return null;
+    if (/[$`\\(){}*?[\]]/.test(char)) return null;
     if (char === "&" && next === "&") {
       endPiece();
       index += 1;
@@ -699,7 +752,8 @@ export function splitCommand(command: string): string[][] | null {
       index += 1;
       continue;
     }
-    if (char === ";" || char === "|" || char === "\n" || char === "\r") {
+    if (char === "\r") return null;
+    if (char === ";" || char === "|" || char === "\n") {
       endPiece();
       continue;
     }
@@ -710,14 +764,14 @@ export function splitCommand(command: string): string[][] | null {
       // there: ">&1foo" or ">/dev/nullfoo" writes a file. Any other redirect writes or reads a file.
       const rest = command.slice(index);
       const match = /^(>&[12]|>\s*\/dev\/null)(?=$|[\s;&|])/.exec(rest);
-      if (char === ">" && (word === "" || word === "2" || word === "1") && match) {
+      if (char === ">" && !quoted && (word === "" || word === "2" || word === "1") && match) {
         index += match[0].length - 1;
         word = "";
         continue;
       }
       return null;
     }
-    if (/\s/.test(char)) {
+    if (char === " " || char === "\t") {
       endWord();
       continue;
     }
@@ -798,6 +852,7 @@ const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "
 interface Where {
   root: string | null;
   cwds: string[];
+  confirmedCwd: boolean;
   /** Scripts readCommand lifted out of the command, by their placeholder's number. */
   scripts?: InlineScript[];
 }
@@ -849,10 +904,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     return { kind: "files" };
   }
+  if (name === "rg") return rgPiece(args, where);
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
   if (name === "find") return findPiece(args, where);
-  // Only "sed -n '10,40p' file": any other script can write files (w) or run programs (e).
-  if (name === "sed") return args.length >= 2 && args[0] === "-n" && /^\d+(,(\d+|\$))?p$/.test(args[1]) && args.slice(2).every((arg) => !arg.startsWith("-")) ? readPaths(args.slice(2), where) : { kind: "unknown" };
+  if (name === "sed") return sedPiece(args, where);
   if (name === "git") return gitPiece(args);
   if (name === "gh") return ghPiece(args);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
@@ -912,6 +967,108 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
     files = plain.slice(1);
   }
   return readPaths(files, where);
+}
+
+const RG_SWITCH = /^-[nFiSsHhilwvxoqcIN]{1,10}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/;
+const RG_NUMBER = /^(-[ABCm]|--(?:max-count|context|after-context|before-context|max-depth))$/;
+const RG_TYPE = /^(-[tT]|--type(?:-not)?)$/;
+const RG_GLOB = /^(-g|--i?glob)$/;
+
+/** Parse option values in order so none can take the place of a path check. */
+function rgPiece(args: string[], where: Where): Piece {
+  const positional: string[] = [];
+  let listing = false;
+  let explicitPattern = false;
+  let options = true;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (!options || !arg.startsWith("-") || arg === "-") {
+      positional.push(arg);
+      continue;
+    }
+    if (arg === "--files") {
+      listing = true;
+      continue;
+    }
+    if (RG_SWITCH.test(arg) || /^-[ABCm]\d{1,6}$/.test(arg)) continue;
+    const [flag, attached] = arg.split(/=(.*)/s);
+    const value = attached ?? args[++i];
+    if (value !== undefined) {
+      if (RG_NUMBER.test(flag) && DIGITS.test(value)) continue;
+      if (RG_TYPE.test(flag) && /^\w{1,20}$/.test(value)) continue;
+      // A positive glob can override ignore rules and expose ignored or hidden files.
+      if (RG_GLOB.test(flag) && /^![\w./*?-]{1,120}$/.test(value) && !value.startsWith("!/") && !value.split("/").includes("..")) continue;
+      if (flag === "-e" || flag === "--regexp") {
+        explicitPattern = true;
+        continue;
+      }
+    }
+    return lookPiece("rg", args, where);
+  }
+  if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
+  const files = listing || explicitPattern ? positional : positional.slice(1);
+  return routineRead(files.length ? files : ["."], where);
+}
+
+function routineRead(files: string[], where: Where): Piece {
+  const read = readPaths(files, where);
+  return read.kind === "look" && files.every((file) => routinePlaces(file, where)?.every((place) => !secretFile(place)))
+    ? { kind: "look", routine: true }
+    : read;
+}
+
+function sedPiece(args: string[], where: Where): Piece {
+  const [mode, ...rest] = args;
+  // -e keeps the expression from becoming another filename if GNU sed is on a Mac.
+  const bsdInPlace = mode === "-i" && rest[0] === "" && rest[1] === "-e";
+  const gnuInPlace = mode === "--in-place";
+  const expression = bsdInPlace ? rest.slice(1) : rest;
+  const [script, ...files] = expression[0] === "-e" ? expression.slice(1) : expression;
+  if (!script || files.length === 0) return { kind: "unknown" };
+  if (mode === "-n" && script.split(";").every((part) => SED_PRINT.test(part)) && files.every((file) => !file.startsWith("-"))) {
+    return routineRead(files, where);
+  }
+  if (!(bsdInPlace || gnuInPlace) || !/^s[/|#@:][^\\\r\n]*$/.test(script)) return { kind: "unknown" };
+  const [pattern, , flags, extra] = script.slice(2).split(script[1]);
+  // A basic-regexp wildcard can rewrite a whole file. Only literal text qualifies.
+  if (!pattern || !/[\p{L}\p{N}_]/u.test(pattern) || /[.[*^$]/.test(pattern)) return { kind: "unknown" };
+  if (extra !== undefined || flags === undefined || !/^(g|[1-9]\d{0,5})?$/.test(flags)) return { kind: "unknown" };
+  let checksBuild = false;
+  for (const file of files) {
+    const places = routinePlaces(file, where);
+    if (!places) return { kind: "unknown" };
+    if (places.some(secretFile)) return { kind: "keys" };
+    if (places.some((place) => rulesFile(place) || /^(docs\/plans\/|mission_log\.md$|\.agents\/)/i.test(place))) return { kind: "rules" };
+    if (!places.every((place) => existingRegularFile(path.join(where.root!, place)))) return { kind: "unknown" };
+    checksBuild ||= places.some(buildFile);
+  }
+  return { kind: "edit", routine: !checksBuild && (where.confirmedCwd || files.every((file) => path.isAbsolute(file))) };
+}
+
+const SED_PRINT = /^(?:\d+(?:,(?:\d+|\$))?|\/[^/\\\r\n]+\/(?:,\/[^/\\\r\n]+\/)?)p$/;
+
+function existingRegularFile(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Check both the supplied name and the real path relative to the worktree. */
+function routinePlaces(file: string, where: Where): string[] | null {
+  if (!where.root || file.startsWith("=") || !insideWord(path.isAbsolute(file) ? path.relative(where.root, file) : file)) return null;
+  const places = resolveAll(file, where);
+  if (!places) return null;
+  const root = realOrSelf(where.root);
+  const canonical = places.map((place) => realNearest(path.join(where.root!, place)));
+  if (canonical.some((place) => place === null)) return null;
+  const all = [...places, ...canonical.map((place) => path.relative(root, place!))];
+  return all.every((place) => !place || insideWord(place)) ? all : null;
 }
 
 /** Reading files: a secret is a key, anything outside its own copy is more than one sentence can say. */
@@ -1222,7 +1379,8 @@ function fetchPiece(program: string, args: string[]): Piece {
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
- *   ls|cat|head|tail|wc [allowed flags] [words]; grep|rg [allowed flags] <pattern> [words]
+ *   ls|cat|head|tail|wc [allowed flags] [words]; grep [allowed flags] <pattern> [words]
+ *   rg and sed use their own argument and path checks.
  */
 interface Template {
   /** Flags allowed as written, value included. */
@@ -1252,6 +1410,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
 };
 
 const READ_TEMPLATES: Record<string, Template> = {
+  true: { flags: /^$/, max: 0 },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
   head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
@@ -1260,11 +1419,6 @@ const READ_TEMPLATES: Record<string, Template> = {
   grep: {
     flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
-    pattern: true
-  },
-  rg: {
-    flags: /^-[nilwvHhoqxSsI]{1,10}$|^-[ABm]\d{1,4}$|^--(type|type-not)=\w{1,20}$|^--(max-count|context|after-context|before-context|max-depth)=\d{1,4}$|^--(line-number|no-line-number|no-heading|heading|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|invert-match|only-matching|files-with-matches|files-without-match|count|json|vimgrep|no-filename|with-filename|column|trim|sort=path)$/,
-    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS, "-t": /^\w{1,20}$/, "-T": /^\w{1,20}$/ },
     pattern: true
   }
 };
@@ -1282,7 +1436,7 @@ const TOOL_TEMPLATES: Record<string, Template> = {
 function insideWord(word: string): boolean {
   // Globs ("*", "?", "[") could match a secret file, and "rev:path" (git show HEAD:.env) reads one from history.
   if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\*?[:]/.test(word)) return false;
-  if (word.split("/").some((part) => part === ".." || part === ".git" || /^\.[*?[]/.test(part))) return false;
+  if (word.split("/").some((part) => part === ".." || part.toLowerCase() === ".git" || /^\.[*?[]/.test(part))) return false;
   return !secretFile(word);
 }
 

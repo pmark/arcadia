@@ -174,7 +174,7 @@ describe("plain-language asks", () => {
         expect(bash(command, wt).tier, command).toBe("routine");
       }
       // Readers outside the routine templates are only worth a look.
-      for (const command of ["sed -n '10,40p' src/a.ts", "find src -name '*.ts' -type f", "sort -k2 x"]) expect(bash(command, wt), command).toMatchObject({ tier: "check", safe: { optionId: "deny" } });
+      for (const command of ["find src -name '*.ts' -type f", "sort -k2 x"]) expect(bash(command, wt), command).toMatchObject({ tier: "check", safe: { optionId: "deny" } });
     });
 
     it("reads a script named for going live as going live, whatever else it says", () => {
@@ -404,7 +404,7 @@ describe("plain-language asks", () => {
   it("follow-up to PR #3468's review notes", () => {
     const wt = { project: "PPN", workspace: "/runs/w1/worktree" };
     for (const command of ["rg --files /etc", "rg --files ~/.ssh", "rg --files ../other"]) expect(bash(command, wt).tier, command).not.toBe("routine");
-    expect(bash("rg --files src", wt).tier).not.toBe("never-routine");
+    expect(bash("rg --files src", wt).tier).toBe("routine");
     for (const command of ["npx eslint --fix-type problem src", "npx ruff check --fix-only .", "npx biome check --apply-unsafe .", "npx ruff check --unsafe-fixes ."]) {
       expect(bash(command, wt).undo, command).not.toBe("Nothing changes");
     }
@@ -417,6 +417,58 @@ describe("plain-language asks", () => {
       expectPlainWords(card);
     }
     expect(bash("rm -rf dist", wt).happens).toBe("Files are deleted");
+  });
+
+  it("auto classifies bounded searches and text edits in the builder's own copy", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-edit-"));
+    try {
+      const tree = path.join(base, "tree");
+      fs.mkdirSync(path.join(tree, "src"), { recursive: true });
+      for (const file of ["src/main.ts", "src/two files.ts", "AGENTS.md", "package.json", ".env", ".git"]) fs.writeFileSync(path.join(tree, file), "old\n");
+      fs.writeFileSync(path.join(base, "outside.ts"), "old\n");
+      fs.symlinkSync(path.join(base, "outside.ts"), path.join(tree, "src/outside.ts"));
+      fs.symlinkSync(path.join(tree, ".env"), path.join(tree, "src/config.ts"));
+      fs.symlinkSync(path.join(tree, "src/main.ts"), path.join(tree, "src/alias.ts"));
+      const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true };
+      const edit = process.platform === "darwin" ? "sed -i '' -e" : "sed --in-place -e";
+      for (const command of [
+        "rg -nF -C 2 --regexp=old src || true", "rg --files -g '!vendor/**' src",
+        "rg -e old -t ts src | head -n 5", "sed -n '10,40p' src/main.ts",
+        "sed -n '75,184p;779,814p' src/main.ts", "sed -n '/^## Guide/,/^## Experiment/p' src/main.ts",
+        edit + " 's|old|new|g' src/main.ts 'src/two files.ts'", edit + " 's/old/new/' src/main.ts && git diff --stat"
+      ]) expect(bash(command, wt).tier, command).toBe("routine");
+      expect(bash(edit + " 's/old/new/' src/main.ts", wt)).toMatchObject({ happens: "Text changes in its own copy", undo: "Yes, if the previous text was saved" });
+      for (const command of [
+        "rg --files --follow src", "rg -nL old src", "rg -e old -- src/config.ts",
+        "rg --files -g '*.ts' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
+        "rg old*", "rg -F -e old ../outside.ts", "rg old src/outside.ts",
+        edit + " 's/old/new/e' src/main.ts", edit + " 's/old/new/w /tmp/x' src/main.ts",
+        edit + " 's/.*/gone/' src/main.ts", edit + " 's/^[a-z]*/gone/' src/main.ts",
+        edit + " 's/old/new/;d' src/main.ts", edit + " -f script.sed src/main.ts",
+        edit + " 's/old/new/' src/*.ts", edit + " 's/old/new/' src/outside.ts",
+        edit + " 's/old/new/' src/alias.ts", edit + " 's/old/new/' src/config.ts",
+        edit + " 's/old/new/' .git", edit + " 's/old/new/' AGENTS.md",
+        edit + " 's/old/new/' package.json", edit + " 's/old/new/' src/main.ts && rm src/main.ts"
+      ]) expect(bash(command, wt).tier, command).not.toBe("routine");
+      expect(plainForPermit("Bash", { command: edit + " 's/old/new/' main.ts", workdir: path.join(tree, "src") }, wt).tier).toBe("routine");
+      expect(bash(edit + " 's/old/new/' src/main.ts", { ...wt, shellStartsInWorktree: false }).tier).not.toBe("routine");
+      expect(plainForPermit("Bash", { command: "rg --files", workdir: base }, wt).tier).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("explains browser and curl requests to loopback without granting automatic approval", () => {
+    const url = "http://127.0.0.1:4317/?source=fixtures";
+    expect(plainForPermit("mcp__chrome_devtools__new_page", { url })).toMatchObject({
+      sentence: "The builder wants to open a page served on this computer.",
+      seenBy: "The local service on port 4317",
+      tier: "never-routine"
+    });
+    expect(bash("curl -sS http://127.0.0.1:4317")).toMatchObject({
+      sentence: "The builder wants to read a web address served on this computer.",
+      tier: "never-routine"
+    });
   });
 
   it("explains a short script and a removed link, with a risk and a reason (the Number Trek card)", () => {

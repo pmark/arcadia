@@ -733,6 +733,8 @@ export interface WorkerLauncher {
   asksDir?(handle: WorkerHandle): string | null;
   /** The worker's own copy (its worktree), or null: a write inside it isn't "outside its workspace" (plain.ts). */
   worktreeOf?(workerId: string): string | null;
+  /** Relative Bash edits can be verified when each command starts in the worker's worktree. */
+  shellStartsInWorktree?(workerId: string): boolean;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

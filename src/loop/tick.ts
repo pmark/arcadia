@@ -280,7 +280,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = PERSONAS[task.persona]?.name ?? "The worker";
         const options = askOptions(ask.tool, ask.input);
-        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, { project: projectTitle(deps, slug), workspace: worktreeFor(deps, workerId) }, options));
+        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
+          project: projectTitle(deps, slug),
+          workspace: worktreeFor(deps, workerId),
+          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId)
+        }, options));
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
         const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);

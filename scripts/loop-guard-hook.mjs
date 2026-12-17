@@ -171,6 +171,11 @@ function commandOf(input) {
   return typeof value === "string" ? normalizeSpaces(joinContinuations(value)) : "";
 }
 
+function quoteArgument(value) {
+  const word = String(value);
+  return /^[\w./:@%+=,-]+$/.test(word) ? word : "'" + word.replace(/'/g, "'\\''") + "'";
+}
+
 /** The shell drops a backslash-newline before running a line, so the guard reads the line the shell runs. */
 export function joinContinuations(line) {
   return line.replace(/\\\r?\n/g, "");
@@ -248,9 +253,13 @@ export async function guard(policy, hookInput) {
   if (!policy.asksDir) return denyOutput("This isn't on the worker's allow list and Arcadia can't ask the operator right now. Finish without it, or end with a needs-you outcome that explains what you need.");
   const tool = FILE_TOOLS[toolName] ?? toolName;
   const alwaysScopes = readAlways(policy.alwaysFile);
-  // The loop reads a Bash ask's `command` as a string (its card words, and auto mode's routine reading):
-  // a command sent as an argv array or under `cmd` is recorded as the line the guard judged.
-  const asked = tool === "Bash" && typeof input.command !== "string" ? { ...input, command: commandOf(input) } : input;
+  // Preserve argument boundaries, including empty arguments, for the loop's classifier.
+  let asked = input;
+  if (tool === "Bash") {
+    const command = input.command ?? input.cmd;
+    const workdir = input.workdir ?? input.cwd ?? hookInput.cwd;
+    asked = { ...input, workdir, command: Array.isArray(command) ? command.map(quoteArgument).join(" ") : command };
+  }
   const answer = await askOperator({
     asksDir: policy.asksDir,
     tool,

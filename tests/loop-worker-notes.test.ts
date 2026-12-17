@@ -89,17 +89,20 @@ describe("notes hook", () => {
     expect(existsSync(path.join(quiet, "notes"))).toBe(false);
   });
 
-  it("puts deploys on the ask list, with or without notes", () => {
+  it("keeps the shell directory fixed and deploys on the ask list, with or without notes", () => {
     const run = tempDir();
     expect(workerSettingsFlags(run, DEFAULT_WORKER_ASK, {}, "/usr/bin/node")).toEqual(["--settings", path.join(run, "settings.json")]);
-    const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { permissions: { ask: string[] }; hooks: Record<string, unknown> };
+    const settings = JSON.parse(readFileSync(path.join(run, "settings.json"), "utf8")) as { env: Record<string, string>; permissions: { ask: string[] }; hooks: Record<string, unknown> };
+    expect(settings.env).toEqual({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" });
     expect(settings.permissions.ask).toContain("Bash(*wrangler deploy*)");
     expect(Object.keys(settings.hooks)).toEqual(["PostToolUse", "Stop"]);
 
     const quiet = tempDir();
     workerSettingsFlags(quiet, DEFAULT_WORKER_ASK, { ARCADIA_WORKER_NOTES: "0" });
     const only = JSON.parse(readFileSync(path.join(quiet, "settings.json"), "utf8")) as Record<string, unknown>;
-    expect(Object.keys(only)).toEqual(["permissions", "hooks"]);
+    expect(Object.keys(only)).toEqual(["env", "permissions", "hooks"]);
+    expect(only.env).toEqual(settings.env);
+    expect(only.permissions).toEqual(settings.permissions);
     expect(Object.keys(only.hooks as Record<string, unknown>)).toEqual(["PostToolUse"]);
   });
 });
