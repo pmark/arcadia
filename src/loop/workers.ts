@@ -62,6 +62,8 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
   const report = parseWorkReport(record.report);
   const extra = {
     ...(Array.isArray(record.artifacts) && record.artifacts.length > 0 ? { artifacts: record.artifacts as unknown[] } : {}),
+    // Detect services' findings: checked entry by entry when they are merged, so one bad entry never loses the rest.
+    ...(Array.isArray(record.services) ? { services: record.services as unknown[] } : {}),
     // A malformed report is dropped, never the outcome it came with.
     ...(report ? { report } : {})
   };

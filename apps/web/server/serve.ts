@@ -78,6 +78,8 @@ export interface LaunchApiLike {
   startPlan?(slug: string, planId: string, deps: LaunchDeps | null): Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
   /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
   stopConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
+  /** Starts the project's Detect services worker; optional, so an older loop still launches the rest. */
+  detectServices?(slug: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
@@ -211,6 +213,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
       ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
       : undefined;
+  const detect =
+    opts.launch && launchApi && typeof launchApi.detectServices === "function" ? (slug: string) => launchApi.detectServices!(slug, opts.launch!) : undefined;
   // Start on a plan card is the operator's own press: with launching off it still approves.
   const planApi = opts.api as unknown as Partial<LaunchApiLike>;
   const startPlan = typeof planApi.startPlan === "function" ? (slug: string, planId: string) => planApi.startPlan!(slug, planId, opts.launch ?? null) : undefined;
@@ -228,7 +232,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           return inFlight;
         }
       : undefined;
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

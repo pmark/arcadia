@@ -18,7 +18,9 @@ import {
   PLACE_KINDS,
   PLACE_NAME_MAX,
   allLinks,
+  detectionStatus,
   guessKind,
+  unverified,
   hostOf,
   isLoopbackHost,
   macOnly,
@@ -30,7 +32,7 @@ import {
   type PlaceLink
 } from "../contract/places.ts";
 import { safeHref } from "../design/links.ts";
-import { useSource } from "../client/data.tsx";
+import { useSource, useWrite } from "../client/data.tsx";
 import { Confirm, RowForm, useRowSave, type Saved } from "../views/Settings.tsx";
 import { fieldDomId, settingsHref } from "../design/settingsRows.ts";
 import type { FullProject } from "../views/Project.tsx";
@@ -59,10 +61,14 @@ export function PlacesSection({ project }: { project: FullProject }) {
         <h2 id="places-title" className="t-heading library-title">
           Where it runs
         </h2>
-        <button type="button" className="btn btn-quiet" aria-expanded={editing} onClick={() => setEditing((e) => !e)}>
-          {editing ? "Done" : links.length ? "Edit" : "Add a link"}
-        </button>
+        <span className="row-tight">
+          <DetectButton project={project} />
+          <button type="button" className="btn btn-quiet" aria-expanded={editing} onClick={() => setEditing((e) => !e)}>
+            {editing ? "Done" : links.length ? "Edit" : "Add a link"}
+          </button>
+        </span>
       </div>
+      <DetectionLine project={project} />
       {saved && !editing && (
         <p className="t-small" role="status">
           Saved. {saved}
@@ -97,6 +103,64 @@ export function PlacesSection({ project }: { project: FullProject }) {
   );
 }
 
+/**
+ * Detect services: a deliberate press that starts one worker to read the
+ * repo and fill in each service's links. The loop's rails still decide; a
+ * refusal shows its words. Absent where the host's loop can't detect.
+ */
+export function DetectButton({ project }: { project: FullProject }) {
+  const source = useSource();
+  const { run, busy, error } = useWrite();
+  if (typeof source.detectServices !== "function") return null;
+  const running = detectionStatus(project.tasks, project.settings.placesDetection).state === "running";
+  return (
+    <>
+      <button type="button" className="btn btn-quiet" disabled={busy || running} aria-describedby="places-detect" onClick={() => void run((s) => s.detectServices!(project.slug))}>
+        {busy ? "Starting…" : running ? "Detecting…" : "Detect services"}
+      </button>
+      {error && (
+        <span className="t-small settings-problem" role="alert">
+          {error.message}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The run's progress, or the last run's summary with what is missing, not verified or conflicting spelled out. */
+export function DetectionLine({ project }: { project: FullProject }) {
+  const status = detectionStatus(project.tasks, project.settings.placesDetection);
+  if (status.state === "idle") return null;
+  if (status.state !== "done")
+    return (
+      <p id="places-detect" className="t-small" role="status" data-detect={status.state}>
+        {status.line}
+      </p>
+    );
+  const { summary } = status;
+  const lines = [
+    ...(summary.unverified.length ? [`Not verified: ${summary.unverified.join(", ")}.`] : []),
+    ...(summary.missing.length ? [`Missing: ${summary.missing.join(", ")}.`] : []),
+    ...summary.conflicts.map((c) => `Conflict: ${c}`),
+    ...summary.problems.map((p) => `Not used: ${p}`)
+  ];
+  return (
+    <div id="places-detect" className="stack" role="status" data-detect="done">
+      <p className="t-small">{status.line}</p>
+      {lines.length > 0 && (
+        <details>
+          <summary className="t-small">What needs a look ({lines.length})</summary>
+          <ul className="t-small">
+            {lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** One link: glyph, name and host. A loopback link opened from another device says where it opens instead. */
 export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: boolean }) {
   const mac = macOnly(link.url);
@@ -112,6 +176,7 @@ export function PlaceRow({ link, away }: { link: PlaceLink | FoundLink; away: bo
           {PLACE_KIND_WORD[link.kind]} · {hostOf(link.url)}
           {mac && away ? " · Opens on the Mac" : ""}
           {isFound(link) ? " · found by Arcadia" : ""}
+          {unverified(link) ? " · Not verified" : ""}
         </span>
       </span>
     </>

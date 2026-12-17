@@ -339,16 +339,69 @@ export interface LoopProjectSettings {
    * tools, at most LINKS_MAX, each address once. Unset: none.
    */
   links?: PlaceLink[];
+  /**
+   * What the last Detect services run found (src/loop/detectServices.ts):
+   * written by the loop when that worker finishes, never by updateSettings.
+   */
+  placesDetection?: PlacesDetection;
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
 export type PlaceKind = (typeof PLACE_KINDS)[number];
+/** The stable environments Detect services fills in, in order. Branch previews are not one of them. */
+export const PLACE_ENVS = ["development", "staging", "production"] as const;
+export type PlaceEnv = (typeof PLACE_ENVS)[number];
 export interface PlaceLink {
   kind: PlaceKind;
   /** The operator's name for it, like "Number Trek site". */
   name: string;
   /** An http(s) address. */
   url: string;
+  /** The service it belongs to ("marketing", "api"), when known. */
+  service?: string;
+  /** Its stable environment, when known. */
+  env?: PlaceEnv;
+  /**
+   * Set only on a link Detect services wrote. An operator's edit replaces the
+   * link without it, so a later detection leaves that edit alone.
+   */
+  detected?: PlaceDetected;
+  /** How to start a development service, from the repo (never run by saving it). */
+  launch?: DevLaunch;
+}
+export interface PlaceDetected {
+  at: string;
+  /** The address answered when the worker checked it. */
+  verified: boolean;
+  /** Where in the repo it came from and how it was checked, in one line. */
+  evidence: string;
+}
+export interface DevLaunch {
+  /** A package script command, like "pnpm --filter marketing dev". No shell operators. */
+  command: string;
+  /** Folder to run it in, relative to the project's folder ("." for its root). */
+  cwd: string;
+  /** The port it serves on, when the repo says. */
+  port: number | null;
+}
+/** One Detect services run, summarized for the room: each entry is "<service> · <Environment>". */
+export interface PlacesDetection {
+  at: string;
+  taskId: string;
+  /** Saved or updated now. */
+  configured: string[];
+  /** Already in the list as the operator wrote it; left as it was. */
+  kept: string[];
+  /** Saved, but the address didn't answer when checked. */
+  unverified: string[];
+  /** The repo configures no address for it. */
+  missing: string[];
+  /** The repo or the operator's list disagree; what was kept and what was not. */
+  conflicts: string[];
+  /** Branch and pull request previews seen and left out of the list. */
+  previews: number;
+  /** Entries the loop couldn't use, and why. */
+  problems: string[];
 }
 export const LINKS_MAX = 30;
 export const PLACE_NAME_MAX = 80;
@@ -601,6 +654,8 @@ export type WorkerOutcome = (
   artifacts?: unknown[];
   /** Set by the launcher: the folder the worker saved its pictures in. */
   artifactsDir?: string;
+  /** Detect services only: what the worker found, unchecked until the loop merges it (detectServices.ts). */
+  services?: unknown[];
 };
 
 export interface WorkerHandle {

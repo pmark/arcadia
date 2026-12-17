@@ -12,11 +12,39 @@
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
 export type PlaceKind = (typeof PLACE_KINDS)[number];
 
+/** Mirrors src/loop/types.ts PLACE_ENVS: the stable environments Detect services fills in. */
+export const PLACE_ENVS = ["development", "staging", "production"] as const;
+export type PlaceEnv = (typeof PLACE_ENVS)[number];
+export const PLACE_ENV_WORD: Record<PlaceEnv, string> = { development: "Development", staging: "Staging", production: "Production" };
+
 export interface PlaceLink {
   kind: PlaceKind;
   name: string;
   url: string;
+  /** The service it belongs to, when known (Detect services sets it). */
+  service?: string;
+  env?: PlaceEnv;
+  /** Only on a link Detect services wrote; an operator's edit drops it, which makes the link theirs. */
+  detected?: { at: string; verified: boolean; evidence: string };
+  /** How a development service starts, from the repo. Saving it runs nothing. */
+  launch?: { command: string; cwd: string; port: number | null };
 }
+
+/** Mirrors src/loop/types.ts PlacesDetection: the last Detect services run, each entry "<service> · <Environment>". */
+export interface PlacesDetection {
+  at: string;
+  taskId: string;
+  configured: string[];
+  kept: string[];
+  unverified: string[];
+  missing: string[];
+  conflicts: string[];
+  previews: number;
+  problems: string[];
+}
+
+/** Mirrors src/loop/detectServices.ts DETECT_SOURCE_ID: the Detect services task's source id. */
+export const DETECT_SOURCE_ID = "places:detect";
 
 /** A link Arcadia found itself. */
 export type FoundLink = PlaceLink & { found: true };
@@ -109,9 +137,47 @@ export function checkPlaceLinks(value: unknown): PlaceLink[] {
     const address = placeUrl(url);
     if (seen.has(address)) throw new Error(`${address} is listed twice.`);
     seen.add(address);
-    return { kind: kind as PlaceKind, name: tidy, url: address };
+    return { kind: kind as PlaceKind, name: tidy, url: address, ...placeExtras(raw as Record<string, unknown>, index) };
   });
 }
+
+/**
+ * A link's service, environment, detection mark and launch setting, kept
+ * through every save so removing or adding one link never strips the others'.
+ * The same checks as src/loop/places.ts placeExtras.
+ */
+function placeExtras(raw: Record<string, unknown>, index: number): Pick<PlaceLink, "service" | "env" | "detected" | "launch"> {
+  const out: Pick<PlaceLink, "service" | "env" | "detected" | "launch"> = {};
+  const bad = (what: string) => new Error(`Link ${index + 1}: ${what}`);
+  if (raw.service !== undefined) {
+    const service = typeof raw.service === "string" ? raw.service.replace(/\s+/g, " ").trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(service)) throw bad("A service name is 1 to 40 letters, digits, spaces, dots, dashes or underscores.");
+    out.service = service;
+  }
+  if (raw.env !== undefined) {
+    if (typeof raw.env !== "string" || !(PLACE_ENVS as readonly string[]).includes(raw.env)) throw bad(`its environment must be one of ${PLACE_ENVS.join(", ")}.`);
+    out.env = raw.env as PlaceEnv;
+  }
+  if (raw.detected !== undefined) {
+    const mark = raw.detected as Record<string, unknown> | null;
+    if (!mark || typeof mark !== "object" || typeof mark.at !== "string" || Number.isNaN(Date.parse(mark.at)) || typeof mark.verified !== "boolean") throw bad("its detection mark needs at and verified.");
+    out.detected = { at: mark.at, verified: mark.verified, evidence: typeof mark.evidence === "string" ? mark.evidence.replace(/\s+/g, " ").trim().slice(0, 300) : "" };
+  }
+  if (raw.launch !== undefined) {
+    const launch = raw.launch as Record<string, unknown> | null;
+    const command = typeof launch?.command === "string" ? launch.command.replace(/\s+/g, " ").trim() : "";
+    const cwd = launch?.cwd === undefined || launch?.cwd === null || launch?.cwd === "" ? "." : launch.cwd;
+    const port = launch?.port;
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _.,/:=@+%-]{0,199}$/.test(command)) throw bad("A launch command is one package script command, like “pnpm --filter web dev”, with no shell operators.");
+    if (typeof cwd !== "string" || !/^(\.|[A-Za-z0-9_][A-Za-z0-9._/-]{0,199})$/.test(cwd) || cwd.split("/").includes("..")) throw bad("A launch folder is relative to the project's folder, like “apps/web”.");
+    if (port !== undefined && port !== null && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535)) throw bad("A launch port is a whole number from 1 to 65535.");
+    out.launch = { command, cwd: cwd.replace(/\/+$/, "") || ".", port: typeof port === "number" ? port : null };
+  }
+  return out;
+}
+
+/** Whether a link was found by Detect services and its address didn't answer when checked. */
+export const unverified = (link: PlaceLink): boolean => link.detected?.verified === false;
 
 /** Found links first within each kind, then the operator's in their order; an operator link with a found address replaces it. */
 export function allLinks(own: readonly PlaceLink[] | undefined, found: readonly FoundLink[] | undefined): (PlaceLink | FoundLink)[] {
@@ -124,5 +190,32 @@ export function allLinks(own: readonly PlaceLink[] | undefined, found: readonly 
 /** The row's whole accessible name: "Number Trek site, live, numbertrek.com, opens in a new tab." */
 export function placeLabel(link: PlaceLink, away: boolean): string {
   const where = macOnly(link.url) && away ? "opens only on the Mac" : "opens in a new tab";
-  return `${link.name}, ${PLACE_KIND_WORD[link.kind].toLowerCase()}, ${hostOf(link.url)}, ${where}.`;
+  return `${link.name}, ${PLACE_KIND_WORD[link.kind].toLowerCase()}, ${hostOf(link.url)}${unverified(link) ? ", not verified" : ""}, ${where}.`;
+}
+
+/** Where the project's Detect services run stands, for the line under Where it runs. */
+export type DetectionStatus =
+  | { state: "idle" }
+  | { state: "running"; line: string }
+  | { state: "waiting"; line: string }
+  | { state: "stopped"; line: string }
+  | { state: "done"; line: string; summary: PlacesDetection };
+
+/** The latest Detect services task and the last saved summary, in one plain line. */
+export function detectionStatus(tasks: readonly { sourceId?: string | null; status: string; id: string }[], detection: PlacesDetection | undefined): DetectionStatus {
+  const task = [...tasks].reverse().find((t) => t.sourceId === DETECT_SOURCE_ID);
+  if (task && (task.status === "running" || task.status === "ready"))
+    return { state: "running", line: "Detecting services: a worker is reading the repo and checking each address. Your links stay as they are until it finishes." };
+  if (task?.status === "needs-you") return { state: "waiting", line: "Detect services stopped and needs you: answer its card. Nothing was changed." };
+  if (task?.status === "skipped" && detection?.taskId !== task.id) return { state: "stopped", line: "Detect services was stopped. Nothing was changed." };
+  if (!detection) return { state: "idle" };
+  const counts = [
+    `${detection.configured.length} configured`,
+    ...(detection.kept.length ? [`${detection.kept.length} of yours kept`] : []),
+    ...(detection.unverified.length ? [`${detection.unverified.length} not verified`] : []),
+    `${detection.missing.length} missing`,
+    ...(detection.conflicts.length ? [`${detection.conflicts.length} conflicting`] : []),
+    ...(detection.previews ? [`${detection.previews} branch ${detection.previews === 1 ? "preview" : "previews"} left out`] : [])
+  ];
+  return { state: "done", line: `Detected: ${counts.join(", ")}.`, summary: detection };
 }

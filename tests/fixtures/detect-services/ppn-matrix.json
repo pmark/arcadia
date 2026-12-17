@@ -1,0 +1,16 @@
+{
+  "about": "Private Practice Now's service and environment matrix as its repo reads at PPN commit 1cd1a226 (apps/*/wrangler.jsonc, apps/*/astro.config.mjs, apps/*/package.json scripts, docs/deployment.md), in the shape a Detect services worker reports. The two public stable addresses answered 200 on 2026-12-16. Local dev addresses are loopback; the Tailnet address the phone opens is out of this file on purpose.",
+  "services": [
+    { "service": "marketing", "environment": "preview", "url": "https://codex-ppn-pushover-phone.ppn-marketing.pages.dev", "verified": true, "evidence": "branch preview named in apps/intake/wrangler.jsonc env.staging vars" },
+    { "service": "marketing", "environment": "staging", "url": "https://main.ppn-marketing.pages.dev", "verified": true, "evidence": "docs/deployment.md Marketing staging: Pages preview branch main; 200" },
+    { "service": "marketing", "environment": "production", "url": "https://privatepracticenow.com", "verified": true, "evidence": "docs/deployment.md production branch production-release; apps/intake/wrangler.jsonc PRACTICE_FACTS_PUBLIC_ORIGIN; 200" },
+    { "service": "marketing", "environment": "development", "url": "http://127.0.0.1:4325", "verified": false, "evidence": "apps/marketing/astro.config.mjs server.port 4325; not running", "launch": { "command": "pnpm --filter marketing dev", "cwd": ".", "port": 4325 } },
+    { "service": "marketing", "environment": "preview", "url": "https://3f2a9c1b.ppn-marketing.pages.dev", "verified": true, "evidence": "an immutable deployment address from a staging receipt" },
+    { "service": "intake", "environment": "development", "url": "http://127.0.0.1:4326", "verified": false, "evidence": "apps/intake/astro.config.mjs server 127.0.0.1:4326; not running", "launch": { "command": "pnpm --filter intake dev", "cwd": ".", "port": 4326 } },
+    { "service": "intake", "environment": "staging", "url": null, "evidence": "apps/intake/wrangler.jsonc env.staging has workers_dev false and no route" },
+    { "service": "intake", "environment": "production", "url": null, "evidence": "apps/intake/wrangler.jsonc production has no route or custom domain" },
+    { "service": "client-sites", "environment": "development", "url": "http://127.0.0.1:4329", "verified": false, "evidence": "apps/client-site-host/package.json dev: wrangler dev --port 4329; not running", "launch": { "command": "pnpm --filter client-site-host dev", "cwd": ".", "port": 4329 } },
+    { "service": "client-sites", "environment": "staging", "url": null, "evidence": "apps/client-site-host/wrangler.jsonc env.staging serves per-client hosts, no single stable address" },
+    { "service": "client-sites", "environment": "production", "url": null, "evidence": "apps/client-site-host/wrangler.jsonc workers_dev false; per-client routes only" }
+  ]
+}

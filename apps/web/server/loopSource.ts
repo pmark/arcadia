@@ -170,6 +170,8 @@ export type ConversationStarter = (slug: string, input: ConversationTaskInput) =
 export type ConversationRestarter = (slug: string, taskId: string) => Promise<{ task: { id: string } }>;
 /** Stops a conversation task's worker and sets it aside (LoopApi.stopConversationTask with the host's launcher). */
 export type TaskStopper = (slug: string, taskId: string) => Promise<unknown>;
+/** Starts the project's Detect services worker (LoopApi.detectServices with the host's launcher). */
+export type ServicesDetector = (slug: string) => Promise<{ task: { id: string } }>;
 
 export interface LoopSourceOptions {
   /** Where project conversations are kept: <dir>/<slug>.jsonl. */
@@ -186,6 +188,8 @@ export interface LoopSourceOptions {
   start?: ConversationStarter;
   stop?: TaskStopper;
   restart?: ConversationRestarter;
+  /** Present only when launching is on, on a loop that has it: Detect services in Where it runs. */
+  detect?: ServicesDetector;
   /** The plan card's Start. Absent (an older loop): Start only approves. */
   startPlan?: PlanStarter;
   /** What the board says when launch is absent. */
@@ -778,6 +782,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }
       const task = project(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", "The task started, but it's no longer in the project.");
+      return task;
+    },
+
+    detectServices: async (slug) => {
+      if (!opts.detect) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      project(slug);
+      let started: { task: { id: string } };
+      try {
+        started = await opts.detect(slug);
+      } catch (error) {
+        if (error instanceof OperatorError) throw error;
+        // A rail, a cap or a detection already running: the operator reads the loop's words.
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      const task = project(slug).tasks.find((t) => t.id === started.task.id);
+      if (!task) throw new OperatorError("not_found", "Detect services started, but its task is no longer in the project.");
       return task;
     },
 

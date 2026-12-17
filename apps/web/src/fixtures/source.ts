@@ -4,7 +4,7 @@
  * (answering a card resolves the task's open card), and no further.
  */
 import { activeTasks } from "../design/activeTasks.ts";
-import { checkPlaceLinks } from "../contract/places.ts";
+import { checkPlaceLinks, DETECT_SOURCE_ID, type PlaceLink } from "../contract/places.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
@@ -141,6 +141,21 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         task.status = "done";
         last.endedAt = now();
         last.outcome = "done";
+        if (task.sourceId === DETECT_SOURCE_ID) {
+          // A pretend Detect services run: one verified production site, one dev server not running, staging missing.
+          const at = now();
+          const own = (p.settings.links ?? []).filter((l) => !l.detected);
+          const next: PlaceLink[] = [
+            ...own,
+            { kind: "live", name: "Web · Production", url: "https://example.com/", service: "web", env: "production", detected: { at, verified: true, evidence: "wrangler.jsonc routes; 200" } },
+            { kind: "dev", name: "Web · Development", url: "http://127.0.0.1:4321/", service: "web", env: "development", detected: { at, verified: false, evidence: "astro.config.mjs port; not running" }, launch: { command: "pnpm --filter web dev", cwd: ".", port: 4321 } }
+          ];
+          p.settings.links = next.filter((l, i, all) => all.findIndex((o) => o.url === l.url) === i);
+          p.settings.placesDetection = { at, taskId: task.id, configured: ["web · Production", "web · Development"], kept: [], unverified: ["web · Development"], missing: ["web · Staging"], conflicts: [], previews: 2, problems: [] };
+          last.summary = "Detected in the fixture: web's production site and dev server; no staging.";
+          last.links = [];
+          continue;
+        }
         last.summary = "Done in the fixture: a pretend PR is open for you to read.";
         last.links = ["https://github.com/example/fixture/pull/1"];
       }
@@ -930,6 +945,40 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (task.status === "running" && attempt && !attempt.endedAt) Object.assign(attempt, { endedAt: now(), outcome: "failed", summary: "Cancelled by the operator." });
       task.status = "skipped";
       task.openCardId = null;
+      return wait(task);
+    },
+    detectServices: async (slug) => {
+      settleWorkers();
+      const p = get(slug);
+      if (p.settings.paused) throw new OperatorError("conflict", `${p.title} is paused.`);
+      const existing = p.tasks.find((t) => t.sourceId === DETECT_SOURCE_ID);
+      if (existing?.status === "running") throw new OperatorError("conflict", "Detect services is already running in this project.");
+      let plan = p.plans.find((pl) => pl.source?.kind === "conversation");
+      if (!plan) {
+        plan = { id: id("talk"), moduleId: null, title: "From the conversation", outcome: `Work the operator asked for in ${p.title}'s conversation.`, status: "paused", proposalId: null, priority: 0, approvedAt: null, source: { kind: "conversation" } };
+        p.plans.push(plan);
+      }
+      const attempt = { id: id("att"), persona: "quinn" as const, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() };
+      if (existing) {
+        existing.status = "running";
+        existing.attempts.push(attempt);
+        return wait(existing);
+      }
+      const task: LoopTask = {
+        id: taskId(),
+        planId: plan.id,
+        title: "Detect services for Where it runs",
+        acceptance: ["Report each service's stable Development, Staging and Production address, checked, and how its dev server starts."],
+        persona: "quinn",
+        status: "running",
+        dependsOn: [],
+        order: p.tasks.filter((t) => t.planId === plan.id).length + 1,
+        attempts: [attempt],
+        openCardId: null,
+        ask: "Detect services (pressed in Where it runs).",
+        sourceId: DETECT_SOURCE_ID
+      };
+      p.tasks.push(task);
       return wait(task);
     },
     restartTask: async (slug, taskId) => {

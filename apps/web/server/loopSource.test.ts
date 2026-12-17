@@ -400,6 +400,37 @@ describe("work from the conversation", () => {
   });
 });
 
+describe("Detect services on the loop host", () => {
+  it("starts the project's detect worker over HTTP, passes the loop's refusals through, and says when the host can't", async () => {
+    const loop = fakeLoop(mkdtempSync(join(tmpdir(), "repo-")));
+    const taskId = loop.projects[0].tasks[0].id;
+    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    await expect(off.detectServices!("ppn")).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/ARCADIA_BOARD_LAUNCH=1/) });
+    let refuse: string | null = null;
+    const pressed: string[] = [];
+    const source = createLoopSource(loop, {
+      conversationsDir: mkdtempSync(join(tmpdir(), "conv-")),
+      detect: async (slug) => {
+        if (refuse) throw new Error(refuse);
+        pressed.push(slug);
+        return { task: { id: taskId } };
+      }
+    });
+    const server = createServer((req, res) => void createOperatorHandler(source)(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const phone = createHttpSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      expect((await phone.detectServices!("ppn")).id).toBe(taskId);
+      expect(pressed).toEqual(["ppn"]);
+      refuse = "Detect services is already running in this project.";
+      await expect(phone.detectServices!("ppn")).rejects.toMatchObject({ message: refuse });
+      await expect(phone.detectServices!("nope")).rejects.toMatchObject({ code: "not_found" });
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe("threads on the loop host", () => {
   let repo: string;
   let dir: string;

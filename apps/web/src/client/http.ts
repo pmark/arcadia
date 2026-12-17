@@ -95,6 +95,7 @@ export function createHttpSource(base = ""): OperatorSource {
     stopTask: (slug, id) => call("stopTask", { slug, id }),
     raiseCard: (slug, input) => call("raiseCard", { slug }, {}, input),
     restartTask: (slug, id) => call("restartTask", { slug, id }),
+    detectServices: (slug) => call("detectServices", { slug }),
     resumeTask: (slug, id, message) => call("resumeTask", { slug, id }, {}, { message }),
     changeTaskNote: (slug, id, note, text) => call("changeTaskNote", { slug, id, note }, {}, { text }),
     folders: (path) => call("folders", {}, { path }),
