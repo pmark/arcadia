@@ -334,3 +334,4 @@ The one loop change (slice 3) raises a card; answering it is the approval, as th
 - Whether "Start something" should also add a single task ("just fix the typo") instead of a plan. Today it always asks for a plan; the planner may make it one step.
 - Whether the operator wants "Tell me" to include what's running now, not only what finished.
 - How long "Since you last looked" waits before it resets on a device left open.
+- The operator expects at least 80% of use to happen in Zen, through a full-screen, voice-first composer with local, offline speech (2026-12-17). Captured in [composer.md](composer.md); not planned yet.
