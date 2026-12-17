@@ -1557,6 +1557,42 @@ describe("Agent Ask settlement", () => {
     expect(discoverDocs(repo).errors.filter((error) => error.relativePath === "docs/plans/deliver-release-readiness.md")).toEqual([]);
   });
 
+  it("creates and replays the first inactive draft without changing Project or queue", () => {
+    const { workspace, repo } = fixture();
+    const projectPath = path.join(repo, "PROJECT.md");
+    const before = readFileSync(projectPath, "utf8").replace("active_plan: demo-plan", "").replace("current_action: existing", "");
+    writeFileSync(projectPath, before);
+    rmSync(path.join(repo, "docs/plans/demo-plan.md"));
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-qm", "Remove initial pointer and Plan"], { cwd: repo });
+    const proposal = runAgentAskPreviewCommand({ workspace, request: draftPlanAsk("first-draft") });
+    const args = { workspace, proposal: proposal.data.proposal.id, requestId: "settle-first-draft", disposition: "accepted" as const, responsibility: "agent" as const, revision: 1 };
+    const preview = runAgentAskSettleCommand(args);
+    const applied = runAgentAskSettleCommand({ ...args, preview: preview.data.receipt.previewFingerprint, apply: true });
+    const replay = runAgentAskSettleCommand({ ...args, preview: preview.data.receipt.previewFingerprint, apply: true });
+    expect(replay.data.receipt).toMatchObject({ previewFingerprint: applied.data.receipt.previewFingerprint });
+    expect(readFileSync(projectPath, "utf8")).toBe(before);
+    const plan = discoverDocs(repo).docs.find((doc): doc is PlanDoc => doc.type === "plan" && doc.slug === "deliver-release-readiness");
+    expect(plan?.status).toBe("draft");
+    expect(plan?.actions.find((action) => action.id === "publish-release-guide")?.dependsOn).toEqual(["build-release-proof"]);
+    withDatabase(workspace, (db) => expect(loadActionOrder(db).revision).toBe(1));
+  });
+
+  it.each(["stale plan", "orphan action", "invalid dependency", "activation"]) ("refuses first draft with %s", (scenario) => {
+    const { workspace, repo } = fixture();
+    const projectPath = path.join(repo, "PROJECT.md");
+    let project = readFileSync(projectPath, "utf8").replace("active_plan: demo-plan", scenario === "stale plan" ? "active_plan: missing-plan" : "");
+    if (scenario !== "orphan action") project = project.replace("current_action: existing", "");
+    writeFileSync(projectPath, project);
+    rmSync(path.join(repo, "docs/plans/demo-plan.md"));
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-qm", "Prepare first draft fixture"], { cwd: repo });
+    const request = draftPlanAsk(`first-${scenario.replaceAll(" ", "-")}`);
+    const proposal = runAgentAskPreviewCommand({ workspace, request: scenario === "invalid dependency" ? request.replace("      - build-release-proof", "      - missing") : request });
+    expect(() => runAgentAskSettleCommand({ workspace, proposal: proposal.data.proposal.id, requestId: "refuse-first", disposition: "accepted", responsibility: "agent", revision: 1, ...(scenario === "activation" ? { activate: true } : {}) })).toThrow();
+    expect(readFileSync(projectPath, "utf8")).toBe(project);
+  });
+
   it("creates a complete inactive draft Plan from one plan-shaped Ask", () => {
     const { workspace, repo } = fixture();
     const proposal = runAgentAskPreviewCommand({ workspace, request: draftPlanAsk("ask-draft-plan") });
