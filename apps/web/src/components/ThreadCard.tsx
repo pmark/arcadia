@@ -2,15 +2,14 @@ import { useEffect, useState } from "react";
 import type { DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
-import { isDeliberate, PendingStrip } from "./DecisionCardView.tsx";
+import { DecisionDetails, DecisionScope, isDeliberate, PendingStrip, ReplyTiming } from "./DecisionCardView.tsx";
+import { CardEvidence } from "./CardEvidence.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 /**
  * A question, opened in place in the room's thread list: an amber edge, ▲,
- * who asks, the question, and its options with ★ on the recommended one.
- * Nothing else is written on it: no tag, no "Recommended", no kind word; those
- * stay in the accessible names.
+ * who asks, the question, its evidence and options with ★ on the recommended one.
  *
  * A routine question answers with one tap (client/answerSoon.ts: a few
  * seconds with Undo, then it goes). One that must always be asked keeps the
@@ -32,6 +31,8 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
   const question = plain ? plain.sentence : card.title;
   const starred = plain ? plain.safe.optionId : card.recommended;
   const deliberate = isDeliberate(card);
+  const permit = card.questionKey.startsWith("permit:");
+  const artifacts = card.artifacts ?? [];
   const who = people.find((p) => p.id === asker);
   const askerName = who ? who.name : asker[0].toUpperCase() + asker.slice(1);
   const qid = `thread-card-${card.id}`;
@@ -44,7 +45,7 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
     });
 
   return (
-    <article className="thread-card stack" aria-label={`Card from ${askerName}: ${question}`}>
+    <article className="thread-card stack" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
       <div className="row thread-card-head">
         <StatusGlyph status="attention" size="md" label="Needs you" />
         <Insignia persona={asker} size="md" plate people={people} />
@@ -52,11 +53,8 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
           {question}
         </h3>
       </div>
-      {deliberate && plain && (
-        <code className="plain-command t-small" tabIndex={0}>
-          {plain.request}
-        </code>
-      )}
+      <DecisionScope card={card} />
+      {artifacts.length > 0 && <CardEvidence cardId={card.id} artifacts={artifacts} />}
       {soon && !deliberate ? (
         <PendingStrip state={soon} cardId={card.id} />
       ) : card.options.length === 0 ? (
@@ -85,6 +83,9 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
                     </span>
                   )}
                   <span className="option-label grow">{o.label}</span>
+                  {star && plain && (
+                    <span className="t-label recommend">Safe pick{plain.safe.label !== o.label ? `: ${plain.safe.label}` : ""}</span>
+                  )}
                 </span>
                 <span className="option-consequence">{o.consequence}</span>
                 {star && <span className="sr-only">Recommended.</span>}
@@ -93,6 +94,8 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
           })}
         </div>
       )}
+      {!soon && card.options.length > 0 && <ReplyTiming deliberate={deliberate} />}
+      <DecisionDetails card={card} />
       {deliberate && card.options.length > 0 && (
         <div className="row thread-card-send">
           <button

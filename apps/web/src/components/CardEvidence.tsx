@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { CardArtifact, CardIcon } from "../contract/operator.ts";
 import { useSource } from "../client/data.tsx";
 import { safeHref } from "../design/links.ts";
-import { usePhone } from "../client/ui.ts";
 
 /**
  * What a card is about, shown before its options (DESIGN.md §5: show before
@@ -81,9 +80,6 @@ function Picture({ src, alt, onOpen }: { src: string; alt: string; onOpen: (p: {
 function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: string; url: (file: string) => string; onOpen: (p: { src: string; alt: string }) => void }) {
   // A desk shows light and dark side by side; a phone shows one at a time, switched here.
   const [shown, setShown] = useState<"light" | "dark">("light");
-  // Only a phone hides the other side; a desk shows (and reads) both, whatever was picked on a phone.
-  const phone = usePhone();
-  const hidden = (side: "light" | "dark") => phone && side !== shown;
   return (
     <figure className="evidence-figure">
       <span className="seg icon-side-switch" role="group" aria-label="Screen">
@@ -105,11 +101,11 @@ function Icons({ items, caption, url, onOpen }: { items: CardIcon[]; caption?: s
                 </span>
               ))}
             </div>
-            {/* Screen readers and the keyboard get one set of icons, the shown one; the other copy is for eyes only. */}
-            <ul className="icon-tiles" aria-label={side === "light" ? "The icons on a light screen" : "The icons on a dark screen"} aria-hidden={hidden(side) ? true : undefined}>
+            {/* On phones, display:none on the inactive stage also hides it from the keyboard and screen reader. */}
+            <ul className="icon-tiles" aria-label={side === "light" ? "The icons on a light screen" : "The icons on a dark screen"}>
               {items.map((item) => (
                 <li key={item.file} className="icon-tile">
-                  <button type="button" className="icon-open" tabIndex={hidden(side) ? -1 : undefined} onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} On a ${side} screen. Open full size.`}>
+                  <button type="button" className="icon-open" onClick={() => onOpen({ src: url(item.file), alt: item.alt })} aria-label={`${item.alt} On a ${side} screen. Open full size.`}>
                     <img className="icon-at-tile" src={url(item.file)} alt="" />
                   </button>
                   <img className="icon-at-toolbar" src={url(item.file)} alt="" aria-hidden="true" />

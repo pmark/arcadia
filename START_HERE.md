@@ -16,6 +16,17 @@ up when you need it.
   app, signs you in, registers your projects and sets up phone notifications
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
+- **Answering a Decision in the Operator app.** In Focus or the project room,
+  check what will happen, where, who can see it, and the exact request.
+  **Allow once** covers the current request. **Allow for this run** covers
+  the scope shown on that option until the worker finishes. For a one-tap
+  reply, **Undo** cancels it during the five-second wait. Switching between
+  Focus and the room keeps the same pending reply. If you leave or reload
+  the page, Arcadia tries to send it right away. Reversing work that has run
+  is a separate step.
+  A card that asks you to pick and then press **Answer** sends immediately
+  when you confirm. For icon Decisions, use **Light** and **Dark** on a phone
+  and tap a preview to see it full size.
 - **Trying a quick idea, or making a game with a child.** In the Operator app,
   open menu → **Lab** and use **Try something new**. Choose **A page** for a
   plain experiment, or **A game 🎮** for a small game that plays at once. In the

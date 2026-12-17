@@ -19,7 +19,7 @@ describe("DecisionCardView with everyday words", () => {
   it("leads with the plain sentence and the four facts, with the exact command in view and the record behind Details", () => {
     const html = render(permit);
     expect(html).toMatch(/<h3[^>]*>The builder wants to test and build its work on Private Practice Now\.<\/h3>/);
-    for (const term of ["Happens", "Undo", "Costs", "Seen by"]) expect(html).toContain(`<dt class="t-label">${term}</dt>`);
+    for (const term of ["What happens and where", "Reversing the work", "Costs", "Who can see it"]) expect(html).toContain(`<dt class="t-label">${term}</dt>`);
     // The exact command sits above the options; the worker's record waits inside the Details fold, after them.
     const details = html.indexOf("<summary class=\"t-small\">Details</summary>");
     expect(details).toBeGreaterThan(optionsAt(html));
@@ -32,8 +32,8 @@ describe("DecisionCardView with everyday words", () => {
     const risk = html.indexOf('<dt class="t-label">Risk</dt>');
     const why = html.indexOf('<dt class="t-label">Why you&#x27;re asked</dt>');
     expect(risk).toBeGreaterThan(-1);
-    expect(risk).toBeLessThan(html.indexOf('<dt class="t-label">Happens</dt>'));
-    expect(why).toBeGreaterThan(html.indexOf('<dt class="t-label">Seen by</dt>'));
+    expect(risk).toBeLessThan(html.indexOf('<dt class="t-label">What happens and where</dt>'));
+    expect(why).toBeGreaterThan(html.indexOf('<dt class="t-label">Who can see it</dt>'));
     expect(why).toBeLessThan(optionsAt(html));
     expect(html).toContain("Auto mode is off for this project.");
     expect(render(permit)).not.toContain('<dt class="t-label">Risk</dt>');
@@ -60,7 +60,7 @@ describe("DecisionCardView with everyday words", () => {
 
   it("keeps pick-then-Answer for asks that must always be asked, with nothing preselected", () => {
     for (const tier of ["always-ask", "never-routine"] as const) {
-      const html = render({ ...permit, plain: { ...permit.plain!, tier } });
+      const html = render({ ...permit, recommended: "allow", plain: { ...permit.plain!, tier } });
       expect(html, tier).toContain('role="radiogroup"');
       expect(html, tier).not.toContain('aria-checked="true"');
       expect(html, tier).toMatch(/<button[^>]*class="btn btn-answer"[^>]*disabled=""/);
@@ -116,6 +116,18 @@ describe("DecisionCardView with everyday words", () => {
     expect(html).not.toContain("Safe pick");
     expect(html).not.toContain("<dl");
     expect(html.indexOf("cd apps/web &amp;&amp; pnpm test")).toBeLessThan(optionsAt(html));
+  });
+
+  it("uses the card’s exact scope even when a run covers more than one request", () => {
+    const html = render({
+      ...permit,
+      plain: { ...permit.plain!, request: "https://example.com/start", happens: "It opens a page on example.com", seenBy: "example.com sees the address" },
+      options: permit.options.map((option) => option.id === "always" ? { ...option, consequence: "Open any page on example.com until this worker finishes." } : option)
+    });
+    expect(html).toContain("It opens a page on example.com");
+    expect(html).toContain("example.com sees the address");
+    expect(html).toContain("https://example.com/start</code>");
+    expect(html).toContain("Open any page on example.com until this worker finishes.");
   });
 });
 

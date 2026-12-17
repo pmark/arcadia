@@ -207,7 +207,8 @@ describe("3. the first needs-you thread opens in place as its card, then the nex
     const starred = /<button[^>]*data-recommended=""[^>]*>.*?<\/button>/s.exec(article)![0];
     expect(starred).toContain(card.options.find((o) => o.id === card.recommended)!.label);
     expect(visible(article)).not.toMatch(/Recommended|Safe pick|Card|Answer|Add note|Ask about this/);
-    expect(article).not.toContain("t-label");
+    expect(starred).not.toContain("t-label");
+    for (const label of ["Harbor", "Meadow", "Lantern"]) expect(article).toContain(label);
   });
 
   it("opens the next question once the first is answered", async () => {
@@ -234,7 +235,13 @@ describe("3. the first needs-you thread opens in place as its card, then the nex
     expect(article).toContain('role="radiogroup"');
     expect(article).toContain("plain-command");
     expect(article).toMatch(/aria-label="Answer: pick an option first"/);
-    expect(visible(article)).not.toMatch(/Recommended|Safe pick/);
+    expect(visible(article)).toContain("Safe pick");
+    expect(visible(article)).toContain("It runs its checks in its own copy");
+    expect(visible(article)).toContain("Who can see it Nobody");
+    for (const option of ["Allow once", "Allow for this run", "Don't allow"]) {
+      expect(visible(article)).toContain(option);
+    }
+    expect(article).not.toContain('aria-checked="true"');
   });
 });
 

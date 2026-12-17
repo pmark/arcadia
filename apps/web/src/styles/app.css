@@ -617,7 +617,7 @@ a {
 .option:hover {
   border-color: var(--color-line-strong);
 }
-.option[aria-pressed="true"] {
+.option[aria-checked="true"] {
   border-color: var(--color-ink-primary);
   box-shadow: inset 0 0 0 1px var(--color-ink-primary);
 }
@@ -642,7 +642,7 @@ a {
   border-radius: var(--radius-round);
   border: 2px solid var(--color-line-strong);
 }
-.option[aria-pressed="true"] .option-dot {
+.option[aria-checked="true"] .option-dot {
   border-color: var(--color-ink-primary);
   background: radial-gradient(var(--color-ink-primary) 40%, transparent 45%);
 }
@@ -653,7 +653,7 @@ a {
 .plain-facts {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
   gap: var(--space-gap-tight) var(--space-gap-related);
 }
 .plain-fact dt {
@@ -687,6 +687,7 @@ a {
 .evidence-figure {
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-gap-tight);
 }
 .evidence-figure figcaption {
@@ -728,11 +729,12 @@ a {
 }
 .evidence-icons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-measure) / 2)), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-gap-related);
 }
 .icon-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-gap-related);
   padding: var(--space-inset-control);
   border-radius: var(--radius-control);
@@ -754,10 +756,12 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-gap-tight);
+  border-bottom: 1px solid currentColor;
 }
 .icon-tab {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   gap: var(--space-gap-related);
   padding: var(--space-gap-tight) var(--space-inset-control);
   border-radius: var(--radius-control) var(--radius-control) 0 0;
@@ -766,6 +770,7 @@ a {
   font-size: var(--type-small-size);
 }
 .icon-at-tab {
+  flex-shrink: 0;
   width: var(--size-preview-tab);
   height: var(--size-preview-tab);
 }
@@ -788,9 +793,10 @@ a {
 }
 .icon-tile {
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: max-content max-content;
   align-items: end;
   gap: var(--space-gap-tight) var(--space-gap-related);
+  max-width: 100%;
 }
 .icon-tile .icon-open {
   border: 0;
@@ -800,6 +806,10 @@ a {
 .icon-tile-label {
   grid-column: 1 / -1;
   font-size: var(--type-small-size);
+}
+.icon-tab-label,
+.icon-tile-label {
+  overflow-wrap: anywhere;
 }
 .evidence-viewer {
   max-width: min(90vw, calc(var(--space-measure) * 2));
@@ -2734,17 +2744,6 @@ main[data-labs] {
   font-family: var(--type-heading-family);
   font-weight: var(--type-heading-weight);
 }
-/* A browser's tab strip: one line that scrolls sideways, closed underneath by the strip's own edge. */
-.icon-tabs {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-bottom: 1px solid currentColor;
-}
-.icon-tab {
-  flex: none;
-  white-space: nowrap;
-}
 /* Labels and headings settle into one rhythm: a label sits close over what it names. */
 .t-label + .t-title,
 .t-label + .t-heading {
@@ -3371,9 +3370,8 @@ main[data-labs] {
     display: none;
   }
 }
-/* Card options: the label for each, the consequence only for the chosen one. The others' consequences stay in the page for screen readers. */
-.option[aria-checked="false"] .option-consequence,
-.option[data-quiet] .option-consequence {
+/* Permission consequences stay visible so the scopes can be compared before answering. */
+:is(.card, .thread-card):not([data-permission]) .option:is([aria-checked="false"], [data-quiet]) .option-consequence {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -3386,6 +3384,9 @@ main[data-labs] {
   display: none;
 }
 @media (max-width: 700px) {
+  .evidence-icons {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .icon-side-switch {
     display: inline-flex;
     align-self: flex-start;
