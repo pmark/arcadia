@@ -23,7 +23,10 @@ function rules(text: string): { media: string; selectors: string; body: string }
       if (head.startsWith("@media")) {
         let depth = 1;
         let j = open + 1;
-        while (depth && j < plain.length) depth += plain[j] === "{" ? 1 : plain[j] === "}" ? -1 : 0, j++;
+        while (depth && j < plain.length) {
+          depth += plain[j] === "{" ? 1 : plain[j] === "}" ? -1 : 0;
+          j++;
+        }
         i = open + 1;
         walk(head, j - 1);
         i = j;
@@ -46,7 +49,10 @@ function selectorList(list: string): string[] {
   for (let k = 0; k < list.length; k++) {
     if (list[k] === "(") depth++;
     else if (list[k] === ")") depth--;
-    else if (list[k] === "," && depth === 0) out.push(list.slice(from, k)), (from = k + 1);
+    else if (list[k] === "," && depth === 0) {
+      out.push(list.slice(from, k));
+      from = k + 1;
+    }
   }
   out.push(list.slice(from));
   return out.map((s) => s.replace(/\s+/g, " ").trim());

@@ -40,19 +40,19 @@ function watched() {
   const calls: string[] = [];
   const spied = new Proxy(source, {
     get(target, key, receiver) {
-      const value = Reflect.get(target, key, receiver) as unknown;
+      const value: unknown = Reflect.get(target, key, receiver);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => {
         calls.push(String(key));
         return (value as (...a: unknown[]) => unknown).apply(target, args);
       };
     }
-  }) as OperatorSource;
+  });
   return { source: spied, calls };
 }
 const WRITES = /^(update|answer|say|mark|promote|set|add|rename|move|forget|accept|offer|park|launch|start|undo|send)/;
 
-async function open(hash: string, { labs = true, phone = false, source = createFixtureSource() as OperatorSource } = {}) {
+async function open(hash: string, { labs = true, phone = false, source = createFixtureSource() }: { labs?: boolean; phone?: boolean; source?: OperatorSource } = {}) {
   viewport.phone = phone;
   document.body.innerHTML = '<div id="root"></div>';
   window.location.hash = hash;

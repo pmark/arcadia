@@ -186,7 +186,7 @@ async function floating(browser) {
       await page.keyboard.press("Escape");
       await page.evaluate(() => {
         window.scrollTo(0, 0);
-        document.activeElement instanceof HTMLElement && document.activeElement.blur();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       });
       const down = await tabWalk(page, false);
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
