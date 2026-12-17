@@ -9,6 +9,7 @@ import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { placesBrief } from "./places.js";
+import { detectBrief, isDetectTask } from "./detectServices.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
 
 export interface Persona {
@@ -165,6 +166,7 @@ export function buildPersonaBrief(input: BriefInput): string {
   }
   // The operator's links from the project's Settings, quoted as data like the instructions above.
   lines.push(...placesBrief(project.settings?.links));
+  if (isDetectTask(task)) lines.push(...detectBrief());
   if (input.history && input.history.length > 0) {
     lines.push("## Earlier on this task", ...input.history.map((line) => `- ${line}`), "");
   }

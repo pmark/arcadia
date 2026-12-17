@@ -579,6 +579,14 @@ export const ROUTES = {
   },
   stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
+  detectServices: {
+    method: "POST",
+    path: "/projects/:slug/places/detect",
+    call: (s, pr) => {
+      if (!s.detectServices) throw new OperatorError("unavailable", "This host's loop can't detect services yet; update the Arcadia checkout.");
+      return s.detectServices(p(pr, "slug"));
+    }
+  },
   resumeTask: {
     method: "POST",
     path: "/projects/:slug/tasks/:id/resume",

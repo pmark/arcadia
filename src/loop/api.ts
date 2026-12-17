@@ -42,6 +42,7 @@ import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
+import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
 import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   BOARD_SCHEMA,
@@ -1278,6 +1279,26 @@ export class LoopApi {
       if (refusal) throw new Error(refusal);
       const taskId = this.mutate(slug, (fresh) => prepareConversationTask(fresh, input, this.clock()));
       return this.launchConversation(full, slug, taskId, true);
+    });
+  }
+
+  /**
+   * The operator's Detect services press in Where it runs: the project's one
+   * Detect services task (detectServices.ts), made ready and launched now as
+   * the operator's own launch. Same rails as any hand launch; refused while
+   * one is running or waiting on its card. When the worker finishes, its
+   * findings merge into the project's links (tick.ts applyOutcome).
+   */
+  async detectServices(slug: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
+    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      // Refuse before changing anything, so a refused press leaves the project as it was.
+      const refusal = detectRefusal(project) ?? launchRefusal(full, project, this.clock());
+      if (refusal) throw new Error(refusal);
+      const fresh = !project.tasks.some((task) => isDetectTask(task));
+      const taskId = this.mutate(slug, (item) => prepareDetectTask(item, this.clock()));
+      return this.launchConversation(full, slug, taskId, fresh);
     });
   }
 

@@ -14,7 +14,7 @@
  */
 import type { LearnedMark } from "./learned.ts";
 import type { Output } from "./outputs.ts";
-import type { FoundLink, PlaceLink } from "./places.ts";
+import type { FoundLink, PlaceLink, PlacesDetection } from "./places.ts";
 import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
@@ -46,6 +46,8 @@ export interface LoopSettings {
   push?: RoomPush;
   /** The operator's links to where the project runs (contract/places.ts); unset is none. */
   links?: PlaceLink[];
+  /** What the last Detect services run found (contract/places.ts); written by the loop, never by a Settings save. */
+  placesDetection?: PlacesDetection;
 }
 
 /** Mirrors src/loop/types.ts PUSH_CHANNELS. */
@@ -458,6 +460,8 @@ export interface LoopTask {
   openCardId: string | null;
   /** The operator's own words that asked for it, when it came from the Project conversation. */
   ask?: string;
+  /** Where the loop made it from ("places:detect" is Detect services; src/loop/types.ts). */
+  sourceId?: string | null;
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
@@ -1291,6 +1295,12 @@ export interface OperatorSource {
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
   restartTask(slug: string, taskId: string): Promise<LoopTask>;
+  /**
+   * Detect services in Where it runs: starts the project's Detect services
+   * worker now, under the same rails as startTask. Its findings merge into the
+   * project's links when it finishes. Absent on hosts whose loop can't.
+   */
+  detectServices?(slug: string): Promise<LoopTask>;
   /**
    * The operator's words to a task's worker. A running worker takes them as a
    * note after its next step (where the host supports it); a stopped one

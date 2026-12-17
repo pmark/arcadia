@@ -14,6 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
+import { detectionWords, isDetectTask, mergeDetected } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
@@ -571,13 +572,15 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
       }
     }
+    // Detect services: what the worker found goes into the project's links now, and its summary on the card.
+    const detected = isDetectTask(task) ? `${applyDetection(store, slug, taskId, outcome.services, at)}\n` : "";
     // "Done, but…": the worker's own doubts and any criterion it didn't fully meet go on the card, not under it.
     const doubts = concernLines(outcome.report);
     const kept = skillLines(outcome.report);
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
       title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
-      body: `${deployLine}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
+      body: `${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
@@ -631,6 +634,26 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       target.mergedAt = target.pendingMerges.length === 0 ? at.toISOString() : null;
       settlePlanIfComplete(fresh, target.planId, at);
     }
+  }, at);
+}
+
+/**
+ * Merges a Detect services worker's findings into the project's links and
+ * keeps the summary on its settings. A list that can't be merged changes no
+ * link: the summary says why. Returns the card's words.
+ */
+function applyDetection(store: LoopStore, slug: string, taskId: string, services: unknown, at: Date): string {
+  return store.updateProject(slug, (fresh) => {
+    let merged: ReturnType<typeof mergeDetected>;
+    try {
+      merged = mergeDetected(fresh.settings.links ?? [], services, at, taskId);
+    } catch (error) {
+      const summary = { at: at.toISOString(), taskId, configured: [], kept: [], unverified: [], missing: [], conflicts: [], previews: 0, problems: [`Nothing was saved: ${(error as Error).message}`] };
+      fresh.settings = { ...fresh.settings, placesDetection: summary };
+      return detectionWords(summary);
+    }
+    fresh.settings = { ...fresh.settings, links: merged.links, placesDetection: merged.summary };
+    return detectionWords(merged.summary);
   }, at);
 }
 

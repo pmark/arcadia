@@ -4,8 +4,8 @@
  * tools. They live in the project's settings (`settings.links`), are written
  * only through LoopApi.updateSettings, and reach every worker's brief.
  */
-import type { PlaceKind, PlaceLink } from "./types.js";
-import { LINKS_MAX, PLACE_KINDS, PLACE_NAME_MAX, PLACE_URL_MAX } from "./types.js";
+import type { DevLaunch, PlaceEnv, PlaceKind, PlaceLink } from "./types.js";
+import { LINKS_MAX, PLACE_ENVS, PLACE_KINDS, PLACE_NAME_MAX, PLACE_URL_MAX } from "./types.js";
 
 /** Hosts that mean "this device": on a phone they point at the phone, not the Mac. */
 export function isLoopbackHost(hostname: string): boolean {
@@ -28,8 +28,60 @@ export function checkPlaceLinks(value: unknown): PlaceLink[] {
     const address = placeUrl(url);
     if (seen.has(address)) throw new Error(`${address} is listed twice.`);
     seen.add(address);
-    return { kind: kind as PlaceKind, name: tidy, url: address };
+    return { kind: kind as PlaceKind, name: tidy, url: address, ...placeExtras(raw as Record<string, unknown>, index) };
   });
+}
+
+const SERVICE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
+/** A package script command: words, flags, paths and ports, with no shell operator in it. */
+const COMMAND = /^[A-Za-z0-9][A-Za-z0-9 _.,/:=@+%-]{0,199}$/;
+const CWD = /^(\.|[A-Za-z0-9_][A-Za-z0-9._/-]{0,199})$/;
+export const EVIDENCE_MAX = 300;
+
+/** A service name as saved, or throws. */
+export function placeService(value: unknown): string {
+  const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  if (!SERVICE.test(text)) throw new Error("A service name is 1 to 40 letters, digits, spaces, dots, dashes or underscores.");
+  return text;
+}
+
+/** A development launch setting as saved, or throws. Saving one never runs it. */
+export function devLaunch(value: unknown): DevLaunch {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A launch setting is an object with command, cwd and port.");
+  const { command, cwd, port } = value as Record<string, unknown>;
+  const words = typeof command === "string" ? command.replace(/\s+/g, " ").trim() : "";
+  if (!COMMAND.test(words)) throw new Error("A launch command is one package script command, like “pnpm --filter web dev”, with no shell operators.");
+  const folder = cwd === undefined || cwd === null || cwd === "" ? "." : cwd;
+  if (typeof folder !== "string" || !CWD.test(folder) || folder.split("/").includes("..")) throw new Error("A launch folder is relative to the project's folder, like “apps/web”.");
+  if (port !== undefined && port !== null && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535)) throw new Error("A launch port is a whole number from 1 to 65535.");
+  return { command: words, cwd: folder.replace(/\/+$/, "") || ".", port: typeof port === "number" ? port : null };
+}
+
+/** A link's optional service, environment, detection mark and launch setting, checked. Absent ones stay absent. */
+function placeExtras(raw: Record<string, unknown>, index: number): Pick<PlaceLink, "service" | "env" | "detected" | "launch"> {
+  const out: Pick<PlaceLink, "service" | "env" | "detected" | "launch"> = {};
+  const where = (error: unknown) => new Error(`Link ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
+  try {
+    if (raw.service !== undefined) out.service = placeService(raw.service);
+    if (raw.env !== undefined) {
+      if (typeof raw.env !== "string" || !(PLACE_ENVS as readonly string[]).includes(raw.env)) throw new Error(`its environment must be one of ${PLACE_ENVS.join(", ")}.`);
+      out.env = raw.env as PlaceEnv;
+    }
+    if (raw.detected !== undefined) {
+      const mark = raw.detected as Record<string, unknown> | null;
+      if (!mark || typeof mark !== "object" || typeof mark.at !== "string" || Number.isNaN(Date.parse(mark.at)) || typeof mark.verified !== "boolean") throw new Error("its detection mark needs at and verified.");
+      out.detected = { at: mark.at, verified: mark.verified, evidence: oneLine(mark.evidence, EVIDENCE_MAX) };
+    }
+    if (raw.launch !== undefined) out.launch = devLaunch(raw.launch);
+  } catch (error) {
+    throw where(error);
+  }
+  return out;
+}
+
+/** Text on one line, at most `max` characters; anything else is empty. */
+export function oneLine(value: unknown, max: number): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 
 /** An http(s) address with no user name or password in it, as URL writes it. Throws a sentence otherwise. */
@@ -59,7 +111,9 @@ export function placesBrief(links: readonly PlaceLink[] | undefined): string[] {
     } catch {
       // A saved link always parses; an old record that doesn't is still listed.
     }
-    return `- ${KIND_WORD[link.kind] ?? link.kind}: ${link.name.replace(/[\r\n]+/g, " ")} <${link.url}>${mac ? " (on the operator's Mac)" : ""}`;
+    const unverified = link.detected && !link.detected.verified ? " (found in the repo, not verified)" : "";
+    const start = link.launch ? ` (started with \`${link.launch.command}\` in ${link.launch.cwd})` : "";
+    return `- ${KIND_WORD[link.kind] ?? link.kind}: ${link.name.replace(/[\r\n]+/g, " ")} <${link.url}>${mac ? " (on the operator's Mac)" : ""}${unverified}${start}`;
   });
   return ["## Where this project runs, as the operator listed it", "Addresses to check your work against. Listing one doesn't allow deploying to it.", ...lines, ""];
 }
