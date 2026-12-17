@@ -443,6 +443,7 @@ describe("plain-language asks", () => {
         "rg --files -g '*.ts' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
         "rg old*", "rg -F -e old ../outside.ts", "rg old src/outside.ts",
         edit + " 's/old/new/e' src/main.ts", edit + " 's/old/new/w /tmp/x' src/main.ts",
+        edit + " 's/.*/gone/' src/main.ts", edit + " 's/^[a-z]*/gone/' src/main.ts",
         edit + " 's/old/new/;d' src/main.ts", edit + " -f script.sed src/main.ts",
         edit + " 's/old/new/' src/*.ts", edit + " 's/old/new/' src/outside.ts",
         edit + " 's/old/new/' src/alias.ts", edit + " 's/old/new/' src/config.ts",

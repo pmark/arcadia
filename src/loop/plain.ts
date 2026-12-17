@@ -1034,7 +1034,9 @@ function sedPiece(args: string[], where: Where): Piece {
   }
   if (!(bsdInPlace || gnuInPlace) || !/^s[/|#@:][^\\\r\n]*$/.test(script)) return { kind: "unknown" };
   const [pattern, , flags, extra] = script.slice(2).split(script[1]);
-  if (!pattern || extra !== undefined || flags === undefined || !/^(g|[1-9]\d{0,5})?$/.test(flags)) return { kind: "unknown" };
+  // A basic-regexp wildcard can rewrite a whole file. Only literal text qualifies.
+  if (!pattern || !/[\p{L}\p{N}_]/u.test(pattern) || /[.[*^$]/.test(pattern)) return { kind: "unknown" };
+  if (extra !== undefined || flags === undefined || !/^(g|[1-9]\d{0,5})?$/.test(flags)) return { kind: "unknown" };
   let checksBuild = false;
   for (const file of files) {
     const places = routinePlaces(file, where);
