@@ -63,6 +63,7 @@ import {
 } from "./data.ts";
 import { fixtureBoard } from "./board.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
+import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
 import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
@@ -391,6 +392,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         at: FIXTURE_NOW
       });
     },
+    ...fixtureDirectSessions(),
     activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
     portfolio: () =>
       wait({ id: "pmark", title: "Portfolio", brand: PORTFOLIO_BRAND, projects: [...projects.values()].map(summary) }),

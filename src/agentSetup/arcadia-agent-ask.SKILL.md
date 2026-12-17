@@ -161,6 +161,22 @@ arcadia loop save-plan <project> '<plan json>' --to <draft|queued|first|back-bur
    it), say plainly that the plan was not saved and give the user the exact
    command line to run themselves.
 
+## Saying what this session is doing
+
+Operator's Activity shows sessions opened directly in Codex, Claude Code and
+OpenCode once the user lets Arcadia watch that agent. It finds only the
+session's folder, branch and times, never its words. When you start work for
+an Arcadia Project, change phase, or finish, you may tell Activity in one line:
+
+```sh
+arcadia loop sessions report <claude|codex|opencode> --purpose '<one line>' --role <role> --phase <phase> [--project <slug> --task <taskId>] [--result '<one line>' --ended]
+```
+
+Run it from the session's own folder (or pass `--session <id>`). Each value is
+one short line of your own summary: never paste the user's words, a prompt or
+a transcript. It records only; it grants no permission to run anything. A
+refusal that the user turned tracking off for this agent means stop reporting.
+
 ## Boundaries
 
 - Never hand-edit managed Project state, queue order, Action status, or

@@ -12,6 +12,7 @@ import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
+import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
@@ -355,6 +356,41 @@ export function registerLoopCommands(program: Command): void {
         ...(view.unsizedTasks.length > 0 ? [`${view.unsizedTasks.length} unsized task(s) not counted: ${view.unsizedTasks.map((task) => `${task.project}/${task.taskId}`).join(", ")}`] : []),
         ...("projects" in view ? (view as PortfolioVelocity).projects.map((p) => `  ${p.project}: merged ${p.thisWeek.merged} (${signed(p.change.merged)}), planned ${p.thisWeek.planned}, unsized ${p.thisWeek.unsized}`) : [])
       ]);
+    })());
+
+  const sessions = loop.command("sessions").description("Sessions opened directly in Claude Code, Codex or OpenCode: a record for Activity that grants no execution rights");
+  const sessionLines = (view: DirectSessionsView) => [
+    ...view.sessions.map((s) => `  ${s.key} (${s.name}, ${s.state}): ${s.project ?? "outside any Project"}${s.taskId ? ` / ${s.taskId}` : ""}; ${s.purpose ?? "purpose unknown"}; last evidence ${s.lastEvidenceAt} (${s.lastEvidence})${s.result ? `; result: ${s.result}` : ""}`),
+    ...(view.sessions.length ? [] : ["  No session in the last 24 hours."]),
+    ...view.coverage.map((c) => `  ${c.name}: watching ${c.watch}${c.supported === false ? `; not supported here: ${c.reason}` : ""}`),
+    ...view.gaps.map((gap) => `  Gap: ${gap}`)
+  ];
+  common(sessions.command("list").description("Look for watched agents' sessions and list the last day's, with coverage gaps"))
+    .action((options: Opts) => run(() => {
+      const view = api(options).directSessions.refresh();
+      print(options, view, () => [`Sessions in coding agents, as of ${view.asOf}:`, ...sessionLines(view)]);
+    })());
+  common(sessions.command("watch <agent> <onOff>").description(`Your consent for Arcadia to find one agent's sessions (${SESSION_AGENTS.join(", ")}): on or off; off forgets its sessions`))
+    .action((agent: string, onOff: string, options: Opts) => run(() => {
+      if (onOff !== "on" && onOff !== "off") throw new Error("Say on or off.");
+      const coverage = api(options).directSessions.watch(agent, onOff === "on");
+      print(options, coverage, () => [`${coverage.name} sessions: watching ${coverage.watch}.`]);
+    })());
+  common(sessions.command("report <agent>").description("A session reports itself: purpose, role, Project, work, phase or result (single lines; never a transcript)")
+    .option("--session <id>", "The session's id (default: this agent's latest session found in this folder)")
+    .option("--folder <dir>", "The session's working folder", process.cwd())
+    .option("--project <slug>").option("--task <taskId>").option("--plan <planId>")
+    .option("--purpose <text>").option("--role <text>").option("--phase <text>").option("--result <text>")
+    .option("--ended", "The session has ended"))
+    .action((agent: string, options: Opts & { session?: string; folder?: string; project?: string; task?: string; plan?: string; purpose?: string; role?: string; phase?: string; result?: string; ended?: boolean }) => run(() => {
+      const session = api(options).directSessions.report({ agent, sessionId: options.session, folder: options.folder, project: options.project, taskId: options.task, planId: options.plan, purpose: options.purpose, role: options.role, phase: options.phase, result: options.result, ended: options.ended });
+      print(options, session, () => [`Recorded ${session.key}: ${session.project ?? "outside any Project"}${session.taskId ? ` / ${session.taskId}` : ""}${session.endedAt ? " (ended)" : ""}. This grants no execution rights.`]);
+    })());
+  common(sessions.command("link <key> <slug>").description("Link a session (<agent>:<session id>) to a Project and, optionally, a task or plan")
+    .option("--task <taskId>").option("--plan <planId>"))
+    .action((key: string, slug: string, options: Opts & { task?: string; plan?: string }) => run(() => {
+      const session = api(options).directSessions.link({ key, project: slug, taskId: options.task, planId: options.plan });
+      print(options, session, () => [`Linked ${session.key} to ${session.project}${session.taskId ? ` / ${session.taskId}` : ""}. This grants no execution rights.`]);
     })());
 
   common(loop.command("cards").description("List decision cards").option("--all", "Include answered and informational cards").option("--project <slug>"))
