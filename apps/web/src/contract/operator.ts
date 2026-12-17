@@ -696,6 +696,8 @@ export interface BoardStep {
 
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
 export type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
+export type { AgentCoverage, DirectSessionView, DirectSessionsView, SessionAgent, SessionLink, SessionState } from "../../../../src/loop/directSessions.ts";
+import type { DirectSessionsView, SessionAgent, SessionLink } from "../../../../src/loop/directSessions.ts";
 import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
 
 /**
@@ -1222,6 +1224,12 @@ export interface OperatorSource {
   weather(): Promise<SystemWeather>;
   portfolio(): Promise<Portfolio>;
   activity?(query: ActivityQuery): Promise<ActivityHistory>;
+  /** Sessions opened directly in coding agents, looked for now in each agent the operator lets Arcadia watch (src/loop/directSessions.ts). A record only: it grants no execution rights. Absent on older hosts. */
+  directSessions?(): Promise<DirectSessionsView>;
+  /** The operator's consent for Arcadia to find one coding agent's sessions; off forgets them. */
+  watchSessions?(agent: SessionAgent, on: boolean): Promise<DirectSessionsView>;
+  /** The operator links a session to a Project and, optionally, a task. Grants the session nothing. */
+  linkSession?(input: SessionLink): Promise<DirectSessionsView>;
   project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
   personas(): Promise<Persona[]>;
 

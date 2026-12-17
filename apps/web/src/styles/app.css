@@ -6243,6 +6243,18 @@ html {
   min-height: var(--size-target-min);
   min-width: var(--size-target-min);
 }
+/* Watching each coding agent's sessions: the operator's consent, one button each, wrapping on a phone. */
+.activity-watch {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+.activity-row details form select,
+.activity-row details summary {
+  min-height: var(--size-target-min);
+}
 @media (max-width: 700px) {
   .activity-output q {
     -webkit-line-clamp: 2;

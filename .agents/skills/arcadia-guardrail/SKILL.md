@@ -87,21 +87,20 @@ follow the PR procedure's review verification and round limits.
 
 ## Validate and converge
 
-For a PR repair that permits an isolated clone, `git clone --reference`
-can reuse the verified primary checkout's objects read-only. Keep the clone
-inside the assigned workspace, fetch and detach at the requested PR head,
-and verify the SHA before editing. Fetch main into `refs/remotes/origin/main`
-for a single-branch clone. Keep the original push and review restrictions.
-
-An independent clone has its own Git common directory. If `pre-pr` judges
-Arcadia's own operator scripts as an adopter's, verify the registered
-libraries with `discoverProjectOperatorLibraries` in
-`src/operatorActions/projectLibraries.ts`. Run `pnpm check:operator-scripts`
-in the original worktree. For the clone's `pnpm pre-pr`, use the checker's
-`ARCADIA_OPERATOR_SCRIPT_PROJECT_LIBRARIES` JSON mapping with Arcadia
-pointing to the clone and every other discovered repository unchanged.
-Keep both results. Never turn library checks off.
-
+- For an authorized isolated PR repair, `git clone --reference` can reuse
+  the verified primary checkout's objects read-only. Keep the clone inside
+  the assigned workspace. Fetch and detach at the requested PR head and
+  verify its SHA. In a single-branch clone, fetch main explicitly with
+  `git fetch origin main:refs/remotes/origin/main` before checking for drift.
+- When repairing a PR in an authorized separate clone, `check:operator-scripts`
+  can mistake Arcadia's registered checkout for an adopter because the Git
+  common directories differ. For `UNSUPPORTED_PROJECT_ENTRY`, first confirm
+  the same origin and unchanged operator library. Compare the registered
+  checkout's check with the clone's. If this is the cause, use
+  `ARCADIA_OPERATOR_SCRIPT_PROJECT_LIBRARIES` for that `pnpm pre-pr` process:
+  map the slugs from `discoverProjectOperatorLibraries` to their repository
+  roots, changing only Arcadia's root to the clone. Verify the same projects
+  and counts are checked. Never turn discovery off to pass a check.
 - Run the narrowest deterministic check that covers the change first
   (a focused test file, not the whole suite), then the checks the task and
   governing procedures require; run the full suite only when the PR

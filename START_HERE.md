@@ -16,6 +16,11 @@ up when you need it.
   app, signs you in, registers your projects and sets up phone notifications
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
+- **Following coding sessions.** In Activity, open **In coding agents** and
+  choose Watch for each agent you want to follow. A session that reports its
+  end stays ended while the agent saves its final reply. A new report can
+  reopen it immediately, or a file change can reopen it after 15 minutes.
+  See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers

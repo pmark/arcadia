@@ -121,6 +121,9 @@ function validZone(zone: string): boolean {
 
 const DIGEST_OFF = "This host can't keep the since-you-were-away digest yet; update the Arcadia checkout.";
 const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arcadia checkout.";
+const SESSIONS_OFF = "This host's loop can't list sessions opened in coding agents yet; update the Arcadia checkout.";
+/** The agents whose own sessions Activity can show (src/loop/directSessions.ts SESSION_AGENTS). */
+export const SESSION_AGENTS = ["claude", "codex", "opencode"] as const;
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -308,6 +311,33 @@ export const ROUTES = {
     }
   },
   designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },
+  directSessions: {
+    method: "GET",
+    path: "/sessions",
+    call: (s) => {
+      if (!s.directSessions) throw new OperatorError("unavailable", SESSIONS_OFF);
+      return s.directSessions();
+    }
+  },
+  watchSessions: {
+    method: "POST",
+    path: "/sessions/watch",
+    call: (s, _pr, _q, b) => {
+      if (!s.watchSessions) throw new OperatorError("unavailable", SESSIONS_OFF);
+      const body = (b ?? {}) as Record<string, unknown>;
+      if (!(SESSION_AGENTS as readonly unknown[]).includes(body.agent)) throw new OperatorError("invalid", `agent must be one of ${SESSION_AGENTS.join(", ")}`);
+      if (typeof body.on !== "boolean") throw new OperatorError("invalid", "on must be true or false");
+      return s.watchSessions(body.agent as (typeof SESSION_AGENTS)[number], body.on);
+    }
+  },
+  linkSession: {
+    method: "POST",
+    path: "/sessions/link",
+    call: (s, _pr, _q, b) => {
+      if (!s.linkSession) throw new OperatorError("unavailable", SESSIONS_OFF);
+      return s.linkSession({ key: str(b, "key", 300), project: str(b, "project", 100), taskId: optStr(b, "taskId", 100) ?? null });
+    }
+  },
   velocity: {
     method: "GET",
     path: "/projects/:slug/velocity",
