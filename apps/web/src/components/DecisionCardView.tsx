@@ -50,7 +50,8 @@ export function DecisionCardView({
   const { run, busy, error } = useWrite();
   const source = useSource();
   const bump = useBump();
-  const [choice, setChoice] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ cardId: string; optionId: string } | null>(null);
+  const choice = selection?.cardId === card.id ? selection.optionId : null;
   const soon = usePendingAnswer(card.id);
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
@@ -167,7 +168,7 @@ export function DecisionCardView({
                 role="radio"
                 aria-checked={choice === o.id}
                 data-recommended={(plain ? safe === o.id : card.recommended === o.id) ? "" : undefined}
-                onClick={() => setChoice(o.id)}
+                onClick={() => setSelection({ cardId: card.id, optionId: o.id })}
               >
                 <span className="option-dot" aria-hidden="true" />
                 <span className="row">

@@ -26,6 +26,29 @@ function button(surface: Element, label: string) {
 }
 
 describe("one Decision reply in Focus and the room", () => {
+  it("requires a fresh choice when another permission card replaces the current card", () => {
+    const source = createFixtureSource();
+    const deliberate = { ...card, plain: { ...card.plain!, tier: "always-ask" as const } };
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const draw = (id: string) => {
+      const current = { ...deliberate, id };
+      act(() => root!.render(
+        <SourceProvider source={source} pollMs={0}>
+          <DecisionCardView card={current} />
+          <ThreadCard card={current} asker="ellis" people={[]} />
+        </SourceProvider>
+      ));
+    };
+    draw(card.id);
+    const options = document.querySelectorAll<HTMLButtonElement>('[role="radio"][data-recommended]');
+    expect(options).toHaveLength(2);
+    act(() => options.forEach((option) => option.click()));
+    expect(document.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
+    draw("fixture-next-permission");
+    expect(document.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(document.querySelectorAll("button.btn-answer:disabled")).toHaveLength(2);
+  });
+
   it("shows scope, cancels from the other surface, then announces expiry, failure and retry without audio", async () => {
     vi.useFakeTimers();
     const source = createFixtureSource();

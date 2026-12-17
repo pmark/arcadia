@@ -20,7 +20,8 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
   const bump = useBump();
   const { run, busy, error } = useWrite();
   const soon = usePendingAnswer(card.id);
-  const [choice, setChoice] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ cardId: string; optionId: string } | null>(null);
+  const choice = selection?.cardId === card.id ? selection.optionId : null;
   const sealed = !!card.answer;
   // Answered elsewhere while one waited here: the waiting one is dropped, never sent.
   useEffect(() => {
@@ -74,7 +75,7 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
                 aria-checked={deliberate ? choice === o.id : undefined}
                 data-recommended={star ? "" : undefined}
                 data-quiet={star ? undefined : ""}
-                onClick={() => (deliberate ? setChoice(o.id) : tap(o))}
+                onClick={() => (deliberate ? setSelection({ cardId: card.id, optionId: o.id }) : tap(o))}
               >
                 <span className="row-tight">
                   {star && (
