@@ -19,6 +19,27 @@ function expectPlainWords(plain: PlainAsk) {
 }
 
 describe("plain-language asks", () => {
+  it("recognizes the builder's folder, the no-argument clock, and mixed sed addresses", () => {
+    for (const command of ["pwd", "/bin/pwd"]) {
+      expect(bash(command)).toMatchObject({ sentence: "The builder wants to check which folder it is in.", tier: "routine" });
+      expect(bash(command + " && sed -n '1,/^---$/p' PROJECT.md").tier).toBe("routine");
+    }
+    expect(bash("sed -n '/^---$/,$p' PROJECT.md").tier).toBe("routine");
+    expect(plainForPermit("clockcurr_time", {}, ppn)).toMatchObject({
+      sentence: "The builder wants to check the current time.",
+      tier: "routine"
+    });
+    for (const command of [
+      "/tmp/pwd", "/bin/pwd --help", "/bin/pwd > out.txt",
+      "sed -n '1,/^---$/w out.txt' PROJECT.md", "sed -n '1,/^---$/p' ../PROJECT.md",
+      "sed -n '1,/^---$/p' .env", "rg x PROJECT.md | sed -n '1,/^---$/p'"
+    ]) expect(bash(command).tier, command).not.toBe("routine");
+    expect(plainForPermit("Bash", { command: "/bin/pwd", workdir: "/outside" }, ppn).tier).toBe("never-routine");
+    expect(plainForPermit("clockcurr_time", { unexpected: true }, ppn).tier).toBe("never-routine");
+    expect(plainForPermit("mcp__cua_repl__js", { code: "await cua.getState();" }, ppn).tier).toBe("never-routine");
+    expect(plainForPermit("mcp__node_repl__js", { code: "nodeRepl.write(nodeRepl.cwd);" }, ppn).tier).toBe("never-routine");
+  });
+
   it("says what tests and builds do, and allows them once", () => {
     const test = bash("cd apps/web && pnpm test");
     expect(test).toMatchObject({ sentence: "The builder wants to test its work on PPN.", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: { optionId: "allow" } });

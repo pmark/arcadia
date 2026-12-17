@@ -317,9 +317,15 @@ describe("the loop and a worker's questions", () => {
     const sed = process.platform === "darwin" ? "sed -i '' -e" : "sed --in-place -e";
     ask(asks, "search", "rg --files -g '!vendor/**'");
     ask(asks, "edit", sed + " 's/old/new/g' fixture.txt");
+    ask(asks, "folder", "pwd");
+    ask(asks, "system_folder", "/bin/pwd");
+    ask(asks, "mixed_range", "sed -n '1,/^---$/p' fixture.txt");
+    writeFileSync(path.join(asks, "clock.json"), JSON.stringify({
+      id: "clock", tool: "clockcurr_time", input: {}, at: new Date().toISOString()
+    }));
     ask(asks, "side_effect", sed + " 's/old/new/w output.txt' fixture.txt");
     await api.pollWorkers(deps);
-    for (const id of ["ask_a", "search", "edit"]) {
+    for (const id of ["ask_a", "search", "edit", "folder", "system_folder", "mixed_range", "clock"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
     // Going live and anything Arcadia can't read still come to the operator.
