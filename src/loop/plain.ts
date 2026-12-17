@@ -49,17 +49,53 @@ export function neverAutoApproved(tier: PlainTier): boolean {
 
 export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
 
+const LOOK_SENTENCE = "The builder wants to look through its files";
+const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
+/** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
+const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
 /**
- * An ask that names no danger but isn't one auto mode approves: Arcadia can't read it, or it only reads or checks in a
+ * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
+ * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
+ */
+const DANGER_WORDS = new Set([
+  "rm", "rmdir", "rmsync", "unlink", "unlinksync", "shred", "trash", "delete", "drop", "truncate", "kill", "pkill", "killall", "reset", "clean", "restore", "rebase", "force", "hard",
+  "deploy", "publish", "promote", "rollback", "release", "submit", "upload", "merge", "push", "rerun", "cancel",
+  "comment", "review", "close", "edit", "send", "mail", "sendmail", "post", "put", "patch",
+  "login", "logout", "auth", "secret", "secrets", "token", "password", "credential", "credentials", "keychain", "security", "ssh", "scp", "rsync", "env", "printenv",
+  "sudo", "su", "chmod", "chown", "launchctl", "crontab", "osascript", "arcadia", "claude", "codex", "opencode"
+]);
+/** Programs that run what a quoted word says, so quoted text is read for danger too. */
+const RUNS_TEXT = /(^|[\s;|&(/])(sh|bash|zsh|dash|eval|exec|xargs|source|node|python3?|ruby|perl|php|deno|bun)(?=\s|$)/;
+
+/** Whether a command Arcadia can't read holds a word that may be dangerous: a whole word, or the last name in a path. */
+function soundsDangerous(command: string): boolean {
+  // Asking where a program is doesn't run it.
+  let text = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
+  // A quoted search pattern ('deploy|release') runs nothing, unless something here runs text.
+  if (!RUNS_TEXT.test(text)) text = text.replace(/'[^']*'|"[^"$`\\]*"/g, (quoted) => (/\s|\|/.test(quoted) ? " " : ` ${quoted.slice(1, -1)} `));
+  return text.split(/[\s;|&(){}<>`"'$,\\]+/).some((word) => {
+    if (word === "") return false;
+    if (secretFile(word)) return true;
+    if (word.includes("/")) return DANGER_WORDS.has(word.slice(word.lastIndexOf("/") + 1).replace(/\.\w+$/, "").toLowerCase());
+    return word.toLowerCase().split(/[-:=._@]+/).some((part) => DANGER_WORDS.has(part));
+  });
+}
+
+/**
+ * An ask that names no danger but isn't one auto mode approves: a command Arcadia can't read, or one that only reads in a
  * form the templates don't cover. The worker is told to do it another way before the operator hears of it (tick.ts).
  */
-export function worthAnotherWay(plain: Pick<PlainAsk, "sentence" | "tier" | "undo">): boolean {
-  return plain.sentence === UNKNOWN_SENTENCE || (plain.tier === "check" && plain.undo === "Nothing changes");
+export function worthAnotherWay(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier">): boolean {
+  if (tool !== "Bash") return plain.sentence === UNKNOWN_SENTENCE && LOCAL_TOOLS.test(tool);
+  if (plain.sentence === UNKNOWN_SENTENCE) return typeof input.command === "string" && !soundsDangerous(input.command);
+  return plain.tier === "check" && (plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE));
 }
 
 export interface PlainContext {
   /** The Project's name, as the operator knows it. */
   project?: string | null;
+  /** The Project's slug: a worker may search its own Project's lessons, no other's. */
+  slug?: string | null;
   /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
   workspace?: string | null;
   /** Whether Bash starts relative commands at the worktree root. */
@@ -291,7 +327,7 @@ function loopbackRow(port: string, browser: boolean): PlainAsk {
 }
 
 function lookRow(context: PlainContext): PlainAsk {
-  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
+  return { sentence: `${LOOK_SENTENCE}${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
 }
 
 function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
@@ -440,7 +476,8 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     cwds: [""],
     confirmedCwd: directory !== undefined || context.shellStartsInWorktree === true,
     scripts: read.scripts,
-    repo: context.repo ?? null
+    repo: context.repo ?? null,
+    slug: context.slug ?? null
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
@@ -584,7 +621,7 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
 
 function githubReadRow(context: PlainContext): PlainAsk {
   return {
-    sentence: `The builder wants to check pull requests or test runs on GitHub${on(context)}.`,
+    sentence: `${GITHUB_READ_SENTENCE}${on(context)}.`,
     happens: "It reads from GitHub and changes nothing",
     undo: "Nothing changes",
     cost: "Free",
@@ -952,6 +989,8 @@ const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "
  */
 interface Where {
   root: string | null;
+  /** The Project's slug, or null when unknown. */
+  slug?: string | null;
   /** The project's own GitHub repository, owner/name, or null when unknown. */
   repo?: string | null;
   cwds: string[];
@@ -988,7 +1027,7 @@ function classify(raw: string[], where: Where): Piece {
 }
 
 function classifyProgram(name: string, args: string[], where: Where): Piece {
-  if (name === "arcadia" && arcadiaRead(args)) return { kind: "look", routine: true };
+  if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
@@ -1122,12 +1161,12 @@ function rgPiece(args: string[], where: Where): Piece {
 }
 
 /**
- * The two Arcadia commands every session is told to run before it edits, in exactly those forms. Both open the database
- * read-only (workMonitor.ts, learn.ts). No other arcadia command, flag or workspace: those change Arcadia's records.
+ * The two Arcadia commands every session is told to run before it edits, in exactly those forms, searching only its own
+ * Project's lessons. They change no Project record; the CLI only logs that they ran. No other arcadia command, flag or workspace: those change Arcadia's records.
  */
-function arcadiaRead(args: string[]): boolean {
+function arcadiaRead(args: string[], where: Where): boolean {
   if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
-  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && /^project:[a-z0-9][a-z0-9-]{0,60}$/.test(args[4]);
+  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && Boolean(where.slug) && args[4] === `project:${where.slug}`;
 }
 
 function routineRead(files: string[], where: Where): Piece {

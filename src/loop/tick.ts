@@ -21,7 +21,7 @@ import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
@@ -283,6 +283,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
           project: projectTitle(deps, slug),
+          slug,
           workspace: worktreeFor(deps, workerId),
           shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
           repo: projectRepo(deps, slug)
@@ -297,8 +298,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // A request that names no danger, but that Arcadia can't read or approve, is turned down once, with how to do it another
         // way, so the operator isn't shown shell they would have to decode. Nothing is allowed. The same request again means
         // the worker needs it: that one gets a card.
-        if (plain && auto && worthAnotherWay(plain) && !asks.some((other) => other !== ask && other.answer?.by === "auto" && other.answer.behavior === "deny" && sameAsk(other, ask))) {
-          writeAskAnswer(dir, ask.id, { behavior: "deny", message: `Arcadia turned this down without asking the operator. ${plain.why ?? ""} ${ANOTHER_WAY}`, by: "auto" });
+        if (plain && auto && worthAnotherWay(ask.tool, ask.input, plain) && !asks.some((other) => other !== ask && other.answer?.by === "auto" && other.answer.behavior === "deny" && sameRequest(other, ask))) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: `Arcadia turned this down without asking the operator. ${plain.why?.includes("asks you") ? "It isn't in a form auto mode approves." : plain.why ?? ""} ${ANOTHER_WAY}`, by: "auto" });
           continue;
         }
         // The card says why it reached the operator: with auto mode off, that is the reason, whatever the tier.

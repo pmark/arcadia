@@ -45,17 +45,30 @@ describe("plain-language asks", () => {
     for (const command of ["command -v", "command node x.js", "command -p ls", "command -V node", "command -v /etc/passwd", "command -v node; rm -rf x", "which ../x"]) expect(bash(command).tier, command).not.toBe("routine");
   });
 
-  it("lets a worker run the two read-only Arcadia commands it is told to, and no other", () => {
-    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab"]) expect(bash(command).tier, command).toBe("routine");
+  it("lets a worker run the two Arcadia lookups it is told to, for its own Project, and no other command", () => {
+    const lab = { ...ppn, slug: "lab" };
+    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab"]) expect(bash(command, lab).tier, command).toBe("routine");
     for (const command of [
       "arcadia work monitor", "arcadia work monitor --no-pull-requests --workspace /tmp/x", "arcadia learn 'always allow' --scope project:lab", "arcadia learn search x",
-      "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab", "arcadia agent-ask settle x --apply", "ARCADIA_WORKSPACE=/tmp/x arcadia work monitor --no-pull-requests"
-    ]) expect(bash(command).tier, command).toBe("never-routine");
+      "arcadia learn search x --scope project:household", "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab",
+      "arcadia agent-ask settle x --apply", "ARCADIA_WORKSPACE=/tmp/x arcadia work monitor --no-pull-requests"
+    ]) expect(bash(command, lab).tier, command).toBe("never-routine");
+    expect(bash("arcadia learn search x --scope project:lab").tier).toBe("never-routine");
   });
 
   it("offers another way only for asks that name no danger", () => {
-    for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "git remote -v"]) expect(worthAnotherWay(bash(command)), command).toBe(true);
-    for (const command of ["npx wrangler deploy", "rm -rf build", "cat .env", "gh pr merge 1", "gh pr comment 1 --body hi", "gh run rerun 1", "npm publish", "arcadia agent-ask settle x --apply", "cp a.txt /etc/a.txt", "pnpm add left-pad", "git push origin work"]) expect(worthAnotherWay(bash(command)), command).toBe(false);
+    const other = (command: string) => worthAnotherWay("Bash", { command }, bash(command));
+    for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "git remote -v", "make lint-docs", "/bin/cat /runs/arcadia/w1/README.md", "mktemp -d /private/tmp/x.XXXX", "command -v arcadia; date -u", "cat $f | rg 'deploy|release'"]) expect(other(command), command).toBe(true);
+    for (const command of [
+      "npx wrangler deploy", "rm -rf build", "cat .env", "gh pr merge 1", "gh pr comment 1 --body hi", "gh run rerun 1", "npm publish", "arcadia agent-ask settle x --apply", "cp a.txt /etc/a.txt", "pnpm add left-pad", "git push origin work",
+      // Beside a part Arcadia can't read, the danger still reaches the operator the first time.
+      "rm -rf build && foo", "cat .env && foo", "gh pr comment 1 --body hi && foo", "npx wrangler deploy > out.txt", "git push --force origin x", "gh secret list | foo", "foo; arcadia agent-ask settle x --apply", "curl -X POST https://example.com", "/bin/rm -rf x", "zsh -c 'rm -rf x | foo'", "for f in *; do rm $f; done", "echo $(cat .env)", "./scripts/deploy.sh --now", "foo; npm run deploy-prod", "foo \"rm\" x", "node -e 'require(\"fs\").rmSync(x)'; foo", "git reset --hard && foo",
+      // Tests and builds run or ask as before.
+      "pytest", "cargo test"
+    ]) expect(other(command), command).toBe(false);
+    const tool = (name: string, input: Record<string, unknown>) => worthAnotherWay(name, input, plainForPermit(name, input, ppn));
+    expect(tool("mcp__chrome_devtools__list_pages", {})).toBe(true);
+    for (const name of ["mcp__gmail__send_email", "WebSearch", "WebFetch", "Read", "AskUserQuestion"]) expect(tool(name, { query: "x", url: "https://example.com", file_path: "/x" }), name).toBe(false);
   });
 
   describe("GitHub checks on the project's own repository", () => {

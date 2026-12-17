@@ -335,7 +335,8 @@ describe("the loop and a worker's questions", () => {
     }
     expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you").map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c"]);
     // The worker really needs them: the same requests again reach the operator, along with anything going live.
-    ask(asks, "loop2", "for f in *.md; do cat $f; done");
+    // Worded differently, it is still the same request.
+    writeFileSync(path.join(asks, "loop2.json"), JSON.stringify({ id: "loop2", tool: "Bash", input: { command: "for f in *.md; do cat $f; done", description: "Read the notes", timeout: 9000 }, at: new Date().toISOString() }));
     ask(asks, "side_effect2", sed + " 's/old/new/w output.txt' fixture.txt");
     await api.pollWorkers(deps);
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
