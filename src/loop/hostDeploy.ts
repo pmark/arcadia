@@ -11,6 +11,7 @@ import { resolveWorkspace } from "../workspace/resolve.js";
 import { readBoard, type BoardDeploy } from "./board.js";
 import { raiseCard } from "./cards.js";
 import { DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
+import { isHostDeployTask } from "./model.js";
 import type { LoopStore } from "./store.js";
 import type { SyncResult } from "./syncMain.js";
 import type { LoopProject, LoopTask, TaskAttempt, WorkerOutcome } from "./types.js";
@@ -76,7 +77,7 @@ export const deployHost: DeployHost = {
 };
 
 export function sharedRelease(store: LoopStore, project: LoopProject, task: LoopTask, env = process.env) {
-  if (project.slug !== (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia") || !task.boardCode?.startsWith("DEPLOY-")) return null;
+  if (!isHostDeployTask(project, task, env)) return null;
   const step = readBoard(store.stateDir)?.steps.find((item) => item.project === project.slug && item.code === task.boardCode && item.taskId === task.id);
   if (!step || step.group !== DEPLOY_GROUP || step.revisions?.length) return null;
   const changes = stepDeploys(step);

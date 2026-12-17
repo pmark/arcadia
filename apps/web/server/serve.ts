@@ -277,6 +277,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // The operator's Update press works under the supervisor too, with or without the PR flow's pull.
   let closeForRestart: () => void = () => process.exit(RESTART_EXIT_CODE);
   let flowBusy = () => false;
+  let pollingWorkers = false;
   const appRoot = fileURLToPath(new URL("../../../", import.meta.url));
   // Work that lives only in this process and would be cut off by a restart. Workers are separate processes
   // the next app adopts, and clocks (PR waits, escalation, stall checks) are kept on disk, so neither holds it.
@@ -285,6 +286,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     const reviewing = reviews?.active?.() ?? 0;
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
+    // A poll can be executing approved host commands and recording their receipts.
+    if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push("Rowan's reply");
     return out;
   };
@@ -305,7 +308,14 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (slug !== selfProject(env) && !selfRestart?.owns(repoPath)) return syncDefaultBranch(repoPath);
     return syncOutsideRelease(store, selfProject(env), async () => {
       const result = await syncDefaultBranch(repoPath);
-      if (result.state === "updated") await selfRestart?.moved(repoPath, result.from, result.to);
+      if (result.state === "updated" && selfRestart) {
+        try {
+          await selfRestart.moved(repoPath, result.from, result.to);
+        } catch (error) {
+          // The pull succeeded. Keep its receipt and continue the portfolio sweep.
+          log(`PR flow: ${slug} updated, but the restart check failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       return result;
     });
   };
@@ -376,10 +386,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.
     const deps = opts.launch;
     let polls = 0;
-    let busy = false;
     const timer = setInterval(() => {
-      if (busy) return;
-      busy = true;
+      if (pollingWorkers) return;
+      pollingWorkers = true;
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
@@ -387,7 +396,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
-          busy = false;
+          pollingWorkers = false;
         });
     }, opts.watchEveryMs ?? WATCH_EVERY_MS);
     timer.unref();

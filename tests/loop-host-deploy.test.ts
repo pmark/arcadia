@@ -64,6 +64,31 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
 }
 
 describe("Focus Board shared-host deploys", () => {
+  it.each([
+    { slug: "arcadia", self: undefined, waits: true },
+    { slug: "custom", self: " custom ", waits: true },
+    { slug: "other", self: undefined, waits: false },
+    { slug: "arcadia", self: "custom", waits: false }
+  ])("ticks past only the host project's deploys ($slug, self=$self)", async ({ slug, self, waits }) => {
+    const { dir, deps, launcher, writes } = setup([install]);
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1", ARCADIA_SELF_PROJECT: self });
+    if (slug !== "arcadia") api.registerProject({ slug, title: slug, repoPath: dir });
+    const plan = api.addPlan(slug, { title: "Queue", outcome: "Keep working" });
+    const deploy = api.addTask(slug, { planId: plan.id, title: "Deploy", acceptance: ["Live"] });
+    api.store.updateProject(slug, (p) => { p.tasks.at(-1)!.boardCode = "DEPLOY-ABC"; });
+    const later = api.addTask(slug, { planId: plan.id, title: "Independent work", acceptance: ["Tested"] });
+    api.setPlanStatus(slug, plan.id, "approved");
+    api.setEnabled(true);
+
+    const expected = waits ? later : deploy;
+    const next = api.status().projects.find((p) => p.slug === slug)?.next;
+    await api.tick(deps);
+    expect(launcher.start).toHaveBeenCalledWith(expect.objectContaining({ task: expect.objectContaining({ id: expected.id }) }));
+    expect(next?.taskId).toBe(expected.id);
+    expect(api.store.requireProject(slug).tasks.find((t) => t.id === deploy.id)?.attempts).toHaveLength(waits ? 0 : 1);
+    expect(writes).toEqual([]);
+  });
+
   it("does not consume a hand launch when automation tries a deploy task", async () => {
     const h = setup();
     const task = h.task();

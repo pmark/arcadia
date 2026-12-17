@@ -87,6 +87,21 @@ follow the PR procedure's review verification and round limits.
 
 ## Validate and converge
 
+For a PR repair that permits an isolated clone, `git clone --reference`
+can reuse the verified primary checkout's objects read-only. Keep the clone
+inside the assigned workspace, fetch and detach at the requested PR head,
+and verify the SHA before editing. Fetch main into `refs/remotes/origin/main`
+for a single-branch clone. Keep the original push and review restrictions.
+
+An independent clone has its own Git common directory. If `pre-pr` judges
+Arcadia's own operator scripts as an adopter's, verify the registered
+libraries with `discoverProjectOperatorLibraries` in
+`src/operatorActions/projectLibraries.ts`. Run `pnpm check:operator-scripts`
+in the original worktree. For the clone's `pnpm pre-pr`, use the checker's
+`ARCADIA_OPERATOR_SCRIPT_PROJECT_LIBRARIES` JSON mapping with Arcadia
+pointing to the clone and every other discovered repository unchanged.
+Keep both results. Never turn library checks off.
+
 - Run the narrowest deterministic check that covers the change first
   (a focused test file, not the whole suite), then the checks the task and
   governing procedures require; run the full suite only when the PR

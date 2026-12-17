@@ -1435,7 +1435,7 @@ export class LoopApi {
   private summarize(project: LoopProject, cards: DecisionCard[]): ProjectSummary {
     const counts = { ...EMPTY_COUNTS };
     for (const task of project.tasks) counts[task.status] += 1;
-    const next = nextReadyTask(project);
+    const next = nextReadyTask(project, this.env);
     const cap = projectCap(project, this.clock());
     return {
       slug: project.slug,

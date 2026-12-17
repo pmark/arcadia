@@ -17,7 +17,7 @@ import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp,
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { heldReason, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
+import { heldReason, isHostDeployTask, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
@@ -790,7 +790,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
     report.skipped = cap.reason;
     return;
   }
-  const next = nextReadyTask(project);
+  const next = nextReadyTask(project, deps.env);
   if (!next) {
     report.skipped = heldReason(project) ?? operatorWaitReason(project) ?? "no ready task in an approved plan";
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
@@ -870,12 +870,12 @@ async function startTask(
     report.skipped = `"${task.title}" is your own step; no worker starts for it.`;
     return null;
   }
-  const attemptId = newId("att");
-  const brief = briefFor(deps, project, plan, task, attemptId);
-  if (launchedBy !== "operator" && task.boardCode?.startsWith("DEPLOY-")) {
+  if (launchedBy !== "operator" && isHostDeployTask(project, task, deps.env)) {
     report.skipped = "Deployments wait for Launch on the Focus Board.";
     return null;
   }
+  const attemptId = newId("att");
+  const brief = briefFor(deps, project, plan, task, attemptId);
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {

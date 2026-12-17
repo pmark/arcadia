@@ -566,16 +566,21 @@ export function heldReason(project: LoopProject): string | null {
   return null;
 }
 
+/** Only the loop host's own deploy steps require a hand launch. */
+export function isHostDeployTask(project: LoopProject, task: LoopTask, env = process.env): boolean {
+  return project.slug === (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia") && task.boardCode?.startsWith("DEPLOY-") === true;
+}
+
 /**
  * The next task the loop may start for this project: in an approved plan, in
  * plan priority then task order, status ready, all dependencies done.
  */
-export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: LoopTask } | null {
+export function nextReadyTask(project: LoopProject, env = process.env): { plan: LoopPlan; task: LoopTask } | null {
   const plans = project.plans
     .filter((plan) => plan.status === "approved" && !plan.parked && !planInTheWay(project, plan))
     .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
   for (const plan of plans) {
-    const task = nextReadyTaskIn(project, plan.id);
+    const task = nextReadyTaskIn(project, plan.id, (item) => !isHostDeployTask(project, item, env));
     if (task) return { plan, task };
   }
   return null;
@@ -586,7 +591,7 @@ export function nextReadyTask(project: LoopProject): { plan: LoopPlan; task: Loo
  * criteria, all dependencies done or skipped. An operator step is never one;
  * every step after an operator step still to do waits for it.
  */
-export function nextReadyTaskIn(project: LoopProject, planId: string): LoopTask | null {
+export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?: (task: LoopTask) => boolean): LoopTask | null {
   const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
   for (const task of tasks) {
     if (isOperatorTask(task)) {
@@ -594,6 +599,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string): LoopTask 
       continue;
     }
     if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
+    if (eligible && !eligible(task)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
     const blocked = task.dependsOn.some((dep) => {
       const other = tasks.find((item) => item.id === dep);
