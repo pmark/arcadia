@@ -5,7 +5,8 @@
  * as progress. Focus says what needs the operator; Velocity measures delivery;
  * Activity only watches.
  */
-import type { ActiveTask, ProjectSummary, RecentTask } from "../contract/operator.ts";
+import type { ActiveTask, DecisionCard, ProjectSummary, RecentTask } from "../contract/operator.ts";
+import { needsYouNow } from "./attention.ts";
 import { quietWords } from "./work.ts";
 
 export interface ActivityCounts {
@@ -101,3 +102,16 @@ export const OUTCOME_WORDS: Record<RecentTask["outcome"], string> = {
 
 /** Pull request links among a row's links (GitHub's /pull/ addresses). */
 export const pullRequests = (links: string[]): string[] => links.filter((url) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url));
+
+export function activityAttention(projects: ProjectSummary[], cards: DecisionCard[]) {
+  const blockers = cards.filter(needsYouNow);
+  const explained = new Set(blockers.filter((card) => card.taskId).map((card) => `${card.project}/${card.taskId}`));
+  const stalls = projects.flatMap((project) => (project.activeTasks ?? [])
+    .filter((task) => task.state === "stuck" && !explained.has(`${project.slug}/${task.id}`))
+    .map((task) => ({
+      key: `stall:${project.slug}/${task.id}/${task.attemptId ?? task.startedAt ?? ""}/${task.activeAt ?? ""}`,
+      project,
+      task
+    })));
+  return { blockers, stalls };
+}

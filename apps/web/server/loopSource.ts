@@ -8,6 +8,7 @@
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
 import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
+import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
@@ -15,6 +16,7 @@ import {
   OperatorError,
   artifactPath,
   type Board,
+  type TaskAttempt,
   type BoardStep,
   type Brand,
   type CardAnswerInput,
@@ -145,7 +147,8 @@ export interface LoopApiLike {
   /** What a running task's worker last wrote, one line (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskLastOutput?(task: LoopTask): string | null;
   /** The coding agent a task's latest attempt ran on (src/loop/api.ts). Optional, so an older loop still serves the rest. */
-  taskAgent?(task: LoopTask): string | null;
+  taskAgent?(task: LoopTask, attempt?: TaskAttempt): string | null;
+  taskProgressHistory?(attempt: TaskAttempt): { stamps: string[]; truncated: boolean };
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
   portfolioVelocity?(): PortfolioVelocity;
@@ -276,13 +279,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     return out;
   };
   // Which coding agent a row's worker ran on, for Activity; unknown stays null, never a guess.
-  const agentOf = (tasks: LoopTask[], id: string): string | null => {
-    const task = tasks.find((t) => t.id === id);
+  const agentOfTask = (task: LoopTask, attempt?: TaskAttempt): string | null => {
     try {
-      return (task && api.taskAgent?.(task)) || null;
+      return api.taskAgent?.(task, attempt) ?? null;
     } catch {
       return null;
     }
+  };
+  const agentOf = (tasks: LoopTask[], id: string): string | null => {
+    const task = tasks.find((t) => t.id === id);
+    return task ? agentOfTask(task) : null;
   };
   // Draft reports (src/assets/reportRevisions.ts): read from the workspace store only, never a checkout.
   const workspaceOfAssets = opts.assetsDir ? dirname(resolve(opts.assetsDir)) : null;
@@ -423,6 +429,19 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
       }),
+
+    activity: (query) => Promise.resolve().then(() => {
+      const projects = api.listProjects().filter((p) => !query.project || p.slug === query.project).map((p) => project(p.slug));
+      const progress = opts.sessions && api.taskProgressHistory ? (attempt: TaskAttempt) => {
+        try {
+          return api.taskProgressHistory?.(attempt) ?? null;
+        } catch {
+          // A run log can be cleaned up while its attempt remains recorded.
+          return null;
+        }
+      } : undefined;
+      return activityHistory(projects, api.listCards({ project: query.project }), query, now(), agentOfTask, progress);
+    }),
 
     project: (slug) =>
       Promise.resolve().then(() => {

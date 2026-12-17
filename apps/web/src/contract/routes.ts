@@ -171,6 +171,16 @@ function p(params: Params, key: string): string {
 export const ROUTES = {
   weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
   portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },
+  activity: {
+    method: "GET",
+    path: "/activity",
+    call: (s, _pr, q) => {
+      if (!s.activity) throw new OperatorError("unavailable", "This host doesn't provide Activity history.");
+      const hours = Number(q.get("hours") ?? "24");
+      if (hours !== 1 && hours !== 24 && hours !== 168) throw new OperatorError("invalid", "Choose 1, 24 or 168 hours.");
+      return s.activity({ hours, project: q.get("project") || undefined, agent: q.get("agent") || undefined });
+    }
+  },
   personas: { method: "GET", path: "/personas", call: (s) => s.personas() },
   project: { method: "GET", path: "/projects/:slug", call: (s, pr) => s.project(p(pr, "slug")) },
   conversation: {

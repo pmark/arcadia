@@ -907,6 +907,31 @@ export interface ActiveTask {
   lastOutput?: string;
   /** Who started it: the loop, or the operator's own launch. */
   launchedBy?: "loop" | "operator";
+  attemptId?: string;
+}
+
+export interface ActivityQuery {
+  project?: string;
+  agent?: string;
+  hours: 1 | 24 | 168;
+}
+
+export interface ActivityEvent {
+  id: string;
+  at: string;
+  project: string;
+  title: string;
+  taskId: string | null;
+  cardId?: string;
+  agent: string | null;
+  kind: "started" | "progress" | "asked" | "answered" | "closed" | "failed" | "finished" | "waiting";
+}
+
+export interface ActivityHistory {
+  asOf: string;
+  events: ActivityEvent[];
+  agents: string[];
+  truncated: boolean;
 }
 
 /** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
@@ -1196,6 +1221,7 @@ export interface CardAnswerInput {
 export interface OperatorSource {
   weather(): Promise<SystemWeather>;
   portfolio(): Promise<Portfolio>;
+  activity?(query: ActivityQuery): Promise<ActivityHistory>;
   project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
   personas(): Promise<Persona[]>;
 

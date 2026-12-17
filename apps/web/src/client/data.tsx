@@ -20,10 +20,19 @@ export function SourceProvider({ source, children, pollMs, overHttp = false }: {
   const bump = useCallback(() => setRevision((r) => r + 1), []);
   useEffect(() => {
     if (!pollMs) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") bump();
-    }, pollMs);
-    return () => clearInterval(timer);
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible" && navigator.onLine !== false) bump();
+    };
+    const timer = setInterval(refreshVisible, pollMs);
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("online", refreshVisible);
+    window.addEventListener("pageshow", refreshVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("online", refreshVisible);
+      window.removeEventListener("pageshow", refreshVisible);
+    };
   }, [pollMs, bump]);
   return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;
 }

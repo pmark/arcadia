@@ -24,6 +24,7 @@ export function createHttpSource(base = ""): OperatorSource {
       // Every write is JSON, even with no fields: the server refuses other writes (CSRF guard).
       headers: def.method !== "GET" ? { "content-type": "application/json" } : undefined,
       body: def.method !== "GET" ? JSON.stringify(body ?? {}) : undefined,
+      signal: name === "activity" ? AbortSignal.timeout(10_000) : undefined,
       // A card answer is small and may be sent as the page goes away (client/answerSoon.ts): let it outlive the page.
       keepalive: name === "answerCard"
     });
@@ -45,6 +46,7 @@ export function createHttpSource(base = ""): OperatorSource {
   return {
     weather: () => call("weather"),
     portfolio: () => call("portfolio"),
+    activity: (query) => call("activity", {}, { ...query }),
     personas: () => call("personas"),
     project: (slug) => call("project", { slug }),
     conversation: (slug, opts) => call("conversation", { slug }, { before: opts?.before, limit: opts?.limit, about: opts?.about }),

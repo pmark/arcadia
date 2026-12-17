@@ -6170,6 +6170,18 @@ html {
 .activity-page p {
   margin: 0;
 }
+.activity-filters {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+.activity-filters label {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.activity-filters select {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
 .activity-counts {
   list-style: none;
   margin: 0;

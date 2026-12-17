@@ -1,29 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { coalesce, diffActivity, newCardsSentence, type ActivityEvent, type Snapshot } from "../voice/activity.ts";
+import { diffActivity, newCardsSentence, type ActivityEvent, type Snapshot } from "../voice/activity.ts";
 import { earcon } from "../voice/speech.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { activityAttention } from "../design/activity.ts";
 
 /**
  * Activity in the chrome (UX-VISION.md §4, "Watch"): how many tasks are being
  * worked on right now, drawn as the working glyph, and the latest change
  * landing with an arrival pulse. The full list opens on request. Changes are
- * announced politely through the app's announcer, ten at a time as one
- * sentence, and a new Card gets one soft earcon: never unprompted speech. New
- * cards themselves are announced by `useCardAnnouncements`, once.
+ * shown silently. Attention notices use the app's shared announcer.
  */
 export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  const voice = useVoice();
   const [events, setEvents] = useState<ActivityEvent[]>([]);
-  const announcer = useAnnouncer();
   const last = useRef<Snapshot | null>(null);
-  const soundsRef = useRef(voice?.sounds ?? false);
-  soundsRef.current = voice?.sounds ?? false;
 
   useEffect(() => {
     if (!portfolio.data || !cards.data) return;
@@ -32,10 +27,7 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
     last.current = next;
     if (fresh.length === 0) return;
     setEvents((e) => [...e, ...fresh].slice(-20));
-    // New cards are announced on their own (useCardAnnouncements), so they aren't heard twice.
-    announcer.say(coalesce(fresh.filter((e) => !e.cardId)));
-    if (fresh.some((e) => e.status === "attention")) earcon("notice", soundsRef.current);
-  }, [portfolio.data, cards.data, announcer]);
+  }, [portfolio.data, cards.data]);
 
   const working = (portfolio.data?.projects ?? []).reduce((n, p) => n + (p.paused ? 0 : (p.counts.running ?? 0)), 0);
   const latest = events[events.length - 1];
@@ -90,30 +82,60 @@ export function ActivityTicker({ quiet = false }: { quiet?: boolean }) {
 }
 
 /**
- * Each new open card, announced once in the app's live region, voice preview
- * or not. The cards open when the app is first read are what the chrome's
- * count already shows, so they are not announced. A card a message already
- * announced (the coordinator raising it) is skipped by its key.
+ * New blockers and sustained stalls share the app's live region. The first
+ * read establishes a baseline. On later loads, saved IDs distinguish new
+ * attention from anything that was already visible.
  */
 export function useCardAnnouncements(): void {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const announcer = useAnnouncer();
-  const known = useRef<Set<string> | null>(null);
-  const projects = useRef(portfolio.data?.projects ?? []);
-  projects.current = portfolio.data?.projects ?? projects.current;
+  const voice = useVoice();
+  const sounds = voice?.sounds ?? false;
+  const known = useRef<string[] | null>(null);
   useEffect(() => {
-    if (!cards.data) return;
-    if (!known.current) {
-      known.current = new Set(cards.data.map((c) => c.id));
-      return;
-    }
-    const seen = known.current;
-    // Oldest first, so the sentence ends on the newest.
-    const fresh = cards.data.filter((c) => !seen.has(c.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    fresh.forEach((c) => seen.add(c.id));
-    const unheard = fresh.filter((c) => announcer.claim(`card:${c.id}`));
-    const title = (slug: string) => projects.current.find((p) => p.slug === slug)?.title ?? slug;
+    if (cards.state !== "ready" || portfolio.state !== "ready") return;
+    const projects = portfolio.data.projects;
+    const { blockers, stalls } = activityAttention(projects, cards.data);
+    const keys = [...blockers.map((card) => `card:${card.id}`), ...stalls.map((stall) => stall.key)];
+    // Persist only attention IDs, never titles or content. Keep the last good
+    // set on read errors. The first-ever read is already visible in the app.
+    const saved = readAttentionKeys();
+    const previous = new Set(saved ?? known.current ?? keys);
+    const freshCards = blockers.filter((c) => !previous.has(`card:${c.id}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const freshStalls = stalls.filter((s) => !previous.has(s.key));
+    known.current = keys;
+    writeAttentionKeys(keys);
+    const unheard = freshCards.filter((c) => announcer.claim(`card:${c.id}`));
+    const title = (slug: string) => projects.find((p) => p.slug === slug)?.title ?? slug;
     announcer.say(newCardsSentence(unheard, title));
-  }, [cards.data, announcer]);
+    const unreported = freshStalls.filter((s) => announcer.claim(s.key));
+    if (unreported.length === 1) {
+      const [{ project, task }] = unreported;
+      announcer.say(`${task.title} is stalled in ${project.title}.`);
+    } else if (unreported.length > 1) {
+      announcer.say(`${unreported.length} tasks are stalled. Open Activity for details.`);
+    }
+    if (unheard.length || unreported.length) earcon("notice", sounds);
+  }, [portfolio, cards, announcer, sounds]);
+}
+
+const ATTENTION_KEY = "arcadia.activity.attention";
+
+function readAttentionKeys(): string[] | null {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(ATTENTION_KEY) ?? "null");
+    return Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeAttentionKeys(keys: string[]): void {
+  try {
+    const value = JSON.stringify(keys);
+    if (localStorage.getItem(ATTENTION_KEY) !== value) localStorage.setItem(ATTENTION_KEY, value);
+  } catch {
+    // Without storage, the current page still remembers its last good set.
+  }
 }

@@ -12,6 +12,9 @@ import { ConversationStore, createLoopSource, parseIndex, safePath, withCards, t
 import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
 import { DRAWN_MARK as HOST_DRAWN_MARK, writeProjectLook } from "../../../src/loop/newProject.ts";
 import { DRAWN_MARK, type DecisionCard, type LoopProject } from "../src/contract/operator.ts";
+import { ROUTES } from "../src/contract/routes.ts";
+import { toolLogOf } from "../../../src/loop/notes.ts";
+import { recordedWorkerSteps } from "../../../src/loop/session.ts";
 
 /** A LoopApi stand-in with the loop's error style (plain Error messages). */
 function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards: DecisionCard[] } {
@@ -99,6 +102,49 @@ describe("loop source", () => {
     const w = await source.weather();
     // The one rule for amber: every open card with options counts, the given-up failure card (Retry / Set aside) included.
     expect(w).toMatchObject({ health: "attention", line: "5 cards wait for you." });
+  });
+
+  it("replays missed attempts, decisions and worker steps on a fresh Activity read", async () => {
+    const loop = fakeLoop(repo);
+    const task = loop.projects.find((p) => p.slug === "ppn")!.tasks.find((t) => t.id === "talk-email")!;
+    const card = loop.cards.find((c) => c.project === "ppn" && c.options.length > 0)!;
+    const at = (time: string) => `2026-12-10T${time}:00.000Z`;
+    task.attempts = [
+      { id: "first", persona: "ellis", startedAt: at("08:00"), endedAt: at("08:30"), outcome: "failed", links: [], summary: "private failure", workerId: "codex" },
+      { id: "retry", persona: "ellis", startedAt: at("08:40"), endedAt: at("09:10"), outcome: "done", links: [], summary: "private result", workerId: "claude", launchedBy: "operator" }
+    ];
+    task.status = "done";
+    Object.assign(card, { taskId: task.id, createdAt: at("08:11"), answer: { optionId: card.options[0].id, note: "private answer", answeredAt: at("08:21"), by: "operator" } });
+    const log = toolLogOf(repo);
+    const line = JSON.stringify({ at: at("08:20"), tool: "Bash", what: "private tool input" });
+    writeFileSync(log, `${line}\n${line}\n{"at":`);
+    const options = { conversationsDir: convDir, sessions: true, now: () => new Date(at("10:00")) };
+    let progressReads = 0;
+    const api = {
+      ...loop,
+      taskAgent: (_task: unknown, attempt?: { workerId?: string | null }) => attempt?.workerId === "codex" ? "Codex" : attempt?.workerId === "claude" ? "Claude Code" : null,
+      taskProgressHistory: ({ workerId }: { workerId?: string | null }) => {
+        progressReads++;
+        return workerId === "codex" ? recordedWorkerSteps(repo) : { stamps: [], truncated: false };
+      }
+    };
+    const get = (project = "ppn", agent = "Codex", hours = "24", sessions = true) => ROUTES.activity.call(
+      createLoopSource(api, { ...options, sessions }), {}, new URLSearchParams({ project, agent, hours })
+    );
+
+    const result = await get();
+    expect(result.events.map((event) => [event.kind, event.at])).toEqual([
+      ["failed", at("08:30")], ["answered", at("08:21")], ["progress", at("08:20")], ["asked", at("08:11")], ["started", at("08:00")]
+    ]);
+    expect(await get()).toEqual(result);
+    expect(JSON.stringify(result)).not.toContain("private");
+    expect((await get("ppn", "Claude Code", "1")).events.map((event) => event.kind)).toEqual(["finished"]);
+    expect((await get("ppn", "Claude Code")).events.map((event) => event.kind)).toEqual(["finished", "started"]);
+    expect((await get("rebuster", "Codex")).events).toEqual([]);
+    const previousReads = progressReads;
+    expect((await get("ppn", "Codex", "24", false)).events.map((event) => event.kind)).not.toContain("progress");
+    expect(progressReads).toBe(previousReads);
+    expect(() => get("ppn", "Codex", "999")).toThrow(/Choose 1, 24 or 168/);
   });
 
   it("keeps the conversation on disk and shows cards where they were raised", async () => {
