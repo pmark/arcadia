@@ -88,6 +88,7 @@ export interface LaunchApiLike {
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_LAUNCH=1: the worker launcher and its provider. */
 export interface LaunchDeps {
+  deployApp?: ReturnType<typeof createSelfRestart> | null;
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
@@ -373,7 +374,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {

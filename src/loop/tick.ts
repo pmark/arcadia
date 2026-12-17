@@ -13,6 +13,7 @@ import { causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
+import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
@@ -28,6 +29,8 @@ import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export interface TickDeps {
+  deployHost?: DeployHost;
+  deployApp?: DeployApp | null;
   store: LoopStore;
   launcher: WorkerLauncher;
   /** Provider id the launcher spends against, for the spend guard. */
@@ -145,6 +148,12 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
   for (const task of project.tasks.filter((item) => item.status === "running")) {
     let attempt = task.attempts.at(-1);
     let outcome: WorkerOutcome | null;
+    if (attempt?.hostDeploy) {
+      outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
+      report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
+      if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now());
+      continue;
+    }
     if (attempt && attempt.workerId === null) {
       // The host stopped between starting a worker and saving its handle: adopt it rather than start another.
       const found = deps.launcher.findByAttempt?.(attempt.id) ?? null;
@@ -857,6 +866,17 @@ async function startTask(
   }
   let handle: { id: string; sessionId?: string | null };
   try {
+    const batch = sharedRelease(deps.store, project, task, deps.env);
+    if (batch) {
+      if (launchedBy !== "operator") throw new Error("Launch this release from the Focus Board.");
+      const release = await prepareRelease(deps.store, project, task, attemptId, batch, deps.deployHost ?? deployHost, at);
+      deps.store.updateProject(slug, (fresh) => {
+        const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
+        if (attempt?.id !== attemptId || attempt.endedAt) throw new Error("Deployment cancelled.");
+        attempt.hostDeploy = release;
+      }, at);
+      return { taskId: task.id, attemptId, persona: task.persona };
+    }
     handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior });
   } catch (error) {
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The worker did not start: ${(error as Error).message}`, retryable: true }, at);

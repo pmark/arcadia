@@ -28,6 +28,14 @@ function harness(opts: { changed?: string[]; busy?: boolean; buildOk?: boolean; 
 }
 
 describe("restarting the app to run newly pulled code", () => {
+  it("builds a Focus Board release without pulling another revision", async () => {
+    const h = harness();
+    expect(await h.restart.restart("bbbbbbb")).toBeNull();
+    expect(h.ran).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
+    expect(h.exits()).toBe(1);
+    h.restart.stop();
+  });
+
   it("installs, builds and exits when its own checkout moves and nothing is running", async () => {
     const h = harness();
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");

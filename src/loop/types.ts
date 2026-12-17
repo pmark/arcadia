@@ -95,6 +95,14 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** A hand-launched shared-host release is driven by the loop, without a worker session. */
+  hostDeploy?: {
+    cardId: string;
+    revision: string;
+    workspace: string;
+    phase: "waiting" | "executing" | "checking-app";
+    output: string[];
+  };
   id: string;
   persona: PersonaId;
   /** The launcher's handle id, used to poll the worker. */

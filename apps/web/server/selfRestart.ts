@@ -90,7 +90,10 @@ export interface SelfRestart {
   stop(): void;
 }
 
-export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
+export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
+  running: string | null;
+  restart(revision: string): Promise<string | null>;
+} {
   const exec = opts.run ?? run;
   const same = (a: string, b: string) => {
     try {
@@ -223,6 +226,17 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart {
 
   return {
     root: opts.root,
+    running,
+    async restart(revision) {
+      // The loop already fast-forwarded to the approved revision. Never pull
+      // again here, or a later merge could replace what the card showed.
+      if (exiting || working || pressed || due || opts.busy()) return null;
+      if (failedAt === revision && failure) return failure;
+      failure = null;
+      due = revision;
+      await attempt();
+      return failure;
+    },
     owns: (repoPath) => same(repoPath, opts.root),
     async moved(repoPath, from, to) {
       if (!same(repoPath, opts.root)) return;
