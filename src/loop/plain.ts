@@ -49,6 +49,14 @@ export function neverAutoApproved(tier: PlainTier): boolean {
 
 export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
 
+/**
+ * An ask that names no danger but isn't one auto mode approves: Arcadia can't read it, or it only reads or checks in a
+ * form the templates don't cover. The worker is told to do it another way before the operator hears of it (tick.ts).
+ */
+export function worthAnotherWay(plain: Pick<PlainAsk, "sentence" | "tier" | "undo">): boolean {
+  return plain.sentence === UNKNOWN_SENTENCE || (plain.tier === "check" && plain.undo === "Nothing changes");
+}
+
 export interface PlainContext {
   /** The Project's name, as the operator knows it. */
   project?: string | null;
@@ -980,6 +988,7 @@ function classify(raw: string[], where: Where): Piece {
 }
 
 function classifyProgram(name: string, args: string[], where: Where): Piece {
+  if (name === "arcadia" && arcadiaRead(args)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
@@ -1005,6 +1014,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "find") return findPiece(args, where);
   if (name === "sed") return sedPiece(args, where);
   if (name === "git") return gitPiece(args);
+  // "command -v node" only says where a program is; any other form of it runs one.
+  if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   if (name === "gh") return ghPiece(args, where);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
@@ -1108,6 +1119,15 @@ function rgPiece(args: string[], where: Where): Piece {
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
   const files = listing || explicitPattern ? positional : positional.slice(1);
   return routineRead(files.length ? files : ["."], where);
+}
+
+/**
+ * The two Arcadia commands every session is told to run before it edits, in exactly those forms. Both open the database
+ * read-only (workMonitor.ts, learn.ts). No other arcadia command, flag or workspace: those change Arcadia's records.
+ */
+function arcadiaRead(args: string[]): boolean {
+  if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
+  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && /^project:[a-z0-9][a-z0-9-]{0,60}$/.test(args[4]);
 }
 
 function routineRead(files: string[], where: Where): Piece {
@@ -1620,6 +1640,7 @@ function fetchPiece(program: string, args: string[]): Piece {
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
+ *   which [-as] <names>; command -v <names>
  *   ls|cat|head|tail|wc [allowed flags] [words]; grep [allowed flags] <pattern> [words]
  *   rg and sed use their own argument and path checks.
  */
@@ -1652,6 +1673,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
 
 const READ_TEMPLATES: Record<string, Template> = {
   true: { flags: /^$/, max: 0 },
+  which: { flags: /^-[as]+$/ },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
   head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
