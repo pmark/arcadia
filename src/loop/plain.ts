@@ -1388,7 +1388,7 @@ const GH_COUNT = /^\d{1,4}$/;
 /** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
 const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 /** A jq filter, but never one that can print the environment, where keys live. */
-const GH_JQ = /^(?!.*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
 /** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
 const GH_FORMAT: Record<string, RegExp> = {
   "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
