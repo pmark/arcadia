@@ -26,8 +26,11 @@ import {
   dayReadout,
   dayShort,
   dayValues,
+  deliveryRows,
+  duration,
   miniBars,
   tilePhrase,
+  tokenCount,
   unitOf,
   unitShort,
   velocitySentence,
@@ -113,6 +116,7 @@ export function VelocityPanel({ view, who, table, children }: { view: VelocityVi
         {table}
       </div>
       <Unsized view={view} />
+      <Delivery view={view} />
       {children}
       <div className="row velocity-foot">
         <button type="button" className="btn" aria-expanded={asTable} aria-controls={`${id}-table`} onClick={() => setAsTable(!asTable)}>
@@ -225,6 +229,55 @@ function Unsized({ view }: { view: VelocityView }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+/**
+ * How this week's work got done: plain facts, never a target or a
+ * utilization. A measurement that isn't there says so, with the unknown
+ * glyph, instead of showing a zero. Each completion links to its task.
+ */
+function Delivery({ view }: { view: VelocityView }) {
+  const id = useId();
+  const completed = view.delivery?.completed ?? [];
+  return (
+    <section className="velocity-delivery stack" aria-labelledby={`${id}-d`}>
+      <h3 id={`${id}-d`} className="t-label">
+        Delivery · last 7 days
+      </h3>
+      <dl className="velocity-facts">
+        {deliveryRows(view).map((row) => (
+          <div key={row.label} className="row" data-unavailable={row.unavailable || undefined}>
+            <dt className="t-small">{row.label}</dt>
+            <dd className="t-small grow">
+              {row.unavailable && (
+                <span aria-hidden="true">
+                  <StatusGlyph status="unknown" size="sm" />{" "}
+                </span>
+              )}
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {completed.length > 0 && (
+        <details className="velocity-completed">
+          <summary className="t-small">
+            {completed.length} completed {completed.length === 1 ? "task" : "tasks"}
+          </summary>
+          <ul className="stack">
+            {completed.map((c) => (
+              <li key={`${c.project}:${c.taskId}`} className="t-small">
+                <a className="ref" href={href({ name: "project", slug: c.project, tab: "map", sheet: { kind: "task", id: c.taskId } })}>
+                  {view.project ? c.title : `${c.title} (${c.project})`}
+                </a>
+                {` · ${c.points === null ? "unsized" : `${c.points} ${c.points === 1 ? "point" : "points"}`} · ${duration(c.leadMs)} from request · ${c.attempts} ${c.attempts === 1 ? "attempt" : "attempts"} · ${c.tokens === null ? "usage not measured" : `${tokenCount(c.tokens)} tokens`}`}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
 

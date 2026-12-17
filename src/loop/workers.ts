@@ -28,7 +28,7 @@ import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
-import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+import type { AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
 export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaultWorkerCommand } from "./harness/claude.js";
@@ -245,7 +245,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, ...(this.options.command ? {} : { harness: harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
@@ -393,16 +393,35 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const code = Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10);
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
+    // Measured from the agent's own record, never from the worker's outcome line (which can't set it).
+    const usage = this.measuredUsage(dir, handle);
+    const measured = usage ? { usage } : {};
     const outcome = parseWorkerOutcome(this.options.command ? output : this.harnessOf(dir).outcomeText(dir));
-    if (outcome) return outcome.artifacts ? { ...outcome, artifactsDir: path.join(dir, "artifacts") } : outcome;
+    if (outcome) return { ...outcome, ...(outcome.artifacts ? { artifactsDir: path.join(dir, "artifacts") } : {}), ...measured };
     // Only with the picker: without it nothing would keep the next retry off the same spent agent.
     const ranOn = this.agents && !this.options.command ? this.harnessOf(dir) : null;
     const limit = ranOn?.usageLimitMessage?.(dir) ?? null;
     if (ranOn && limit) {
-      return { kind: "failed", summary: `${ranOn.label} ran out of usage: ${limit.slice(0, 300)}`, retryable: true, usageLimited: { agent: ranOn.id, until: usageResetAt(limit, statSync(exitFile).mtime).toISOString() } };
+      return { kind: "failed", summary: `${ranOn.label} ran out of usage: ${limit.slice(0, 300)}`, retryable: true, usageLimited: { agent: ranOn.id, until: usageResetAt(limit, statSync(exitFile).mtime).toISOString() }, ...measured };
     }
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
-    return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true };
+    return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true, ...measured };
+  }
+
+  /** What a finished run used, by its harness's own record; null for a custom command or when nothing was measured. */
+  private measuredUsage(dir: string, handle: WorkerHandle): AttemptUsage | null {
+    if (this.options.command) return null;
+    const ranOn = this.harnessOf(dir);
+    if (!ranOn.usageOf) return null;
+    try {
+      const meta = readMeta(dir);
+      // Older run folders have no startedAt: meta.json is written once, at launch.
+      const started = typeof meta?.startedAt === "string" ? new Date(meta.startedAt) : statSync(path.join(dir, "meta.json")).mtime;
+      return ranOn.usageOf(dir, this.sessionOf(handle), this.options.env ?? process.env, started);
+    } catch {
+      // An unreadable record leaves the attempt unmeasured; it never costs the outcome.
+      return null;
+    }
   }
 
   /** The harness a run folder's worker ran on (meta.json), so a host that switched harness still reads earlier runs right. */
@@ -481,9 +500,9 @@ function neverStarted(dir: string): boolean {
   }
 }
 
-function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown } | null {
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown } | null {
   try {
-    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown };
+    return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown };
   } catch {
     return null;
   }

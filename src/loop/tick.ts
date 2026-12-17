@@ -757,6 +757,7 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.report) attempt.report = outcome.report;
   if (outcome.kind === "failed" && outcome.cause) attempt.cause = outcome.cause;
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
+  if (outcome.usage) attempt.usage = outcome.usage;
 }
 
 /** Failed attempts since the operator last retried or cleared a blocker. */

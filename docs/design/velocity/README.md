@@ -137,6 +137,21 @@ These are real `<th scope>` headers with no visual-only abbreviations: "pts" is 
 
 **Reduced motion.** Bars appear without growing.
 
+## Delivery (built 2026-12-17)
+
+Under the unsized chip, a **Delivery · last 7 days** list of plain facts (`<dl>`), the same in a Project and the portfolio (`src/loop/velocity.ts` `VelocityDelivery`, words in `apps/web/src/design/velocity.ts` `deliveryRows`):
+
+| Fact | What it measures |
+|---|---|
+| Completed | Tasks merged this week (the Merged rule). A disclosure lists each, linked to its task, with points (or "unsized"), time from request, attempts and tokens (or "usage not measured") |
+| Queue | Planned minus merged this week, in tasks (and points when sized) |
+| Request to completion | Median and longest, from a task's creation to its merge |
+| Waiting | The completions' time split three ways, each moment once: waiting on you (a card with options open, or your own step), agents working (an attempt running), queued or merging (neither) |
+| Retries and failures | Attempts started this week that weren't their task's first; attempts that ended failed this week (out of usage isn't a failure) |
+| Usage per completion | Mean measured tokens over completions whose every attempt was measured, with "N of M measured" |
+
+A measurement that isn't there reads "Not available: …" or "Not measured …" with the `unknown` glyph, never a zero. Nothing here is a target, a capacity or a utilization: Velocity informs, it never grades.
+
 ## What the build needs (not built here)
 
 | Need | Where | Note |

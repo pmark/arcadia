@@ -144,3 +144,59 @@ export function miniBars(days: VelocityDay[], unit: Unit): number[] {
   const max = Math.max(1, ...merged);
   return merged.map((m) => (m / max) * 18);
 }
+
+/** A duration in plain words: "40 min", "5 h", "2 d 4 h". */
+export function duration(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  const days = Math.floor(hours / 24);
+  const rest = hours - days * 24;
+  return rest ? `${days} d ${rest} h` : `${days} d`;
+}
+
+/** A token count in short words: "950", "120k", "1.2M". */
+export function tokenCount(n: number): string {
+  if (n < 1_000) return `${n}`;
+  if (n < 1_000_000) return `${Math.round(n / 1_000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+export interface DeliveryRow {
+  label: string;
+  /** The value in words; for an unavailable one, why it is unavailable. */
+  value: string;
+  /** True when the measurement isn't there: the view marks it unknown, never shows a zero. */
+  unavailable: boolean;
+}
+
+/**
+ * Delivery's rows (src/loop/velocity.ts VelocityDelivery): what completed,
+ * how the queue moved, request to completion, who was waited on, retries and
+ * failures, and usage per completion. No targets, no utilization: only what happened.
+ */
+export function deliveryRows(view: VelocityView): DeliveryRow[] {
+  const d = view.delivery;
+  if (!d) return [{ label: "Delivery", value: "Not available: this host's loop doesn't measure delivery yet", unavailable: true }];
+  const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
+  const points = (n: number) => `${n} ${n === 1 ? "point" : "points"}`;
+  const q = d.queueChange;
+  const moved = q.tasks > 0 ? `Grew by ${tasks(q.tasks)}` : q.tasks < 0 ? `Shrank by ${tasks(-q.tasks)}` : "Held steady";
+  const none = "Not available: nothing completed in the last 7 days";
+  const u = d.usage;
+  return [
+    { label: "Completed", value: tasks(d.completed.length), unavailable: false },
+    { label: "Queue", value: view.sized ? `${moved} (${q.points > 0 ? "+" : ""}${points(q.points)})` : moved, unavailable: false },
+    d.leadMs
+      ? { label: "Request to completion", value: `Median ${duration(d.leadMs.median)}, longest ${duration(d.leadMs.longest)}`, unavailable: false }
+      : { label: "Request to completion", value: none, unavailable: true },
+    d.wait
+      ? { label: "Waiting", value: `Agents working ${duration(d.wait.agentMs)} · waiting on you ${duration(d.wait.operatorMs)} · queued or merging ${duration(d.wait.otherMs)}`, unavailable: false }
+      : { label: "Waiting", value: none, unavailable: true },
+    { label: "Retries and failures", value: `${d.retries} ${d.retries === 1 ? "retry" : "retries"} · ${d.failures} ${d.failures === 1 ? "failure" : "failures"}`, unavailable: false },
+    u.tokensPerCompletion !== null
+      ? { label: "Usage per completion", value: `${tokenCount(u.tokensPerCompletion)} tokens (${u.measured} of ${u.of} measured)`, unavailable: false }
+      : { label: "Usage per completion", value: u.of === 0 ? "Not available: no agent work completed" : `Not measured (0 of ${u.of} completions)`, unavailable: true }
+  ];
+}
