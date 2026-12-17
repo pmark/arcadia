@@ -25,7 +25,8 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
 import { OUTCOME_WORDS, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords } from "../design/activity.ts";
 
-const OUTCOME_STATUS: Record<RecentTask["outcome"], Status> = { done: "done", "needs-you": "attention", failed: "failed" };
+// The Work list's one vocabulary (design/work.ts): amber stays for a task that needs the operator.
+const OUTCOME_STATUS: Record<RecentTask["outcome"], Status> = { done: WORK_STATUS.done, "needs-you": WORK_STATUS["needs-you"], failed: WORK_STATUS.failed };
 
 /** The clock rows measure elapsed time against; ticks each half minute so "Running 4 min" stays true between polls. */
 function useNow(): number {

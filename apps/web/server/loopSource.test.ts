@@ -321,10 +321,12 @@ describe("task sessions", () => {
     expect(row).toMatchObject({ agent: "Codex", lastOutput: "Running the email tests.", session: true, state: "working" });
     expect(ppn.activeTasks?.find((t) => t.id !== "talk-email")?.agent).toBeNull();
     expect(ppn.recentTasks?.map((t) => t.id)).toContain("talk-typo");
-    // Without sessions on, no transcript is read: last output stays unknown.
-    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    // Without sessions on, no transcript is read: the host's reader is never asked.
+    let asked = 0;
+    const off = createLoopSource({ ...loop, taskLastOutput: () => (asked++, "read") }, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
     const offRow = (await off.portfolio()).projects.find((p) => p.slug === "ppn")!.activeTasks?.find((t) => t.id === "talk-email");
-    expect(offRow?.lastOutput).toBeUndefined();
+    expect(asked).toBe(0);
+    expect(offRow?.lastOutput).not.toBe("read");
   });
 
   it("reads with sessions on, and keeps Resume off without launching", async () => {
