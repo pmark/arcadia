@@ -250,7 +250,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && (
-        <a className="btn btn-quiet" href={href({ name: "lab" })} title="Lab: quick experiments">
+        <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
           <span aria-hidden="true">🧪</span>
           <span className="tool-word">Lab</span>
         </a>
@@ -278,7 +278,7 @@ function PairChip({ phone }: { phone: boolean }) {
   if (!pair) {
     if (phone) return null;
     return (
-      <a className="btn btn-quiet" href={href({ name: "pair", code: null })} title="Pair a phone">
+      <a className="btn btn-quiet" href={href({ name: "pair", code: null })} aria-label="Pair a phone" title="Pair a phone">
         <span aria-hidden="true">📱</span>
         <span className="tool-word">Pair a phone</span>
       </a>

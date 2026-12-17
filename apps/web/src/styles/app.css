@@ -5942,6 +5942,12 @@ html {
   backdrop-filter: blur(var(--blur-chrome));
   -webkit-backdrop-filter: blur(var(--blur-chrome));
 }
+/* On a phone, typing in the room's composer moves the corner's buttons aside (below), so their strip goes too. */
+@media (max-width: 700px) {
+  .shell:has(.room-composer textarea:focus) .corner::before {
+    display: none;
+  }
+}
 /* Words on the sky (a heading, a quiet alternate action) ride a plate, so they read on noon and night alike. */
 .on-sky {
   max-width: 100%;

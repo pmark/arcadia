@@ -76,6 +76,8 @@ describe("floating controls stay off choices", () => {
     expect(decl(RESERVED, "z-index")).toBe("calc(var(--elevation-overlay-z) - 1)");
     // A tap on the reserved row must not reach a hidden choice beneath it.
     expect(decl(RESERVED, "pointer-events")).toBeUndefined();
+    // Typing in the room on a phone moves the corner's buttons aside; their strip goes with them.
+    expect(decl(".shell:has(.room-composer textarea:focus) .corner::before", "display", "@media (max-width: 700px)")).toBe("none");
   });
 
   it("keeps keyboard focus clear of the corner row and the header, from root variables", () => {
