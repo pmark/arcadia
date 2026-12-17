@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { askOptions } from "../src/loop/permit.js";
-import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, type PlainAsk } from "../src/loop/plain.js";
+import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, worthAnotherWay, type PlainAsk } from "../src/loop/plain.js";
 
 const ppn = { project: "PPN", workspace: "/runs/w1/worktree" };
 const bash = (command: string, context = ppn) => plainForPermit("Bash", { command }, context, askOptions("Bash", { command }));
@@ -38,6 +38,24 @@ describe("plain-language asks", () => {
     expect(plainForPermit("clockcurr_time", { unexpected: true }, ppn).tier).toBe("never-routine");
     expect(plainForPermit("mcp__cua_repl__js", { code: "await cua.getState();" }, ppn).tier).toBe("never-routine");
     expect(plainForPermit("mcp__node_repl__js", { code: "nodeRepl.write(nodeRepl.cwd);" }, ppn).tier).toBe("never-routine");
+  });
+
+  it("says where a program is without a card, and nothing more", () => {
+    for (const command of ["which arcadia", "which -a node pnpm", "command -v arcadia node npm gh"]) expect(bash(command).tier, command).toBe("routine");
+    for (const command of ["command -v", "command node x.js", "command -p ls", "command -V node", "command -v /etc/passwd", "command -v node; rm -rf x", "which ../x"]) expect(bash(command).tier, command).not.toBe("routine");
+  });
+
+  it("lets a worker run the two read-only Arcadia commands it is told to, and no other", () => {
+    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab"]) expect(bash(command).tier, command).toBe("routine");
+    for (const command of [
+      "arcadia work monitor", "arcadia work monitor --no-pull-requests --workspace /tmp/x", "arcadia learn 'always allow' --scope project:lab", "arcadia learn search x",
+      "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab", "arcadia agent-ask settle x --apply", "ARCADIA_WORKSPACE=/tmp/x arcadia work monitor --no-pull-requests"
+    ]) expect(bash(command).tier, command).toBe("never-routine");
+  });
+
+  it("offers another way only for asks that name no danger", () => {
+    for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "git remote -v"]) expect(worthAnotherWay(bash(command)), command).toBe(true);
+    for (const command of ["npx wrangler deploy", "rm -rf build", "cat .env", "gh pr merge 1", "gh pr comment 1 --body hi", "gh run rerun 1", "npm publish", "arcadia agent-ask settle x --apply", "cp a.txt /etc/a.txt", "pnpm add left-pad", "git push origin work"]) expect(worthAnotherWay(bash(command)), command).toBe(false);
   });
 
   describe("GitHub checks on the project's own repository", () => {
