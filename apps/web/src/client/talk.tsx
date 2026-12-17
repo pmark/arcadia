@@ -1,6 +1,6 @@
 /**
- * Talking to a Project's coordinator, shared by the Project's conversation
- * and the floating companion (components/Companion.tsx). The turn in flight
+ * Talking to a Project's coordinator, shared by the Project's room, its
+ * threads and the floating companion (components/Companion.tsx). The turn in flight
  * lives here, above both, so a message sent from the companion streams into
  * the conversation too, and a turn survives the companion folding away.
  *
@@ -191,7 +191,14 @@ export interface CompanionAsk {
   label?: string;
 }
 
-/** Ask the companion to open (optionally on one Project, or about one item) or fold. Voice, cards and the conversation use this. */
-export function openCompanion(detail: CompanionAsk = { open: true }) {
-  window.dispatchEvent(new CustomEvent("arcadia:companion", { detail }));
+/**
+ * Ask the companion to open (optionally on one Project, or about one item) or
+ * fold. Voice, cards and the conversation use this. While a room or thread is
+ * on screen the companion doesn't open: the chat's own composer takes focus
+ * (client/composer.ts). Says which happened: "composer" or "companion".
+ */
+export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" {
+  // The companion cancels the event when the chat's composer took the ask.
+  const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail, cancelable: true }));
+  return opened ? "companion" : "composer";
 }

@@ -13,6 +13,11 @@
  * Keyboard: `/` opens it with the cursor in the composer, Escape folds it and
  * returns focus to the button. Voice: "open messages", "close messages".
  * Others ask it to open with `openCompanion()` (client/talk.tsx).
+ *
+ * It is the shortcut for outside chat. While a Project's room or an open
+ * thread is on screen, the button, `/`, voice and "Ask about this" focus that
+ * chat's own composer instead (client/composer.ts), so there is only ever one
+ * composer; going into a room folds an open panel.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
@@ -31,6 +36,7 @@ import { needsYouNow } from "../design/attention.ts";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
+import { focusComposer } from "../client/composer.ts";
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -270,12 +276,28 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     if (inside) window.setTimeout(() => !panel.current && fab.current?.focus(), 0);
   }, []);
 
-  // Others ask: the conversation's Reply button, voice.
+  // Going into a room or thread folds the panel: the chat's own composer is the one on screen.
+  useEffect(() => {
+    if (here) setOpen(false);
+  }, [here]);
+  // So does bringing the room back into view on a phone (it was behind Map, Docs or Crew).
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<string>).detail === "talk" && setOpen(false);
+    window.addEventListener("arcadia:pane", on);
+    return () => window.removeEventListener("arcadia:pane", on);
+  }, []);
+
+  // Others ask: the conversation's Reply button, voice, a card's "Ask about this".
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<CompanionAsk>).detail;
       if (d?.open === false) fold();
-      else {
+      else if (focusComposer({ slug: d?.slug, about: d?.about, label: d?.label })) {
+        // The room or thread on screen took it: say so to openCompanion, and leave no panel over the chat.
+        e.preventDefault();
+        setPeek(null);
+        setOpen(false);
+      } else {
         setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
         show(true, d?.slug);
       }
@@ -284,12 +306,16 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     return () => window.removeEventListener("arcadia:companion", on);
   }, [show, fold]);
 
-  // `/` opens it from anywhere that isn't already taking typing or a modal sheet.
+  // `/` goes to the composer on screen: the chat's own, or the companion's, from anywhere that isn't already taking typing.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (focusComposer()) {
+        e.preventDefault();
+        return;
+      }
       if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       if (open) field.current?.focus();
@@ -312,7 +338,8 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
     `${name}, the coordinator.`,
     count ? `${count} new message${count === 1 ? "" : "s"}.` : "",
     urgent ? `${asks.length} card${asks.length === 1 ? "" : "s"} wait${asks.length === 1 ? "s" : ""} for you.` : "",
-    open ? "Fold." : "Open to talk."
+    // Folded, it opens the panel, or in a room or thread goes to that chat's composer: "Talk" is true of both.
+    open ? "Fold." : "Talk."
   ]
     .filter(Boolean)
     .join(" ");
@@ -373,7 +400,11 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
         aria-keyshortcuts="/"
         data-open={open ? "" : undefined}
         data-urgent={urgent ? "" : undefined}
-        onClick={() => (open ? fold() : show(true))}
+        onClick={() => {
+          if (open) fold();
+          else if (focusComposer()) setPeek(null);
+          else show(true);
+        }}
       >
         {open ? (
           <svg className="glyph sz-lg" viewBox="0 0 16 16" aria-hidden="true">
@@ -437,47 +468,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
     if (el) el.scrollTop = el.scrollHeight;
   }, [tail]);
 
-  // In the Project's own room the room is the conversation: the panel is only its composer, never a second copy.
-  // On a phone with Map, Docs or Crew open, the conversation is out of view: then the panel keeps its thread.
-  const [talkShown, setTalkShown] = useState(true);
-  useEffect(() => {
-    const check = () => requestAnimationFrame(() => setTalkShown(!!document.querySelector(".project .convo")?.getClientRects().length));
-    check();
-    // The room's pane switch is its data-pane attribute.
-    const mo = new MutationObserver(check);
-    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-pane"] });
-    window.addEventListener("resize", check);
-    return () => {
-      mo.disconnect();
-      window.removeEventListener("resize", check);
-    };
-  }, [here]);
-  const inRoom = here === slug && !auto && talkShown;
-  const own = useRef<HTMLDivElement>(null);
-  const setRefs = useCallback(
-    (el: HTMLDivElement | null) => {
-      own.current = el;
-      if (typeof ref === "function") ref(el);
-      else if (ref) ref.current = el;
-    },
-    [ref]
-  );
-  useEffect(() => {
-    const el = own.current;
-    const root = document.documentElement;
-    if (!inRoom || !el) return;
-    // How much of the room the panel covers, so the room's newest words stay above it.
-    const measure = () => root.style.setProperty("--companion-cover", `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`);
-    measure();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    ro?.observe(el);
-    window.addEventListener("resize", measure);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", measure);
-      root.style.removeProperty("--companion-cover");
-    };
-  }, [inRoom]);
+  // The panel opens only where no room or thread is on screen (client/composer.ts), so it always carries its thread.
   const shown = (thread ?? []).filter((m) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id).slice(-RECENT);
   const firstNew = shown.find((m) => m.from.kind === "persona" && newSince && m.at > newSince)?.id;
   const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
@@ -485,10 +476,9 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
 
   return (
     <div
-      ref={setRefs}
+      ref={ref}
       id="companion-panel"
       className="companion-panel stack"
-      data-room={inRoom ? "" : undefined}
       role="dialog"
       aria-modal="false"
       aria-labelledby="companion-title"
@@ -550,8 +540,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
           </section>
         )}
 
-        {!inRoom && (
-          <ol className="companion-thread" aria-label={`Latest in ${titleOf(slug)}`}>
+        <ol className="companion-thread" aria-label={`Latest in ${titleOf(slug)}`}>
           {shown.length === 0 && !turn && <li className="t-small">Nothing here yet. Say what you need.</li>}
           {shown.map((m) => (
             <Line key={m.id} message={m} people={people} fresh={m.id === firstNew} cardTitle={cardTitle} />
@@ -573,8 +562,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
               ) : null}
             </li>
           )}
-          </ol>
-        )}
+        </ol>
         {here !== slug && (
           <a className="t-small" href={talkHref} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
             Open the whole conversation in {titleOf(slug)}

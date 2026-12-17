@@ -3614,27 +3614,8 @@ html {
 .convo:has(.arrival) .msg {
   scroll-margin-top: calc(2 * var(--size-target-min) + 4 * var(--space-gap-related));
 }
-/* The companion in a Project's room is only the room's composer: no second copy of the thread,
-   no second "Ask" button, and the newest words scroll to just above it. */
-.companion-panel[data-room] .companion-body {
-  display: none;
-}
-/* The room already names who and where; the panel keeps a hidden title, and its button folds it. */
-.companion-panel[data-room] .companion-head {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-body:has(.companion-panel[data-room]) .convo-reply {
-  visibility: hidden;
-}
-.convo {
-  padding-bottom: var(--companion-cover, 0);
-}
 .convo-end {
-  scroll-margin-bottom: calc(var(--companion-cover, 0px) + var(--space-gap-related));
+  scroll-margin-bottom: var(--space-gap-related);
 }
 /* Code in a message copies with one tap: a quiet button in the block's corner. */
 .md-code-wrap {
@@ -4030,7 +4011,7 @@ span.learned-mark {
   z-index: var(--elevation-overlay-z);
   left: 50%;
   transform: translateX(-50%);
-  bottom: max(var(--corner-bottom), calc(var(--companion-cover, 0px) + var(--space-gap-related)));
+  bottom: max(var(--corner-bottom), var(--space-gap-related));
 }
 .jump-end-panel {
   position: sticky;

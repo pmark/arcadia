@@ -554,8 +554,8 @@ function Voice({ children }: { children: ReactNode }) {
       case "ask-about": {
         // An open step or task sheet answers by opening its ask box (InlineAsk); otherwise the companion opens.
         const handled = !window.dispatchEvent(new CustomEvent("arcadia:ask", { cancelable: true }));
-        if (!handled) openCompanion({ open: true });
-        return say(handled ? "Ask about this step. Type your question, or paste a screenshot." : "Messages open. Type your question.");
+        const went = handled ? null : openCompanion({ open: true });
+        return say(handled ? "Ask about this step. Type your question, or paste a screenshot." : went === "composer" ? "Ready. Type your question." : "Messages open. Type your question.");
       }
       case "open-thread": {
         const slug = currentSlug();
@@ -630,8 +630,12 @@ function Voice({ children }: { children: ReactNode }) {
         return say("Room.");
       }
       case "companion":
-        openCompanion({ open: cmd.open });
-        return say(cmd.open ? "Messages open. Type your message, or say tell Rowan." : "Messages folded.");
+        if (!cmd.open) {
+          openCompanion({ open: false });
+          return say("Messages folded.");
+        }
+        // In a room or thread its own composer takes the ask: no second message box opens.
+        return say(openCompanion({ open: true }) === "composer" ? "Ready. Type your message, or say tell Rowan." : "Messages open. Type your message, or say tell Rowan.");
       case "unknown": {
         const slug = currentSlug();
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");
