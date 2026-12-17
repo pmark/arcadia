@@ -29,6 +29,8 @@ import {
   type DocEntry,
   type LoopPlan,
   type PlanDraft,
+  type PlanSave,
+  type PlanSaved,
   type PlanRevision,
   type PlanMove,
   type LoopProject,
@@ -101,6 +103,8 @@ export interface LoopApiLike {
   pausePlan?(slug: string, planId: string): LoopPlan;
   /** A whole draft plan (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   draftPlan?(slug: string, input: PlanDraft): LoopPlan;
+  /** A plan saved and placed in one write (src/loop/savePlan.ts, `arcadia loop save-plan`). Optional, so an older loop still serves the rest. */
+  savePlan?(slug: string, input: PlanSave): PlanSaved;
   /** The "Start it?" card for a draft the operator asked for (src/loop/momentum.ts askedCard). Optional, so an older loop still serves the rest. */
   askToStartPlan?(slug: string, planId: string): unknown;
   /** A draft plan revised in place (src/loop/api.ts). Optional, so an older loop still serves the rest. */
@@ -528,6 +532,32 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           /* the draft stands */
         }
         return plan;
+      }),
+
+    savePlan: (slug, save) =>
+      Promise.resolve().then(() => {
+        if (!api.savePlan) throw new OperatorError("unavailable", "This loop can't save plans yet; update the Arcadia checkout.");
+        project(slug);
+        let saved: PlanSaved;
+        try {
+          saved = api.savePlan(slug, save);
+        } catch (error) {
+          if (error instanceof OperatorError) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+          if (typeof code === "string" && STORE_ERRORS.has(code)) throw new OperatorError("unavailable", `The plan couldn't be saved (${code}); try again in a moment.`);
+          if (/is already here/.test(message)) throw new OperatorError("conflict", message);
+          throw new OperatorError(/No registered /.test(message) ? "not_found" : "invalid", message);
+        }
+        // A draft left in the queue (not parked) comes back as one "Start it?" ask, as draftPlan's does. Asking changes nothing.
+        if (saved.plan.status === "draft" && !saved.plan.parked) {
+          try {
+            api.askToStartPlan?.(slug, saved.plan.id);
+          } catch {
+            /* the plan stands */
+          }
+        }
+        return saved;
       }),
 
     revisePlan: (slug, id, revision) =>

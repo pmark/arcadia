@@ -286,6 +286,38 @@ export interface PlanDraft {
   inOrder?: boolean;
 }
 
+/** Where a saved plan goes (src/loop/savePlan.ts PLACEMENTS). */
+export type PlanPlacement = "draft" | "queued" | "first" | "back-burner";
+
+/**
+ * A plan saved from a chat and placed in one write (LoopApi.savePlan, the
+ * operation behind `arcadia loop save-plan`). Steps may be the operator's own
+ * (owner "operator", with instructions instead of criteria). Queueing needs
+ * the operator's own words; without them the plan is saved as a draft.
+ */
+export interface PlanSave {
+  plan: {
+    title: string;
+    outcome: string;
+    acceptance: string[];
+    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: string[] }[];
+    inOrder?: boolean;
+  };
+  /** wake: the back burner's way back ({kind: "date", on} | {kind: "after", plan} | {kind: "room"} | {kind: "someday"}). */
+  place: { to: PlanPlacement; wake?: unknown; comesBackAs?: "draft" | "queued"; why?: string };
+  operatorWords?: string | null;
+}
+
+/** What a save did: the plan, its link in the operator app and the reply to read back (times in Pacific). */
+export interface PlanSaved {
+  plan: LoopPlan;
+  created: boolean;
+  /** Why it stayed a draft instead of queued; null when it went where asked. */
+  heldAsDraft: string | null;
+  link: string | null;
+  reply: string[];
+}
+
 /**
  * The operator's revision of a draft plan (LoopApi.revisePlan): its new "Done
  * when" and its steps in their new order, each named by id with its title and
@@ -1171,6 +1203,8 @@ export interface OperatorSource {
   pausePlan(slug: string, planId: string): Promise<LoopPlan>;
   /** The coordinator's draft_plan: a draft plan with its steps. Starts nothing. Absent where the loop can't draft plans. */
   draftPlan?(slug: string, draft: PlanDraft): Promise<LoopPlan>;
+  /** Saves a plan and places it in one write (LoopApi.savePlan, `arcadia loop save-plan`): the coordinator's draft_plan. Server-side only (no HTTP route). Absent where the loop can't. */
+  savePlan?(slug: string, save: PlanSave): Promise<PlanSaved>;
   /** Revises a draft plan in place: its Done when, and its steps' words, order and withdrawals. Starts nothing. Absent where the loop can't. */
   revisePlan?(slug: string, planId: string, revision: PlanRevision): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
