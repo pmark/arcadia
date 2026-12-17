@@ -40,7 +40,8 @@ export function Portfolio() {
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
       <section aria-label="Projects">
-        <BarKey />
+        {/* Only when some tile draws a bar. */}
+        {projects.some((proj) => barParts(proj.counts).length > 0) && <BarKey />}
         <div className="portfolio-grid">
           {projects.map((proj) => (
             <ProjectTile key={proj.slug} project={proj} />
