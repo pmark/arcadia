@@ -126,8 +126,18 @@ describe("the managed Agent Ask skill source", () => {
       "say plainly that it was not kept",
       "Never imply the Operator app, another agent or the operator received it",
       "a coding agent can't consent for itself",
-      "never approves, starts or launches anything"
+      "never approves, starts or launches anything",
+      "Codex, Claude Code and OpenCode run the same line; no agent-specific tool, plugin or MCP server is needed beyond running the command.",
+      "Rowan's `draft_plan` uses the same operation.",
+      "Only when the user asks to save, queue or park this plan.",
+      "leave neither kind out",
+      "Never invent or paraphrase them, and never queue on your own judgement.",
+      "exact times in Pacific",
+      "say plainly that the plan was not saved"
     ]) expect(flat).toContain(rule);
+    // The skill names no provider tool for saving: the command is the whole interface.
+    const saving = flat.slice(flat.indexOf("## Saving a plan to Operator"), flat.indexOf("## Boundaries"));
+    expect(saving).not.toMatch(/\bmcp__|\bTodoWrite\b|\bupdate_plan\b|\bSkill tool\b/);
   });
 
   it("refuses a managed template without portable frontmatter or the installer's marker", () => {
@@ -199,6 +209,49 @@ describe("the skill's commands behave the same for every coding agent", () => {
     const start2 = await submit(checkout, stateDir, { id: `req-${agent}-go`, base: 2, by: agent, ops: [{ op: "approve" }] });
     expect(start2.code).toBe(1);
     expect(start2.err).toMatch(/can't approve, start or change a Plan/);
+  });
+
+  it.each(AGENTS)("%s: saves a plan with the skill's one command line, mixed steps kept, placed where asked, read back in Pacific", async (agent) => {
+    const { stateDir, checkout } = setUp();
+    const plan = (title: string) => ({
+      title,
+      outcome: "Invoices download as PDF.",
+      acceptance: ["A PDF opens for every invoice"],
+      steps: [
+        { title: "Build the PDF export", acceptance: ["PDF opens"], persona: "ellis" },
+        { title: "Sign the printer terms", owner: "operator", instructions: ["Sign the vendor terms"] }
+      ]
+    });
+    const save = (title: string, where: string, extra: string[] = []) =>
+      cli([...skillCommand("arcadia loop save-plan", { "<project>": "number-trek", "<plan json>": JSON.stringify(plan(title)), "<draft|queued|first|back-burner>": where }), ...extra, "--state", stateDir], checkout);
+
+    const draft = await save(`Export ${agent}`, "draft");
+    expect(draft.code).toBe(0);
+    expect(draft.out).toContain(`Saved "Export ${agent}" in Number Trek as a draft.`);
+    expect(draft.out).toMatch(/Agents' steps \(1\):[\s\S]*Your steps \(1\):/);
+    expect(draft.out).toMatch(/Saved at .+ P[SD]T\./);
+
+    const first = await save(`First ${agent}`, "first", ["--words", "put it first"]);
+    expect(first.out).toContain("as queued, first in line");
+
+    const parked = await save(`Later ${agent}`, "back-burner", ["--wake", "date:2099-01-05T09:00", "--why", "After the trip"]);
+    expect(parked.out).toContain("It comes back at Mon, Jan 5, 2099, 9:00 AM PST, as a draft, and pings once when it does.");
+
+    // Queueing without the user's words saves a draft and says why; a refusal saves nothing.
+    expect((await save(`Queued ${agent}`, "queued")).out).toContain("it was saved as a draft");
+    const refused = await save(`Nowhere ${agent}`, "back-burner");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/Nothing was saved\./);
+
+    const project = new LoopApi(stateDir).getProject("number-trek");
+    expect(project.plans.map((p) => [p.title, p.status, Boolean(p.parked)])).toEqual([
+      [`Export ${agent}`, "draft", false],
+      [`First ${agent}`, "approved", false],
+      [`Later ${agent}`, "draft", true],
+      [`Queued ${agent}`, "draft", false]
+    ]);
+    const exportPlan = project.plans[0];
+    expect(project.tasks.filter((t) => t.planId === exportPlan.id).map((t) => t.owner ?? "agent")).toEqual(["agent", "operator"]);
   });
 
   it("two agents on one draft: the later stale edit is kept beside the newer value, never lost", async () => {

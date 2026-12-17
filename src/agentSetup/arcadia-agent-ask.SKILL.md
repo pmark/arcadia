@@ -1,6 +1,6 @@
 ---
 name: arcadia-agent-ask
-description: Draft, edit, validate, or preview an Arcadia Agent Ask, and keep a Project's shared draft Design and draft Plan in step with the conversation. Use when the user asks to add or change governed Project work, create or edit an Agent Ask file, submit an Agent Ask, amend a Plan or Action through Arcadia, record a governed completion, or keep, resume or correct what this conversation decided for a Project's draft. Works the same in Codex, Claude Code and OpenCode.
+description: Draft, edit, validate, or preview an Arcadia Agent Ask, and keep a Project's shared draft Design and draft Plan in step with the conversation. Use when the user asks to add or change governed Project work, create or edit an Agent Ask file, submit an Agent Ask, amend a Plan or Action through Arcadia, record a governed completion, keep, resume or correct what this conversation decided for a Project's draft, or save a plan this chat produced to Operator (as a draft, queued, first, or on the back burner until a date). Works the same in Codex, Claude Code and OpenCode.
 ---
 
 # Arcadia Agent Ask
@@ -117,6 +117,49 @@ no Ask until the user asks for governed work.
    asks to make it governed work, draft an Agent Ask as above, or name the
    explicit loop step (`propose`, `promote`, `plan … approved`) that stays
    the operator's.
+
+## Saving a plan to Operator
+
+When a conversation has produced a plan and the user says they want it in
+Operator ("save this plan", "queue it", "put it first", "park it until
+Monday 9am"), save it with one command. Codex, Claude Code and OpenCode run
+the same line; no agent-specific tool, plugin or MCP server is needed beyond
+running the command. Rowan's `draft_plan` uses the same operation.
+
+```sh
+arcadia loop save-plan <project> '<plan json>' --to <draft|queued|first|back-burner>
+```
+
+1. **When.** Only when the user asks to save, queue or park this plan. A plan
+   you merely suggested stays in chat. Keeping a draft Design (above) is a
+   different thing; saving puts a whole plan in Operator's Plans view.
+2. **The plan.** `<project>` is the Project's slug (`arcadia loop status`
+   lists them). The JSON is `{"title":…,"outcome":…,"acceptance":[…],"steps":[…]}`.
+   Each step is an agent's (`{"title":…,"acceptance":[…],"persona":"ellis"}`)
+   or the user's own (`{"title":…,"owner":"operator","instructions":[…]}`),
+   in the order they happen. Put in every step the plan needs, the user's
+   own included; leave neither kind out. When the JSON holds a single quote,
+   write it to a temporary file outside the checkout and pass the file's path
+   instead (or `-` to read it from stdin).
+3. **Where.** `--to draft` saves it and asks the user "Start it?" in Operator.
+   `queued` and `first` put it in the queue. `back-burner` needs `--wake`:
+   `date:2026-12-21T09:00` (a day, or a day and time, read in the Project's
+   time zone), `after:<planId>`, `room` or `someday`; add `--why` for one
+   line on why it waits and `--comes-back-as queued` to queue it on return.
+   It comes back by itself and pings once with a link.
+4. **The user's own words.** Queueing (`queued`, `first`, or coming back
+   queued) needs `--words '<their words>'`: the part of the user's latest
+   message that asks for it, copied exactly. Never invent or paraphrase them,
+   and never queue on your own judgement. Without them the plan is saved as
+   a draft and the reply says why.
+5. **Read it back.** The reply names the plan, where it went, its link, the
+   steps by owner and the exact times in Pacific. Pass those on as printed,
+   the link and times unchanged. A title that exists updates that draft or
+   is refused; it never makes a second plan. Any refusal starts "Nothing was
+   saved." and names what is missing: fix that and run it again, or tell
+   the user. If the command can't run here (no `arcadia`, the host refuses
+   it), say plainly that the plan was not saved and give the user the exact
+   command line to run themselves.
 
 ## Boundaries
 

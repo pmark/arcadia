@@ -472,7 +472,8 @@ describe("the coordinator's draft plans", () => {
       done_when: "- Every Issue is in one bucket\n- Nothing closed without the operator's OK",
       steps: "1. mira | Sort the Issues into buckets | Every Issue has a bucket; A 20-item spot check\n2. ellis | Do the first 3 do-now Issues | 3 PRs merged"
     });
-    expect(out).toMatch(/^Drafted “Triage the open Issues” \(plan .+\) with 2 steps/);
+    expect(out).toMatch(/^Saved “Triage the open Issues” \(plan .+\) with 2 steps/);
+    expect(out).toMatch(/as a draft\./);
     const project = await s.source.project("ppn");
     const plan = project.plans.find((p) => p.title === "Triage the open Issues")!;
     expect(plan).toMatchObject({ status: "draft", acceptance: ["Every Issue is in one bucket", "Nothing closed without the operator's OK"], source: { kind: "coordinator" } });

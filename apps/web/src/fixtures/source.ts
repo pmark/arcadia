@@ -19,6 +19,7 @@ import {
   type Brand,
   type ConversationMessage,
   type LoopPlan,
+  type PlanSave,
   type LoopProject,
   type LoopSwitch,
   type PortfolioSettings,
@@ -273,6 +274,83 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     };
   }
 
+  /**
+   * A draft plan with its steps, agents' and the operator's alike. Like the loop (src/loop/model.ts draftPlan):
+   * the same caps, trimmed lines, no blank criteria, no twin titles, and a promoted idea's empty draft is filled
+   * in rather than twinned. `ask` raises its "Start it?" card, as the host does for a draft.
+   */
+  function draftInto(slug: string, draft: PlanSave["plan"], ask = true): LoopPlan {
+    const p = get(slug);
+    const L = PLAN_DRAFT_LIMITS;
+    const bad = (m: string) => new OperatorError("invalid", m);
+    const title = draft.title.trim();
+    const acceptance = draft.acceptance.map((x) => x.trim()).filter(Boolean);
+    if (!title) throw bad("Plan title is required.");
+    if (title.length > L.title || draft.outcome.trim().length > L.outcome) throw bad("The title or outcome is too long; say it shorter.");
+    if (acceptance.length === 0) throw bad('A plan needs at least one "Done when" check.');
+    if (acceptance.length > L.checks || acceptance.some((x) => x.length > L.line)) throw bad(`A plan holds at most ${L.checks} "Done when" checks of ${L.line} characters.`);
+    if (draft.steps.length === 0) throw bad("A plan needs at least one step.");
+    if (draft.steps.length > L.steps) throw bad(`A plan holds at most ${L.steps} steps; split it into two plans.`);
+    const steps = draft.steps.map((step, i) => {
+      const operator = step.owner === "operator";
+      let criteria = (step.acceptance ?? []).map((x) => x.trim()).filter(Boolean);
+      if (!step.title.trim()) throw bad(`Step ${i + 1} title is required.`);
+      if (operator && criteria.length === 0) criteria = [`Done: ${step.title.trim()}`];
+      if (criteria.length === 0) throw bad(`Step ${i + 1} ("${step.title.trim()}") needs at least one acceptance criterion.`);
+      if (criteria.length > L.criteria) throw bad(`Step ${i + 1} has more than ${L.criteria} criteria; split it.`);
+      return { ...step, title: step.title.trim(), acceptance: criteria };
+    });
+    const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === title.toLowerCase());
+    const empty = twin && twin.status === "draft" && !p.tasks.some((t) => t.planId === twin.id) ? twin : null;
+    if (twin && !empty) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
+    let n = p.plans.length + 1;
+    while (p.plans.some((x) => x.id === `plan-${n}`)) n += 1;
+    const plan: LoopPlan = empty ?? {
+      id: `plan-${n}`,
+      moduleId: null,
+      title,
+      outcome: draft.outcome,
+      acceptance,
+      status: "draft",
+      proposalId: null,
+      priority: p.plans.length + 1,
+      approvedAt: null,
+      source: { kind: "coordinator" }
+    };
+    plan.acceptance = acceptance;
+    if (empty && !empty.outcome.trim()) empty.outcome = draft.outcome;
+    if (!empty) p.plans.push(plan);
+    let previous: string | null = null;
+    steps.forEach((step, i) => {
+      const taskId = `${plan.id}-t${i + 1}`;
+      const operator = step.owner === "operator" ? { owner: "operator" as const, instructions: (step.instructions ?? []).map((text) => ({ text })) } : {};
+      p.tasks.push({ id: taskId, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null, ...operator });
+      previous = taskId;
+    });
+    if (!ask) return plan;
+    // Like the host (server/loopSource.ts draftPlan): the draft comes back as one "Start it?" card (src/loop/momentum.ts askedCard).
+    const first = steps[0];
+    cards.push({
+      id: id("card"),
+      project: slug,
+      taskId: null,
+      kind: "needs-you",
+      questionKey: `momentum:asked:${plan.id}`,
+      title: `Start "${plan.title}"?`,
+      body: `${steps.length} ${steps.length === 1 ? "step" : "steps"}. The first: ${first.title.replace(/[.]+$/, "")}.`,
+      links: [],
+      options: [
+        { id: "start-all", label: "Start it", consequence: `"${plan.title}" is approved and its first step starts on the next tick.` },
+        { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }
+      ],
+      recommended: "start-all",
+      createdAt: now(),
+      batchId: null,
+      answer: null
+    });
+    return plan;
+  }
+
   return {
     weather: () => {
       const open = cards.filter(needsYouNow);
@@ -457,74 +535,40 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       plan.approvedAt = now();
       return wait(plan);
     },
-    draftPlan: (slug, draft) => {
-      const p = get(slug);
-      // Like the loop (src/loop/model.ts draftPlan): the same caps, trimmed lines, no blank criteria,
-      // no twin titles, and a promoted idea's empty draft is filled in rather than twinned.
-      const L = PLAN_DRAFT_LIMITS;
-      const bad = (m: string) => new OperatorError("invalid", m);
-      const title = draft.title.trim();
-      const acceptance = draft.acceptance.map((x) => x.trim()).filter(Boolean);
-      if (!title) throw bad("Plan title is required.");
-      if (title.length > L.title || draft.outcome.trim().length > L.outcome) throw bad("The title or outcome is too long; say it shorter.");
-      if (acceptance.length === 0) throw bad('A plan needs at least one "Done when" check.');
-      if (acceptance.length > L.checks || acceptance.some((x) => x.length > L.line)) throw bad(`A plan holds at most ${L.checks} "Done when" checks of ${L.line} characters.`);
-      if (draft.steps.length === 0) throw bad("A plan needs at least one step.");
-      if (draft.steps.length > L.steps) throw bad(`A plan holds at most ${L.steps} steps; split it into two plans.`);
-      const steps = draft.steps.map((step, i) => {
-        const criteria = step.acceptance.map((x) => x.trim()).filter(Boolean);
-        if (!step.title.trim()) throw bad(`Step ${i + 1} title is required.`);
-        if (criteria.length === 0) throw bad(`Step ${i + 1} ("${step.title.trim()}") needs at least one acceptance criterion.`);
-        if (criteria.length > L.criteria) throw bad(`Step ${i + 1} has more than ${L.criteria} criteria; split it.`);
-        return { ...step, title: step.title.trim(), acceptance: criteria };
-      });
-      const twin = p.plans.find((x) => x.status !== "done" && x.title.trim().toLowerCase() === title.toLowerCase());
-      const empty = twin && twin.status === "draft" && !p.tasks.some((t) => t.planId === twin.id) ? twin : null;
-      if (twin && !empty) throw new OperatorError("conflict", `A plan called "${twin.title}" is already here (${twin.status}); change that one instead of making a second.`);
-      let n = p.plans.length + 1;
-      while (p.plans.some((x) => x.id === `plan-${n}`)) n += 1;
-      const plan: LoopPlan = empty ?? {
-        id: `plan-${n}`,
-        moduleId: null,
-        title,
-        outcome: draft.outcome,
-        acceptance,
-        status: "draft",
-        proposalId: null,
-        priority: p.plans.length + 1,
-        approvedAt: null,
-        source: { kind: "coordinator" }
-      };
-      plan.acceptance = acceptance;
-      if (empty && !empty.outcome.trim()) empty.outcome = draft.outcome;
-      if (!empty) p.plans.push(plan);
-      let previous: string | null = null;
-      steps.forEach((step, i) => {
-        const id = `${plan.id}-t${i + 1}`;
-        p.tasks.push({ id, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null });
-        previous = id;
-      });
-      // Like the host (server/loopSource.ts draftPlan): the draft comes back as one "Start it?" card (src/loop/momentum.ts askedCard).
-      const first = steps[0];
-      cards.push({
-        id: id("card"),
-        project: slug,
-        taskId: null,
-        kind: "needs-you",
-        questionKey: `momentum:asked:${plan.id}`,
-        title: `Start "${plan.title}"?`,
-        body: `${steps.length} ${steps.length === 1 ? "step" : "steps"}. The first: ${first.title.replace(/[.]+$/, "")}.`,
-        links: [],
-        options: [
-          { id: "start-all", label: "Start it", consequence: `"${plan.title}" is approved and its first step starts on the next tick.` },
-          { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }
-        ],
-        recommended: "start-all",
-        createdAt: now(),
-        batchId: null,
-        answer: null
-      });
-      return wait(plan);
+    draftPlan: (slug, draft) => wait(draftInto(slug, draft)),
+    savePlan: (slug, save) => {
+      // Like the loop (src/loop/savePlan.ts), kept short: the same draft, then placed; queueing needs the operator's words.
+      const to = save.place?.to;
+      if (!["draft", "queued", "first", "back-burner"].includes(to)) throw new OperatorError("invalid", "Nothing was saved. Say where it goes: draft, queued, first, back-burner.");
+      if (to === "back-burner" && !save.place.wake) throw new OperatorError("invalid", "Nothing was saved. The back burner needs its way back.");
+      for (const [i, step] of save.plan.steps.entries()) {
+        if (step.owner === "operator" && !step.instructions?.length) throw new OperatorError("invalid", `Nothing was saved. Step ${i + 1} ("${step.title}") is the operator's step; give it at least one instruction.`);
+      }
+      const words = save.operatorWords?.trim() ?? "";
+      const wantsQueue = to === "queued" || to === "first" || (to === "back-burner" && save.place.comesBackAs === "queued");
+      // A draft left in the queue gets its "Start it?" card, as the host's does.
+      const plan = draftInto(slug, save.plan, to !== "back-burner" && !(wantsQueue && words));
+      const heldAsDraft = wantsQueue && !words ? "Queueing needs the operator's own words, quoted with the request; it was saved as a draft." : null;
+      if (wantsQueue && words) {
+        plan.status = "approved";
+        plan.approvedAt = now();
+        if (to === "first") {
+          const p = get(slug);
+          for (const other of p.plans) if (other !== plan) other.priority += 1;
+          plan.priority = 1;
+        }
+      }
+      if (to === "back-burner") plan.parked = { wake: save.place.wake, at: now(), by: "operator", ...(save.place.why ? { why: save.place.why } : {}) } as LoopPlan["parked"];
+      const steps = get(slug).tasks.filter((t) => t.planId === plan.id);
+      const where = plan.parked ? "on the back burner" : plan.status === "approved" ? (to === "first" ? "as queued, first in line" : "as queued") : "as a draft";
+      const reply = [
+        `Saved "${plan.title}" in ${get(slug).title} ${where}.`,
+        `Link: #/p/${slug}/plan/${plan.id}`,
+        `Agents' steps (${steps.filter((t) => t.owner !== "operator").length}), your steps (${steps.filter((t) => t.owner === "operator").length}).`,
+        `Saved at ${new Date(now()).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}.`,
+        ...(heldAsDraft ? [heldAsDraft] : [])
+      ];
+      return wait({ plan, created: true, heldAsDraft, link: null, reply });
     },
     revisePlan: (slug, planId, revision) => {
       // Like the loop (src/loop/model.ts revisePlan), kept short: draft only, every step named, the left-out ones withdrawn.

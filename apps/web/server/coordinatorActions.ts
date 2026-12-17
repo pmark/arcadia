@@ -29,6 +29,7 @@ import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationM
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
+import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { randomUUID } from "node:crypto";
 
@@ -510,7 +511,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
       {
         name: "draft_plan",
         description:
-          "Write a plan for bigger work (more than one task, or work the operator wants to see before it starts): an outcome, \"Done when\" checks for the whole plan, and its steps, each with observable criteria and the persona who does it. It lands as a draft in the room's Plans view and on Focus, and the operator is asked \"Start it?\" on a card; nothing starts until they answer Start or press Start in Plans. Use when the operator asks for a plan, or when their ask is too big for one start_task. Never draft a second plan with the same title; tell them it exists. Needs no quote.",
+          "Save a plan for bigger work (more than one task, or work the operator wants to see before it starts) and place it, in one write: the same operation as `arcadia loop save-plan`. It has an outcome, \"Done when\" checks for the whole plan, and its steps in order: agents' steps (a persona and observable criteria) and the operator's own steps (things only they can do, with instructions), mixed as the work needs; leave neither kind out. place says where it goes: draft (the default; the operator is asked \"Start it?\" on a card), queued, first (top of the queue), or back-burner with a wake (it comes back by itself and pings once). Queueing (queued, first, or a back burner that comes back queued) needs quote: the operator's own words asking for it; without them it is saved as a draft and the reply says why. Saving a title that exists updates that draft or is refused; never a second plan. The reply gives the plan's link and the exact time in Pacific: read it back.",
         params: {
           title: { type: "string", description: "What will be true when the plan is done, in a few plain words, e.g. \"Triage the open Issues\"." },
           outcome: { type: "string", description: "One sentence: why the plan exists and what changes for the operator." },
@@ -518,19 +519,28 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           steps: {
             type: "string",
             description:
-              "One to twelve steps in order, one per line, as \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). Each step waits for the one before it."
+              "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Each step waits for the one before it."
           },
           sizes: {
             type: "string",
             description:
-              "Your rough T-shirt size for each step, in the same order, comma-separated: XS (a line or two), S, M, L or XL (several days). E.g. \"S, M, L\". Optional; the operator may change any of them, and a step left unsized isn't counted in velocity."
-          }
+              "Your rough T-shirt size for each step, in the same order, comma-separated: XS (a line or two), S, M, L or XL (several days), or - for none. E.g. \"S, -, L\". Optional; the operator may change any of them, and a step left unsized isn't counted in velocity."
+          },
+          place: { type: "string", description: "Where it goes: draft (default), queued, first or back-burner." },
+          wake: {
+            type: "string",
+            description: "For back-burner only, how it comes back: a date or date and time in the Project's zone (\"2026-12-20\", \"2026-12-20T09:30\"), after:<planId>, room (when the Project is quiet) or someday."
+          },
+          comes_back_as: { type: "string", description: "For back-burner only: draft (default) or queued (needs quote)." },
+          why: { type: "string", description: "For back-burner only: one line on why it waits. Optional." },
+          quote: { ...QUOTE, description: `${QUOTE.description} Needed only to queue it (queued, first, or comes_back_as queued).` }
         },
         run: async (args) => {
-          const { title, outcome, done_when, steps, sizes } = args;
-          const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0 } };
+          const { title, outcome, done_when, steps, sizes, place, wake, comes_back_as, why, quote } = args;
+          const to = typeof place === "string" && place.trim() ? place.trim().toLowerCase() : "draft";
+          const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0, place: to }, quote: typeof quote === "string" ? redact(quote) : quote };
           try {
-            if (!opts.source.draftPlan) throw new Error("This host can't draft plans yet.");
+            if (!opts.source.savePlan) throw new Error("This host can't save plans yet.");
             if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
             if (typeof outcome !== "string" || !outcome.trim()) throw new Error("outcome is required: one sentence on why the plan exists.");
             const lines = (text: unknown) =>
@@ -544,23 +554,50 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
               const who = (first < 0 ? line : line.slice(0, first)).trim();
               const stepTitle = first < 0 ? "" : (second < 0 ? line.slice(first + 1) : line.slice(first + 1, second)).trim();
               const criteria = second < 0 ? "" : line.slice(second + 1);
-              const persona = who.toLowerCase() as PersonaId;
-              if (!TASK_WORKERS.includes(persona)) throw new Error(`Step ${i + 1}: "${who}" isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
+              const lower = who.toLowerCase();
+              const items = criteria.split(";").map((c) => c.trim()).filter(Boolean);
+              if (lower === "operator") {
+                if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "operator | step title | instruction; instruction".`);
+                if (items.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") is the operator's; give at least one instruction after the second "|".`);
+                return { title: stepTitle, owner: "operator" as const, instructions: items };
+              }
+              const persona = lower as PersonaId;
+              if (!TASK_WORKERS.includes(persona)) throw new Error(`Step ${i + 1}: "${who}" isn't a worker; use ellis, mira, iris, nadia, clara or quinn, or operator for the operator's own step.`);
               if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "persona | step title | criterion; criterion".`);
-              const acceptance = criteria.split(";").map((c) => c.trim()).filter(Boolean);
-              if (acceptance.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") needs at least one criterion after the second "|".`);
-              return { title: stepTitle, acceptance, persona };
+              if (items.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") needs at least one criterion after the second "|".`);
+              return { title: stepTitle, acceptance: items, persona };
             });
             const sized = parseStepSizes(sizes, parsed.length);
+            if (!["draft", "queued", "first", "back-burner"].includes(to)) throw new Error(`place is draft, queued, first or back-burner, not "${String(place)}".`);
+            const wakeText = typeof wake === "string" ? wake.trim() : "";
+            if (to === "back-burner" && !wakeText) throw new Error("The back burner needs wake: a date (and time), after:<planId>, room or someday.");
+            if (to !== "back-burner" && (wakeText || comes_back_as !== undefined)) throw new Error("wake and comes_back_as are for place back-burner only.");
+            // The queue is the operator's: their own words, checked against their latest message, go with it.
+            const comesBack = typeof comes_back_as === "string" && comes_back_as.trim() ? comes_back_as.trim().toLowerCase() : undefined;
+            const wantsQueue = to === "queued" || to === "first" || comesBack === "queued";
+            const quoteRefused = wantsQueue && quote !== undefined ? checkQuote(quote, turn.operatorWords) : null;
+            const operatorWords = wantsQueue && quote !== undefined && !quoteRefused ? String(quote) : null;
             record({ ...attempt, outcome: "attempt" });
-            const plan = await opts.source.draftPlan(turn.slug, { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) });
-            safeRecord({ ...attempt, outcome: "done", planId: plan.id });
+            const saved = await opts.source.savePlan(turn.slug, {
+              plan: { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) },
+              place: {
+                to: to as "draft",
+                ...(to === "back-burner" ? { wake: parsePlanWakeArg(/^\d/.test(wakeText) ? `date:${wakeText}` : wakeText) } : {}),
+                ...(comesBack ? { comesBackAs: comesBack as "draft" } : {}),
+                ...(typeof why === "string" && why.trim() ? { why: why.trim() } : {})
+              },
+              operatorWords
+            });
+            const { plan } = saved;
+            safeRecord({ ...attempt, outcome: "done", planId: plan.id, status: plan.status, parked: Boolean(plan.parked), heldAsDraft: saved.heldAsDraft });
+            const reply = [...saved.reply, ...(quoteRefused ? [`(The quote wasn't used: ${quoteRefused})`] : [])].join("\n");
+            const head = `Saved “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}.`;
             try {
-              await note(turn.slug, `${personaName(persona)} drafted a plan: “${plan.title}”, ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It starts when you answer Start on its card or press Start in Plans.`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
+              await note(turn.slug, `${personaName(persona)} saved a plan.\n${reply}`, [{ kind: "ref", ref: { kind: "plan", id: plan.id } }], turn.about);
             } catch {
-              return `Drafted “${plan.title}” (plan ${plan.id}), but its note couldn't be added to the conversation; mention it in your reply.`;
+              return `${head} Its note couldn't be added to the conversation; mention it in your reply.\n${reply}`;
             }
-            return `Drafted “${plan.title}” (plan ${plan.id}) with ${parsed.length} ${parsed.length === 1 ? "step" : "steps"}. It waits as a draft in Plans and on Focus; the operator is asked "Start it?" on a card, and nothing starts until they answer Start. Say so in one sentence.`;
+            return `${head} Read this back to the operator, keeping the link and the time exactly:\n${reply}`;
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             safeRecord({ ...attempt, outcome: "failed", reason });
