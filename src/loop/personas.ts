@@ -144,7 +144,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
     "If your change only takes effect once it is deployed (a Worker's or server's config, a site, an app build) and deploying isn't in your criteria, say so in your outcome's summary: \"Merging doesn't deploy this; to ship it: <the exact deploy command and environment>\".",
     "Your commit identity is already set: GIT_AUTHOR_* and GIT_COMMITTER_* in your environment name the agent you are. Commit with them as they are; don't change Git config or set other names.",
-    "Change files with your own file-editing tools (Edit and Write in Claude Code), not with a script you write on the spot (python3 - <<EOF, sed -i, a here-document): the editing tools need no permission, while a script stops the work and waits for the operator's yes on their phone. Run one thing per command where you can.",
+    "Use your file-editing tools (Edit and Write in Claude Code) for changes that need more than a simple text substitution. Auto mode can approve a single sed substitution in regular files in your copy. General shell scripts need permission. Run one thing per command where you can.",
     "",
     `## Task: ${task.title}`,
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,

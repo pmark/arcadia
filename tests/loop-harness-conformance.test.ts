@@ -491,6 +491,22 @@ describe("guard hook", () => {
     expect(await run(policyFile, { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git status" } })).toBe("");
     expect(JSON.parse(await run(path.join(tempDir(), "missing.json"), { tool_name: "Bash", tool_input: { command: "git status" } })).hookSpecificOutput.permissionDecision).toBe("deny");
   });
+
+  it("keeps the actual directory and argument boundaries on a Codex permit request", async () => {
+    const { guard } = await load();
+    const asksDir = tempDir();
+    const cwd = tempDir();
+    const pending = guard({ ...policy, asksDir, pollMs: 5 }, {
+      cwd,
+      tool_name: "Bash",
+      tool_input: { command: ["sed", "-i", "", "-e", "s|old|new|g", "two words.txt"] }
+    });
+    const [questionFile] = readdirSync(asksDir);
+    const question = JSON.parse(readFileSync(path.join(asksDir, questionFile), "utf8"));
+    expect(question.input).toMatchObject({ command: "sed -i '' -e 's|old|new|g' 'two words.txt'", workdir: cwd });
+    writeFileSync(path.join(asksDir, question.id + ".answer.json"), JSON.stringify({ behavior: "allow" }));
+    expect(await pending).toBeNull();
+  });
 });
 
 describe("a Codex worker in auto mode", () => {

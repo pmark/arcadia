@@ -24,6 +24,8 @@ import { fileURLToPath } from "node:url";
 export const NOTE_MAX = 4000;
 /** ARCADIA_WORKER_NOTES=0 turns notes off: running workers can't be written to, as before. */
 export const WORKER_NOTES_ENV = "ARCADIA_WORKER_NOTES";
+/** Claude's shell returns to the launch directory after each tool call. */
+export const CLAUDE_FIXED_SHELL_DIRECTORY = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR";
 
 export function workerNotesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[WORKER_NOTES_ENV] !== "0";
@@ -65,8 +67,11 @@ export function workerSettingsFlags(runDir: string, ask: readonly string[], env:
   const hook = notesHookPath();
   const notes = hook !== null && workerNotesEnabled(env);
   if (hook === null && ask.length === 0) return [];
-  const settings: { permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
-  if (ask.length > 0) settings.permissions = { ask: [...ask] };
+  const settings: { env?: Record<string, string>; permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
+  if (ask.length > 0) {
+    settings.env = { [CLAUDE_FIXED_SHELL_DIRECTORY]: "1" };
+    settings.permissions = { ask: [...ask] };
+  }
   if (hook !== null) {
     const dir = notes ? notesDirOf(runDir) : "-";
     if (notes) mkdirSync(dir, { recursive: true });
