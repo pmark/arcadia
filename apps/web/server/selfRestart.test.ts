@@ -60,6 +60,7 @@ describe("restarting the app to run newly pulled code", () => {
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBe("bbbbbbb");
+    expect(await h.restart.restart("ccccccc")).toContain("Another app revision");
     h.restart.stop();
   });
 

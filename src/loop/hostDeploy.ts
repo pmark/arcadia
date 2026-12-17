@@ -12,6 +12,7 @@ import { readBoard, type BoardDeploy } from "./board.js";
 import { raiseCard } from "./cards.js";
 import { DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
 import type { LoopStore } from "./store.js";
+import type { SyncResult } from "./syncMain.js";
 import type { LoopProject, LoopTask, TaskAttempt, WorkerOutcome } from "./types.js";
 
 type Release = NonNullable<TaskAttempt["hostDeploy"]>;
@@ -24,7 +25,24 @@ export interface DeployHost {
 export interface DeployApp {
   owns(path: string): boolean;
   running: string | null;
+  pending(): string | null;
   restart(revision: string): Promise<string | null>;
+}
+
+/** Manual Update and the PR sweep share the release's tick lock. Keep the
+ * checkout pinned across polls while the supervisor builds or restarts. */
+export async function syncOutsideRelease(store: LoopStore, slug: string, sync: () => Promise<SyncResult>): Promise<SyncResult> {
+  const unlock = store.acquireTickLock();
+  const skipped = { state: "skipped" as const, branch: null, why: "The loop is busy. The next sweep will try again." };
+  if (!unlock) return skipped;
+  try {
+    if (store.readProject(slug)?.tasks.some((task) => task.status === "running" && task.attempts.at(-1)?.hostDeploy)) {
+      return { ...skipped, why: "A host release is waiting for the approved app revision." };
+    }
+    return await sync();
+  } finally {
+    unlock();
+  }
 }
 
 export const deployHost: DeployHost = {
@@ -50,6 +68,9 @@ export const deployHost: DeployHost = {
       const { stdout } = await promisify(execFile)(command, args, { cwd, env, timeout: 15 * 60_000, maxBuffer: 16 * 1024 * 1024 });
       return stdout.trim();
     } catch (error) {
+      if (command === "git" && args[0] === "merge-base" && (error as { code?: number }).code === 1) {
+        throw new Error(args[2] === "HEAD" ? "Local main has diverged from the approved release." : `Merged main does not include ${args[2]}.`, { cause: error });
+      }
       throw new Error(`${command} ${args.join(" ")} failed (${(error as NodeJS.ErrnoException).code ?? "interrupted"}).`, { cause: error });
     }
   }
@@ -60,16 +81,22 @@ export function sharedRelease(store: LoopStore, project: LoopProject, task: Loop
   const step = readBoard(store.stateDir)?.steps.find((item) => item.project === project.slug && item.code === task.boardCode && item.taskId === task.id);
   if (!step || step.group !== DEPLOY_GROUP || step.revisions?.length) return null;
   const changes = stepDeploys(step);
-  const targets = changes.map(({ ship }) => ({
-    broker: /\b(?:go-broker (?:install|ensure)|reinstall-go-broker\.sh|recover-arcadia-host-services\.sh)\b/i.test(ship),
-    services: /\b(?:services\.sh restart|recover-arcadia-host-services\.sh|restart-arcadia-services)\b/i.test(ship),
-    app: /\b(?:arcadia-web build|loop serve|ARCADIA_APP_SELF_RESTART|restart (?:the )?(?:operator|Arcadia) app)\b|\/api\/v1\/app\/update/i.test(ship)
+  // Recognize whole instructions only. A deploy note is untrusted prose,
+  // never a command line to execute or a reason to ignore an extra step.
+  const parts = changes.flatMap(({ ship }) => ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((s) => s.trim()));
+  const targets = new Set(parts.map((part) => {
+    const op = part.replace(/\s+(?:on|in) (?:the )?(?:local |shared )?(?:Arcadia host|host|main checkout)$/i, "");
+    if (/^(?:pnpm )?arcadia go-broker (?:install|ensure)$|^(?:[\w./-]+\/)?reinstall-go-broker\.sh$/i.test(op)) return "broker";
+    if (/^(?:ARCADIA_WORKSPACE=\S+ )?(?:\.\/)?scripts\/services\.sh restart$/i.test(op)) return "services";
+    if (/^(?:[\w./-]+\/)?recover-arcadia-host-services\.sh$/i.test(op)) return "both";
+    if (/^(?:pnpm --filter arcadia-web build|restart (?:the )?(?:operator|Arcadia) app|(?:POST )?\/api\/v1\/app\/update|(?:ARCADIA_\w+=1 )*(?:pnpm )?arcadia loop serve)$/i.test(op)) return "app";
+    return "unknown";
   }));
-  if (!targets.some((item) => item.services || item.broker || item.app)) return null;
-  if (targets.some((item) => !item.services && !item.broker && !item.app)) {
-    throw new Error("This batch includes a separate deployment. Split it from the Arcadia host release before launching.");
+  if (targets.has("unknown")) {
+    if (targets.size === 1 && !changes.some(({ ship }) => /go-broker|services\.sh|arcadia-web|operator app|loop serve|\/app\/update/i.test(ship))) return null;
+    throw new Error("This batch includes unsupported instructions. Separate them from the Arcadia host release before launching.");
   }
-  return { changes, broker: targets.some((item) => item.broker), services: targets.some((item) => item.services), app: targets.some((item) => item.app) };
+  return { changes, broker: targets.has("broker") || targets.has("both"), services: targets.has("services") || targets.has("both"), app: targets.has("app") };
 }
 
 type Batch = NonNullable<ReturnType<typeof sharedRelease>>;
@@ -121,6 +148,7 @@ async function mergedRevision(run: Run, changes: BoardDeploy[]) {
 }
 
 export async function prepareRelease(store: LoopStore, project: LoopProject, task: LoopTask, attempt: string, batch: Batch, host: DeployHost, at: Date): Promise<Release> {
+  if (project.tasks.some((item) => item.status === "running" && item.attempts.at(-1)?.hostDeploy)) throw new Error("A host release is already running.");
   const workspace = host.workspace();
   const revision = await mergedRevision((cmd, ...args) => host.run(project.repoPath, workspace, cmd, args), batch.changes);
   const { card } = store.updateCards((file) => raiseCard(file, {
@@ -166,6 +194,10 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     if (batch.app && app === null) throw new Error("This host needs ARCADIA_APP_SELF_RESTART=1 for an operator app release.");
     if (batch.app && !app) return null; // The app's own poll owns its supervised restart.
     if (batch.app && !app?.owns(project.repoPath)) throw new Error("This app does not supervise the registered checkout.");
+    if (app?.pending()) {
+      if (app.pending() !== revision) throw new Error("A different app revision is already queued. Launch again after that update.");
+      return null;
+    }
     const run: Run = (cmd, ...args) => host.run(project.repoPath, workspace, cmd, args);
     if (release.phase === "waiting") {
       await checkout(run, revision, false);

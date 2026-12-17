@@ -22,6 +22,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { createLab, labOn } from "./lab.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
@@ -264,7 +265,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // The Library ledger: replies write it, the Library view reads it (workspace asset store, never git).
   const library = opts.assetsDir ? createOutputLedger(opts.assetsDir) : undefined;
   // Each Project's shared draft: one service for the app's views, the coordinator's draft verbs and the coding agents' CLI.
-  const drafts = new ProjectDrafts(new LoopStore(opts.stateDir));
+  const store = new LoopStore(opts.stateDir);
+  const drafts = new ProjectDrafts(store);
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
@@ -293,11 +295,20 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           busy: () => waitingOn().length > 0,
           waitingOn,
           running: await runGit(["rev-parse", "HEAD"], appRoot).then((r) => (r.ok && r.out ? r.out : null)),
-          sync: () => syncDefaultBranch(appRoot),
+          sync: () => syncOutsideRelease(store, selfProject(env), () => syncDefaultBranch(appRoot)),
           exit: () => closeForRestart(),
           log
         })
       : undefined;
+  // Keep the pull and its restart request together under the release lock.
+  const pullProject = (repoPath: string, slug: string) => {
+    if (slug !== selfProject(env) && !selfRestart?.owns(repoPath)) return syncDefaultBranch(repoPath);
+    return syncOutsideRelease(store, selfProject(env), async () => {
+      const result = await syncDefaultBranch(repoPath);
+      if (result.state === "updated") await selfRestart?.moved(repoPath, result.from, result.to);
+      return result;
+    });
+  };
   // An installed app follows its release channel instead; arcadia-app.sh does the pull, build and start.
   const started = !selfRestart && env[CHANNEL_ENV] ? await runGit(["rev-parse", "HEAD"], appRoot) : null;
   const channelUpdate = started?.ok
@@ -323,15 +334,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                 for (const p of (await source.portfolio()).projects) {
                   const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
                   if (!repoPath) continue;
-                  const result = await syncDefaultBranch(repoPath);
+                  const result = await pullProject(repoPath, p.slug);
                   out.push({ slug: p.slug, result });
-                  if (result.state === "updated") void selfRestart?.moved(repoPath, result.from, result.to).catch(() => {});
                 }
                 // The app's own checkout is kept current too when it restarts itself, registered or not.
                 if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
-                  const result = await syncDefaultBranch(selfRestart.root);
+                  const result = await pullProject(selfRestart.root, selfProject(env));
                   out.push({ slug: "arcadia-app", result });
-                  if (result.state === "updated") void selfRestart.moved(selfRestart.root, result.from, result.to).catch(() => {});
                 }
                 return out;
               }

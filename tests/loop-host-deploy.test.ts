@@ -6,7 +6,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { readBoard, writeBoard } from "../src/loop/board.js";
 import { answersForTask } from "../src/loop/cards.js";
 import { addDeployStep } from "../src/loop/deployStep.js";
-import type { DeployHost } from "../src/loop/hostDeploy.js";
+import { syncOutsideRelease, type DeployHost } from "../src/loop/hostDeploy.js";
 
 const revision = "a".repeat(40);
 const install = "pnpm arcadia go-broker install";
@@ -51,7 +51,7 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
       return "";
     }
   };
-  const deployApp = { owns: () => true, running: "old", restart: vi.fn(async () => null) };
+  const deployApp = { owns: () => true, running: "old", pending: (): string | null => null, restart: vi.fn(async () => null) };
   const launcher = { name: "sandbox", start: vi.fn(async () => ({ id: "worker" })), poll: async () => null };
   const deps = { deployHost, deployApp, launcher, provider: "codex", spendCheck: () => ({ ok: true as const }) };
   const launch = () => api.launchBoardStep(code, deps);
@@ -94,6 +94,41 @@ describe("Focus Board shared-host deploys", () => {
     const h = setup();
     h.settings.merged = false;
     await expect(h.launch()).rejects.toThrow("has not merged");
+    expect(h.card()).toBeUndefined();
+    expect(h.writes).toEqual([]);
+  });
+
+  it("excludes competing pulls during writes and between restart and verification", async () => {
+    const h = setup();
+    const pull = vi.fn(async () => ({ state: "current" as const, branch: "main", at: revision }));
+    const sync = () => syncOutsideRelease(h.api.store, "arcadia", pull);
+    const unlock = h.api.store.acquireTickLock()!;
+    expect((await sync()).state).toBe("skipped");
+    unlock();
+    await h.launch();
+    expect((await sync()).state).toBe("skipped");
+    h.answer();
+    await h.poll();
+    expect((await sync()).state).toBe("skipped");
+    expect(pull).not.toHaveBeenCalled();
+    h.deployApp.running = revision;
+    await h.poll();
+    expect((await sync()).state).toBe("current");
+  });
+
+  it("rejects an already queued different revision before touching the host", async () => {
+    const h = setup();
+    await h.launch();
+    h.answer();
+    h.deployApp.pending = () => "newer";
+    await h.poll();
+    expect(h.task().attempts[0].summary).toContain("different app revision");
+    expect(h.writes).toEqual([]);
+  });
+
+  it.each(["scripts/services.sh restart && pnpm migrate", "pnpm migrate before scripts/services.sh restart"])("cannot certify partial instructions: %s", async (ship) => {
+    const h = setup([ship]);
+    await expect(h.launch()).rejects.toThrow("unsupported instructions");
     expect(h.card()).toBeUndefined();
     expect(h.writes).toEqual([]);
   });
@@ -142,7 +177,9 @@ describe("Focus Board shared-host deploys", () => {
     h.answer();
     h.settings.frozen = true;
     await h.poll();
-    h.api.answerCard(h.task().openCardId!, { optionId: "retry" });
+    const blocked = h.api.listCards().find((c) => c.id === h.task().openCardId)!;
+    const resume = blocked.options.find((option) => ["unblocked", "retry"].includes(option.id))!;
+    h.api.answerCard(blocked.id, { optionId: resume.id });
     h.settings.frozen = false;
     await h.launch();
     await h.poll();

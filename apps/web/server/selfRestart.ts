@@ -230,6 +230,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
     async restart(revision) {
       // The loop already fast-forwarded to the approved revision. Never pull
       // again here, or a later merge could replace what the card showed.
+      if (due && due !== revision) return "Another app revision is already queued for restart.";
       if (exiting || working || pressed || due || opts.busy()) return null;
       // A failed attempt already returned its error to the loop. A new
       // approved launch may retry that same revision after a transient error.
