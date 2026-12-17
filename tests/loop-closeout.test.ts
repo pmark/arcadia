@@ -102,6 +102,70 @@ describe("done, with concerns", () => {
 });
 
 describe("failure causes", () => {
+  it("escalates a blocked check with the earlier proof decision and holds the task across ticks", async () => {
+    const { api, launcher, tick } = setup();
+    const { tasks: [task], plan: made } = plan(api, ["Prove it from a real chat"]);
+    api.addTask("ppn", { planId: made.id, title: "Use the proof", acceptance: ["Proof verified"], dependsOn: [task.id] });
+    await tick();
+    launcher.finish(1, {
+      kind: "needs-you", summary: "Only some replies are available.", question: "Accept partial proof?", questionKey: "proof",
+      options: [{ id: "yes", label: "Accept partial proof", consequence: "Keep checking." }, { id: "no", label: "No", consequence: "Wait." }]
+    });
+    await tick();
+    api.answerCard(api.listCards({ open: true })[0].id, { optionId: "yes" });
+    await tick();
+    const summary = "Both workspace read paths stalled. Restore access to verify the save replies.";
+    launcher.finish(2, { kind: "failed", cause: "blocked", retryable: true, summary, links: ["https://example.org/evidence"] });
+    await tick();
+    const [card] = api.listCards({ open: true });
+    expect(card.title).toBe("Blocked: Prove it from a real chat");
+    expect(card.body).toContain(summary);
+    expect(card.options.map((o) => o.id)).toEqual(["escalate", "unblocked", "skip"]);
+    expect(card.recommended).toBe("escalate");
+    expect(() => api.answerCard(card.id, { optionId: "retry" })).toThrow(/not on card/);
+    api.answerCard(card.id, { optionId: "escalate", note: "Check the mount." });
+    await tick();
+    await tick();
+    const project = api.getProject("ppn");
+    expect(launcher.started).toHaveLength(2);
+    expect(project.tasks[0]).toMatchObject({ id: task.id, status: "failed", openCardId: null });
+    expect(project.plans[0].status).toBe("approved");
+    expect(api.listCards({ open: true })).toHaveLength(0);
+    expect(project.proposals).toHaveLength(1);
+    const [proposal] = project.proposals;
+    expect(proposal).toMatchObject({ moduleId: made.moduleId, status: "exploring" });
+    for (const line of [task.id, summary, "Accept partial proof", "Check the mount.", "https://example.org/evidence"]) expect(proposal.body).toContain(line);
+    await api.resetTask("ppn", task.id, "ready");
+    await tick();
+    expect(launcher.started).toHaveLength(3);
+    expect(launcher.started[2].brief).toContain("Accept partial proof");
+  });
+
+  it("upgrades an open blocked card and only requeues once the operator confirms the fix", async () => {
+    const { api, launcher, tick } = setup();
+    plan(api, ["Read the workspace"]);
+    await tick();
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "Access denied." });
+    await tick();
+    api.store.updateCards(({ cards }) => {
+      const card = cards[0];
+      card.options = [{ id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." }, card.options.at(-1)!];
+      card.recommended = null;
+    });
+    const [card] = api.listCards({ open: true });
+    expect(card.options.map((o) => o.id)).toEqual(["escalate", "unblocked", "skip"]);
+    expect(() => api.answerCard(card.id, { optionId: "retry" })).toThrow(/not on card/);
+    api.answerCard(card.id, { optionId: "unblocked" });
+    await tick();
+    expect(launcher.started).toHaveLength(2);
+    launcher.finish(2, { kind: "failed", cause: "blocked", summary: "Access still denied." });
+    await tick();
+    const [again] = api.listCards({ open: true });
+    expect(again.recommended).toBe("escalate");
+    api.answerCard(again.id, { optionId: "skip" });
+    expect(api.getProject("ppn").tasks[0].status).toBe("skipped");
+  });
+
   it("retries a code failure quietly, but sends a spec failure to the operator at once", async () => {
     const { api, launcher, tick } = setup();
     plan(api, ["A"]);

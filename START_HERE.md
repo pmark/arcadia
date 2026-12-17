@@ -104,6 +104,8 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 **Finding Settings.** On a phone, the More menu (⋯) → **Settings**; how often you're pinged is its **Ping at most** row, and the push channels sit above it. On a desk, open `#/settings` or a project's Views › Settings. While a question is on the page, the bottom corner (the merge button and Rowan) sits on its own strip, so no choice, explanation or Undo is ever under them.
 
+**When a task is blocked.** Choose **Escalate the blocker** to save a proposal with the worker’s findings and your earlier answers. The task stays unfinished. Once the blocker clears, run `arcadia loop reset <project> <taskId> ready` with the task ID from the proposal. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
+
 **Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on the coding agents installed on this computer, Claude Code and Codex, and says whether one goes first or they take turns. Press Save and it applies from the next worker start; when one runs out of usage, the next takes over. A command run with `--harness`, `--provider` or `--worker` ignores the setting. Details: [docs/loop.md](docs/loop.md) ("Coding agents").
 
 ## The Roadmap in Workspace

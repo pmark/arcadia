@@ -9,7 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
-import { causeWords, concernLines, skillLines } from "./closeout.js";
+import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
@@ -566,17 +566,19 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       if (imported.problems.length > 0) card.body = `${card.body}\n(Not shown: ${imported.problems.join("; ")}.)`;
     });
   };
+  const blocked = outcome.kind === "failed" && outcome.cause === "blocked";
+  const resumeConsequence = byOperator
+    ? "It's ready to launch again; press Launch when you want a fresh worker on it."
+    : "The task goes back in the queue for a fresh worker.";
   const failedWords = causeWords(outcome.kind === "failed" ? outcome.cause : undefined, task.title);
   const raiseFailed = (summary: string, recommended: "retry" | "skip" | null) => store.updateCards((file) => raiseCard(file, {
     project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
     title: failedWords.title, body: failedWords.line ? `${failedWords.line}\n${summary}` : summary, links,
-    options: [
-      byOperator
-        ? { id: "retry", label: "Try again", consequence: "It's ready to launch again; press Launch when you want a fresh worker on it." }
-        : { id: "retry", label: "Try again", consequence: "The task goes back in the queue for a fresh worker." },
+    options: blocked ? blockedOptions(resumeConsequence) : [
+      { id: "retry", label: "Try again", consequence: resumeConsequence },
       { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
     ],
-    recommended
+    recommended: blocked ? "escalate" : recommended
   }, at)).card.id;
   const raiseFailedShowing = (summary: string, recommended: "retry" | "skip" | null): string => {
     const id = raiseFailed(summary, recommended);
@@ -635,8 +637,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const giveUp = outcome.retryable === false || notCode || byOperator || (!usageLimited && failedSince >= project.settings.maxAttempts) || capReached;
     if (giveUp) {
       nextStatus = "needs-you";
-      // A step to revise or an outside block: neither button is the answer by itself, so none is recommended.
-      const pick = outcome.cause === "spec" || outcome.cause === "blocked" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
+      const pick = outcome.cause === "spec" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
       cardId = raiseFailedShowing(outcome.summary, pick);
     } else {
       nextStatus = "ready";
@@ -742,10 +743,11 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
 }
 
-/** Failed attempts after the operator last pressed "Try again" on this task. */
+/** Failed attempts since the operator last retried or cleared a blocker. */
 function failuresSinceLastRetry(store: LoopStore, slug: string, task: LoopTask): number {
   const retries = store.readCards().cards
-    .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed" && card.answer?.optionId === "retry")
+    .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed"
+      && (card.answer?.optionId === "retry" || card.answer?.optionId === "unblocked"))
     .map((card) => card.answer?.answeredAt ?? "");
   const since = retries.sort().at(-1) ?? "";
   return task.attempts.filter((attempt) => attempt.outcome === "failed" && !attempt.usageLimited && attempt.startedAt > since).length;

@@ -15,6 +15,7 @@ import { existsSync } from "node:fs";
 import { listProjectSkills } from "./skills.js";
 import {
   FAILURE_CAUSES,
+  type CardOption,
   type CloseoutStep,
   type CriterionCheck,
   type FailureCause,
@@ -100,6 +101,14 @@ export function skillLines(report: WorkReport | undefined): string[] {
   return (report?.skills ?? []).map((skill) => `Skill ${skill.action}: ${skill.name}${skill.summary ? ` (${skill.summary})` : ""}`);
 }
 
+export function blockedOptions(resumeConsequence: string): CardOption[] {
+  return [
+    { id: "escalate", label: "Escalate the blocker", consequence: "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
+    { id: "unblocked", label: "The blocker is fixed", consequence: resumeConsequence },
+    { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
+  ];
+}
+
 /** The card title and the first body line for a failure, by where it lives. */
 export function causeWords(cause: FailureCause | undefined, title: string): { title: string; line: string } {
   switch (cause) {
@@ -108,7 +117,7 @@ export function causeWords(cause: FailureCause | undefined, title: string): { ti
     case "intent":
       return { title: `Rethink: ${title}`, line: "The worker says this step asks for the wrong thing. The plan needs rethinking before more work goes in." };
     case "blocked":
-      return { title: `Blocked: ${title}`, line: "Something outside the work stops it (access, a tool or a service). It needs that fixed, not another try." };
+      return { title: `Blocked: ${title}`, line: "Work is on hold. Escalate the problem or confirm it’s fixed before resuming." };
     default:
       return { title: `Failed: ${title}`, line: "" };
   }
