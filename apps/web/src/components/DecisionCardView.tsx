@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DecisionCard, FixIt, Persona, PlainAsk, ProjectSummary } from "../contract/operator.ts";
+import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
@@ -50,7 +50,8 @@ export function DecisionCardView({
   const { run, busy, error } = useWrite();
   const source = useSource();
   const bump = useBump();
-  const [choice, setChoice] = useState<string | null>(card.recommended);
+  const [selection, setSelection] = useState<{ cardId: string; optionId: string } | null>(null);
+  const choice = selection?.cardId === card.id ? selection.optionId : null;
   const soon = usePendingAnswer(card.id);
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
@@ -90,9 +91,6 @@ export function DecisionCardView({
   const recordOnly = !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
-  // The exact request always stays in view, one compact line above the options: the sentence explains it, never replaces it.
-  // Shown whole: a long request (a whole file to write) scrolls inside its own short box, so the options stay close.
-  const exact = plain && !sealed ? plain.request : null;
   const deliberate = isDeliberate(card);
   const oneTap = !deliberate && !info;
   // One tap: the option's label answers; the note, when one is open, goes with it.
@@ -105,17 +103,8 @@ export function DecisionCardView({
     });
   };
 
-  // The technical request stays one tap away: the card's own title and the worker's exact words.
-  const details = plain && (
-    <details className="record">
-      <summary className="t-small">Details</summary>
-      <p className="t-small">{card.title}</p>
-      {card.body && <Markdown text={card.body} compact className="t-small" />}
-    </details>
-  );
-
   const body = (
-    <article className="panel card stack" data-kind={card.kind} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
+    <article className="panel card stack" data-kind={card.kind} data-permission={permit ? "" : undefined} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
       <div className="row">
         <StatusGlyph status={status} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
@@ -123,19 +112,14 @@ export function DecisionCardView({
           {plain ? plain.sentence : card.title}
         </h3>
       </div>
-      {plain && !sealed && <PlainFacts plain={plain} />}
-      {exact && (
-        <code className="plain-command t-small" tabIndex={0}>
-          {exact}
-        </code>
-      )}
+      {!sealed && <DecisionScope card={card} />}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && (!compact || permit) && !recordOnly && !plain && <Markdown text={card.body} compact className="t-small" />}
+      {card.body && !recordOnly && !plain && (permit ? sealed : !compact) && <Markdown text={card.body} compact className="t-small" />}
 
       {sealed ? (
         <>
           <Sealed card={card} />
-          {details}
+          <DecisionDetails card={card} />
         </>
       ) : (
         <>
@@ -183,9 +167,8 @@ export function DecisionCardView({
                 className="option"
                 role="radio"
                 aria-checked={choice === o.id}
-                aria-pressed={choice === o.id}
                 data-recommended={(plain ? safe === o.id : card.recommended === o.id) ? "" : undefined}
-                onClick={() => setChoice(o.id)}
+                onClick={() => setSelection({ cardId: card.id, optionId: o.id })}
               >
                 <span className="option-dot" aria-hidden="true" />
                 <span className="row">
@@ -212,7 +195,8 @@ export function DecisionCardView({
             )}
           </div>
           )}
-          {details}
+          {!info && !soon && <ReplyTiming deliberate={deliberate} />}
+          <DecisionDetails card={card} />
           {card.body && !compact && recordOnly && (
             <details className="record">
               <summary className="t-small">Read the full record</summary>
@@ -292,8 +276,9 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
       <div className="row">
         <StatusGlyph status={state.kind === "failed" ? "failed" : "working"} size="sm" />
         <p className="grow t-small" role="status">
-          {state.kind === "waiting" ? "Answering" : state.kind === "sending" ? "Sending" : "Couldn't send"} <b className="option-label">“{pending.label}”</b>
+          {state.kind === "waiting" ? "Reply pending" : state.kind === "sending" ? "Sending" : "Couldn't send"} <b className="option-label">“{pending.label}”</b>
           {state.kind === "failed" ? `: ${state.error.message}` : "."}
+          {waiting && " Undo cancels this reply before it sends."}
         </p>
         {state.kind === "waiting" && (
           <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={`Undo, keep the question open`}>
@@ -318,6 +303,17 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
         </span>
       )}
     </div>
+  );
+}
+
+export function ReplyTiming({ deliberate }: { deliberate: boolean }) {
+  return (
+    <p className="t-small">
+      {deliberate
+        ? "Confirming sends your choice immediately."
+        : "You have five seconds to undo a reply. If you leave or reload this page, Arcadia tries to send it right away."}
+      {" Once sent, any work it starts needs to be reversed separately."}
+    </p>
   );
 }
 
@@ -462,38 +458,59 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
   );
 }
 
-/** The four questions every ask answers (Zen Mode §4.3), as a compact description list. */
-function PlainFacts({ plain }: { plain: PlainAsk }) {
-  // Risk and the reason it reached you lead: they are what decides a tap (older cards have neither).
+/** The scope and exact request come from the card, including where its effects may reach. */
+export function DecisionScope({ card }: { card: DecisionCard }) {
+  const plain = card.plain;
+  const permit = card.questionKey.startsWith("permit:");
+  const legacyRequest = permit && !plain?.request && card.body ? <Markdown text={card.body} compact className="t-small" /> : null;
+  if (!plain) return legacyRequest;
   const rows: [string, string][] = [
     ...(plain.risk ? [["Risk", plain.risk] as [string, string]] : []),
-    ["Happens", plain.happens],
-    ["Undo", plain.undo],
+    [permit ? "What happens and where" : "Happens", plain.happens],
+    [permit ? "Reversing the work" : "Undo", plain.undo],
     ["Costs", plain.cost],
-    ["Seen by", plain.seenBy],
+    [permit ? "Who can see it" : "Seen by", plain.seenBy],
     ...(plain.why ? [["Why you're asked", plain.why] as [string, string]] : [])
   ];
   return (
-    <dl className="plain-facts t-small">
-      {rows.map(([term, value]) => (
-        <div key={term} className="plain-fact">
-          <dt className="t-label">{term}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-      {(plain.tier === "always-ask" || plain.tier === "never-routine") && (
-        <div className="plain-fact">
-          <dt className="t-label">Rule</dt>
-          <dd>Always ask</dd>
-        </div>
-      )}
-      {plain.safe.optionId === null && (
-        <div className="plain-fact">
-          <dt className="t-label">Safe pick</dt>
-          <dd>{plain.safe.label}</dd>
-        </div>
-      )}
-    </dl>
+    <>
+      <dl className="plain-facts t-small">
+        {rows.map(([term, value]) => (
+          <div key={term} className="plain-fact">
+            <dt className="t-label">{term}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+        {(plain.tier === "always-ask" || plain.tier === "never-routine") && (
+          <div className="plain-fact">
+            <dt className="t-label">Rule</dt>
+            <dd>Always ask</dd>
+          </div>
+        )}
+        {plain.safe.optionId === null && (
+          <div className="plain-fact">
+            <dt className="t-label">Safe pick</dt>
+            <dd>{plain.safe.label}</dd>
+          </div>
+        )}
+      </dl>
+      {plain.request ? (
+        <code className="plain-command t-small" tabIndex={0}>
+          {plain.request}
+        </code>
+      ) : legacyRequest}
+    </>
+  );
+}
+
+export function DecisionDetails({ card }: { card: DecisionCard }) {
+  if (!card.plain?.request) return null;
+  return (
+    <details className="record">
+      <summary className="t-small">Details</summary>
+      <p className="t-small">{card.title}</p>
+      {card.body && <Markdown text={card.body} compact className="t-small" />}
+    </details>
   );
 }
 
