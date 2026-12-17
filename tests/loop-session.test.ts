@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findTranscript, HIDDEN_ENV_OUTPUT, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { findTranscript, HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf,operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -54,7 +54,7 @@ function setup() {
   const { task } = api.addQuickTask("ppn", "Build the intake page -- Page loads");
   const launcher = new FakeLauncher();
   const deps = { launcher, provider: "claude", spendCheck: clear };
-  return { api, launcher, deps, taskId: task.id };
+  return { api, launcher, deps, taskId: task.id, state };
 }
 
 function line(value: unknown): string {
@@ -243,6 +243,38 @@ describe("the worker's own checklist", () => {
     expect(Date.parse(api.taskActiveAt(task, { configDir: config })!)).toBeGreaterThan(Date.now() - 60_000);
     expect(api.taskActiveAt({ ...task, status: "done" }, { configDir: config })).toBeNull();
     expect(api.taskActiveAt(task, { configDir: tempDir() })).toBeNull();
+  });
+
+  it("reads a running worker's last written words for Activity, one redacted line, and nothing once it ended", async () => {
+    expect(lastOutputOf(TRANSCRIPT)).toBe("Saving on each step now.");
+    expect(lastOutputOf(line({ type: "assistant", message: { content: [{ type: "text", text: "Pushed\nwith ghp_abcdefghijklmnopqrstuvwxyz0123 now" }] } }))).not.toContain("ghp_");
+    expect(lastOutputOf(line({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(LAST_OUTPUT_LIMIT * 2) }] } }))).toHaveLength(LAST_OUTPUT_LIMIT);
+    expect(lastOutputOf(line({ type: "summary", summary: "x" }))).toBeNull();
+    const { api, deps, taskId } = setup();
+    await api.launchTask("ppn", taskId, deps);
+    const config = tempDir();
+    mkdirSync(path.join(config, "projects", "x"), { recursive: true });
+    writeFileSync(path.join(config, "projects", "x", `${SESSION}.jsonl`), TRANSCRIPT);
+    const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    expect(api.taskLastOutput(task, { configDir: config })).toBe("Saving on each step now.");
+    expect(api.taskLastOutput({ ...task, status: "done" }, { configDir: config })).toBeNull();
+    expect(api.taskLastOutput(task, { configDir: tempDir() })).toBeNull();
+  });
+
+  it("names the coding agent a task's latest attempt ran on, and unknown when its run folder is gone", async () => {
+    const { api, deps, taskId, state } = setup();
+    expect(api.taskAgent(api.getProject("ppn").tasks.find((t) => t.id === taskId)!)).toBeNull();
+    await api.launchTask("ppn", taskId, deps);
+    const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
+    const workerId = task.attempts.at(-1)!.workerId!;
+    expect(api.taskAgent(task)).toBeNull();
+    const run = path.join(state, "runs", workerId);
+    mkdirSync(run, { recursive: true });
+    writeFileSync(path.join(run, "meta.json"), JSON.stringify({ harness: "codex" }));
+    expect(api.taskAgent(task)).toBe("Codex");
+    // A run from before adapters was always Claude Code.
+    writeFileSync(path.join(run, "meta.json"), JSON.stringify({}));
+    expect(api.taskAgent(task)).toBe("Claude Code");
   });
 });
 

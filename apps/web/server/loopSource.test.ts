@@ -305,6 +305,28 @@ describe("task sessions", () => {
     await expect(source.resumeTask("ppn", "t", "go")).rejects.toMatchObject({ code: "unavailable" });
   });
 
+  it("gives Activity each row's coding agent and last output, and the last day's finished work", async () => {
+    const loop = {
+      ...fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))),
+      taskAgent: (task: { id: string }) => (task.id === "talk-email" ? "Codex" : null),
+      taskLastOutput: () => "Running the email tests.",
+      taskActiveAt: () => new Date().toISOString()
+    };
+    // A task that finished an hour ago, so the last day has something in it.
+    const done = loop.projects[0].tasks.find((t) => t.id === "talk-typo")!;
+    Object.assign(done.attempts[0], { endedAt: new Date(Date.now() - 3_600_000).toISOString(), outcome: "done" });
+    const source = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")), sessions: true });
+    const ppn = (await source.portfolio()).projects.find((p) => p.slug === "ppn")!;
+    const row = ppn.activeTasks?.find((t) => t.id === "talk-email");
+    expect(row).toMatchObject({ agent: "Codex", lastOutput: "Running the email tests.", session: true, state: "working" });
+    expect(ppn.activeTasks?.find((t) => t.id !== "talk-email")?.agent).toBeNull();
+    expect(ppn.recentTasks?.map((t) => t.id)).toContain("talk-typo");
+    // Without sessions on, no transcript is read: last output stays unknown.
+    const off = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")) });
+    const offRow = (await off.portfolio()).projects.find((p) => p.slug === "ppn")!.activeTasks?.find((t) => t.id === "talk-email");
+    expect(offRow?.lastOutput).toBeUndefined();
+  });
+
   it("reads with sessions on, and keeps Resume off without launching", async () => {
     const loop = { ...fakeLoop(mkdtempSync(join(tmpdir(), "repo-"))), taskSession: () => session };
     const source = createLoopSource(loop, { conversationsDir: mkdtempSync(join(tmpdir(), "conv-")), sessions: true });

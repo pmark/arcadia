@@ -7,7 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { activeTasks } from "../src/design/activeTasks.ts";
+import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
@@ -142,6 +142,10 @@ export interface LoopApiLike {
   taskProgress?(task: LoopTask): TaskProgress | null;
   /** When a running task's worker last wrote to its transcript (src/loop/session.ts). Optional, so an older loop still serves the rest. */
   taskActiveAt?(task: LoopTask): string | null;
+  /** What a running task's worker last wrote, one line (src/loop/session.ts). Optional, so an older loop still serves the rest. */
+  taskLastOutput?(task: LoopTask): string | null;
+  /** The coding agent a task's latest attempt ran on (src/loop/api.ts). Optional, so an older loop still serves the rest. */
+  taskAgent?(task: LoopTask): string | null;
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
   portfolioVelocity?(): PortfolioVelocity;
@@ -263,7 +267,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       /* the row stays as it was */
     }
+    try {
+      const lastOutput = api.taskLastOutput?.(task) ?? null;
+      if (lastOutput) out = { ...out, lastOutput };
+    } catch {
+      /* the row stays as it was */
+    }
     return out;
+  };
+  // Which coding agent a row's worker ran on, for Activity; unknown stays null, never a guess.
+  const agentOf = (tasks: LoopTask[], id: string): string | null => {
+    const task = tasks.find((t) => t.id === id);
+    try {
+      return (task && api.taskAgent?.(task)) || null;
+    } catch {
+      return null;
+    }
   };
   // Draft reports (src/assets/reportRevisions.ts): read from the workspace store only, never a checkout.
   const workspaceOfAssets = opts.assetsDir ? dirname(resolve(opts.assetsDir)) : null;
@@ -385,6 +404,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
+          const read = p.tasks.map(withProgress);
           return {
             slug: s.slug,
             title: s.title,
@@ -395,7 +415,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             counts: s.counts,
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
-            activeTasks: activeTasks(p.tasks.map(withProgress), p.settings),
+            activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
+            recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             plans: planCounts(p),
             lastDone: lastFinished(p.tasks)
           };

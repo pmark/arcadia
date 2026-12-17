@@ -390,6 +390,45 @@ export function taskProgress(task: LoopTask, opts: { configDir?: string } = {}):
   return progress;
 }
 
+/** How much of a transcript's end is read for the last thing the worker wrote, and how much of it is kept. */
+export const LAST_OUTPUT_READ_LIMIT = 256 * 1024;
+export const LAST_OUTPUT_LIMIT = 280;
+const lastOutputCache = new Map<string, { size: number; mtimeMs: number; text: string | null }>();
+
+/** The worker's last written words, one line, trimmed and with secrets redacted; null when it wrote none. Pure. */
+export function lastOutputOf(jsonl: string): string | null {
+  const last = parseTranscript(jsonl).filter((e) => e.kind === "text").at(-1);
+  if (!last || last.kind !== "text") return null;
+  const line = redactSecrets(last.text).replace(/\s+/g, " ").trim();
+  if (!line) return null;
+  return line.length > LAST_OUTPUT_LIMIT ? `${line.slice(0, LAST_OUTPUT_LIMIT - 1)}…` : line;
+}
+
+/**
+ * What a running task's worker last wrote (its own words, not tool output),
+ * for Activity rows drawn on every poll: read only when the transcript
+ * changed, and only its end. Null when not running, no session, or unknown.
+ */
+export function taskLastOutput(task: LoopTask, opts: { configDir?: string } = {}): string | null {
+  if (task.status !== "running") return null;
+  const attempt = task.attempts.at(-1);
+  if (!attempt?.sessionId || attempt.endedAt !== null) return null;
+  const file = cachedTranscript(attempt.sessionId, opts.configDir ?? claudeConfigDir());
+  if (!file) return null;
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    return null;
+  }
+  const cached = lastOutputCache.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.text;
+  const text = lastOutputOf(readTail(file, LAST_OUTPUT_READ_LIMIT).text);
+  if (lastOutputCache.size > 200) lastOutputCache.clear();
+  lastOutputCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, text });
+  return text;
+}
+
 /**
  * When a running task's worker last wrote to its transcript, or null when
  * unknown (not running, no session yet, transcript not on this host). The app

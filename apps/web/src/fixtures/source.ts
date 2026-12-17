@@ -3,7 +3,10 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { activeTasks } from "../design/activeTasks.ts";
+import { activeTasks, recentTasks } from "../design/activeTasks.ts";
+
+/** Which coding agent each fixture worker ran on; the rest are unknown, as a custom worker command would be. */
+const FIXTURE_AGENTS: Record<string, string> = { "talk-email": "Claude Code", "talk-typo": "Codex" };
 import { checkPlaceLinks, DETECT_SOURCE_ID, type PlaceLink } from "../contract/places.ts";
 import type { DevLauncherInfo } from "../contract/devServices.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
@@ -292,7 +295,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       counts,
       paused: p.settings.paused,
       lastActivityAt: times.sort().at(-1) ?? null,
-      activeTasks: activeTasks(withActivity(p), p.settings),
+      activeTasks: activeTasks(withActivity(p), p.settings).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
+      recentTasks: recentTasks(p.tasks, Date.parse(FIXTURE_NOW)).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
       plans: planCounts(p),
       lastDone: lastFinished(p.tasks)
     };

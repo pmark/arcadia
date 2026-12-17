@@ -13,7 +13,9 @@ it("lists work across projects even when the board has no corresponding steps", 
   const projects = portfolio.projects.slice(0, 2);
   for (const p of projects) {
     const project = await source.project(p.slug);
-    expect(p.activeTasks).toEqual(activeTasks(project.tasks));
+    // The same rows; the summary adds host facts (which agent, when last active) the project read doesn't.
+    const facts = ({ agent: _a, activeAt: _t, ...row }: NonNullable<typeof p.activeTasks>[number]) => row;
+    expect(p.activeTasks?.map(facts)).toEqual(activeTasks(project.tasks).map(facts));
     p.activeTasks = activeTasks([{ ...project.tasks[0], status: "running", activeAt: new Date().toISOString(), id: "shared", title: "Check " + p.slug }]);
     p.counts.running = 1;
   }

@@ -28,6 +28,7 @@ import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
@@ -123,6 +124,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "activity" ? (
+              <ActivityPage />
             ) : place.name === "brief" ? (
               <BriefView />
             ) : place.name === "settings" ? (
@@ -194,7 +197,7 @@ function Places() {
           <span aria-hidden="true">‹ </span>Calm
         </button>
       )}
-      {!calmHome && (place.name === "board" || place.name === "portfolio" || place.name === "new") && (
+      {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new") && (
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
@@ -204,6 +207,9 @@ function Places() {
                 {waiting}
               </span>
             )}
+          </a>
+          <a className="seg-item" href={href({ name: "activity" })} aria-current={place.name === "activity" ? "page" : undefined}>
+            Activity
           </a>
           <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" || place.name === "new" ? "page" : undefined}>
             Projects

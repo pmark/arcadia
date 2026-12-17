@@ -6156,3 +6156,83 @@ html {
     display: none;
   }
 }
+
+/* ---------- Activity (#/activity, views/Activity.tsx): who works on what, and what moved ---------- */
+.activity-page {
+  max-width: var(--space-measure);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.activity-page h2,
+.activity-page h3 {
+  margin: 0;
+}
+.activity-page p {
+  margin: 0;
+}
+.activity-counts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: var(--space-gap-related);
+}
+.activity-counts li {
+  display: grid;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  padding: var(--space-gap-tight) var(--space-gap-related);
+}
+/* Zero is quiet, never hidden: the count is still true. */
+.activity-counts li[data-zero] {
+  opacity: 0.72;
+}
+.activity-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.activity-row {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.activity-row-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-gap-related);
+  align-items: start;
+}
+.activity-project,
+.activity-title {
+  display: block;
+}
+/* The worker's own words: two lines on a phone, so a row reads at a glance. */
+.activity-output q {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.activity-row [data-unknown] {
+  font-style: italic;
+}
+.activity-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-gap-related);
+}
+.activity-links a,
+.activity-links span {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+}
+@media (max-width: 700px) {
+  .activity-output q {
+    -webkit-line-clamp: 2;
+  }
+}
