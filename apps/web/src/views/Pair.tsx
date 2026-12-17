@@ -17,9 +17,9 @@ export function Pair({ code }: { code: string | null }) {
   const [mode, setMode] = useState<"offer" | "enter">(() => (code || phone ? "enter" : "offer"));
   return (
     <div className="pair stack-group">
-      <h1 className="t-title">{mode === "offer" ? "Pair a phone" : "Pair with a big screen"}</h1>
+      <h1 className="t-title on-sky">{mode === "offer" ? "Pair a phone" : "Pair with a big screen"}</h1>
       {mode === "offer" ? <Offer /> : <Enter code={code} />}
-      <button type="button" className="btn btn-quiet" onClick={() => setMode(mode === "offer" ? "enter" : "offer")}>
+      <button type="button" className="btn btn-quiet on-sky" onClick={() => setMode(mode === "offer" ? "enter" : "offer")}>
         {mode === "offer" ? "This is the phone: enter a code instead" : "This is the big screen: show a code instead"}
       </button>
       <Paired />

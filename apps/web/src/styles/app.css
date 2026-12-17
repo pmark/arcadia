@@ -2331,15 +2331,16 @@ main[data-labs] {
 
 /* ---------- The companion: the coordinator folded into the corner ---------- */
 /* See components/Companion.tsx. The corner row holds the companion (rightmost)
-   and the merge button beside it; panels and the caption dock open above it. */
-.shell {
+   and the merge button beside it; panels and the caption dock open above it.
+   Set on the root, so the page's scroll padding (html) keeps focus clear of it too. */
+:root {
   --corner-right: max(var(--space-gap-group), env(safe-area-inset-right));
   --corner-bottom: max(var(--space-gap-group), env(safe-area-inset-bottom));
   --corner-button: calc(var(--size-target-min) + var(--space-gap-related) + var(--space-gap-tight));
   --corner-row: calc(var(--corner-bottom) + var(--corner-button) + var(--space-gap-related));
 }
 @media (max-width: 700px) {
-  .shell {
+  :root {
     --corner-right: max(var(--space-gap-related), env(safe-area-inset-right));
     --corner-bottom: max(var(--space-gap-related), env(safe-area-inset-bottom));
   }
@@ -3234,12 +3235,6 @@ main[data-labs] {
 }
 .update-mark {
   display: inline-block;
-}
-.update-count {
-  font-family: var(--type-label-family);
-  font-size: var(--type-label-size);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 .more-button {
   position: relative;
@@ -5925,6 +5920,122 @@ section.places {
   min-height: var(--size-target-min);
   margin-inline-end: var(--space-gap-related);
   max-width: 100%;
+}
+
+/* ---------- Floating controls stay off choices; phone controls legible (2026-12-16, issue 3631) ---------- */
+/* Keyboard focus scrolls clear of the corner row, as it already does of the sticky header. */
+html {
+  scroll-padding-bottom: var(--corner-row);
+}
+/* While a question waits on the page (its choices, a fix-it, or an answer's Undo), the corner row is
+   reserved: a dock under the merge button and the companion, so no choice, explanation, evidence or
+   Undo ever shows half under either. The page's own bottom padding already clears it at the end. */
+.shell:has(.main .options, .main .answer-soon, .main .fix-it) .corner::before {
+  content: "";
+  position: fixed;
+  z-index: calc(var(--elevation-overlay-z) - 1);
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--corner-row);
+  background: var(--color-surface-panel);
+  border-top: 1px solid var(--color-line-subtle);
+  backdrop-filter: blur(var(--blur-chrome));
+  -webkit-backdrop-filter: blur(var(--blur-chrome));
+}
+/* On a phone, typing in the room's composer moves the corner's buttons aside (below), so their strip goes too. */
+@media (max-width: 700px) {
+  .shell:has(.room-composer textarea:focus) .corner::before {
+    display: none;
+  }
+}
+/* Words on the sky (a heading, a quiet alternate action) ride a plate, so they read on noon and night alike. */
+.on-sky {
+  max-width: 100%;
+  margin: 0;
+}
+.btn.on-sky {
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .on-sky,
+  .shell:has(.main .options, .main .answer-soon, .main .fix-it) .corner::before {
+    background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+    backdrop-filter: none;
+  }
+}
+/* Targets: nothing tappable under 44 by 44 (DESIGN.md size.target.min). */
+.brief-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  padding-inline: var(--space-gap-related);
+}
+.place-home {
+  min-width: var(--size-target-min);
+  justify-content: center;
+}
+/* A link a worker supplied (a task's pull request): a whole target, not a 20-pixel word. */
+.link-target {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+  padding-inline: var(--space-gap-related);
+}
+/* A sheet's top line: Back, the project's mark and name, Close. Only the name gives way (visually;
+   its whole text is still read), so Close never wraps onto a row of its own. */
+.sheet-head {
+  flex-wrap: nowrap;
+}
+.sheet-head > .row-tight {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.sheet-head > .row-tight > :not(.sheet-place),
+.sheet-head > .btn {
+  flex: none;
+}
+.sheet-place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The header's tools say what they are on a desk: a glyph alone is a guess. */
+.tool-word {
+  font-family: var(--type-small-family);
+  font-weight: var(--type-small-weight);
+  font-size: var(--type-small-size);
+  white-space: nowrap;
+}
+/* A narrower desk keeps the update's words (the count needs them) and the glyphs' names and tooltips;
+   the narrowest keeps the count alone, as before. Measured against the room's header, its longest. */
+@media (max-width: 1199px) {
+  .chrome-tools .tool-word:not(.update-word) {
+    display: none;
+  }
+}
+@media (max-width: 859px) {
+  .chrome-tools .update-lead {
+    display: none;
+  }
+}
+/* The phone's More menu: Lab's experiments under their own heading. */
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  border-top: 1px solid var(--color-line-subtle);
+  padding-top: var(--space-gap-tight);
+}
+.menu-group-title {
+  margin: 0;
+  padding: var(--space-gap-tight) var(--space-inset-control) 0;
+}
+.menu-hint {
+  color: var(--color-ink-secondary);
 }
 
 /* ---------- The room's composer and its context (2026-12-16, issue 3631) ---------- */

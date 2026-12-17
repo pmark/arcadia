@@ -3,11 +3,12 @@ import type { useAppUpdate } from "../client/appUpdate.ts";
 /**
  * Update: shown only when newer code is merged than the app runs. One press
  * pulls, builds and restarts the host once nothing would be cut off; Arcadia's
- * home mark pings (App.tsx) until the page is back on the new build. The words live in the
- * name and tooltip, never on the button.
+ * home mark pings (App.tsx) until the page is back on the new build. The button
+ * shows short words that explain its count ("Update: 3 changes"); the whole
+ * sentence is its name and tooltip.
  */
 export function UpdateButton({ update, menu = false, onPress }: { update: ReturnType<typeof useAppUpdate>; menu?: boolean; onPress?: () => void }) {
-  const { view, phase, press } = update;
+  const { phase, press } = update;
   if (phase === "hidden") return null;
   const label = updateLabel(update);
   return (
@@ -26,16 +27,24 @@ export function UpdateButton({ update, menu = false, onPress }: { update: Return
         }}
       >
         <UpdateGlyph />
+        {/* The count says what it counts ("Update: 3 changes"), and the words lead the name for Voice Control. */}
         {menu ? (
           <span className="grow" aria-hidden="true">
-            Update{phase === "behind" ? ` (${view.behind})` : ""}
+            {updateWords(update)}
           </span>
         ) : (
-          phase === "behind" && (
-            <span className="update-count" aria-hidden="true">
-              {view.behind}
-            </span>
-          )
+          <span className="tool-word update-word" aria-hidden="true">
+            {phase === "behind" ? (
+              // A narrow desk has room for the count alone: app.css hides the words around it.
+              <>
+                <span className="update-lead">Update: </span>
+                {update.view.behind}
+                <span className="update-lead">{` ${update.view.behind === 1 ? "change" : "changes"}`}</span>
+              </>
+            ) : (
+              updateWords(update)
+            )}
+          </span>
         )}
       </button>
       {!menu && <UpdateStatus update={update} />}
@@ -51,6 +60,12 @@ export function UpdateStatus({ update }: { update: ReturnType<typeof useAppUpdat
       {say ? updateLabel(update) : ""}
     </span>
   );
+}
+
+/** The button's visible words: the start of its name, short enough for the header. */
+export function updateWords({ view, phase }: Pick<ReturnType<typeof useAppUpdate>, "view" | "phase">): string {
+  const n = view.behind;
+  return phase === "behind" ? `Update: ${n} ${n === 1 ? "change" : "changes"}` : phase === "updating" ? "Updating" : phase === "failed" ? "Update failed" : "Updated";
 }
 
 /** The button's name: what a press does now, or what the update waits on. */

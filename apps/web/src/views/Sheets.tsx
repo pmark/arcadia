@@ -151,7 +151,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
                 </span>
                 <span className="row-tight">
                   {a.links.map((url) => (
-                    <ExtLink key={url} url={url} className="t-small" />
+                    <ExtLink key={url} url={url} className="t-small link-target" />
                   ))}
                 </span>
               </div>

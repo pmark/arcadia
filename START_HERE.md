@@ -17,7 +17,7 @@ up when you need it.
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
 - **Trying a quick idea, or making a game with a child.** In the Operator app,
-  open menu → **Lab** and use **Try something new**. Choose **A page** for a
+  open menu → **Lab** › **Experiments** (on a desk, the 🧪 **Lab** button) and use **Try something new**. Choose **A page** for a
   plain experiment, or **A game 🎮** for a small game that plays at once. In the
   game's folder, `game-settings.js` holds the emoji, speeds, colours and
   sounds, so it's the file to change together. Describe your idea in the box
@@ -85,7 +85,9 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 **Keeping projects on the latest Arcadia Way.** With the PR flow on, the app does this by itself: one pull request per project that has fallen behind, which you merge. Settings › Arcadia Way lists every project and any that isn't getting updates.
 
-**Updating the app.** Run `loop serve` with `ARCADIA_APP_SELF_RESTART=1` and the header shows an **Update** arrow with a count whenever newer merged code changes the app (on a phone: the More menu, marked by a dot). One press pulls, builds and restarts once no review, sweep or coordinator reply is running; open pages then reload onto the new version. Running workers carry on. Details: [apps/web/README.md](apps/web/README.md).
+**Updating the app.** Run `loop serve` with `ARCADIA_APP_SELF_RESTART=1` and the header shows **Update: 3 changes** (an arrow and how many merged changes it would bring) whenever newer merged code changes the app (on a phone: the More menu, marked by a dot). One press pulls, builds and restarts once no review, sweep or coordinator reply is running; open pages then reload onto the new version. Running workers carry on. Details: [apps/web/README.md](apps/web/README.md).
+
+**Finding Settings.** On a phone, the More menu (⋯) → **Settings**; how often you're pinged is its **Ping at most** row, and the push channels sit above it. On a desk, open `#/settings` or a project's Views › Settings. While a question is on the page, the bottom corner (the merge button and Rowan) sits on its own strip, so no choice, explanation or Undo is ever under them.
 
 **Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on the coding agents installed on this computer, Claude Code and Codex, and says whether one goes first or they take turns. Press Save and it applies from the next worker start; when one runs out of usage, the next takes over. A command run with `--harness`, `--provider` or `--worker` ignores the setting. Details: [docs/loop.md](docs/loop.md) ("Coding agents").
 
