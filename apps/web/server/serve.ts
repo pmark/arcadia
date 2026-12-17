@@ -295,7 +295,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           busy: () => waitingOn().length > 0,
           waitingOn,
           running: await runGit(["rev-parse", "HEAD"], appRoot).then((r) => (r.ok && r.out ? r.out : null)),
-          sync: () => syncOutsideRelease(store, selfProject(env), () => syncDefaultBranch(appRoot)),
+          sync: async () => (await syncOutsideRelease(store, selfProject(env), () => syncDefaultBranch(appRoot))) ?? { state: "deferred" },
           exit: () => closeForRestart(),
           log
         })
@@ -335,12 +335,12 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                   const repoPath = await source.project(p.slug).then((x) => x.repoPath, () => null);
                   if (!repoPath) continue;
                   const result = await pullProject(repoPath, p.slug);
-                  out.push({ slug: p.slug, result });
+                  if (result) out.push({ slug: p.slug, result });
                 }
                 // The app's own checkout is kept current too when it restarts itself, registered or not.
                 if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
                   const result = await pullProject(selfRestart.root, selfProject(env));
-                  out.push({ slug: "arcadia-app", result });
+                  if (result) out.push({ slug: "arcadia-app", result });
                 }
                 return out;
               }

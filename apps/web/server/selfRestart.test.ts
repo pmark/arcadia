@@ -31,17 +31,21 @@ describe("restarting the app to run newly pulled code", () => {
   it("lets a new release retry the same revision after a transient build failure", async () => {
     const options = { buildOk: false };
     const h = harness(options);
-    expect(await h.restart.restart("bbbbbbb")).toContain("TS2322");
+    expect(h.restart.restart("bbbbbbb", "first")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.restart.restart("bbbbbbb", "first")).toContain("TS2322");
     expect(h.exits()).toBe(0);
     options.buildOk = true;
-    expect(await h.restart.restart("bbbbbbb")).toBeNull();
+    expect(h.restart.restart("bbbbbbb", "second")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(h.exits()).toBe(1);
     h.restart.stop();
   });
 
   it("builds a Focus Board release without pulling another revision", async () => {
     const h = harness();
-    expect(await h.restart.restart("bbbbbbb")).toBeNull();
+    expect(h.restart.restart("bbbbbbb", "deploy")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(h.ran).toEqual(["pnpm install --frozen-lockfile", "pnpm --filter arcadia-web build"]);
     expect(h.exits()).toBe(1);
     h.restart.stop();
@@ -60,7 +64,7 @@ describe("restarting the app to run newly pulled code", () => {
     await h.restart.moved(h.root, "aaaaaaa", "bbbbbbb");
     expect(h.exits()).toBe(0);
     expect(h.restart.pending()).toBe("bbbbbbb");
-    expect(await h.restart.restart("ccccccc")).toContain("Another app revision");
+    expect(h.restart.restart("ccccccc", "deploy")).toContain("Another app revision");
     h.restart.stop();
   });
 
@@ -147,6 +151,17 @@ function pressHarness(opts: { latest?: string; behind?: number; pulls?: boolean;
 }
 
 describe("the operator's Update press", () => {
+  it("shows a checkout reserved by a release as waiting without a pull failure", async () => {
+    const restart = createSelfRestart({
+      root: tmpdir(), running: "aaaaaaa", busy: () => false, exit: () => {}, log: () => {},
+      sync: async () => ({ state: "deferred" }),
+      run: async () => ({ ok: true, out: "aaaaaaa" })
+    });
+    expect(await restart.update()).toMatchObject({ state: "waiting", waitingOn: ["the current checkout update or release"] });
+    expect((await restart.view()).error).toBeUndefined();
+    restart.stop();
+  });
+
   it("counts the merged app changes the running app is behind, docs left out", async () => {
     const h = pressHarness({ behind: 3 });
     const v = await h.restart.view();

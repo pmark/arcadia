@@ -871,12 +871,18 @@ async function startTask(
     if (batch) {
       if (launchedBy !== "operator") throw new Error("Launch this release from the Focus Board.");
       if (batch.app && !deps.deployApp?.owns(project.repoPath)) throw new Error("Launch this app release from the Focus Board served by its own checkout with ARCADIA_APP_SELF_RESTART=1.");
-      const release = await prepareRelease(deps.store, project, task, attemptId, batch, deps.deployHost ?? deployHost, at);
-      deps.store.updateProject(slug, (fresh) => {
-        const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
-        if (attempt?.id !== attemptId || attempt.endedAt) throw new Error("Deployment cancelled.");
-        attempt.hostDeploy = release;
-      }, at);
+      const unlock = deps.store.acquireCheckoutLock();
+      if (!unlock) throw new Error("The app is updating this checkout. Launch again after the update.");
+      try {
+        const release = await prepareRelease(deps.store, project, task, attemptId, batch, deps.deployHost ?? deployHost, at);
+        deps.store.updateProject(slug, (fresh) => {
+          const attempt = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
+          if (attempt?.id !== attemptId || attempt.endedAt) throw new Error("Deployment cancelled.");
+          attempt.hostDeploy = release;
+        }, at);
+      } finally {
+        unlock();
+      }
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;

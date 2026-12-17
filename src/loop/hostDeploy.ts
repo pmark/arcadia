@@ -26,18 +26,17 @@ export interface DeployApp {
   owns(path: string): boolean;
   running: string | null;
   pending(): string | null;
-  restart(revision: string): Promise<string | null>;
+  restart(revision: string, attemptId: string): string | null;
 }
 
-/** Manual Update and the PR sweep share the release's tick lock. Keep the
- * checkout pinned across polls while the supervisor builds or restarts. */
-export async function syncOutsideRelease(store: LoopStore, slug: string, sync: () => Promise<SyncResult>): Promise<SyncResult> {
-  const unlock = store.acquireTickLock();
-  const skipped = { state: "skipped" as const, branch: null, why: "The loop is busy. The next sweep will try again." };
-  if (!unlock) return skipped;
+/** Manual Update and the PR sweep serialize with release preparation only.
+ * Once prepared, the running attempt pins the checkout across restarts. */
+export async function syncOutsideRelease(store: LoopStore, slug: string, sync: () => Promise<SyncResult>): Promise<SyncResult | null> {
+  const unlock = store.acquireCheckoutLock();
+  if (!unlock) return null;
   try {
     if (store.readProject(slug)?.tasks.some((task) => task.status === "running" && task.attempts.at(-1)?.hostDeploy)) {
-      return { ...skipped, why: "A host release is waiting for the approved app revision." };
+      return null;
     }
     return await sync();
   } finally {
@@ -178,7 +177,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     if (!card || card.taskId !== task.id || card.project !== project.slug || card.questionKey !== `host-deploy:${attempt.id}`) throw new Error("Missing deployment card.");
     const deadline = project.settings.maxRunMinutes * 60_000;
     const answered = card.answer ? Date.parse(card.answer.answeredAt) : at.getTime();
-    if (answered - Date.parse(attempt.startedAt) >= deadline || at.getTime() - answered >= deadline) {
+    if (release.phase === "waiting" && (answered - Date.parse(attempt.startedAt) >= deadline || at.getTime() - answered >= deadline)) {
       if (!card.answer) store.updateCards((file) => {
         const open = file.cards.find((entry) => entry.id === card.id);
         if (open && !open.answer) open.answer = { optionId: "deny", by: "arcadia", answeredAt: at.toISOString(), note: "This release expired." };
@@ -194,7 +193,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     if (batch.app && app === null) throw new Error("This host needs ARCADIA_APP_SELF_RESTART=1 for an operator app release.");
     if (batch.app && !app) return null; // The app's own poll owns its supervised restart.
     if (batch.app && !app?.owns(project.repoPath)) throw new Error("This app does not supervise the registered checkout.");
-    if (app?.pending()) {
+    if (batch.app && app?.pending()) {
       if (app.pending() !== revision) throw new Error("A different app revision is already queued. Launch again after that update.");
       return null;
     }
@@ -220,7 +219,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
       await checkout(run, revision, true);
       if (app.running !== revision) {
         host.check(workspace);
-        const problem = await app.restart(revision);
+        const problem = app.restart(revision, attempt.id);
         if (problem) throw new Error(problem);
         return null;
       }

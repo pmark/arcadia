@@ -51,7 +51,7 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
       return "";
     }
   };
-  const deployApp = { owns: () => true, running: "old", pending: (): string | null => null, restart: vi.fn(async () => null) };
+  const deployApp = { owns: () => true, running: "old", pending: (): string | null => null, restart: vi.fn(() => null) };
   const launcher = { name: "sandbox", start: vi.fn(async () => ({ id: "worker" })), poll: async () => null };
   const deps = { deployHost, deployApp, launcher, provider: "codex", spendCheck: () => ({ ok: true as const }) };
   const launch = () => api.launchBoardStep(code, deps);
@@ -77,7 +77,14 @@ describe("Focus Board shared-host deploys", () => {
     await h.poll();
     expect(h.writes).toEqual([`git merge --ff-only ${revision}`, install, restart]);
     expect(h.task().status).toBe("running");
-    expect(h.deployApp.restart).toHaveBeenCalledWith(revision);
+    expect(h.deployApp.restart).toHaveBeenCalledWith(revision, h.task().attempts[0].id);
+    // A slow supervisor can report its running revision after the approval
+    // deadline. The install already ran and must never be offered again.
+    h.api.store.updateProject("arcadia", (p) => { p.tasks.at(-1)!.attempts[0].startedAt = "2000-01-01T00:00:00Z"; });
+    h.deployApp.pending = () => revision;
+    await h.poll();
+    expect(h.task().status).toBe("running");
+    h.deployApp.pending = () => null;
     h.deployApp.running = revision;
     await h.poll();
     await h.poll();
@@ -102,18 +109,22 @@ describe("Focus Board shared-host deploys", () => {
     const h = setup();
     const pull = vi.fn(async () => ({ state: "current" as const, branch: "main", at: revision }));
     const sync = () => syncOutsideRelease(h.api.store, "arcadia", pull);
-    const unlock = h.api.store.acquireTickLock()!;
-    expect((await sync()).state).toBe("skipped");
+    const tick = h.api.store.acquireTickLock()!;
+    expect((await sync())?.state).toBe("current");
+    tick();
+    pull.mockClear();
+    const unlock = h.api.store.acquireCheckoutLock()!;
+    expect(await sync()).toBeNull();
     unlock();
     await h.launch();
-    expect((await sync()).state).toBe("skipped");
+    expect(await sync()).toBeNull();
     h.answer();
     await h.poll();
-    expect((await sync()).state).toBe("skipped");
+    expect(await sync()).toBeNull();
     expect(pull).not.toHaveBeenCalled();
     h.deployApp.running = revision;
     await h.poll();
-    expect((await sync()).state).toBe("current");
+    expect((await sync())?.state).toBe("current");
   });
 
   it("rejects an already queued different revision before touching the host", async () => {

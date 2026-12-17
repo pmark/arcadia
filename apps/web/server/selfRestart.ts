@@ -92,7 +92,7 @@ export interface SelfRestart {
 
 export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
   running: string | null;
-  restart(revision: string): Promise<string | null>;
+  restart(revision: string, attemptId: string): string | null;
 } {
   const exec = opts.run ?? run;
   const same = (a: string, b: string) => {
@@ -112,6 +112,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
   let failure: string | null = null;
   /** The newest merged commit when that failure happened; newer merged code shows as an update again. */
   let failedAt: string | null = null;
+  let release: { id: string; problem: string | null } | null = null;
   /** The operator pressed Update: the view says "preparing" from the press, before the pull is done. */
   let pressed = false;
   let fetchedAt = 0;
@@ -138,6 +139,7 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
         if (due === target) due = null;
         const why = `${install.ok ? "the build" : "pnpm install"} failed: ${(build.out.split("\n").filter(Boolean).at(-1) ?? "no output").slice(0, 300)}`;
         failure = why[0].toUpperCase() + why.slice(1);
+        if (release) release.problem = failure;
         failedAt = target;
         opts.log(`App: not restarting; ${why}`);
         return;
@@ -202,6 +204,10 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
     failure = null;
     try {
       const synced = await (opts.sync?.() ?? Promise.resolve({ state: "skipped", why: "nothing pulls this checkout" }));
+      if (synced.state === "deferred") {
+        pressed = false;
+        return { ...await view(), state: "waiting", waitingOn: ["the current checkout update or release"] };
+      }
       const head = await exec("git", ["rev-parse", "HEAD"], opts.root, 60_000);
       const at = head.ok ? head.out.trim() : null;
       // A refused pull never restarts: the checkout may hold uncommitted or local work, not the merged code asked for.
@@ -227,17 +233,22 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
   return {
     root: opts.root,
     running,
-    async restart(revision) {
+    restart(revision, attemptId) {
       // The loop already fast-forwarded to the approved revision. Never pull
       // again here, or a later merge could replace what the card showed.
       if (due && due !== revision) return "Another app revision is already queued for restart.";
+      if (release?.id === attemptId) return release.problem;
       if (exiting || working || pressed || due || opts.busy()) return null;
-      // A failed attempt already returned its error to the loop. A new
-      // approved launch may retry that same revision after a transient error.
+      // The next poll collects this attempt's result. Never hold the loop
+      // lock through install/build, or silently retry a failed build.
+      release = { id: attemptId, problem: null };
       failure = null;
       due = revision;
-      await attempt();
-      return failure;
+      void attempt().catch((error: unknown) => {
+        if (release?.id === attemptId) release.problem = String(error);
+        if (due === revision) due = null;
+      });
+      return null;
     },
     owns: (repoPath) => same(repoPath, opts.root),
     async moved(repoPath, from, to) {
