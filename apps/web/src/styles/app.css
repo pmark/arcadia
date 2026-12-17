@@ -5479,8 +5479,8 @@ section.places {
 .focus .brief-link {
   display: inline-flex;
   align-items: center;
-  min-height: max(44px, var(--size-target-min));
-  min-width: 44px;
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
 }
 .focus .panel.focus-header {
   background: var(--color-surface-raised);

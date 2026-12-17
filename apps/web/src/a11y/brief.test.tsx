@@ -134,9 +134,8 @@ describe("the morning brief", () => {
   it("gives the brief link a minimum target and backs the date and text with the theme canvas", () => {
     const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
     const link = css.match(/\.focus \.brief-link\s*\{([^}]+)/)?.[1];
-    expect(link).toContain("min-height: max(44px, var(--size-target-min))");
-    expect(link).toContain("min-width: 44px");
-    expect(css).toMatch(/\.brief \.brief-panel\s*\{\s*background: var\(--color-surface-canvas\)/);
+    expect(link).toContain("min-height: var(--size-target-min)");
+    expect(link).toContain("min-width: var(--size-target-min)");    expect(css).toMatch(/\.brief \.brief-panel\s*\{\s*background: var\(--color-surface-canvas\)/);
   });
 
   it("advances Focus and Brief together after a fixture answer", async () => {
