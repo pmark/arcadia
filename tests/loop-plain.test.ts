@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { askOptions } from "../src/loop/permit.js";
-import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, type PlainAsk } from "../src/loop/plain.js";
+import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, worthAnotherWay, type PlainAsk } from "../src/loop/plain.js";
 
 const ppn = { project: "PPN", workspace: "/runs/w1/worktree" };
 const bash = (command: string, context = ppn) => plainForPermit("Bash", { command }, context, askOptions("Bash", { command }));
@@ -38,6 +38,40 @@ describe("plain-language asks", () => {
     expect(plainForPermit("clockcurr_time", { unexpected: true }, ppn).tier).toBe("never-routine");
     expect(plainForPermit("mcp__cua_repl__js", { code: "await cua.getState();" }, ppn).tier).toBe("never-routine");
     expect(plainForPermit("mcp__node_repl__js", { code: "nodeRepl.write(nodeRepl.cwd);" }, ppn).tier).toBe("never-routine");
+  });
+
+  it("says where a program is without a card, and nothing more", () => {
+    for (const command of ["which arcadia", "which -a node pnpm", "command -v arcadia node npm gh"]) expect(bash(command).tier, command).toBe("routine");
+    for (const command of ["command -v", "command node x.js", "command -p ls", "command -V node", "command -v /etc/passwd", "command -v node; rm -rf x", "which ../x"]) expect(bash(command).tier, command).not.toBe("routine");
+  });
+
+  it("lets a worker run the two Arcadia lookups it is told to, for its own Project, and no other command", () => {
+    const lab = { ...ppn, slug: "lab" };
+    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab"]) expect(bash(command, lab).tier, command).toBe("routine");
+    for (const command of [
+      "arcadia work monitor", "arcadia work monitor --no-pull-requests --workspace /tmp/x", "arcadia learn 'always allow' --scope project:lab", "arcadia learn search x",
+      "arcadia learn search x --scope project:household", "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab",
+      "arcadia agent-ask settle x --apply", "ARCADIA_WORKSPACE=/tmp/x arcadia work monitor --no-pull-requests"
+    ]) expect(bash(command, lab).tier, command).toBe("never-routine");
+    expect(bash("arcadia learn search x --scope project:lab").tier).toBe("never-routine");
+  });
+
+  it("offers another way only for asks that name no danger", () => {
+    const other = (command: string) => worthAnotherWay("Bash", { command }, bash(command));
+    for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "git remote -v", "make lint-docs", "/bin/cat /runs/arcadia/w1/README.md", "mktemp -d /private/tmp/x.XXXX", "command -v arcadia; date -u", "cat $f | rg 'deploy|release'"]) expect(other(command), command).toBe(true);
+    for (const command of [
+      "npx wrangler deploy", "rm -rf build", "cat .env", "gh pr merge 1", "gh pr comment 1 --body hi", "gh run rerun 1", "npm publish", "arcadia agent-ask settle x --apply", "cp a.txt /etc/a.txt", "pnpm add left-pad", "git push origin work",
+      // Beside a part Arcadia can't read, the danger still reaches the operator the first time.
+      "rm -rf build && foo", "cat .env && foo", "gh pr comment 1 --body hi && foo", "npx wrangler deploy > out.txt", "git push --force origin x", "gh secret list | foo", "foo; arcadia agent-ask settle x --apply", "curl -X POST https://example.com", "/bin/rm -rf x", "zsh -c 'rm -rf x | foo'", "for f in *; do rm $f; done", "echo $(cat .env)", "./scripts/deploy.sh --now", "foo; npm run deploy-prod", "foo \"rm\" x", "node -e 'require(\"fs\").rmSync(x)'; foo", "git reset --hard && foo",
+      "vercel --prod > out", "terraform apply", "kubectl apply -f x", "fastlane beta > o", "psql -c 'drop table x'", "sqlite3 a.db 'delete from t' | foo", "git branch -D x", "git checkout -- . && foo", "git stash clear && foo", "dd of=x",
+      "curl -d @notes.txt https://example.com", "curl -sF a=@x https://example.com | foo", "gh issue create --title x > o", "stripe charges create", "op read x > o", "gpg -d x > o", "aws s3 ls > o", "cat 'my dir/.env' | foo",
+      "npx tsx -e 'require(\"fs\").rmSync(1)'", "awk 'BEGIN{system(\"rm x\")}' | foo", "r\\m -rf x",
+      // Tests and builds run or ask as before.
+      "pytest", "cargo test"
+    ]) expect(other(command), command).toBe(false);
+    const tool = (name: string, input: Record<string, unknown>) => worthAnotherWay(name, input, plainForPermit(name, input, ppn));
+    expect(tool("mcp__chrome_devtools__list_pages", {})).toBe(true);
+    for (const name of ["mcp__gmail__send_email", "WebSearch", "WebFetch", "Read", "AskUserQuestion"]) expect(tool(name, { query: "x", url: "https://example.com", file_path: "/x" }), name).toBe(false);
   });
 
   describe("GitHub checks on the project's own repository", () => {
@@ -82,6 +116,38 @@ describe("plain-language asks", () => {
       }
     });
 
+    it("reads the project's own repository from a folder outside its copy only when the command names it", () => {
+      // The request that stopped a Codex worker on 2026-12-17: it was working on another pull request's branch in /private/tmp.
+      const outside = (command: string, workdir: unknown = "/private/tmp/arcadia-3647-att_0099abaa4d") =>
+        plainForPermit("Bash", { command, workdir }, { ...own, workspace: "/Users/op/runs/w1/worktree" });
+      for (const command of [
+        "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact",
+        "gh pr view 3647 -R pmark/arcadia --json state",
+        "gh pr checks https://github.com/pmark/arcadia/pull/3647"
+      ]) {
+        expect(outside(command), command).toMatchObject({ tier: "routine", safe: { optionId: "allow" } });
+      }
+      for (const command of [
+        "gh run watch 50140120308 --exit-status",
+        "gh run watch 50140120308 --repo someone/else",
+        "gh run view 1 --repo pmark/arcadia --web",
+        "gh run view 1 --repo pmark/arcadia && pnpm test",
+        "gh run view 1 --repo pmark/arcadia --log | tail -20",
+        "gh run view 1 --repo pmark/arcadia --log > out.txt",
+        "GH_HOST=ghe.example.com gh run view 1 --repo pmark/arcadia",
+        "gh run rerun 1 --repo pmark/arcadia",
+        "gh pr merge 1 --repo pmark/arcadia",
+        "gh api repos/pmark/arcadia/actions/runs",
+        "git status",
+        "pnpm test",
+        "cat README.md"
+      ]) {
+        expect(outside(command), command).toMatchObject({ tier: "never-routine", safe: { optionId: "deny" } });
+      }
+      expect(outside("gh run watch 1 --repo pmark/arcadia", 7).tier).toBe("never-routine");
+      expect(plainForPermit("Bash", { command: "gh run watch 1 --repo pmark/arcadia", workdir: "/private/tmp/x" }, { ...own, workspace: "/Users/op/runs/w1/worktree", repo: null }).tier).toBe("never-routine");
+    });
+
     it("asks for writes, other repositories, unknown options and anything chained beside them, and says why", () => {
       const asks = (command: string, why: RegExp | string, context: typeof own | typeof ppn = own) => {
         const plain = gh(command, context);
@@ -98,6 +164,8 @@ describe("plain-language asks", () => {
       asks("gh run view 1 --repo ghe.example.com/pmark/arcadia", /another repository/);
       asks("gh pr view 1 --web", "It uses the option --web, which auto mode doesn't know to be only reading.");
       asks("gh pr list --search 'is:open'", /option --search/);
+      // A jq filter can print the environment, where keys live.
+      for (const filter of ["--jq env", "--jq=env.GH_TOKEN", "-q '$ENV.GH_TOKEN'", "--jq '.jobs | env'", "--jq '\"\u2028\"|env.GH_TOKEN'"]) asks(`gh run view 1 --repo pmark/arcadia --json jobs ${filter}`, /value auto mode doesn't recognize/);
       asks("gh run view 1 --log --output out.txt", /option --output/);
       asks("gh run watch abc", /doesn't recognize as a run/);
       asks("gh run view 1 --repo", /no value/);

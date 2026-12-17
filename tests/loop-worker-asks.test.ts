@@ -216,8 +216,8 @@ class AskingLauncher implements WorkerLauncher {
   }
 }
 
-function ask(dir: string, id: string, command: string) {
-  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString() }));
+function ask(dir: string, id: string, command: string, workdir?: string) {
+  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command, workdir }, at: new Date().toISOString() }));
 }
 
 describe("the loop and a worker's questions", () => {
@@ -323,14 +323,24 @@ describe("the loop and a worker's questions", () => {
     writeFileSync(path.join(asks, "clock.json"), JSON.stringify({
       id: "clock", tool: "clockcurr_time", input: {}, at: new Date().toISOString()
     }));
+    ask(asks, "loop", "for f in *.md; do cat $f; done");
     ask(asks, "side_effect", sed + " 's/old/new/w output.txt' fixture.txt");
     await api.pollWorkers(deps);
     for (const id of ["ask_a", "search", "edit", "folder", "system_folder", "mixed_range", "clock"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
-    // Going live and anything Arcadia can't read still come to the operator.
+    // What Arcadia can't read is turned down, with another way to do it, before the operator hears of it.
+    for (const id of ["loop", "side_effect"]) {
+      expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "deny", by: "auto", message: expect.stringContaining("exactly the same request once more") }, cardId: null });
+    }
+    expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you").map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c"]);
+    // The worker really needs them: the same requests again reach the operator, along with anything going live.
+    // Worded differently, it is still the same request.
+    writeFileSync(path.join(asks, "loop2.json"), JSON.stringify({ id: "loop2", tool: "Bash", input: { command: "for f in *.md; do cat $f; done", description: "Read the notes", timeout: 9000 }, at: new Date().toISOString() }));
+    ask(asks, "side_effect2", sed + " 's/old/new/w output.txt' fixture.txt");
+    await api.pollWorkers(deps);
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
-    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c", "permit:w1:side_effect"]);
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:ask_b", "permit:w1:ask_c", "permit:w1:loop2", "permit:w1:side_effect2"]);
     // Each card says how risky it is and why auto mode left it to the operator.
     for (const card of cards) {
       expect(card.plain?.risk, card.questionKey).toMatch(/^(Medium|High|Unknown): /);
@@ -340,8 +350,10 @@ describe("the loop and a worker's questions", () => {
     // Off for this project: every ask is a card again.
     api.updateSettings("ppn", { autoMode: false });
     ask(asks, "ask_d", "pnpm test");
+    ask(asks, "ask_e", "for f in *; do cat $f; done");
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
+    expect(readAsks(asks).find((item) => item.id === "ask_e")?.answer).toBeNull();
     expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:ask_d")?.plain?.why).toBe("Auto mode is off for this project, so everything outside the builder's allow list asks you.");
   });
 
@@ -361,19 +373,25 @@ describe("the loop and a worker's questions", () => {
     await api.launchTask("ppn", task.id, deps);
     ask(asks, "watch", "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact");
     ask(asks, "checks", "gh pr checks 3646 -R pmark/arcadia");
+    // A Codex worker often runs these from another folder it made, outside its own copy.
+    ask(asks, "watch_outside", "gh run watch 50140120308 --repo pmark/arcadia --exit-status --interval 60 --compact", "/private/tmp/arcadia-3647-att_0099abaa4d");
     writeFileSync(path.join(asks, "logs.json"), JSON.stringify({
       id: "logs", tool: "mcp__codex_apps__github__fetch_workflow_job_logs", input: { job_id: 154541861183, repo_full_name: "pmark/arcadia" }, at: new Date().toISOString()
     }));
     ask(asks, "other_repo", "gh run watch 50140120308 --repo someone/else --exit-status");
     ask(asks, "rerun", "gh run rerun 50140120308 --repo pmark/arcadia");
     await api.pollWorkers(deps);
-    for (const id of ["watch", "checks", "logs"]) {
+    for (const id of ["watch", "checks", "watch_outside", "logs"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
+    // Reading another repository is turned down with the reason, and is a card when the worker insists; a change is a card at once.
+    expect(readAsks(asks).find((item) => item.id === "other_repo")).toMatchObject({ answer: { behavior: "deny", by: "auto", message: expect.stringContaining("another repository (someone/else)") }, cardId: null });
+    ask(asks, "other_repo2", "gh run watch 50140120308 --repo someone/else --exit-status");
+    await api.pollWorkers(deps);
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
-    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:other_repo", "permit:w1:rerun"]);
+    expect(cards.map((card) => card.questionKey).sort()).toEqual(["permit:w1:other_repo2", "permit:w1:rerun"]);
     const why = (id: string) => cards.find((card) => card.questionKey === `permit:w1:${id}`)?.plain?.why;
-    expect(why("other_repo")).toBe("It reads another repository (someone/else). Auto mode only approves reading the project's own, pmark/arcadia.");
+    expect(why("other_repo2")).toBe("It reads another repository (someone/else). Auto mode only approves reading the project's own, pmark/arcadia.");
     expect(why("rerun")).toMatch(/changes something on GitHub/);
   });
 
@@ -406,7 +424,7 @@ describe("the loop and a worker's questions", () => {
     const launcher = new AskingLauncher(asks);
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
-    ask(asks, "ask_a", "wrangler tail");
+    ask(asks, "ask_a", "npx wrangler deploy");
     await api.pollWorkers(deps);
     expect(api.listCards({ project: "ppn", open: true })).toHaveLength(1);
     await api.resetTask("ppn", task.id, "ready", { stop: async () => true });

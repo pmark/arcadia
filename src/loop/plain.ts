@@ -49,9 +49,55 @@ export function neverAutoApproved(tier: PlainTier): boolean {
 
 export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
 
+const LOOK_SENTENCE = "The builder wants to look through its files";
+const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
+/** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
+const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+/**
+ * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
+ * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
+ */
+const DANGER_WORDS = new Set([
+  "rm", "rmdir", "unlink", "shred", "trash", "delete", "drop", "truncate", "kill", "pkill", "killall", "reset", "clean", "restore", "rebase", "force", "hard",
+  "deploy", "publish", "promote", "rollback", "release", "submit", "upload", "merge", "push", "rerun", "cancel",
+  "comment", "review", "close", "edit", "send", "mail", "sendmail", "post", "put", "patch",
+  "login", "logout", "auth", "secret", "secrets", "token", "password", "credential", "credentials", "keychain", "security", "ssh", "scp", "rsync", "env", "printenv",
+  "prod", "production", "apply", "destroy", "create", "stash", "checkout", "dd", "tofu", "terraform", "kubectl", "psql", "mysql", "stripe", "wrangler", "fastlane", "eas", "op", "gpg",
+  "sudo", "su", "chmod", "chown", "launchctl", "crontab", "osascript", "arcadia", "claude", "codex", "opencode"
+]);
+/** Whether a command Arcadia can't read holds a word that may be dangerous: a whole word, or the last name in a path. */
+function soundsDangerous(command: string): boolean {
+  // Asking where a program is doesn't run it.
+  const asked = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
+  // A quoted pattern right after rg or grep is only searched for. Any other quoted text may be run, sent or opened, so it is read.
+  const text = asked.replace(/(^|[\s;|&(])((?:rg|grep)(?:\s+-[\w-]+(?:[= ]\d+)?)*\s+)(?:'[^']*'|"[^"$`\\]*")/g, "$1$2").replace(/\\/g, "");
+  // curl that sends or uploads.
+  if (/(^|[\s;|&(/])curl\s/.test(text) && /\s(-[A-Za-z]*[dFT]|--(data|form|upload|json)[\w-]*)/.test(text)) return true;
+  return text.split(/[\s;|&(){}<>`"'$,\\]+/).some((word) => {
+    if (word === "") return false;
+    if (secretFile(word)) return true;
+    const danger = (name: string) => DANGER_WORDS.has(name) || KEY_PROGRAMS.has(name) || HOSTING.has(name);
+    if (word.includes("/")) return danger(word.slice(word.lastIndexOf("/") + 1).replace(/\.\w+$/, "").toLowerCase());
+    // "rmSync", "git branch -D": a name split at its capitals, and the one-letter flag that forces a delete.
+    return word === "-D" || danger(word.toLowerCase()) || word.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().split(/[-:=._@]+/).some(danger);
+  });
+}
+
+/**
+ * An ask that names no danger but isn't one auto mode approves: a command Arcadia can't read, or one that only reads in a
+ * form the templates don't cover. The worker is told to do it another way before the operator hears of it (tick.ts).
+ */
+export function worthAnotherWay(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier">): boolean {
+  if (tool !== "Bash") return plain.sentence === UNKNOWN_SENTENCE && LOCAL_TOOLS.test(tool);
+  if (plain.sentence === UNKNOWN_SENTENCE) return typeof input.command === "string" && !soundsDangerous(input.command);
+  return plain.tier === "check" && (plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE));
+}
+
 export interface PlainContext {
   /** The Project's name, as the operator knows it. */
   project?: string | null;
+  /** The Project's slug: a worker may search its own Project's lessons, no other's. */
+  slug?: string | null;
   /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
   workspace?: string | null;
   /** Whether Bash starts relative commands at the worktree root. */
@@ -283,7 +329,7 @@ function loopbackRow(port: string, browser: boolean): PlainAsk {
 }
 
 function lookRow(context: PlainContext): PlainAsk {
-  return { sentence: `The builder wants to look through its files${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
+  return { sentence: `${LOOK_SENTENCE}${on(context)}.`, happens: "It only reads, and changes nothing", undo: "Nothing changes", cost: "Free", seenBy: "Nobody", tier: "routine", safe: ALLOW_ONCE };
 }
 
 function outsideRow(verb: "change" | "delete" | "change or delete"): PlainAsk {
@@ -432,11 +478,17 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     cwds: [""],
     confirmedCwd: directory !== undefined || context.shellStartsInWorktree === true,
     scripts: read.scripts,
-    repo: context.repo ?? null
+    repo: context.repo ?? null,
+    slug: context.slug ?? null
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
-    if (!reached) return unknown();
+    if (!reached) {
+      // Outside its own copy nothing is approved, except one gh read that names the project's own repository:
+      // it reads GitHub, not the folder. Without a name, gh would read whatever repository that folder belongs to.
+      const read = pieces.length === 1 && program === "gh" ? classify(pieces[0], { ...where, confirmedCwd: false }) : null;
+      return read?.kind === "look" && read.routine ? bashRowFor(pieces, [read], context) : unknown();
+    }
     where.cwds = reached;
   }
   if (pieces.length === 1 && args.length === 0 && PWD_PROGRAMS.has(program)) {
@@ -571,7 +623,7 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
 
 function githubReadRow(context: PlainContext): PlainAsk {
   return {
-    sentence: `The builder wants to check pull requests or test runs on GitHub${on(context)}.`,
+    sentence: `${GITHUB_READ_SENTENCE}${on(context)}.`,
     happens: "It reads from GitHub and changes nothing",
     undo: "Nothing changes",
     cost: "Free",
@@ -939,6 +991,8 @@ const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "
  */
 interface Where {
   root: string | null;
+  /** The Project's slug, or null when unknown. */
+  slug?: string | null;
   /** The project's own GitHub repository, owner/name, or null when unknown. */
   repo?: string | null;
   cwds: string[];
@@ -975,6 +1029,7 @@ function classify(raw: string[], where: Where): Piece {
 }
 
 function classifyProgram(name: string, args: string[], where: Where): Piece {
+  if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
@@ -1000,6 +1055,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "find") return findPiece(args, where);
   if (name === "sed") return sedPiece(args, where);
   if (name === "git") return gitPiece(args);
+  // "command -v node" only says where a program is; any other form of it runs one.
+  if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   if (name === "gh") return ghPiece(args, where);
   if (PACKAGE_MANAGERS.has(name)) return packagePiece(name, args);
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
@@ -1103,6 +1160,15 @@ function rgPiece(args: string[], where: Where): Piece {
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
   const files = listing || explicitPattern ? positional : positional.slice(1);
   return routineRead(files.length ? files : ["."], where);
+}
+
+/**
+ * The two Arcadia commands every session is told to run before it edits, in exactly those forms, searching only its own
+ * Project's lessons. They change no Project record; the CLI only logs that they ran. No other arcadia command, flag or workspace: those change Arcadia's records.
+ */
+function arcadiaRead(args: string[], where: Where): boolean {
+  if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
+  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && Boolean(where.slug) && args[4] === `project:${where.slug}`;
 }
 
 function routineRead(files: string[], where: Where): Piece {
@@ -1382,11 +1448,13 @@ const GH_RUN_ID = /^\d{1,20}$/;
 const GH_COUNT = /^\d{1,4}$/;
 /** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
 const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
+/** A jq filter, but never one that can print the environment, where keys live. */
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
 /** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
 const GH_FORMAT: Record<string, RegExp> = {
   "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
-  "--jq": /^[^\r\n]{1,300}$/,
-  "-q": /^[^\r\n]{1,300}$/,
+  "--jq": GH_JQ,
+  "-q": GH_JQ,
   "--template": /^[^\r\n]{1,300}$/,
   "-t": /^[^\r\n]{1,300}$/
 };
@@ -1613,6 +1681,7 @@ function fetchPiece(program: string, args: string[]): Piece {
  *   npx|pnpm exec vitest|tsc|eslint [allowed flags] [words]
  *   npx|pnpm exec prettier --check [words]
  *   git status|diff|log|show [allowed flags] [words]; git branch [allowed flags]
+ *   which [-as] <names>; command -v <names>
  *   ls|cat|head|tail|wc [allowed flags] [words]; grep [allowed flags] <pattern> [words]
  *   rg and sed use their own argument and path checks.
  */
@@ -1645,6 +1714,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
 
 const READ_TEMPLATES: Record<string, Template> = {
   true: { flags: /^$/, max: 0 },
+  which: { flags: /^-[as]+$/ },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
   head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },

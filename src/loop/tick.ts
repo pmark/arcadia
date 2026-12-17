@@ -21,8 +21,8 @@ import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
-import { neverAutoApproved, plainForPermit, type PlainAsk } from "./plain.js";
+import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
@@ -283,6 +283,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
           project: projectTitle(deps, slug),
+          slug,
           workspace: worktreeFor(deps, workerId),
           shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
           repo: projectRepo(deps, slug)
@@ -292,6 +293,13 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
         if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && auto) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
+          continue;
+        }
+        // A request that names no danger, but that Arcadia can't read or approve, is turned down once, with how to do it another
+        // way, so the operator isn't shown shell they would have to decode. Nothing is allowed. The same request again means
+        // the worker needs it: that one gets a card.
+        if (plain && auto && worthAnotherWay(ask.tool, ask.input, plain) && !asks.some((other) => other !== ask && other.answer?.by === "auto" && other.answer.behavior === "deny" && sameRequest(other, ask))) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: `Arcadia turned this down without asking the operator. ${plain.why?.includes("asks you") ? "It isn't in a form auto mode approves." : plain.why ?? ""} ${ANOTHER_WAY}`, by: "auto" });
           continue;
         }
         // The card says why it reached the operator: with auto mode off, that is the reason, whatever the tier.
@@ -342,6 +350,14 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     }
   }
 }
+
+/** What a worker hears when a request is turned down before the operator is asked. */
+const ANOTHER_WAY = [
+  "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
+  "Keep scratch files in your own copy, uncommitted, and use your file-editing tools to write them.",
+  "Don't disguise the request or split it up to get it through.",
+  "If the task can't be finished without it, send exactly the same request once more and the operator will be asked."
+].join(" ");
 
 /** Everyday words are an extra: a fault in them never keeps a question from reaching the operator. */
 function plainWords(make: () => PlainAsk): PlainAsk | undefined {
