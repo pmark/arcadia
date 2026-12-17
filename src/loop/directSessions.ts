@@ -245,13 +245,7 @@ function findCodex(dir: string, since: number): FindResult {
   if (!existsSync(dir)) return { supported: false, reason: `no Codex sessions folder at ${dir}`, found: [] };
   // Day folders are YYYY/MM/DD; one day of slack covers time zones.
   const from = new Date(since - 86_400_000).toISOString().slice(0, 10).replaceAll("-", "/");
-  const list = (at: string) => {
-    try {
-      return readdirSync(at).filter((name) => /^\d+$/.test(name)).sort();
-    } catch {
-      return [];
-    }
-  };
+  const list = (at: string) => readdirSync(at).filter((name) => /^\d+$/.test(name)).sort();
   const found: FoundSession[] = [];
   for (const year of list(dir)) {
     for (const month of list(path.join(dir, year))) {
@@ -294,9 +288,13 @@ function findOpenCode(file: string, since: number): FindResult {
 }
 
 export function findSessions(agent: SessionAgent, paths: FindPaths, since: number): FindResult {
-  if (agent === "claude") return findClaude(paths.claudeProjects, since);
-  if (agent === "codex") return findCodex(paths.codexSessions, since);
-  return findOpenCode(paths.opencodeDb, since);
+  if (agent === "opencode") return findOpenCode(paths.opencodeDb, since);
+  try {
+    return agent === "claude" ? findClaude(paths.claudeProjects, since) : findCodex(paths.codexSessions, since);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).syscall !== "scandir") throw error;
+    return { supported: false, reason: "a sessions folder could not be read", found: [] };
+  }
 }
 
 // ---- Projects ----
@@ -548,10 +546,12 @@ function mergeFound(byKey: Map<string, DirectSession>, f: FoundSession, projects
   s.startedAt = s.startedAt && f.startedAt ? (s.startedAt < f.startedAt ? s.startedAt : f.startedAt) : (s.startedAt ?? f.startedAt);
   if (!s.linkedBy) s.project = projectForFolder(f.folder, projects);
   if (f.lastEvidenceAt > s.lastEvidenceAt) {
+    // Agents flush the final reply after reporting --ended. Only a later
+    // write beyond the quiet period implies a resume. Reports act immediately.
+    if (s.endedAt && Date.parse(f.lastEvidenceAt) - Date.parse(s.endedAt) <= SESSION_QUIET_MINUTES * 60_000) return;
     s.lastEvidenceAt = f.lastEvidenceAt;
     s.lastEvidence = "Session file changed";
-    // Written to after it said it ended: resumed.
-    if (s.endedAt && f.lastEvidenceAt > s.endedAt) s.endedAt = null;
+    s.endedAt = null;
   }
 }
 

@@ -208,10 +208,21 @@ describe("disconnect, restart and duplicates", () => {
     const ended = api.directSessions.report({ agent: "claude", sessionId: "c1", result: "PR opened", ended: true });
     expect(ended.endedAt).toBe(T0.toISOString());
     expect(api.directSessions.view().sessions[0]).toMatchObject({ state: "ended", result: "PR opened" });
+    const finalReply = new Date(T0.getTime() + 5_000);
+    utimesSync(files.claude, finalReply, finalReply);
+    setNow(finalReply);
+    expect(api.directSessions.refresh().sessions[0]).toMatchObject({ state: "ended", endedAt: ended.endedAt, result: "PR opened", lastEvidenceAt: ended.lastEvidenceAt });
     setNow(new Date(T0.getTime() + 30 * 60_000));
     const later = (T0.getTime() + 29 * 60_000) / 1000;
     utimesSync(files.claude, later, later);
     expect(api.directSessions.refresh().sessions.find((s) => s.key === "claude:c1")).toMatchObject({ state: "active", endedAt: null });
+  });
+
+  it("accepts a new explicit report immediately after an end", () => {
+    const { api } = setUp();
+    api.directSessions.report({ agent: "claude", sessionId: "c1", ended: true });
+    api.directSessions.report({ agent: "claude", sessionId: "c1", phase: "resumed" });
+    expect(api.directSessions.view().sessions[0]).toMatchObject({ state: "active", endedAt: null, phase: "resumed" });
   });
 
   it("keeps one record per session across repeated looks, reports, links and a restart", () => {
@@ -258,6 +269,18 @@ describe("disconnect, restart and duplicates", () => {
 });
 
 describe("missing support and coverage gaps", () => {
+  it("reports unreadable Claude and Codex directories without losing other agents", () => {
+    const { api, env } = setUp();
+    const claude = path.join(env.CLAUDE_CONFIG_DIR, "projects");
+    rmSync(claude, { recursive: true });
+    writeFileSync(claude, "");
+    writeFileSync(path.join(env.CODEX_HOME, "sessions", "2026", "12", "16"), "");
+    for (const agent of ["claude", "codex", "opencode"]) api.directSessions.watch(agent, true);
+    const view = api.directSessions.refresh();
+    expect(view.coverage.map((c) => c.supported)).toEqual([false, false, true]);
+    expect(view.sessions.map((s) => s.key)).toContain("opencode:ses_1");
+  });
+
   it("names each watched agent whose sessions this host can't find, and offers report or link", () => {
     const { api } = setUp({ stores: false });
     for (const agent of ["claude", "codex", "opencode"]) api.directSessions.watch(agent, true);
