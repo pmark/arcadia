@@ -133,7 +133,7 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
 
   return (
     <section className="stack settings" aria-labelledby="portfolio-settings-title">
-      <h1 id="portfolio-settings-title" className="t-heading">
+      <h1 id="portfolio-settings-title" className="t-heading on-sky">
         Settings shared by every project
       </h1>
       <Stale read={settings} />

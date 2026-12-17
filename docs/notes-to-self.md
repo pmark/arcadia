@@ -275,6 +275,16 @@ time out at 120 s: the sandbox refuses local port binding, so the test server
 never answers. That is not a regression. Re-run those files outside the
 sandbox; on 2026-12-14 all 65 `apps/web` files passed there.
 
+To see the operator app's real layout (sizes, overlap, contrast), build it
+and run `node apps/web/scripts/check-phone-controls.mjs` from the repo root.
+It serves `apps/web/dist` through Playwright's request routing, so it binds no
+port, but Chromium itself dies in the Seatbelt sandbox (`bootstrap_check_in
+... Permission denied`): run it outside the sandbox. A noon sky is the
+session storage key `sol-start` set 156 s in the past; the default is night.
+`room.test.ts` reads every rule after the room's heading in `app.css` and
+refuses anything hex-like, so an issue number such as `#3631` in a CSS
+comment fails it (2026-12-16): write "issue 3631".
+
 When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint
 `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job>/logs`

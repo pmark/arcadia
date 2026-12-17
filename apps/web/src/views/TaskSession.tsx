@@ -510,7 +510,7 @@ function Entry({ entry, who, persona, people, read, runEnd = true }: { entry: Se
             {(entry.outcome.links ?? []).length > 0 && (
               <span className="row-tight">
                 {entry.outcome.links!.map((url) => (
-                  <ExtLink key={url} url={url} className="t-small" />
+                  <ExtLink key={url} url={url} className="t-small link-target" />
                 ))}
               </span>
             )}

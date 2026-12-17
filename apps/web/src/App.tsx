@@ -40,6 +40,7 @@ import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount } from "./design/attention.ts";
+import { STATUS_WORD } from "./design/status.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -133,7 +134,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
         {place.name !== "remote" && !calm && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
-          <aside aria-label="Rowan and pull requests">
+          // While a question waits on the page, app.css reserves this corner row (.corner::before).
+          <aside className="corner" aria-label="Rowan and pull requests">
             <MergeDock />
             <Companion portfolio={portfolio.data ?? null} />
           </aside>
@@ -247,8 +249,9 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && (
-        <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
+        <a className="btn btn-quiet" href={href({ name: "lab" })} title="Lab: quick experiments">
           <span aria-hidden="true">🧪</span>
+          <span className="tool-word">Lab</span>
         </a>
       )}
       {labs && <Switcher button={!phone} />}
@@ -274,8 +277,9 @@ function PairChip({ phone }: { phone: boolean }) {
   if (!pair) {
     if (phone) return null;
     return (
-      <a className="btn btn-quiet" href={href({ name: "pair", code: null })} aria-label="Pair a phone" title="Pair a phone">
+      <a className="btn btn-quiet" href={href({ name: "pair", code: null })} title="Pair a phone">
         <span aria-hidden="true">📱</span>
+        <span className="tool-word">Pair a phone</span>
       </a>
     );
   }
@@ -305,6 +309,10 @@ function Weather() {
     // The glyph alone: the Focus badge already counts what needs you, and the sentence is its name and tooltip.
     <span className="row-tight weather" title={[w.line, ...w.reasons].join("\n")}>
       <StatusGlyph status={w.health} size="md" label={w.line} />
+      {/* The glyph's word on a desk (its sentence is the name already, so this is for the eye). */}
+      <span className="tool-word" aria-hidden="true">
+        {STATUS_WORD[w.health]}
+      </span>
     </span>
   );
 }
@@ -358,43 +366,16 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
               </span>
             </div>
           )}
-          {labs && (
-            <button
-              type="button"
-              className="btn btn-quiet menu-item"
-              onClick={() => {
-                close();
-                openSwitcher(button.current);
-              }}
-            >
-              <SearchGlyph />
-              <span className="grow">Go to…</span>
-            </button>
-          )}
-          {labs && (
-            <button
-              type="button"
-              className="btn btn-quiet menu-item"
-              onClick={() => {
-                close();
-                openDock(button.current);
-              }}
-            >
-              <KeysGlyph />
-              <span className="grow">Type a command</span>
-            </button>
-          )}
+          <a className="btn btn-quiet menu-item" href={href({ name: "settings", row: null, field: null })} onClick={() => close(false)}>
+            <GearGlyph />
+            <span className="grow stack" style={{ gap: 0 }}>
+              <span>Settings</span> <span className="t-small menu-hint">Notifications and how often</span>
+            </span>
+          </a>
           <a className="btn btn-quiet menu-item" href={href({ name: "learned" })} onClick={() => close(false)}>
             <SparkGlyph size="md" />
             <span className="grow">Learned</span>
           </a>
-          <a className="btn btn-quiet menu-item" href={href({ name: "lab" })} onClick={() => close(false)}>
-            <span className="glyph sz-md" aria-hidden="true">
-              🧪
-            </span>
-            <span className="grow">Lab</span>
-          </a>
-          {labs && <ReadAloudButton withLabel />}
           <SchemeChoice />
           <a className="btn btn-quiet menu-item" href={href({ name: "pair", code: null })} onClick={() => close(false)}>
             <span className="glyph sz-md" aria-hidden="true">
@@ -402,15 +383,54 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
             </span>
             <span className="grow">Pair with a big screen</span>
           </a>
-          {labs && (
-            <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
-              <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-                <rect x="4.5" y="1.5" width="7" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <circle cx="8" cy="12" r="0.9" fill="currentColor" />
-              </svg>
-              <span className="grow">Use as remote</span>
+          {/* Experiments under one heading; each is shown exactly when it was before (labs or not). */}
+          <div className="menu-group" role="group" aria-labelledby={`${id}-lab`}>
+            <p id={`${id}-lab`} className="t-label menu-group-title">
+              Lab
+            </p>
+            <a className="btn btn-quiet menu-item" href={href({ name: "lab" })} onClick={() => close(false)}>
+              <span className="glyph sz-md" aria-hidden="true">
+                🧪
+              </span>
+              <span className="grow">Experiments</span>
             </a>
-          )}
+            {labs && (
+              <button
+                type="button"
+                className="btn btn-quiet menu-item"
+                onClick={() => {
+                  close();
+                  openSwitcher(button.current);
+                }}
+              >
+                <SearchGlyph />
+                <span className="grow">Go to…</span>
+              </button>
+            )}
+            {labs && (
+              <button
+                type="button"
+                className="btn btn-quiet menu-item"
+                onClick={() => {
+                  close();
+                  openDock(button.current);
+                }}
+              >
+                <KeysGlyph />
+                <span className="grow">Type a command</span>
+              </button>
+            )}
+            {labs && <ReadAloudButton withLabel />}
+            {labs && (
+              <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
+                <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="4.5" y="1.5" width="7" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                  <circle cx="8" cy="12" r="0.9" fill="currentColor" />
+                </svg>
+                <span className="grow">Use as remote</span>
+              </a>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -423,6 +443,15 @@ function TypeCommandButton() {
     <button type="button" className="btn btn-quiet" onClick={(e) => openDock(e.currentTarget)} aria-label="Type a command" title="Type a command; captions so far">
       <KeysGlyph />
     </button>
+  );
+}
+
+function GearGlyph() {
+  return (
+    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -489,8 +518,12 @@ function SchemeSwitch() {
   const [scheme, setScheme] = useScheme();
   const next: Record<Scheme, Scheme> = { auto: "light", light: "dark", dark: "auto" };
   return (
-    <button type="button" className="btn btn-quiet" onClick={() => setScheme(next[scheme])} aria-label={`Colour scheme: ${scheme}. Change.`} title={`Scheme: ${scheme}`}>
+    <button type="button" className="btn btn-quiet" onClick={() => setScheme(next[scheme])} aria-label={`Colour scheme: ${scheme}. Change.`} title={`Colour scheme: ${scheme}`}>
       <SchemeGlyph scheme={scheme} />
+      {/* Its words lead the name, so "tap Colour scheme" works for Voice Control. */}
+      <span className="tool-word" aria-hidden="true">
+        Colour scheme: {scheme}
+      </span>
     </button>
   );
 }
