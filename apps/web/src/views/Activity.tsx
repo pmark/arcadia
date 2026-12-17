@@ -6,6 +6,10 @@
  * progress and the worker's last output, and links to the task, its thread,
  * its session and its pull requests when they exist.
  *
+ * Sessions opened directly in Claude Code, Codex or OpenCode follow, with
+ * what Arcadia can't see and the operator's watch and link
+ * (ActivitySessions.tsx); neither lets a session run anything.
+ *
  * It only watches: no Start, no answers (Focus holds what needs the operator)
  * and no rates (Velocity measures delivery). The portfolio supplies current
  * work. A separate bounded read replays history from the host's records.
@@ -22,6 +26,7 @@ import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
+import { ActivitySessions } from "./ActivitySessions.tsx";
 import { OUTCOME_WORDS, activityAttention, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords } from "../design/activity.ts";
 
 // The Work list's one vocabulary (design/work.ts): amber stays for a task that needs the operator.
@@ -98,6 +103,7 @@ export function ActivityPage() {
             </label>
           </fieldset>
           <ActivityBody projects={projects} people={people.data ?? []} now={now} query={query} showOverview={false} showRecent={history.data === null || (history.state === "error" && !history.data)} />
+          <ActivitySessions projects={projects} query={query} now={now} />
           <section className="stack" aria-labelledby="activity-history">
             <h2 id="activity-history" className="t-heading">History</h2>
             <Stale read={history} />

@@ -59,7 +59,10 @@ import {
   type PortfolioVelocity,
   type VelocityView,
   type StepRevisionInput,
-  type StepPatch
+  type StepPatch,
+  type DirectSessionsView,
+  type SessionAgent,
+  type SessionLink
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
@@ -152,6 +155,12 @@ export interface LoopApiLike {
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
   portfolioVelocity?(): PortfolioVelocity;
+  /** Sessions opened directly in coding agents (src/loop/directSessions.ts). Optional, so an older loop still serves the rest. A record only: no verb here starts or changes work. */
+  directSessions?: {
+    refresh(opts?: { maxAgeMs?: number }): DirectSessionsView;
+    watch(agent: string, on: boolean): unknown;
+    link(input: SessionLink): unknown;
+  };
 }
 
 /** Approves a plan and launches its next ready step (LoopApi.startPlan with the host's launcher, or none). */
@@ -914,6 +923,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
+
+    // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
+    ...(api.directSessions
+      ? {
+          directSessions: () => Promise.resolve().then(() => guard(() => api.directSessions!.refresh({ maxAgeMs: 15_000 }))),
+          watchSessions: (agent: SessionAgent, on: boolean) => Promise.resolve().then(() => guard(() => {
+            api.directSessions!.watch(agent, on);
+            return api.directSessions!.refresh();
+          })),
+          linkSession: (input: SessionLink) => Promise.resolve().then(() => guard(() => {
+            api.directSessions!.link(input);
+            return api.directSessions!.refresh();
+          }))
+        }
+      : {}),
 
     // Read-only counts from the loop's own files. A loop without them leaves both absent; the route says why.
     ...(api.projectVelocity && api.portfolioVelocity

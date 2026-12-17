@@ -138,6 +138,11 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
       )
     ])
   ),
+  // Listing also refreshes the session registry on disk.
+  "loop sessions list": LOOP_STATE,
+  "loop sessions watch": LOOP_STATE,
+  "loop sessions report": LOOP_STATE,
+  "loop sessions link": LOOP_STATE,
   "loop dry-run": guarded(
     "Reads the simplified loop's state under the resolved workspace; simulates on a scratch copy and starts nothing.",
     "Pass --state <disposable dir> to dry-run a loop state inside the experiment.",

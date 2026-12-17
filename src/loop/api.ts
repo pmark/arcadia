@@ -77,6 +77,7 @@ import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
+import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
@@ -172,7 +173,11 @@ export class LoopApi {
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
     this.store = new LoopStore(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
+    this.directSessions = new DirectSessions(this.store, () => this.store.listProjectSlugs().flatMap((slug) => this.store.readProject(slug) ?? []), clock, defaultFindPaths(env));
   }
+
+  /** Sessions opened directly in coding agents (directSessions.ts): a record for Activity, never authority. */
+  readonly directSessions: DirectSessions;
 
   /** Each Project's draft Design and draft Plan, shared by Operator and coding agents (drafts.ts). Never approves or starts anything. */
   readonly drafts: ProjectDrafts;
