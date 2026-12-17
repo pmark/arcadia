@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VelocityView } from "../contract/operator.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "../fixtures/velocity.ts";
-import { arrow, chartShape, dayLong, dayReadout, dayShort, miniBars, tilePhrase, unitOf, velocitySentence } from "./velocity.ts";
+import { arrow, chartShape, dayLong, dayReadout, dayShort, deliveryRows, duration, miniBars, tilePhrase, tokenCount, unitOf, velocitySentence } from "./velocity.ts";
 
 const TODAY = "2026-12-13";
 const ppn = fixtureVelocity("ppn", "PPN", TODAY);
@@ -65,5 +65,42 @@ describe("the 7-day chart", () => {
     expect(shape.bars).toEqual([]);
     expect(shape.ceiling).toBe(2);
     expect(miniBars(none.days, "tasks")).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe("delivery in words", () => {
+  it("says what completed, how the queue moved, time to completion, who was waited on, retries, failures and usage", () => {
+    const rows = Object.fromEntries(deliveryRows(ppn).map((r) => [r.label, r]));
+    expect(rows["Completed"].value).toBe("3 tasks");
+    expect(rows["Queue"].value).toMatch(/^(Grew by|Shrank by|Held steady)/);
+    expect(rows["Request to completion"].value).toBe("Median 30 h, longest 2 d 4 h");
+    expect(rows["Waiting"].value).toBe("Agents working 12 h · waiting on you 22 h · queued or merging 2 d 9 h");
+    expect(rows["Retries and failures"].value).toBe("1 retry · 1 failure");
+    expect(rows["Usage per completion"].value).toBe("515k tokens (2 of 3 measured)");
+    expect(deliveryRows(ppn).every((r) => !r.unavailable)).toBe(true);
+  });
+
+  it("shows unavailable measurements explicitly, never as zero", () => {
+    const quiet = fixtureVelocity("nothing", "Nothing", TODAY);
+    const rows = Object.fromEntries(deliveryRows(quiet).map((r) => [r.label, r]));
+    expect(rows["Request to completion"]).toEqual({ label: "Request to completion", value: "Not available: nothing completed in the last 7 days", unavailable: true });
+    expect(rows["Waiting"].unavailable).toBe(true);
+    expect(rows["Usage per completion"]).toEqual({ label: "Usage per completion", value: "Not available: no agent work completed", unavailable: true });
+
+    const unmeasured: VelocityView = { ...ppn, delivery: { ...ppn.delivery!, usage: { measured: 0, of: 3, tokensPerCompletion: null } } };
+    expect(deliveryRows(unmeasured).find((r) => r.label === "Usage per completion")).toEqual({ label: "Usage per completion", value: "Not measured (0 of 3 completions)", unavailable: true });
+
+    const older: VelocityView = { ...ppn, delivery: undefined };
+    expect(deliveryRows(older)).toEqual([{ label: "Delivery", value: "Not available: this host's loop doesn't measure delivery yet", unavailable: true }]);
+  });
+
+  it("names no target or utilization", () => {
+    const words = deliveryRows(ppn).map((r) => `${r.label} ${r.value}`).join(" ");
+    expect(words).not.toMatch(/target|utiliz|capacity|goal|%/i);
+  });
+
+  it("writes durations and token counts short", () => {
+    expect([duration(40 * 60_000), duration(5 * 3_600_000), duration(52 * 3_600_000), duration(48 * 3_600_000)]).toEqual(["40 min", "5 h", "2 d 4 h", "2 d"]);
+    expect([tokenCount(950), tokenCount(120_400), tokenCount(1_250_000), tokenCount(2_000_000)]).toEqual(["950", "120k", "1.3M", "2M"]);
   });
 });

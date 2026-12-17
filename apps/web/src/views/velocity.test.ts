@@ -66,6 +66,29 @@ describe("the Project's Velocity view", () => {
   });
 });
 
+describe("Velocity's delivery facts", () => {
+  const html = projectPanel();
+
+  it("lists delivery as plain facts, each completion linked to its task record", () => {
+    expect(html).toMatch(/<h3 id="[^"]+" class="t-label">Delivery · last 7 days<\/h3>/);
+    expect(html).toContain('<dt class="t-small">Request to completion</dt><dd class="t-small grow">Median 30 h, longest 2 d 4 h</dd>');
+    expect(html).toContain("Agents working 12 h · waiting on you 22 h · queued or merging 2 d 9 h");
+    expect(html).toContain("1 retry · 1 failure");
+    expect(html).toContain("515k tokens (2 of 3 measured)");
+    expect(html).toContain("3 completed tasks");
+    expect(html).toContain('href="#/p/ppn/task/ppn-done-1"');
+    expect(html).toContain("Clinic list</a> · 2 points · 9 h from request · 1 attempt · usage not measured");
+  });
+
+  it("marks unavailable measurements with the unknown glyph and words, never a zero", () => {
+    const quiet = fixtureVelocity("nothing", "Nothing", TODAY);
+    const out = renderToStaticMarkup(createElement(VelocityPanel, { view: quiet, who: "Nothing", table: createElement(DayTable, { view: quiet, caption: "c" }) }));
+    expect(out).toMatch(/<div class="row" data-unavailable="true"><dt class="t-small">Request to completion<\/dt><dd class="t-small grow"><span aria-hidden="true">.*?<\/span>Not available: nothing completed in the last 7 days<\/dd>/);
+    expect(out).toContain("Not available: no agent work completed");
+    expect(out).not.toContain("completed tasks</summary>");
+  });
+});
+
 describe("the Portfolio's Velocity view", () => {
   const html = renderToStaticMarkup(createElement(VelocityPanel, { view: all, who: "The portfolio", table: createElement(ProjectTable, { view: all }) }));
 

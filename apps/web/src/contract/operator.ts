@@ -819,6 +819,41 @@ export interface VelocityView {
   /** False when nothing planned or merged this week has a size: the view counts tasks instead. */
   sized: boolean;
   unsizedTasks: { project: string; taskId: string; title: string }[];
+  /** How this week's work got done. Absent from an older loop: the view says delivery is unavailable. */
+  delivery?: VelocityDelivery;
+}
+
+/** One task whose work landed this week (mirror src/loop/velocity.ts CompletedWork). */
+export interface CompletedWork {
+  project: string;
+  taskId: string;
+  title: string;
+  /** Null when unsized. */
+  points: number | null;
+  requestedAt: string;
+  completedAt: string;
+  leadMs: number;
+  agentMs: number;
+  operatorMs: number;
+  otherMs: number;
+  attempts: number;
+  /** Null when not every attempt's usage was measured. */
+  tokens: number | null;
+}
+
+/**
+ * Delivery (mirror src/loop/velocity.ts VelocityDelivery): completions, queue
+ * change, request-to-completion time, agent against operator wait, retries,
+ * failures and measured usage. Nulls are unavailable, never zero; no targets.
+ */
+export interface VelocityDelivery {
+  completed: CompletedWork[];
+  queueChange: { tasks: number; points: number };
+  leadMs: { median: number; longest: number } | null;
+  wait: { agentMs: number; operatorMs: number; otherMs: number } | null;
+  retries: number;
+  failures: number;
+  usage: { measured: number; of: number; tokensPerCompletion: number | null };
 }
 
 export interface PortfolioVelocity extends VelocityView {

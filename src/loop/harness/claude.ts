@@ -14,6 +14,8 @@ import { claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
+import { claudeTranscriptUsage, readText } from "./usage.js";
+import type { AttemptUsage } from "../types.js";
 
 /**
  * Claude Code in print mode with the allow and deny lists (plus a task's own
@@ -134,6 +136,13 @@ export const claudeHarness: HarnessAdapter = {
   activityFiles(sessionId: string, transcript: string): string[] {
     // A subagent the worker started writes its own transcript under <session id>/ beside the main one.
     return subagentFiles(sessionId, transcript);
+  },
+
+  usageOf(_runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv, since: Date): AttemptUsage | null {
+    // The session's transcript and its subagents' carry every message's usage; print mode's text output carries none.
+    const transcript = sessionId ? findTranscript(sessionId, claudeConfigDir(env)) : null;
+    if (!transcript || !sessionId) return null;
+    return claudeTranscriptUsage([transcript, ...subagentFiles(sessionId, transcript)].map(readText), since.getTime());
   }
 };
 

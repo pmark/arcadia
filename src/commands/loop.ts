@@ -13,7 +13,7 @@ import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
-import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity } from "../loop/velocity.js";
+import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
@@ -354,9 +354,24 @@ export function registerLoopCommands(program: Command): void {
         `${view.title}: merged ${view.thisWeek.merged} points in the last 7 days (${signed(view.change.merged)} from ${view.lastWeek.merged}); planned ${view.thisWeek.planned} (${signed(view.change.planned)} from ${view.lastWeek.planned}).`,
         ...view.days.map((day) => `  ${day.day}${day.day === view.today ? " (today)" : ""}: planned ${day.planned}, merged ${day.merged}`),
         ...(view.unsizedTasks.length > 0 ? [`${view.unsizedTasks.length} unsized task(s) not counted: ${view.unsizedTasks.map((task) => `${task.project}/${task.taskId}`).join(", ")}`] : []),
+        ...deliveryLines(view.delivery),
         ...("projects" in view ? (view as PortfolioVelocity).projects.map((p) => `  ${p.project}: merged ${p.thisWeek.merged} (${signed(p.change.merged)}), planned ${p.thisWeek.planned}, unsized ${p.thisWeek.unsized}`) : [])
       ]);
     })());
+
+  /** Velocity's delivery block in words; an unavailable measurement says so instead of printing a zero. */
+  function deliveryLines(d: VelocityDelivery): string[] {
+    const hours = (ms: number) => `${(ms / 3_600_000).toFixed(1)} h`;
+    const queue = (n: number, unit: string) => (n > 0 ? `grew ${n} ${unit}` : n < 0 ? `shrank ${-n} ${unit}` : `held steady in ${unit}`);
+    return [
+      `Delivery, last 7 days: ${d.completed.length} completed; queue ${queue(d.queueChange.tasks, "tasks")}, ${queue(d.queueChange.points, "points")}.`,
+      `  Request to completion: ${d.leadMs ? `median ${hours(d.leadMs.median)}, longest ${hours(d.leadMs.longest)}` : "unavailable (nothing completed)"}.`,
+      `  Wait: ${d.wait ? `agents working ${hours(d.wait.agentMs)}, waiting on the operator ${hours(d.wait.operatorMs)}, queued or merging ${hours(d.wait.otherMs)}` : "unavailable (nothing completed)"}.`,
+      `  Retries ${d.retries}, failures ${d.failures}.`,
+      `  Usage per completion: ${d.usage.tokensPerCompletion === null ? `unavailable (${d.usage.of === 0 ? "no agent completions" : `0 of ${d.usage.of} measured`})` : `${d.usage.tokensPerCompletion} tokens (${d.usage.measured} of ${d.usage.of} measured)`}.`,
+      ...d.completed.map((c) => `  ${c.project}/${c.taskId} ${c.title}: ${c.points === null ? "unsized" : `${c.points} points`}, ${hours(c.leadMs)} from request, ${c.attempts} attempt(s), ${c.tokens === null ? "usage unmeasured" : `${c.tokens} tokens`}`)
+    ];
+  }
 
   const sessions = loop.command("sessions").description("Sessions opened directly in Claude Code, Codex or OpenCode: a record for Activity that grants no execution rights");
   const sessionLines = (view: DirectSessionsView) => [

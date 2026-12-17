@@ -542,13 +542,13 @@ export class LoopApi {
 
   /** Per-day planned and merged points for the last 7 days, this week against last, for one Project. */
   projectVelocity(slug: string, options: VelocityOptions = {}): VelocityView {
-    return projectVelocity(this.store.requireProject(slug), this.clock(), options);
+    return projectVelocity(this.store.requireProject(slug), this.clock(), { cards: this.store.readCards().cards, ...options });
   }
 
   /** The same for the whole portfolio: every Project's view, and their sum. */
   portfolioVelocity(options: VelocityOptions = {}): PortfolioVelocity {
     const projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug));
-    return portfolioVelocity(projects, this.clock(), options);
+    return portfolioVelocity(projects, this.clock(), { cards: this.store.readCards().cards, ...options });
   }
 
   /**

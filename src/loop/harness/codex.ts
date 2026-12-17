@@ -22,6 +22,8 @@ import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnab
 import { saysUsageLimit } from "./limits.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
+import { codexEventUsage } from "./usage.js";
+import type { AttemptUsage } from "../types.js";
 
 /** ARCADIA_CODEX_SANDBOX=off runs Codex without its own sandbox (the guard hook still holds). Default: workspace-write. */
 export const CODEX_SANDBOX_ENV = "ARCADIA_CODEX_SANDBOX";
@@ -318,6 +320,11 @@ export const codexHarness: HarnessAdapter = {
       }
     }
     return null;
+  },
+
+  usageOf(runDir: string): AttemptUsage | null {
+    // The run's own event log: each finished turn reports what it used.
+    return codexEventUsage(readHead(path.join(runDir, "out.log"), 64 * 1024 * 1024));
   },
 
   outcomeText(runDir: string): string {

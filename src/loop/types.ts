@@ -138,6 +138,18 @@ export interface TaskAttempt {
   report?: WorkReport;
   /** Why a failed attempt failed, in the worker's judgement (FailureCause); absent when it didn't say. */
   cause?: FailureCause;
+  /** What the attempt's coding agent measured it used (AttemptUsage); absent when nothing was measured. */
+  usage?: AttemptUsage;
+}
+
+/**
+ * An attempt's measured usage, read from its coding agent's own record when
+ * it ended (Claude Code's session transcript, Codex's event log). Never
+ * estimated: an agent that keeps no such record leaves it absent.
+ */
+export interface AttemptUsage {
+  /** Input (cached included) plus output tokens. */
+  tokens: number;
 }
 
 /**
@@ -665,6 +677,8 @@ export type WorkerOutcome = (
   artifactsDir?: string;
   /** Detect services only: what the worker found, unchecked until the loop merges it (detectServices.ts). */
   services?: unknown[];
+  /** Set by the launcher from the coding agent's own record: what the attempt used. Absent when unmeasured. */
+  usage?: AttemptUsage;
 };
 
 export interface WorkerHandle {

@@ -5,6 +5,7 @@
  * brief, pid and exit files, stopping, retries, pictures, the billing scrub.
  * See docs/design/harness-adapters.md.
  */
+import type { AttemptUsage } from "../types.js";
 
 /** What a harness can do for a worker. `guard` is required: the launcher refuses a run whose guard isn't in effect. */
 export interface HarnessCapabilities {
@@ -81,4 +82,9 @@ export interface HarnessAdapter {
   transcriptOf?(sessionId: string, env: NodeJS.ProcessEnv): string | null;
   /** More files that move while the session works (a subagent's transcripts), for the stall check. */
   activityFiles?(sessionId: string, transcript: string): string[];
+  /**
+   * What the run used, from the agent's own record (counting only from `since`,
+   * when the run began), or null when the record holds no usage (usage.ts).
+   */
+  usageOf?(runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv, since: Date): AttemptUsage | null;
 }
