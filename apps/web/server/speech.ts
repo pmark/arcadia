@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { OperatorError } from "../src/contract/operator.ts";
 import { MAX_SPEECH_CHARS, speakable } from "../src/contract/speech.ts";
 
@@ -104,7 +105,8 @@ function arcadiaNarrator(env: NodeJS.ProcessEnv): Narrator {
   };
 }
 
-const ffmpegCompressor: Compressor = (wav, m4a) =>
-  new Promise((resolve, reject) => {
-    execFile("ffmpeg", ["-loglevel", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "64k", m4a], { timeout: 120_000 }, (error) => (error ? reject(error) : resolve()));
-  });
+const execFileAsync = promisify(execFile);
+
+const ffmpegCompressor: Compressor = async (wav, m4a) => {
+  await execFileAsync("ffmpeg", ["-loglevel", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "64k", m4a], { timeout: 120_000 });
+};
