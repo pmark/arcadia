@@ -486,13 +486,14 @@ async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promis
   const failed = (reason: string): WorkerOutcome => ({
     kind: "failed", summary: `Worker exited with code 0 and no outcome line. ${reason}`, retryable: true
   });
-  const git = (...args: string[]): string => {
-    const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 5_000 });
-    return result.status === 0 ? result.stdout.trim() : "";
-  };
-  const branch = git("symbolic-ref", "--quiet", "--short", "HEAD");
-  const commit = git("rev-parse", "--verify", "HEAD");
-  const repo = repoFromRemote(git("remote", "get-url", "origin"));
+  const git = (...args: string[]): Promise<string> => execFileAsync("git", args, { cwd })
+    .then(({ stdout }) => stdout.trim(), () => "");
+  const [branch, commit, remote] = await Promise.all([
+    git("symbolic-ref", "--quiet", "--short", "HEAD"),
+    git("rev-parse", "--verify", "HEAD"),
+    git("remote", "get-url", "origin")
+  ]);
+  const repo = repoFromRemote(remote);
   if (!branch || !commit) return failed("The worker's branch or commit could not be read.");
   if (!repo) return failed(`Branch ${branch} has no GitHub origin for pull request lookup.`);
 
@@ -501,7 +502,7 @@ async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promis
     const { stdout } = await execFileAsync("gh", [
       "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
       "--json", "headRefOid,isCrossRepository,isDraft,state,title,url"
-    ], { cwd, env, timeout: 10_000 });
+    ], { cwd, env, timeout: 30_000 });
     const prs = JSON.parse(stdout) as Array<{
       headRefOid: string; isCrossRepository: boolean; isDraft: boolean; state: string; title: string; url: string;
     }>;
