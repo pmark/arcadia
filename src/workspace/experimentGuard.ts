@@ -142,6 +142,9 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "loop vision show": LOOP_STATE,
   "loop vision declare": LOOP_STATE,
   "loop vision revise": LOOP_STATE,
+  "loop vision trace": LOOP_STATE,
+  "loop vision synthesis": LOOP_STATE,
+  "loop vision record": LOOP_STATE,
   // Listing also refreshes the session registry on disk.
   "loop sessions list": LOOP_STATE,
   "loop sessions watch": LOOP_STATE,
