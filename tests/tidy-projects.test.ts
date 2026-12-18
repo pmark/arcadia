@@ -97,6 +97,25 @@ describe("the tidy ledger lock", () => {
     expect(existsSync(`${lock}.reclaim`)).toBe(false);
     expect(Object.values(readTidySync(stateDir).projects)[0]?.requestedAt).toBeTruthy();
   });
+
+  it("never removes an old lock whose owner is still running, nor one another reclaimer holds", () => {
+    const stateDir = temp("state");
+    const a = repo();
+    const lock = path.join(stateDir, "tidy-sync.json.lock");
+    const old = new Date(Date.now() - 5 * 60_000);
+    writeFileSync(lock, String(process.pid));
+    utimesSync(lock, old, old);
+    expect(requestTidy(stateDir, a)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+
+    writeFileSync(lock, "99999999");
+    utimesSync(lock, old, old);
+    writeFileSync(`${lock}.reclaim`, String(process.pid));
+    utimesSync(`${lock}.reclaim`, old, old);
+    expect(requestTidy(stateDir, a)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+    expect(existsSync(`${lock}.reclaim`)).toBe(true);
+  });
 });
 
 describe("arcadia tidy projects", () => {

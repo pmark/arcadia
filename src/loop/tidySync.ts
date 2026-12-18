@@ -100,30 +100,42 @@ function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void
 }
 
 /**
- * A writer killed mid-update leaves its lock; a ledger write takes milliseconds, so a minute-old one is
- * stale. Only one process at a time may judge and remove it, under a second lock taken the same way, and
- * it removes the lock only if it is still the same stale file it looked at. While the stale lock exists
- * nobody else can take the ledger lock, so the one it removes can never be a fresh one.
+ * A writer killed mid-update leaves its lock. A lock is stale only when it is over a minute old (a ledger
+ * write takes milliseconds) and the process named in it is gone: a lock whose owner is still running is
+ * never removed, however old. Judging and removing happens under a second lock with the same rule.
  */
 function reclaimStaleLock(lock: string): boolean {
   const reclaim = `${lock}.reclaim`;
   try {
     writeFileSync(reclaim, String(process.pid), { flag: "wx" });
   } catch {
-    // Another process is reclaiming; a reclaim lock left by a crash is itself stale after a minute.
-    try {
-      if (Date.now() - statSync(reclaim).mtimeMs > 60_000) rmSync(reclaim, { force: true });
-    } catch { /* gone already */ }
+    // Another process is reclaiming, or one died doing it.
+    if (lockAbandoned(reclaim)) rmSync(reclaim, { force: true });
     return false;
   }
   try {
-    if (Date.now() - statSync(lock).mtimeMs <= 60_000) return false;
+    if (!lockAbandoned(lock)) return false;
     rmSync(lock, { force: true });
     return true;
-  } catch {
-    return true; // released meanwhile: try again
   } finally {
     rmSync(reclaim, { force: true });
+  }
+}
+
+/** Over a minute old and its owner process no longer runs. A lock that vanished meanwhile is not abandoned. */
+function lockAbandoned(file: string): boolean {
+  try {
+    if (Date.now() - statSync(file).mtimeMs <= 60_000) return false;
+    const pid = Number.parseInt(readFileSync(file, "utf8"), 10);
+    if (!Number.isInteger(pid) || pid <= 0) return true;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  } catch {
+    return false;
   }
 }
 
