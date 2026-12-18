@@ -962,7 +962,7 @@ export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {})
         const tree = path.join(entry.quarantineDir, "worktree");
         if (!existsSync(tree)) continue;
         try {
-          removeRebuildable(tree, 0);
+          removeRebuildable(tree, "", (relative) => trackedAt(repoRoot, entry.head, relative));
           entry.slimmedAt = (input.now ?? new Date()).toISOString();
           changed = true;
           result.worktreesSlimmed.push(entry.worktreePath);
@@ -978,16 +978,25 @@ export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {})
   return result;
 }
 
-function removeRebuildable(dir: string, depth: number): void {
+/** Whether the worktree's commit tracks anything at `relative` (or `null` when git can't say, which counts as tracked). */
+function trackedAt(repoRoot: string, head: string, relative: string): boolean {
+  const listed = tryGit(repoRoot, ["ls-tree", "--name-only", head, "--", relative]);
+  return listed === null || listed.trim() !== "";
+}
+
+function removeRebuildable(dir: string, relative: string, tracked: (relative: string) => boolean, depth = 0): void {
   if (depth > 5) return;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === ".git") continue;
     const full = path.join(dir, entry.name);
+    const rel = relative ? `${relative}/${entry.name}` : entry.name;
     if (REBUILDABLE_DIRS.has(entry.name)) {
+      // A folder the project commits under this name is code, not a cache: it stays, and so does anything in it.
+      if (tracked(rel)) continue;
       // A link named like one goes as a link; its target is never followed.
       rmSync(full, { recursive: !entry.isSymbolicLink(), force: true });
-    } else if (entry.isDirectory()) {
-      removeRebuildable(full, depth + 1);
+    } else if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      removeRebuildable(full, rel, tracked, depth + 1);
     }
   }
 }
@@ -1007,11 +1016,18 @@ export interface TidyArchiveReview {
  * own housekeeping can reclaim its objects. Everything else is kept and listed as holding work, so it is
  * looked at rather than forgotten. A run with nothing left to restore is removed.
  */
-export function reviewTidyArchive(repoRoot: string, input: { baseRef: string; olderThanDays: number; now?: Date }): TidyArchiveReview {
+export function reviewTidyArchive(
+  repoRoot: string,
+  input: { baseRef: string; olderThanDays: number; now?: Date; baseFetched: boolean; shouldStop?: () => boolean }
+): TidyArchiveReview {
   const commonDir = gitCommonDir(repoRoot);
   const review: TidyArchiveReview = { dropped: [], holdingWork: [], failed: [] };
-  const baseTree = tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${input.baseRef}^{tree}`])?.trim();
-  if (!baseTree) {
+  // One resolved commit is the whole proof: the ref can move while this runs, the judgement can't.
+  const baseCommit = tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${input.baseRef}^{commit}`])?.trim();
+  const baseTree = baseCommit ? tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${baseCommit}^{tree}`])?.trim() : undefined;
+  // Only a base just fetched from origin may let anything go; a stale local copy can still list, never drop.
+  const mayDrop = input.baseFetched;
+  if (!baseCommit || !baseTree) {
     review.failed.push({ name: input.baseRef, error: "The base branch could not be read; nothing was reviewed." });
     return review;
   }
@@ -1027,8 +1043,8 @@ export function reviewTidyArchive(repoRoot: string, input: { baseRef: string; ol
     const contentOnBase = (tip: string): boolean => {
       const known = judged.get(tip);
       if (known !== undefined) return known;
-      const present = tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, input.baseRef]) !== null
-        || tryGit(repoRoot, ["merge-tree", "--write-tree", input.baseRef, tip])?.split("\n")[0]?.trim() === baseTree;
+      const present = tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, baseCommit]) !== null
+        || tryGit(repoRoot, ["merge-tree", "--write-tree", baseCommit, tip])?.split("\n")[0]?.trim() === baseTree;
       judged.set(tip, present);
       return present;
     };
@@ -1037,14 +1053,15 @@ export function reviewTidyArchive(repoRoot: string, input: { baseRef: string; ol
         review.failed.push({ name, error: `Could not drop ${ref}.` });
         return false;
       }
-      const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, reason: "content already on " + input.baseRef });
+      const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, base: baseCommit, reason: "content already on " + input.baseRef });
       writeFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), `${line}\n`, { flag: "a" });
       review.dropped.push({ run: manifest.run, name, tip });
       return true;
     };
     for (const manifest of listTidyRuns(repoRoot)) {
+      if (input.shouldStop?.()) break;
       const created = Date.parse(manifest.createdAt);
-      const old = Number.isFinite(created) && created <= cutoff;
+      const old = mayDrop && Number.isFinite(created) && created <= cutoff;
       const branches = manifest.branches.filter((entry) => {
         if (old && contentOnBase(entry.oldTip)) return !drop(manifest, entry.branch, entry.quarantineRef, entry.oldTip);
         if (!contentOnBase(entry.oldTip)) {

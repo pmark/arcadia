@@ -289,6 +289,11 @@ describe("tidy purge", () => {
 describe("what the archive is worth", () => {
   it("deletes only the dependencies of a quarantined worktree, and undo still brings its code back", () => {
     const a = repo();
+    // A folder the project commits under a cache's name is code: it must survive slimming.
+    mkdirSync(path.join(a, "site", ".next"), { recursive: true });
+    writeFileSync(path.join(a, "site", ".next", "routes.json"), "{}\n");
+    git(a, "add", "site");
+    git(a, "commit", "-q", "-m", "commit a folder named like a cache");
     const tree = landedWorktree(a, "deps");
     // Ignored, as every project ignores its dependencies.
     writeFileSync(path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "node_modules\n.next\n");
@@ -313,6 +318,7 @@ describe("what the archive is worth", () => {
     // A link is removed as a link: what it pointed at is untouched.
     expect(readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("keep\n");
     expect(existsSync(path.join(quarantined, "deps.txt"))).toBe(true);
+    expect(readFileSync(path.join(quarantined, "site", ".next", "routes.json"), "utf8")).toBe("{}\n");
     expect(listTidyRuns(a)[0].worktrees[0].slimmedAt).toBeTruthy();
     expect(slimTidyQuarantine(a).worktreesSlimmed).toEqual([]);
 
@@ -342,11 +348,16 @@ describe("what the archive is worth", () => {
     expect(run.branches.map((b) => b.branch).sort()).toEqual(["claude/landed", "rowan/idea"]);
 
     // Within the retention nothing is let go: undo must still be whole.
-    const early = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: new Date() });
+    const early = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: new Date() });
     expect(early.dropped).toEqual([]);
     expect(early.holdingWork.map((w) => [w.branch, w.subject])).toEqual([["rowan/idea", "An idea nobody merged"]]);
 
-    const review = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: later });
+    // A base that couldn't be fetched may be stale: it lists, it never lets go.
+    const unfetched = reviewTidyArchive(a, { baseRef: "main", baseFetched: false, olderThanDays: 14, now: later });
+    expect(unfetched.dropped).toEqual([]);
+    expect(unfetched.holdingWork.map((w) => w.branch)).toEqual(["rowan/idea"]);
+
+    const review = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: later });
     expect(review.dropped.map((d) => d.name)).toEqual(["claude/landed"]);
     expect(review.holdingWork.map((w) => w.branch)).toEqual(["rowan/idea"]);
     expect(git(a, "for-each-ref", "--format=%(refname)", "refs/arcadia/tidy")).not.toMatch(/claude\/landed/);
@@ -374,7 +385,7 @@ describe("what the archive is worth", () => {
     tidyNoNetwork({ repo: a, apply: true, now: later });
     expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["codex/redone"]);
 
-    const review = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: later });
+    const review = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: later });
     expect(review.dropped.map((d) => d.name)).toEqual(["codex/redone"]);
     // Nothing left to restore: the run itself is gone.
     expect(listTidyRuns(a)).toEqual([]);

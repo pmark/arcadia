@@ -96,10 +96,13 @@ the squash match.
 quarantined worktree are deleted only by `tidy purge` (or the daily
 `tidy projects --apply`) once the run is 14 days old, and its commit stays
 pinned under `refs/arcadia/tidy/` so `tidy undo` re-creates the worktree at it.
-Rebuildable folders (`node_modules`, framework caches) are deleted from a
-quarantined worktree at once. After the 14 days, an archived ref whose content
-the base branch already has is dropped (logged in `.git/arcadia-tidy/dropped.jsonl`);
-archived branches still holding work are listed each run, never dropped.
+`tidy purge` and the applied `tidy projects` (not a direct `tidy --apply`)
+also delete rebuildable folders (`node_modules`, framework caches) from a
+quarantined worktree at once, unless the commit tracks files there. After the
+14 days, an archived ref whose content the freshly fetched base branch already
+has is dropped (logged in `.git/arcadia-tidy/dropped.jsonl`); with an unfetched
+base nothing is dropped. Archived branches still holding work are listed each
+run, never dropped.
 The Operator app runs `tidy projects --if-due --apply` daily for every project
 and sooner after new merges reach a checkout (`ARCADIA_TIDY_DAILY=0` turns it
 off). Before comparing

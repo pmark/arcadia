@@ -3374,10 +3374,11 @@ Quarantine is not a place work goes to be forgotten. Each daily run also:
 - deletes `node_modules` and framework caches (`.next`, `.turbo`, `.vite` and
   the like) from newly quarantined worktrees at once, keeping their code, so a
   quarantine waiting out its 14 days costs code-sized disk (`tidy purge` does
-  this too);
+  this too; a folder of that name the project commits is kept);
 - once a run is 14 days old, lets go of each archived branch, and each purged
   worktree's pinned commit, whose content main already has (an ancestor of
-  main, or merging it changes nothing). It is recorded in
+  main, or merging it changes nothing), judged against main just fetched from
+  origin; when the fetch fails nothing is let go that run. It is recorded in
   `.git/arcadia-tidy/dropped.jsonl`, and a run with nothing left is removed;
 - lists the archived branches still holding work main doesn't have, with each
   one's last commit subject, so you can keep what matters with

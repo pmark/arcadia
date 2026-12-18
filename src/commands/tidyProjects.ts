@@ -133,10 +133,13 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     let purgeFailed = false;
     try {
       const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now, shouldStop: () => stopReason() !== null }).data;
-      const purge = options.apply ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now }) : null;
-      const slim = options.apply ? slimTidyQuarantine(top, { now }) : null;
-      const archive = options.apply ? reviewTidyArchive(top, { baseRef: report.comparisonRef, olderThanDays: quarantineDays, now }) : null;
-      purgeFailed = (purge?.failed.length ?? 0) + (slim?.failed.length ?? 0) > 0;
+      // Each phase looks again before it starts, so an unwatched run stops between them too.
+      const purge = options.apply && stopReason() === null ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now }) : null;
+      const slim = options.apply && stopReason() === null ? slimTidyQuarantine(top, { now }) : null;
+      const archive = options.apply && stopReason() === null
+        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, baseFetched: report.fetched, olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null })
+        : null;
+      purgeFailed = (purge?.failed.length ?? 0) + (slim?.failed.length ?? 0) + (archive?.failed.length ?? 0) > 0;
       const kept = report.worktrees.filter((entry) => !entry.retired && entry.verdict !== "protected" && entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached").length;
       const worktreesRetired = report.worktrees.filter((entry) => entry.retired).length;
       const branchesRetired = report.branches.filter((entry) => entry.retired).length;
@@ -147,6 +150,9 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
         purge && purge.worktreesPurged.length ? `freed the files of ${purge.worktreesPurged.length} quarantined more than ${quarantineDays} days ago` : null,
         purge && purge.failed.length ? `${purge.failed.length} quarantined worktree${purge.failed.length === 1 ? "" : "s"} couldn't be freed` : null,
         slim && slim.worktreesSlimmed.length ? `deleted the dependencies of ${slim.worktreesSlimmed.length} newly quarantined` : null,
+        slim && slim.failed.length ? `${slim.failed.length} quarantined worktree${slim.failed.length === 1 ? "" : "s"} couldn't be slimmed (${slim.failed[0].error})` : null,
+        archive && archive.failed.length ? `the archive review hit ${archive.failed.length} problem${archive.failed.length === 1 ? "" : "s"} (${archive.failed[0].error})` : null,
+        options.apply && !report.fetched ? "main couldn't be fetched, so nothing archived was let go this time" : null,
         archive && archive.dropped.length ? `let go of ${archive.dropped.length} archived item${archive.dropped.length === 1 ? "" : "s"} main already has` : null,
         archive && archive.holdingWork.length ? `${archive.holdingWork.length} archived branch${archive.holdingWork.length === 1 ? " holds" : "es hold"} work main doesn't have` : null,
         report.githubVerificationAvailable ? null : "GitHub couldn't be asked which pull requests merged, so squash merges older than the offline check stay",
