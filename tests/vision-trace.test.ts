@@ -102,7 +102,8 @@ function proofTask(met: "yes" | "partly") {
 
 describe("vision checkpoints", () => {
   it("gates scheduled and direct launches on a settled M0.6 proof with evidence for every check", async () => {
-    const { api, store } = setUp();
+    const { store, stateDir } = setUp();
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
     const at = checkpointTime();
     const criterion = "Recover the Vision from a fresh session";
     const proof = task("t_proof", "M0.6 · Verify recovery", { acceptance: [criterion], status: "running",
@@ -110,6 +111,11 @@ describe("vision checkpoints", () => {
         endedAt: null, outcome: null, summary: null, links: [] }] });
     plan(store, [proof, task("t_m1", "M1 · Deliver F01", { dependsOn: [proof.id], acceptance: ["Deliver focus"] })]);
 
+    const proofBrief = api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: proof.id }).lines.join("\n");
+    expect(proofBrief).toContain(recovery().vision!.text);
+    expect(proofBrief).toContain("Resolve the source records from Project context.");
+    expect(proofBrief).not.toContain(FLOW.proposalId);
+    expect(proofBrief).not.toContain(FLOW.requestId);
     expect(applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "No structured evidence." }, at)).toBe("failed");
     const project = store.requireProject("arcadia");
     expect(project.tasks.find((item) => item.id === proof.id)?.status).toBe("needs-you");
