@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -25,13 +25,15 @@ export function authenticatedActivation(req: IncomingMessage, principal: string 
  } catch { return false; }
 }
 export function activationLibrary(env: NodeJS.ProcessEnv = process.env): string {
- return env.ARCADIA_OPERATOR_SCRIPT_LIBRARY?.trim() || path.join(os.homedir(), "Dev/MR/Arcadia/arcadia", OPERATOR_LIBRARY_RELATIVE);
+ return path.join(env.ARCADIA_OPERATOR_SCRIPT_LIBRARY?.trim() || path.join(os.homedir(), "Dev/MR/Arcadia/arcadia", OPERATOR_LIBRARY_RELATIVE), "operator-app");
 }
 export function loadActivation(library: string, id: string) {
  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new OperatorError("invalid", "Invalid activation identifier");
  const root = realpathSync(library);
- const repo = realpathSync(path.resolve(root, "../../.."));
- if (root !== path.join(repo, OPERATOR_LIBRARY_RELATIVE)) throw new OperatorError("invalid", "Arcadia's primary operator library is required");
+ const canonical = realpathSync(path.dirname(library));
+ const repo = realpathSync(path.resolve(canonical, "../../.."));
+ if (lstatSync(library).isSymbolicLink() || lstatSync(path.dirname(library)).isSymbolicLink()) throw new OperatorError("invalid", "Operator app library and parent cannot be symlinks");
+ if (root !== path.join(canonical, "operator-app") || canonical !== path.join(repo, OPERATOR_LIBRARY_RELATIVE)) throw new OperatorError("invalid", "The fixed operator-app directory in Arcadia's primary library is required");
  const common = execFileSync("git", ["-C", repo, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
  if (realpathSync(path.resolve(repo, common)) !== path.join(repo, ".git")) throw new OperatorError("invalid", "Candidate libraries are refused");
  const file = path.join(root, `${id}.json`), script = path.join(root, `${id}.sh`);

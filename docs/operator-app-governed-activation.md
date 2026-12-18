@@ -1,10 +1,14 @@
 # Existing Plan approval in the Operator app
 
 Focus (`#/`) reads `GET /api/v1/governed-activations`. It displays
-only validated standalone first-activation cards from Arcadia's primary
-operator library (`ARCADIA_OPERATOR_SCRIPT_LIBRARY`, with the same existing
-default as the operator library). Project library keys and candidate libraries
-are refused. No Loop Plan approval endpoint is used.
+only validated standalone first-activation cards from the fixed `operator-app/`
+child of Arcadia's primary operator library (`ARCADIA_OPERATOR_SCRIPT_LIBRARY`
+selects the canonical parent, with the same existing default). The child and
+parent must not be symlinks. Project library keys and candidate libraries are
+refused. Publish Operator-only descriptor pairs and their receipts only in
+this child; the unchanged Dashboard enumerates the parent nonrecursively and
+cannot resolve child paths as script IDs. Never duplicate these cards at the
+parent level. The app directly invokes the shared runner, not the shell launcher. No Loop Plan approval endpoint is used.
 
 Each card displays Project, existing Plan, reviewed revision, first Action,
 model, effort, complete ordered queue segment, descriptor SHA-256, authored

@@ -6,7 +6,7 @@ import type { OperatorSource } from "../apps/web/src/contract/operator.ts";
 import { OPERATOR_API_PREFIX } from "../apps/web/src/contract/operator.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js"
 import { arrangeActionOrder, loadActionOrder } from "../src/dispatch/order.js";
 import { planAmendmentLauncher, startRunLauncher, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { documentState, runPlanAmendment, type PlanActivationInput, type PlanAmendmentResult } from "../src/operatorActions/planAmendment.js";
+import * as projectLibraries from "../src/operatorActions/projectLibraries.js";
 import * as runnerLocks from "../src/operatorActions/runnerLock.js";
 import * as commands from "../src/commands/agentAsk.js";
 import { buildAgentQueue } from "../src/dispatch/queue.js";
@@ -180,8 +181,13 @@ describe("Plan-activation operator action through the shared runner", () => {
 
   it("HTTP approves the exact existing first Plan once and preserves local-only replay", async () => {
     const f = fixture({ first: true });
-    const library = path.dirname(f.descriptor);
-    const host = path.resolve(library, "../../..");
+    const canonicalLibrary = path.dirname(f.descriptor);
+    const host = path.resolve(canonicalLibrary, "../../..");
+    const library = path.join(canonicalLibrary, "operator-app");
+    mkdirSync(library);
+    const descriptor = path.join(library, path.basename(f.descriptor));
+    renameSync(f.descriptor, descriptor);
+    renameSync(f.script, path.join(library, path.basename(f.script)));
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: host });
     vi.stubEnv("ARCADIA_WORKSPACE", f.workspace);
     vi.stubEnv("ARCADIA_CONFIG_PATH", path.join(f.root, "no-host-config.json"));
@@ -201,6 +207,18 @@ describe("Plan-activation operator action through the shared runner", () => {
     try {
       const card = loadActivation(library, "activate-new-plan").view;
       expect(card.actions).toEqual(f.input.envelope.queueSegment);
+      // Actual unchanged Dashboard enumeration and key resolver cannot discover or press this card.
+      vi.stubEnv("ARCADIA_OPERATOR_SCRIPT_LIBRARY", canonicalLibrary);
+      vi.spyOn(projectLibraries, "discoverProjectOperatorLibraries").mockReturnValue({ libraries: [], unavailable: null });
+      const legacy = await import("../apps/dashboard/app/api/operator-script/route");
+      expect((await (await legacy.GET()).json()).scripts).toEqual([]);
+      await expect(legacy.loadDescriptor(card.id)).rejects.toThrow();
+      await expect(legacy.loadDescriptor(`operator-app/${card.id}`)).rejects.toThrow(/Invalid operator-script id/);
+      const alias = `${canonicalLibrary}-alias`;
+      symlinkSync(canonicalLibrary, alias, "dir");
+      expect(() => loadActivation(path.join(alias, "operator-app"), card.id)).toThrow(/symlinks/);
+      const top = path.join(canonicalLibrary, `${card.id}.json`);
+      expect(existsSync(top)).toBe(false);
       const pin = { id: card.id, digest: card.digest };
       expect((await post(pin, { "tailscale-user-login": "other@example.test" })).status).toBe(403);
       expect((await post(pin, { origin: "https://other.ts.net" })).status).toBe(403);
@@ -218,13 +236,13 @@ describe("Plan-activation operator action through the shared runner", () => {
       expect(f.git("ls-remote", "origin", "refs/heads/main").split("	")[0]).toBe(before);
       expect(existsSync(path.join(host, ".arcadia-loop"))).toBe(false);
       const receipt = readFileSync(path.join(library, "runs/receipts", `${card.id}.json`), "utf8");
-      const d = JSON.parse(readFileSync(f.descriptor, "utf8"));
+      const d = JSON.parse(readFileSync(descriptor, "utf8"));
       d.title += " changed";
-      writeFileSync(f.descriptor, JSON.stringify(d));
+      writeFileSync(descriptor, JSON.stringify(d));
       expect((await post(pin)).status).toBe(409);
       expect(readFileSync(path.join(library, "runs/receipts", `${card.id}.json`), "utf8")).toBe(receipt);
       d.planActivation.publication.mode = "push";
-      writeFileSync(f.descriptor, JSON.stringify(d));
+      writeFileSync(descriptor, JSON.stringify(d));
       expect((await post(pin)).status).toBe(500);
       expect(f.count()).toBe(1);
     } finally { /* Fixture cleanup runs in afterEach. */ }
