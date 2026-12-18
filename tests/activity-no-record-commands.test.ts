@@ -162,6 +162,7 @@ function invocations(): Record<string, string[][]> {
     "identity roster": [["identity", "roster"]],
     "session title": [["session", "title", "--relation", "helper", "--kind", "build", "--state", "working", "--workstream", "Production", "--detail", "implementer"], ["session", "title", "--kind", "nope"]],
     "agent-ask contract": [["agent-ask", "contract"]],
+    "agent-ask vision": [["agent-ask", "vision"], ["agent-ask", "vision", "--workspace", path.join(root, "missing-workspace")]],
     "production runtime-check": [["production", "runtime-check", "--repository", repo]],
     "pr code-review": [["pr", "code-review", "0", "--repo", repo]],
     "tidy list": [["tidy", "--repo", repo, "list"]],
@@ -284,7 +285,7 @@ describe("commands that read no workspace state record no activity", () => {
       for (const args of runs) {
         const { liveOpens, recorded } = await observe(args);
         expect(recorded, args.join(" ")).toEqual([]);
-        if ((["ask show", "ask-trail"].includes(key) && !args.includes("--workspace")) || key === "workspace leak-check" || (key === "timeline" && !args.includes("nobody")) || key === "todo" || key === "journey" || (key === "go-context" && !args.includes("--workspace")) || key === "work reservations" || key === "work merge-check" || (key === "ask report" && !args.includes("not-a-time")) || key === "production liveness-check" || key === "production idle-front" || key === "production overnight-report") {
+        if ((["ask show", "ask-trail", "agent-ask vision"].includes(key) && !args.includes("--workspace")) || key === "workspace leak-check" || (key === "timeline" && !args.includes("nobody")) || key === "todo" || key === "journey" || (key === "go-context" && !args.includes("--workspace")) || key === "work reservations" || key === "work merge-check" || (key === "ask report" && !args.includes("not-a-time")) || key === "production liveness-check" || key === "production idle-front" || key === "production overnight-report") {
           // The leak check's, the timeline's, the journey's, the Ask report's and the to-do view's purpose is to
           // observe the live database, which they do only read-only; none opens
           // it to record itself.

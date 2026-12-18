@@ -2283,6 +2283,48 @@ export interface UnsettledAgentAskProposal { id: string; requestId: string; prop
  * intent produces; ordinary auto-settled Asks never appear, since a
  * settlement row exists for them the moment `settleAgentAsk` applies.
  */
+/**
+ * One Agent Ask exactly as recorded, settled or not: the stored proposal and,
+ * when it has one, its settlement. Unlike `listUnsettledAgentAskProposals`
+ * (the pending queue, which drops a proposal once settled) this keeps
+ * answering after settlement and restart, so a reader never depends on a
+ * pending summary. Read-only. `proposal` is null when the stored JSON can't
+ * be read; `undefined` overall means no such record.
+ */
+export interface AgentAskRecord {
+  id: string;
+  requestId: string;
+  projectRef: string;
+  fingerprint: string;
+  createdAt: string;
+  proposal: AgentAskProposal | null;
+  settlement: { id: string; requestId: string; disposition: AgentAskDisposition; projectSlug: string; createdAt: string } | null;
+}
+
+export function readAgentAskRecord(db: Database.Database, ref: string): AgentAskRecord | undefined {
+  const row = db.prepare(`SELECT id, request_id, project_ref, fingerprint, proposal_json, created_at
+      FROM agent_ask_proposals WHERE id = ? OR request_id = ? ORDER BY id = ? DESC LIMIT 1`)
+    .get(ref, ref, ref) as { id: string; request_id: string; project_ref: string; fingerprint: string; proposal_json: string; created_at: string } | undefined;
+  if (!row) return undefined;
+  let proposal: AgentAskProposal | null = null;
+  try {
+    const parsed = JSON.parse(row.proposal_json) as AgentAskProposal;
+    if (parsed && typeof parsed === "object" && parsed.normalized && Array.isArray(parsed.normalized.acceptance)) proposal = parsed;
+  } catch { /* unreadable: reported as null, never guessed */ }
+  const settled = db.prepare(`SELECT id, request_id, disposition, project_slug, created_at
+      FROM agent_ask_settlements WHERE proposal_id = ?`)
+    .get(row.id) as { id: string; request_id: string; disposition: AgentAskDisposition; project_slug: string; created_at: string } | undefined;
+  return {
+    id: row.id,
+    requestId: row.request_id,
+    projectRef: row.project_ref,
+    fingerprint: row.fingerprint,
+    createdAt: row.created_at,
+    proposal,
+    settlement: settled ? { id: settled.id, requestId: settled.request_id, disposition: settled.disposition, projectSlug: settled.project_slug, createdAt: settled.created_at } : null
+  };
+}
+
 export function listUnsettledAgentAskProposals(db: Database.Database): UnsettledAgentAskProposal[] {
   const rows = db.prepare(`SELECT p.id, p.request_id, p.proposal_json, p.created_at
       FROM agent_ask_proposals p

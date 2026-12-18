@@ -86,7 +86,8 @@ const LESSON_EXPORT_FILE = guarded(
 const LOOP_STATE = guarded(
   "Reads and writes the simplified loop's state under the resolved workspace.",
   "Pass --state <disposable dir> to keep the loop's state inside the experiment.",
-  ({ options }) => typeof options.state === "string"
+  // resolveLoopStateDir falls back to the default state for an empty string.
+  ({ options }) => typeof options.state === "string" && options.state.length > 0
 );
 
 const NATIVE_MAIL_WRITE = guarded(
@@ -138,6 +139,9 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
       )
     ])
   ),
+  "loop vision show": LOOP_STATE,
+  "loop vision declare": LOOP_STATE,
+  "loop vision revise": LOOP_STATE,
   // Listing also refreshes the session registry on disk.
   "loop sessions list": LOOP_STATE,
   "loop sessions watch": LOOP_STATE,
@@ -202,6 +206,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "agent-ask settle": ALLOWED,
   "agent-ask contract": exempt("Prints the static Agent Ask schema; reads no workspace."),
   "agent-ask pending": ALLOWED,
+  "agent-ask vision": exempt("Reads recorded Asks and lessons through a read-only database connection; records no activity."),
   "agent-ask notifications": ALLOWED,
   "agent-ask notification-sent": DELIVERY_RECEIPT,
   "operator-action settle-ask": ALLOWED,

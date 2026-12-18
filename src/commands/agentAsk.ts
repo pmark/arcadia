@@ -7,6 +7,7 @@ import { previewAgentAskRequest } from "../ask/preview.js";
 import { WORK_CLASSIFICATIONS } from "../domain/constants.js";
 import { ensureSessionProposalDirectory, launchedSessionId } from "../sessions/sessionProposals.js";
 import { findRecoveredAsk } from "../sessions/legacyAskRecovery.js";
+import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../ask/visionRecovery.js";
 import { normalizeError, validationError } from "../cli/errors.js";
 import { invocationRoot } from "../cli/invocation.js";
 import { assertAskDraftCheckout, tryAskGit, tryAskGit as tryGit } from "../git/askIsolation.js";
@@ -565,5 +566,53 @@ export function renderAgentAskContractSuccess(response: CommandSuccess<AgentAskC
     ...d.completeTargetRefForms.map((line) => `  - ${line}`),
     "Split Ask (narrow an Action to its finished slice, complete that slice, and queue the unfinished criteria as remainder Actions immediately after it; needs the base branch, so settle it from the Project's main checkout):",
     `  ${JSON.stringify(d.splitExample)}`
+  ];
+}
+
+export interface AgentAskVisionOptions {
+  workspace: string;
+  project?: string;
+  flowRequest?: string;
+  flowProposal?: string;
+  boardRequest?: string;
+  boardProposal?: string;
+  lesson?: string;
+}
+
+/**
+ * `agent-ask vision`: the project-scoped read path back to the operator's
+ * vision and its 14 intentions (src/ask/visionRecovery.ts). Opens the
+ * database read-only, so no queue, record or receipt changes. Missing or
+ * inconsistent evidence fails visibly (non-zero exit) and still carries the
+ * whole recovery, with the last known source, in the error details.
+ */
+export function runAgentAskVisionCommand(options: AgentAskVisionOptions): CommandSuccess<VisionRecovery> {
+  const { workspacePath } = resolveReadyWorkspace(options.workspace);
+  const defaults = ARCADIA_VISION_SOURCES;
+  const input = {
+    project: options.project ?? defaults.project,
+    flow: { requestId: options.flowRequest ?? defaults.flow.requestId, proposalId: options.flowProposal ?? defaults.flow.proposalId },
+    board: { requestId: options.boardRequest ?? defaults.board.requestId, proposalId: options.boardProposal ?? defaults.board.proposalId },
+    lessonId: options.lesson ?? defaults.lessonId
+  };
+  const recovery = withReadOnlyDatabase(workspacePath, (db) => recoverVision(db, input));
+  if (recovery.status !== "complete") {
+    throw validationError(`Vision recovery for ${recovery.project} is incomplete: ${recovery.problems.map((p) => p.message).join(" ")}`, {
+      problems: recovery.problems,
+      recovery,
+      remedy: "Restore or re-record the named source through its governed path; nothing was changed by this read."
+    });
+  }
+  return createSuccess({ command: "agent-ask.vision", workspace: workspacePath, data: recovery });
+}
+
+export function renderAgentAskVisionSuccess(response: CommandSuccess<VisionRecovery>): string[] {
+  const r = response.data;
+  return [
+    `Vision (${r.project}, ${r.vision?.lessonId} v${r.vision?.version}): ${r.vision?.text}`,
+    `Sources: ${r.sources.flow.readFrom?.requestId} (${r.sources.flow.criteriaCount} criteria${r.sources.flow.settlement ? `, ${r.sources.flow.settlement.disposition}` : ", unsettled"}), ${r.sources.board.readFrom?.requestId} (${r.sources.board.criteriaCount} criteria${r.sources.board.settlement ? `, ${r.sources.board.settlement.disposition}` : ", unsettled"})`,
+    ...r.landmarks.map((l) => `${l.id} ${l.title}${l.intentionIds.length ? ` — ${l.intentionIds.join(" ")}` : ""}`),
+    ...r.intentions.map((it) => `  ${it.id} (${it.milestone}) ${it.name}`),
+    `Recovered ${r.intentions.length}/14 intentions; read-only.`
   ];
 }

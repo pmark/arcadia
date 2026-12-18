@@ -82,8 +82,12 @@ import {
   runAgentAskNotificationsCommand,
   runAgentAskPendingCommand,
   runAgentAskPreviewCommand,
-  runAgentAskSettleCommand
+  runAgentAskSettleCommand,
+  renderAgentAskVisionSuccess,
+  runAgentAskVisionCommand,
+  type AgentAskVisionOptions
 } from "./commands/agentAsk.js";
+import { ARCADIA_VISION_SOURCES } from "./ask/visionRecovery.js";
 import { renderOperatorActionSettleAskSuccess, runOperatorActionSettleAskCommand } from "./commands/operatorAction.js";
 import { runStartRunDeriveCommand } from "./commands/startRunDerive.js";
 import { renderStartRunPinsSuccess, renderStartRunReadinessSuccess, renderStartRunSignInSuccess, runStartRunDayEvidenceCommand, runStartRunGrantStatusCommand, runStartRunStandingPinsCommand,runStartRunReadinessCommand, runStartRunDayPinsCommand, runStartRunGateCheckCommand, runStartRunHoldCommand, runStartRunPinsCommand, runStartRunSignInCommand, runStartRunUnholdCommand } from "./commands/startRun.js";
@@ -1222,6 +1226,18 @@ the fingerprint hashes them, so any change between preview and apply is refused.
     .option("--workspace <path>", "Workspace path", defaultWorkspace())
   ).action((options: { workspace: string; json?: boolean }) =>
     runCliAction("agent-ask.pending", options, () => runAgentAskPendingCommand({ workspace: options.workspace }), renderAgentAskPendingSuccess)
+  );
+  addJsonOption(agentAsk.command("vision")
+    .description("Recover the operator's vision and its 14 intentions (F01–F14) from the recorded Asks and lesson, read-only; fails visibly on missing evidence")
+    .option("--project <slug>", "Project whose records are read", ARCADIA_VISION_SOURCES.project)
+    .option("--flow-request <id>", "Flow Ask request id", ARCADIA_VISION_SOURCES.flow.requestId)
+    .option("--flow-proposal <id>", "Flow Ask proposal id", ARCADIA_VISION_SOURCES.flow.proposalId)
+    .option("--board-request <id>", "Vision board Ask request id", ARCADIA_VISION_SOURCES.board.requestId)
+    .option("--board-proposal <id>", "Vision board Ask proposal id", ARCADIA_VISION_SOURCES.board.proposalId)
+    .option("--lesson <id>", "Vision lesson id", ARCADIA_VISION_SOURCES.lessonId)
+    .option("--workspace <path>", "Workspace path", defaultWorkspace())
+  ).action((options: AgentAskVisionOptions & { json?: boolean }) =>
+    runCliAction("agent-ask.vision", options, () => runAgentAskVisionCommand(options), renderAgentAskVisionSuccess)
   );
   addJsonOption(agentAsk.command("notifications")
     .description("List durable Agent Ask settlement pings pending Discord delivery")

@@ -275,9 +275,12 @@ describe("command classification", () => {
     }
   });
 
-  it.each(["list", "watch", "report", "link"])("requires explicit state for loop sessions %s only in experiments", (verb) => {
-    const key = `loop sessions ${verb}`;
+  it.each([
+    "loop sessions list", "loop sessions watch", "loop sessions report", "loop sessions link",
+    "loop vision show", "loop vision declare", "loop vision revise"
+  ])("requires explicit state for %s only in experiments", (key) => {
     expect(evaluateCommandGuard(key, { workspace: experiment })?.refused.code).toBe("EXPERIMENT_WORKSPACE_REFUSED");
+    expect(evaluateCommandGuard(key, { workspace: experiment, state: "" })?.refused.code).toBe("EXPERIMENT_WORKSPACE_REFUSED");
     expect(evaluateCommandGuard(key, { workspace: experiment, state: path.join(experiment, "loop") })).toBeNull();
     expect(evaluateCommandGuard(key, { workspace: live })).toBeNull();
   });

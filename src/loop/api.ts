@@ -77,6 +77,7 @@ import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
+import { DeclaredVisions } from "./visions.js";
 import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
@@ -173,6 +174,7 @@ export class LoopApi {
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
     this.store = new LoopStore(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
+    this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.directSessions = new DirectSessions(this.store, () => this.store.listProjectSlugs().flatMap((slug) => this.store.readProject(slug) ?? []), clock, defaultFindPaths(env));
   }
 
@@ -181,6 +183,9 @@ export class LoopApi {
 
   /** Each Project's draft Design and draft Plan, shared by Operator and coding agents (drafts.ts). Never approves or starts anything. */
   readonly drafts: ProjectDrafts;
+
+  /** The operator's declared portfolio vision and one per Project (visions.ts). Operator-written; grants nothing. */
+  readonly visions: DeclaredVisions;
 
   // ---- Arcadia Local: the LiteLLM proxy (Issue #2376). The Operator app calls these; nobody edits its YAML. ----
 
