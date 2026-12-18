@@ -14,6 +14,7 @@ pnpm --filter arcadia-web serve      # dist/ + API on one port (3031), the host'
 pnpm exec vitest run apps/web        # seam, status, brand and token-literal tests
 pnpm exec vitest run apps/web/src/a11y  # VoiceOver reach, sheet focus and axe, every place in jsdom
 node apps/web/scripts/check-phone-controls.mjs  # after build: layout in Chromium (floating controls, 44 targets, contrast on the sky)
+node apps/web/scripts/check-composer-steady.mjs  # after build: the room's composer holds still (typing, sending, a reply streaming, keyboard) in Chromium and WebKit
 ```
 
 `?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
