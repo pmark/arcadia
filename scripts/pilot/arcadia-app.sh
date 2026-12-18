@@ -169,8 +169,8 @@ serve_once() {
   local host
   for host in ${ARCADIA_ALLOW_HOSTS:-}; do args+=(--allow-host "$host"); done
   if [ "${ARCADIA_APP_MODE:-}" = dev ]; then
-    # A dev checkout follows main through the app's own pull and restart.
-    export ARCADIA_APP_SELF_RESTART=1
+    # A dev checkout follows main through the app's own pull and restart (ARCADIA_AUTO_UPDATE=0: stays put).
+    if [ "${ARCADIA_AUTO_UPDATE:-1}" != 0 ]; then export ARCADIA_APP_SELF_RESTART=1; else unset ARCADIA_APP_SELF_RESTART; fi
     unset ARCADIA_APP_CHANNEL ARCADIA_APP_BAD_UPDATE
   elif [ "${ARCADIA_AUTO_UPDATE:-1}" != 0 ]; then
     # One way to update at a time: the app's other one knows nothing of the channel or of going back.
@@ -243,8 +243,13 @@ export ARCADIA_REPO=\"$repo\"
 export PATH=\"$BIN:\$PATH\"
 exec bash \"$repo/scripts/pilot/arcadia-app.sh\" \"\$@\"
 "
-    # The app started by hand answers on the port; the service still goes in and waits for it.
-    port_busy() { return 1; }
+    # The app started by hand answers on the port: skip only the first look (the "something else
+    # answers" refusal), so the service still goes in and waits for it; the readiness wait looks for real.
+    local first_look=1
+    port_busy() {
+      if [ "$first_look" = 1 ]; then first_look=0; return 1; fi
+      curl -sS -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null
+    }
     install_service
   )
 }
