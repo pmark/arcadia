@@ -46,6 +46,9 @@ import { DRAFTS_CONSENT_PATH, DRAFTS_PATH, DRAFTS_STREAM_PATH, DRAFTS_SUBMIT_PAT
 import { DraftRefusal, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { createDraftStreams, draftWhy, type DraftStreams } from "./draftStream.ts";
 
+import { ACTIVATIONS_PATH } from "../src/contract/governedActivation.ts";
+import type { GovernedActivations } from "./governedActivation.ts";
+
 const MAX_BODY = 64 * 1024;
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -57,6 +60,8 @@ export interface OperatorHandlerOptions {
    * loopback names (e.g. the host's tailnet name), compared case-insensitively.
    */
   allowedHosts?: string[];
+  governedActivations?: GovernedActivations;
+  authenticateActivation?: (req: IncomingMessage) => boolean;
   /** The live coordinator conversation. Absent (the default), the room uses the plain say verb. */
   coordinator?: CoordinatorChat;
   /** The shared multi-device session. Absent (the default), the session routes answer that it is off. */
@@ -175,6 +180,17 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           }
           return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         }
+      }
+      if (path === ACTIVATIONS_PATH) {
+        if (!opts.governedActivations) return send(res, 200, { items: [], canApprove: false, unavailable: "Governed activations are unavailable" });
+        const authenticated = opts.authenticateActivation?.(req) === true;
+        if (req.method === "GET") return send(res, 200, { items: opts.governedActivations.list(), canApprove: authenticated, unavailable: authenticated ? null : "Approval needs the host's allowlisted Tailscale operator identity. Network access and pairing do not identify the operator." });
+        if (req.method === "POST") {
+          if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "An explicit same-origin browser press is required" });
+          if (!authenticated) return send(res, 403, { error: "forbidden", message: "Verified operator authentication and same-origin HTTPS press required" });
+          return send(res, 200, await opts.governedActivations.approve(await readJson(req)));
+        }
+        return send(res, 405, { error: "invalid", message: "Use GET or POST" });
       }
       if (path === APP_UPDATE_PATH && (req.method === "GET" || req.method === "POST")) {
         if (!opts.appUpdate) return send(res, 200, APP_UPDATE_OFF);
