@@ -30,6 +30,9 @@
  */
 import { useEffect, useState } from "react";
 
+/** A Vision selection lives in the route, including the stop opened from a synthesis citation. */
+export type VisionPlace = { name: "vision"; project?: string; landmark?: string; intention?: string; suggestion?: string };
+
 export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
@@ -37,7 +40,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -55,6 +58,14 @@ export function parse(hash: string): Place {
   if (parts[0] === "lab" && parts.length === 2) return { name: "lab", experiment: parts[1] };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
   if (parts[0] === "activity" && parts.length === 1) return { name: "activity" };
+  if (parts[0] === "vision") {
+    const project = parts[1] === "project" ? parts[2] : undefined;
+    const [kind, id, intention] = parts.slice(project === undefined ? 1 : 3);
+    const scope: VisionPlace = { name: "vision", ...(project === undefined ? {} : { project }) };
+    if (kind === "milestone" && id) return { ...scope, landmark: id, ...(intention ? { intention } : {}) };
+    if (kind === "synthesis" && id && project === undefined) return { ...scope, suggestion: id };
+    return scope;
+  }
   if (parts[0] === "brief" && parts.length === 1) return { name: "brief" };
   // Like a project's Settings, the row and field stay as written: the view says plainly when it has no such row.
   if (parts[0] === "settings") return { name: "settings", row: parts[1] ?? null, field: (parts[1] && parts[2]) || null };
@@ -93,6 +104,11 @@ export function href(place: Place): string {
   if (place.name === "lab") return place.experiment ? `#/lab/${encodeURIComponent(place.experiment)}` : "#/lab";
   if (place.name === "velocity") return "#/velocity";
   if (place.name === "activity") return "#/activity";
+  if (place.name === "vision") {
+    const base = place.project === undefined ? "#/vision" : `#/vision/project/${encodeURIComponent(place.project)}`;
+    if (place.landmark) return `${base}/milestone/${encodeURIComponent(place.landmark)}${place.intention ? `/${encodeURIComponent(place.intention)}` : ""}`;
+    return place.suggestion ? `${base}/synthesis/${encodeURIComponent(place.suggestion)}` : base;
+  }
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;

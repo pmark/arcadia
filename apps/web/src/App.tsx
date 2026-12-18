@@ -31,6 +31,7 @@ import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
+import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -130,6 +131,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <PortfolioVelocityPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
+            ) : place.name === "vision" ? (
+              <Vision place={place} />
             ) : place.name === "brief" ? (
               <BriefView />
             ) : place.name === "settings" ? (
@@ -201,7 +204,7 @@ function Places() {
           <span aria-hidden="true">‹ </span>Calm
         </button>
       )}
-      {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new") && (
+      {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new" || place.name === "vision") && (
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
@@ -239,6 +242,7 @@ function Places() {
             <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} />
             <span>{project?.title ?? place.slug}</span>
           </a>
+          <a className="seg-item" href={href({ name: "vision", project: place.slug })}>Vision</a>
         </>
       )}
     </nav>

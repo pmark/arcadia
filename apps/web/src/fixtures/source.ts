@@ -382,6 +382,16 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   }
 
   return {
+    // The fixtures hold no vision ledger: say so honestly, as a host without one does.
+    vision: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
+    saveVision: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
+    reviewSuggestion: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
     weather: () => {
       const open = cards.filter(needsYouNow);
       const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed").length;

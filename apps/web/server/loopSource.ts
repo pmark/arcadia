@@ -90,6 +90,10 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  visions?: import("../../../src/loop/api.ts").LoopApi["visions"];
+  visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
+  visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
+  recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
   getProject(slug: string): LoopProject;

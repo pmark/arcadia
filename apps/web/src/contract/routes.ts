@@ -6,6 +6,7 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
+import type { ReviewSuggestion, SaveVision } from "./vision.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
@@ -171,7 +172,49 @@ function p(params: Params, key: string): string {
   return value;
 }
 
+const VISION_OFF = "Vision is unavailable on this host.";
+
+/** The optional `project` query: absent means the portfolio; present must name a Project. */
+function visionProject(query: URLSearchParams): string | undefined {
+  const project = query.get("project");
+  if (project === null) return undefined;
+  if (project.trim() === "") throw new OperatorError("invalid", "project is required");
+  return project;
+}
+
+function checkSaveVision(body: unknown): SaveVision {
+  const b = body as Partial<SaveVision> | null;
+  if (!b || typeof b.requestId !== "string" || typeof b.text !== "string" || typeof b.baseRevision !== "number"
+    || !Number.isSafeInteger(b.baseRevision) || b.baseRevision < 0 || (b.shareable !== undefined && typeof b.shareable !== "boolean")) {
+    throw new OperatorError("invalid", "A vision save needs text and the revision you opened.");
+  }
+  return { requestId: b.requestId, text: b.text, baseRevision: b.baseRevision, shareable: b.shareable };
+}
+
+function checkSuggestion(body: unknown): ReviewSuggestion {
+  const b = body as Partial<ReviewSuggestion> | null;
+  if (!b || typeof b.requestId !== "string" || typeof b.suggestion !== "string"
+    || (b.choice !== "adopt" && b.choice !== "edit" && b.choice !== "dismiss")
+    || (b.choice === "edit" && typeof b.text !== "string")) {
+    throw new OperatorError("invalid", "Choose adopt, edit or dismiss for one suggestion.");
+  }
+  return { requestId: b.requestId, suggestion: b.suggestion, choice: b.choice, text: b.choice === "edit" ? b.text : undefined };
+}
+
 export const ROUTES = {
+  // One verb per route: a Project's board is `?project=<slug>`; without it, the portfolio's.
+  vision: { method: "GET", path: "/vision", call: (s, _pr, q) => {
+    if (!s.vision) throw new OperatorError("unavailable", VISION_OFF);
+    return s.vision(visionProject(q));
+  } },
+  saveVision: { method: "POST", path: "/vision", call: (s, _pr, q, b) => {
+    if (!s.saveVision) throw new OperatorError("unavailable", VISION_OFF);
+    return s.saveVision(visionProject(q), checkSaveVision(b));
+  } },
+  reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
+    if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);
+    return s.reviewSuggestion(checkSuggestion(b));
+  } },
   weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
   portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },
   activity: {

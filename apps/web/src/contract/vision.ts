@@ -1,0 +1,45 @@
+import type { VisionRecovery, RecoveredIntention, RecoveredLandmark } from "../../../../src/ask/visionRecovery.ts";
+import type { IntentionTraceView, PortfolioTraceView, SynthesisView } from "../../../../src/loop/visionTrace.ts";
+import type { VisionView } from "../../../../src/loop/visions.ts";
+
+export const LANDMARKS = ["M0", "M1", "M2", "M3", "M4", "M5"] as const;
+export const INTENTIONS = Array.from({ length: 14 }, (_, i) => `F${String(i + 1).padStart(2, "0")}`);
+
+export interface VisionEvidence {
+  status: VisionRecovery["status"];
+  vision: VisionRecovery["vision"];
+  sources: VisionRecovery["sources"];
+  landmarks: RecoveredLandmark[];
+  intentions: RecoveredIntention[];
+  trace: IntentionTraceView;
+  decisionCards: Record<string, string>;
+}
+
+export interface VisionBoard {
+  declaration: VisionView;
+  evidence: VisionEvidence | null;
+  portfolio: PortfolioTraceView;
+  synthesis: SynthesisView;
+  milestones: LinkedMilestone[];
+}
+
+export interface LinkedMilestone {
+  project: string;
+  milestone: string;
+  status: "blocked" | "pending" | "unknown";
+  target: { kind: "task" | "plan"; id: string } | null;
+}
+
+export interface SaveVision {
+  requestId: string;
+  baseRevision: number;
+  text: string;
+  shareable?: boolean;
+}
+
+export interface ReviewSuggestion {
+  requestId: string;
+  suggestion: string;
+  choice: "adopt" | "edit" | "dismiss";
+  text?: string;
+}
