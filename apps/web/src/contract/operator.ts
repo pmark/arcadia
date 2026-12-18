@@ -571,6 +571,7 @@ export interface DeploymentApproval {
     verification: "passed" | "failed" | "unknown";
     source?: "host" | "worker";
     liveUrl?: string;
+    liveUrlStatus?: "missing" | "mismatch" | "unconfirmed";
     detail?: string;
   };
 }

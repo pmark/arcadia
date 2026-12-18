@@ -77,7 +77,13 @@ export function DeploymentMenuCard({ card, projectTitle, disabled }: { card: Dec
             <span aria-hidden="true">↗</span>
           </a>
         )}
-        {result?.live === "yes" && !liveUrl && <p className="t-small">No live URL in Project settings.</p>}
+        {result?.live === "yes" && !liveUrl && (
+          <p className="t-small">{result.liveUrlStatus === "mismatch"
+            ? "This deployment targeted a different URL from the Project’s Live link."
+            : result.liveUrlStatus === "unconfirmed"
+              ? "This deployment did not confirm the Project’s Live URL."
+              : "No live URL in Project settings."}</p>
+        )}
       </header>
       <div className="deployment-facts">
         {approval.changes.length > 0 && (

@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
 import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY, parseWorkerOutcome } from "../src/loop/workers.js";
 import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "../src/loop/types.js";
-import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+import type { PlaceLink, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
 const children: ChildProcessWithoutNullStreams[] = [];
@@ -275,18 +275,21 @@ describe("the loop and a worker's questions", () => {
   const configuredUrl = "https://number-trek.example/game";
   it.each([
     { name: "verified URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, expected: reportedUrl },
-    { name: "configured URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, configured: configuredUrl, expected: configuredUrl },
+    { name: "configured URL", optionId: "allow", verification: "yes", url: configuredUrl, probed: configuredUrl, configured: configuredUrl, expected: configuredUrl },
+    { name: "different configured URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, configured: configuredUrl, linkStatus: "mismatch" },
+    { name: "address saved as a tool", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, savedAsTool: true, expected: reportedUrl },
     { name: "failed check", optionId: "allow", verification: "no", url: reportedUrl, probed: reportedUrl },
     { name: "different URL checked", optionId: "allow", verification: "yes", url: reportedUrl, probed: "https://another.example/" },
     { name: "unsafe URL", optionId: "allow", verification: "yes", url: "https://localhost/", probed: "https://localhost/" },
     { name: "rejected", optionId: "deny", verification: "yes", url: reportedUrl, probed: reportedUrl },
     { name: "deferred", optionId: "defer", verification: "yes", url: reportedUrl, probed: reportedUrl }
-  ])("resolves a Number Trek release request with $name", async ({ optionId, verification, url, probed, configured, expected }) => {
+  ])("resolves a Number Trek release request with $name", async ({ optionId, verification, url, probed, configured, savedAsTool, expected, linkStatus }) => {
     const api = new LoopApi(tempDir());
     const asks = tempDir();
     api.registerProject({ slug: "number-trek", title: "Number Trek", repoPath: tempDir() });
     const preview = { kind: "preview" as const, name: "QA preview", url: "https://preview.example/" };
-    const links = configured ? [preview, { kind: "live" as const, name: "Operator’s live site", url: configured }] : [preview];
+    const links: PlaceLink[] = configured ? [preview, { kind: "live" as const, name: "Operator’s live site", url: configured }] : [preview];
+    if (savedAsTool) links.push({ kind: "tool", name: "Existing operator link", url: reportedUrl });
     api.updateSettings("number-trek", { links });
     const { task } = api.addQuickTask("number-trek", "Ship the Number Trek map cues");
     const launcher = new AskingLauncher(asks);
@@ -318,10 +321,12 @@ describe("the loop and a worker's questions", () => {
       ? { state: "finished", live: "yes", verification: verification === "yes" ? "passed" : "failed", source: "worker" }
       : optionId === "deny" ? { state: "rejected", live: "no" } : { state: "deferred", live: "no" });
     expect(release()?.liveUrl).toBe(expected);
+    if (linkStatus) expect(release()?.liveUrlStatus).toBe(linkStatus);
     const finalLinks = api.getProject("number-trek").settings.links!;
     expect(finalLinks[0]).toEqual(preview);
-    expect(finalLinks.filter((link) => link.kind === "live").map((link) => link.url)).toEqual(expected ? [expected] : []);
-    if (configured) expect(finalLinks).toEqual(links);
+    const expectedSetting = configured ?? (savedAsTool ? undefined : expected);
+    expect(finalLinks.filter((link) => link.kind === "live").map((link) => link.url)).toEqual(expectedSetting ? [expectedSetting] : []);
+    if (configured || savedAsTool) expect(finalLinks).toEqual(links);
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {
