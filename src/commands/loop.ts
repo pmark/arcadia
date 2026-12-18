@@ -787,7 +787,8 @@ export function registerLoopCommands(program: Command): void {
       // serving the same board twice (operator, 2026-12-18). A dead holder's lock is taken over.
       const lock = supervised ? null : claimServeLock(resolveLoopStateDir(options.state), port);
       if (lock && !lock.ok) {
-        process.stderr.write(`${describeServeHolder(lock.holder)}\n`);
+        // The login service retries quietly while an app started by hand still runs (scripts/pilot/arcadia-app.sh).
+        if (process.env.ARCADIA_SERVE_QUIET_BUSY !== "1") process.stderr.write(`${describeServeHolder(lock.holder)}\n`);
         process.exit(SERVE_ALREADY_RUNNING_EXIT_CODE);
       }
       if (process.env.ARCADIA_APP_SELF_RESTART === "1" && !supervised) {
