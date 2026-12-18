@@ -10,11 +10,12 @@ import { OperatorError, type NewProjectRequest, type OperatorSource } from "../s
 import { askTitle, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
 import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
+import type { Picture } from "./pictures.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 /** A host: a projects root, a fake gh that "makes" repositories as local bare ones, and a small loop. */
-function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean }; refuseBranch?: { on: boolean }; pulls?: unknown[]; labTasks?: unknown[] } = {}) {
+function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: { on: boolean }; refuseBranch?: { on: boolean }; pulls?: unknown[]; labTasks?: unknown[]; pictures?: Map<string, Picture> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lab-root-")));
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "lab-gh-")));
   const stateDir = mkdtempSync(join(tmpdir(), "lab-state-"));
@@ -66,7 +67,8 @@ function host(opts: { startTask?: OperatorSource["startTask"]; refuseCommits?: {
       })
   } as unknown as OperatorSource;
   const env = { ARCADIA_PROJECTS_ROOT: root };
-  const lab = createLab({ source, stateDir, env, run });
+  const pictures = opts.pictures ? { held: (id: string) => opts.pictures!.get(id) ?? null } : undefined;
+  const lab = createLab({ source, stateDir, env, run, pictures });
   return { root, bare, stateDir, projects, made, tasks, ghCalls, lab, source };
 }
 
@@ -679,5 +681,67 @@ describe("telling Rowan what to change, from an experiment's page", () => {
     await h.lab.setUp({ folder: null, name: "lab", github: null });
     await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
     await expect(h.lab.ask({ name: "tide", words: "Bigger moon" })).rejects.toThrow(/Launching is off/);
+  });
+});
+
+describe("pictures on the Lab's input", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 4, 5, 6]);
+  const A = "a".repeat(32);
+  const B = "b".repeat(32);
+  const held = () =>
+    new Map<string, Picture>([
+      [A, { type: "image/png", bytes: PNG }],
+      [B, { type: "image/jpeg", bytes: JPG }]
+    ]);
+
+  it("checks the pictures the page sends", () => {
+    expect(checkLabAsk({ name: "tide", words: "", pictures: [A] })).toEqual({ name: "tide", words: "Change it to match the pictures I added.", pictures: [A] });
+    expect(checkLabAsk({ name: "tide", words: "Like this", pictures: [A, A] })).toEqual({ name: "tide", words: "Like this", pictures: [A] });
+    expect(checkLabAsk({ name: "tide", words: "x", pictures: ["../etc"] })).toMatch(/add them again/);
+    expect(checkLabAsk({ name: "tide", words: "x", pictures: [A, B, "c".repeat(32), "d".repeat(32), "e".repeat(32)] })).toMatch(/Up to 4/);
+    expect(checkNewExperiment({ title: "Tide", idea: "", pictures: [B] })).toMatchObject({ name: "tide", pictures: [B] });
+  });
+
+  it("saves them in the experiment's notes, commits them first, and points the crew at them", async () => {
+    const h = host({ pictures: held() });
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    const report = await h.lab.ask({ name: "tide", words: "Make it look like this", pictures: [A, B] });
+    const files = execFileSync("git", ["ls-files", "experiments/tide/notes"], { cwd: folder, encoding: "utf8" }).trim().split("\n");
+    expect(files).toHaveLength(2);
+    expect(files.every((f) => /^experiments\/tide\/notes\/[0-9a-f]{16}\.(png|jpg)$/.test(f))).toBe(true);
+    expect(readFileSync(join(folder, files.find((f) => f.endsWith(".png"))!))).toEqual(PNG);
+    expect(git(folder, "log", "-1", "--format=%s")).toBe("Add the operator's pictures to tide");
+    expect(git(join(h.bare, "octo/lab.git"), "rev-parse", "main")).toBe(git(folder, "rev-parse", "HEAD"));
+    expect(report.did[0]).toMatch(/Saved your 2 pictures in experiments\/tide\/notes\//);
+    const ask = h.tasks.at(-1)!.ask;
+    expect(ask).toMatch(/^The operator added 2 pictures for this\. Open and look at each one/);
+    for (const f of files) expect(ask).toContain(`- ${f}`);
+    expect(ask).toContain("Make it look like this\n\nThis is about the Lab experiment experiments/tide/");
+  });
+
+  it("starts a new experiment from pictures alone", async () => {
+    const h = host({ pictures: held() });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const report = await h.lab.newExperiment({ name: "sky", title: "Sky", idea: "", pictures: [A] });
+    const folder = join(h.root, "lab");
+    expect(git(folder, "ls-files", "experiments/sky/notes")).toMatch(/^experiments\/sky\/notes\/[0-9a-f]{16}\.png$/);
+    expect(report.did.join(" ")).toMatch(/Saved your picture in its notes\/ folder/);
+    expect(h.tasks[0].ask).toMatch(/^The operator added a picture for this\..*\n- experiments\/sky\/notes\/[0-9a-f]{16}\.png\n\nMake it match the pictures I added\./s);
+  });
+
+  it("refuses a picture that is gone, or a host without pictures, and leaves nothing behind", async () => {
+    const h = host({ pictures: held() });
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    await expect(h.lab.newExperiment({ name: "gone", title: "Gone", idea: "x", pictures: ["f".repeat(32)] })).rejects.toThrow(/Add it again/);
+    expect(existsSync(join(h.root, "lab", "experiments", "gone"))).toBe(false);
+    expect(h.tasks).toHaveLength(0);
+    const bare = host();
+    await bare.lab.setUp({ folder: null, name: "lab", github: null });
+    await bare.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
+    await expect(bare.lab.ask({ name: "tide", words: "x", pictures: [A] })).rejects.toThrow(/live coordinator/);
+    expect(bare.tasks).toHaveLength(0);
   });
 });

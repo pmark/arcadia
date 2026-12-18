@@ -4,6 +4,7 @@
  * Arcadia makes the repository from templates/lab/, starts experiments, and
  * graduates one into a Project of its own.
  */
+import { MAX_PICTURES } from "./ask.ts";
 
 /** Under the operator API prefix. */
 export const LAB_PATH = "/lab";
@@ -128,6 +129,8 @@ export interface NewExperimentRequest {
   idea: string;
   /** What it starts from: a plain page (the default) or the game starter (templates/lab-starters/game). */
   starter?: LabStarter;
+  /** Pictures held on the host (contract/ask.ts), saved with the experiment as the operator's references. */
+  pictures?: string[];
 }
 
 /** The starters a new experiment can begin from, beside the plain page. */
@@ -157,6 +160,20 @@ export interface LabReport {
 export interface LabAskRequest {
   name: string;
   words: string;
+  /** Pictures held on the host (contract/ask.ts), saved in the experiment's notes/ for the crew to look at. */
+  pictures?: string[];
+}
+
+/** Where an experiment keeps the operator's pictures: committed with it, so a worker's copy has them. */
+export const LAB_NOTES_DIR = "notes";
+/** Held picture ids (pictures.ts): 32 hex characters. */
+const HELD_ID = /^[0-9a-f]{32}$/;
+
+function pictureIds(body: { pictures?: unknown }): string[] {
+  if (body.pictures === undefined || body.pictures === null) return [];
+  if (!Array.isArray(body.pictures) || body.pictures.some((p) => typeof p !== "string" || !HELD_ID.test(p))) throw new Error("Those pictures weren't held here; add them again.");
+  if (body.pictures.length > MAX_PICTURES) throw new Error(`Up to ${MAX_PICTURES} pictures at a time.`);
+  return [...new Set(body.pictures as string[])];
 }
 
 /** The longest message the page sends. */
@@ -224,7 +241,8 @@ export function checkNewExperiment(input: unknown): NewExperimentRequest | strin
     if (!EXPERIMENT_NAME.test(name) || name === "_lab") return "A short name is small letters, numbers and dashes.";
     const starter = text(body, "starter", 20, false) || "page";
     if (!(LAB_STARTERS as readonly string[]).includes(starter)) return "A starter is a page or a game.";
-    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}) };
+    const pictures = pictureIds(body);
+    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}), ...(pictures.length ? { pictures } : {}) };
   } catch (error) {
     return (error as Error).message;
   }
@@ -244,12 +262,23 @@ export function checkGraduate(input: unknown): GraduateRequest | string {
 }
 
 export function checkLabAsk(input: unknown): LabAskRequest | string {
-  const body = (input ?? {}) as { name?: unknown; words?: unknown };
+  const body = (input ?? {}) as { name?: unknown; words?: unknown; pictures?: unknown };
   if (typeof body.name !== "string" || !EXPERIMENT_NAME.test(body.name)) return "That isn't an experiment's name.";
-  if (typeof body.words !== "string" || !body.words.trim()) return "Say what to change.";
-  if (body.words.length > LAB_ASK_MAX) return `Keep it under ${LAB_ASK_MAX} characters.`;
-  return { name: body.name, words: body.words.trim() };
+  let pictures: string[];
+  try {
+    pictures = pictureIds(body);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  const words = typeof body.words === "string" ? body.words.trim() : "";
+  if (body.words !== undefined && typeof body.words !== "string") return "Say what to change.";
+  if (!words && !pictures.length) return "Say what to change.";
+  if (words.length > LAB_ASK_MAX) return `Keep it under ${LAB_ASK_MAX} characters.`;
+  return { name: body.name, words: words || LAB_PICTURES_ONLY, ...(pictures.length ? { pictures } : {}) };
 }
+
+/** The words of a message that is only pictures. */
+export const LAB_PICTURES_ONLY = "Change it to match the pictures I added.";
 
 export function checkPreview(input: unknown): PreviewRequest | string {
   const body = (input ?? {}) as { pr?: unknown; copy?: unknown };
