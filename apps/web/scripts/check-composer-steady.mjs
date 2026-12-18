@@ -12,6 +12,7 @@
  * (`.room-composer .ask-composer`) on every settled frame while it plays what
  * used to move it:
  *
+ *   1st letter  the prompt goes as the first letter comes: the field keeps its height
  *   typing      a message long enough to wrap, one character at a time
  *   sending     Enter: the pair just sent appears above the field, its chip goes
  *   streaming   a reply growing above the field, 24 steps
@@ -114,7 +115,7 @@ async function step(page, size, browser, name, play) {
 }
 
 function record(size, browser, name, ok, detail) {
-  const line = `${browser.browserType().name().padEnd(8)} ${size.name.padEnd(9)} ${name.padEnd(9)} ${ok ? "ok  " : "FAIL"} ${detail}`;
+  const line = `${browser.browserType().name().padEnd(8)} ${size.name.padEnd(9)} ${name.padEnd(10)} ${ok ? "ok  " : "FAIL"} ${detail}`;
   results.push(line);
   if (!ok) failed++;
   console.log(`  ${line}`);
@@ -129,6 +130,16 @@ async function run(browser, size) {
   );
   await field.focus();
   await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await frames(page);
+
+  // The first letter replaces the prompt (two lines on a phone): the field keeps its height.
+  const tall = () => page.evaluate((sel) => document.querySelector(sel).getBoundingClientRect().height, FIELD);
+  const empty = await tall();
+  await field.press("W");
+  await frames(page);
+  const typed = await tall();
+  record(size, browser, "1st letter", Math.abs(typed - empty) <= TOLERANCE, `field ${empty.toFixed(1)} px tall empty, ${typed.toFixed(1)} px with a letter`);
+  await field.press("Backspace");
   await frames(page);
 
   await step(page, size, browser, "typing", () => field.pressSequentially("Where does the composer go when I type a longer message, one that wraps onto a second line and a third?", { delay: 10 }));

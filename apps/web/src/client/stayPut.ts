@@ -8,6 +8,8 @@
  * and thread rows above refresh. Each change pushed the field up or down the
  * screen. Chromium hides some of it with scroll anchoring; Safari (every
  * iPhone browser) has none, so there every change moved the field.
+ * And the empty field sized itself to its prompt, two lines on a phone, so
+ * the first letter typed shrank it (usePromptFloor, below).
  *
  * The fix: while the composer is in use and on screen, any change in size
  * above it is paid back by scrolling the page the same distance, so the
@@ -184,4 +186,36 @@ export function useStayPut(zone: RefObject<HTMLElement | null>, target: () => HT
       document.removeEventListener("keydown", press, true);
     };
   }, [zone]);
+}
+
+/**
+ * The field never shrinks below its empty height. An empty field sizes
+ * itself to its prompt (`field-sizing: content`), which wraps to two lines on
+ * a phone ("Ask Rowan about this project"); without a floor the first letter
+ * typed shrank it by a line and every send grew it back. The floor is the
+ * prompt's height at the field's current width, measured whenever the field
+ * is empty, its width changes or its prompt does.
+ */
+export function usePromptFloor(field: RefObject<HTMLTextAreaElement | null>, prompt: string | undefined): void {
+  useEffect(() => {
+    const el = field.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = -1;
+    const measure = () => {
+      el.style.minHeight = "";
+      el.style.minHeight = `${el.offsetHeight}px`;
+      width = el.clientWidth;
+    };
+    // With words in it the prompt can't be measured: the floor waits until the field is empty again.
+    const check = () => {
+      if (!el.value && (el.clientWidth !== width || el.offsetHeight !== parseFloat(el.style.minHeight))) measure();
+    };
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (!el.value) measure();
+    return () => {
+      ro.disconnect();
+      el.style.minHeight = "";
+    };
+  }, [field, prompt]);
 }

@@ -6182,17 +6182,6 @@ html {
   color: var(--color-ink-secondary);
   opacity: 1;
 }
-/* The field holds still (client/stayPut.ts, 2026-12-18). The empty field sized itself to its prompt, which
-   wraps to two lines on a phone, so the first letter typed shrank it and every send grew it back. The prompt
-   keeps one line and ends in "…"; the whole of it is the field's name. Words typed still wrap and grow it. */
-.room-composer .ask-composer textarea {
-  min-width: 0;
-}
-.room-composer .ask-composer textarea::placeholder {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* The room keeps its composer in place itself; the browser's own scroll anchoring (Chromium's; Safari has none)
    would move the page a second time for the same change. */
 html:has(.room-composer) {

@@ -26,7 +26,7 @@ import { receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
 import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
-import { useStayPut } from "../client/stayPut.ts";
+import { usePromptFloor, useStayPut } from "../client/stayPut.ts";
 
 /**
  * The room (room/design.md): the head, then a condensed list of threads that
@@ -293,6 +293,8 @@ export function RoomView({
     () => composerZone.current?.querySelector<HTMLElement>(".ask-composer") ?? null,
     () => pair.current.shown || performance.now() - pair.current.goneAt < 1_000 || !!composerZone.current?.contains(document.activeElement)
   );
+  const prompt = askAbout ? `Ask ${coordinatorName} about this ${returnWord(askAbout.about)}` : `Ask ${coordinatorName} about this project`;
+  usePromptFloor(composer, prompt);
 
   return (
     <div className="room">
@@ -415,7 +417,7 @@ export function RoomView({
           to={`${coordinatorName} · ${project.title}`}
           field={composer}
           label={askAbout ? `Ask ${coordinatorName} about ${askAbout.label}` : `Talk to ${coordinatorName}`}
-          placeholder={askAbout ? `Ask ${coordinatorName} about this ${returnWord(askAbout.about)}` : `Ask ${coordinatorName} about this project`}
+          placeholder={prompt}
           draftKey={`room:${slug}`}
           back={
             here
