@@ -200,7 +200,7 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
       happens: "It pauses and changes nothing"
     };
   }
-    if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
+  if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
@@ -292,7 +292,8 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300, more: { topn: whole } }
+  // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !/[\w-]:/.test(value), more: { topn: whole } }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -1012,6 +1013,8 @@ const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
 const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
 const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
+/** Settings that never hold a secret, which printenv may show. */
+const HARMLESS_SETTINGS = new Set(["HOME", "PATH", "PWD", "OLDPWD", "SHELL", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "CI", "NODE_ENV", "EDITOR", "HOSTNAME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CODEX_HOME"]);
 /** Setting names that may hold a secret. */
 const SECRET_SETTING = /TOKEN|SECRET|PASS|PWD|KEY|PRIVATE|AUTH|CREDENTIAL|COOKIE|SESSION|CERT/i;
 /** Programs that read secrets or sign in. */
@@ -1051,6 +1054,8 @@ function classify(raw: string[], where: Where): Piece {
     const setting = words[0].slice(0, words[0].indexOf("="));
     if (SECRET_SETTING.test(setting)) return { kind: "keys" };
     if (!SAFE_SETTINGS.has(setting)) return { kind: "unknown" };
+    // A cache moved anywhere but a scratch folder could write outside the worker's copy.
+    if (setting === "XDG_CACHE_HOME" && !/^\/(private\/)?tmp(\/[\w.-]+)*\/?$/.test(words[0].slice(setting.length + 1))) return { kind: "unknown" };
     words = words.slice(1);
   }
   if (words.length === 0) return { kind: "look" };
@@ -1075,8 +1080,8 @@ function classify(raw: string[], where: Where): Piece {
 function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
-  // printenv with names prints only those settings: a name that may hold a secret still asks, and so does printing them all.
-  if (name === "printenv" && args.length > 0 && args.every((arg) => /^[A-Z][A-Z0-9_]{0,60}$/.test(arg) && !SECRET_SETTING.test(arg))) return { kind: "look", routine: true };
+  // printenv with names prints only those settings. Only names known to hold no secret pass (a database or webhook address can carry one); printing them all still asks.
+  if (name === "printenv" && args.length > 0 && args.every((arg) => HARMLESS_SETTINGS.has(arg) || (/^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(arg) && !SECRET_SETTING.test(arg)))) return { kind: "look", routine: true };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));

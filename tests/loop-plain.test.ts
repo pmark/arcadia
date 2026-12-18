@@ -736,7 +736,7 @@ describe("plain-language asks", () => {
     const sh = (command: string) => plainForPermit("Bash", { command }, ws);
     for (const command of [
       "rg --files docs/design apps/web | rg -i 'draft|token|design|presence'; command -v arcadia; command -v gh; printenv ARCADIA_ARTIFACTS_DIR",
-      "printenv HOME PATH",
+      "printenv HOME PATH PWD",
       "gh auth status",
       "rg -n '^#' docs/agent-guidance/{pull-requests,arcadia-repository,git-identity}.md",
       "arcadia agent-ask vision --json",
@@ -754,6 +754,10 @@ describe("plain-language asks", () => {
       "arcadia loop draft submit --ops '[]'",
       "arcadia design check x.yaml --workspace /elsewhere",
       "arcadia design check /etc/hosts",
+      "printenv DATABASE_URL",
+      "printenv DISCORD_WEBHOOK_URL",
+      "printenv SENTRY_DSN",
+      "env XDG_CACHE_HOME=/Users/op/.local/share gh pr view 1 --repo pmark/arcadia",
       "rg x docs/{a,../../../etc}"
     ]) expect(sh(command).tier, command).not.toBe("routine");
     // Codex's GitHub app: reads of the project's own repository, and a pause.
@@ -768,6 +772,8 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__fetch_pr", { repo_full_name: "someone/else", pr_number: 1 }],
       ["mcp__codex_apps__github__compare_commits", { base: "main", head: "--force", repo_full_name: "pmark/arcadia" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x", topn: 5, extra: 1 }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "repo:pmark/secret-repo token" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "org:anthropic password", topn: 5 }],
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });
