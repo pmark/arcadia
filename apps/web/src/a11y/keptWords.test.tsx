@@ -7,7 +7,7 @@ import "./dom.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { RECOVERED_WORDS, keepSending, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
+import { RECOVERED_WORDS, STALE_MS, keepSending, keptWait, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -80,6 +80,14 @@ describe("kept words", () => {
     keepSending("k", "words");
     sendDone("k");
     expect(recoverKept("k")).toEqual({ text: "", recovered: false });
+  });
+
+  it("leaves a send another tab is still beating for, and takes it once that tab goes quiet", () => {
+    const now = 1_000_000;
+    localStorage.setItem("arcadia:kept-sending:room:t", JSON.stringify({ words: "from the other tab", page: "other", at: now }));
+    expect(keptWait("room:t", now + 1000)).toBe(STALE_MS - 1000);
+    expect(recoverKept("room:t", now + 1000)).toEqual({ text: "", recovered: false });
+    expect(recoverKept("room:t", now + STALE_MS)).toEqual({ text: "from the other tab", recovered: true });
   });
 
   it("moves a draft from the old this-tab-only store", () => {
