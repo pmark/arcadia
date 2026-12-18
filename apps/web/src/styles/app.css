@@ -6182,6 +6182,11 @@ html {
   color: var(--color-ink-secondary);
   opacity: 1;
 }
+/* The room keeps its composer in place itself; the browser's own scroll anchoring (Chromium's; Safari has none)
+   would move the page a second time for the same change. */
+html:has(.room-composer) {
+  overflow-anchor: none;
+}
 /* Send with nothing to send: an outlined glyph at full contrast, not a faded fill. */
 .room-composer .ask-composer .btn-primary:disabled {
   opacity: 1;

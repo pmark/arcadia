@@ -539,7 +539,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
             {talk.state !== "idle" && <span className="t-label">{talk.state === "sending" ? "Sending" : "Listening"}</span>}
           </button>
         )}
-        <button type="submit" className="btn btn-primary" disabled={busy || routing || uploading || !hasSomething} aria-label={uploading ? "Send (waiting for pictures)" : "Send"}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={busy || routing || uploading || !hasSomething}
+          aria-label={uploading ? "Send (waiting for pictures)" : "Send"}
+          onPointerDown={(e) => {
+            // A tap on Send leaves focus in the field: a phone's keyboard stays up and the field stays put.
+            if (e.button === 0 && document.activeElement === area.current) e.preventDefault();
+          }}
+        >
           <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
           </svg>
