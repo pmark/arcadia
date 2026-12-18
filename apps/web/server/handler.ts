@@ -46,7 +46,7 @@ import { DRAFTS_CONSENT_PATH, DRAFTS_PATH, DRAFTS_STREAM_PATH, DRAFTS_SUBMIT_PAT
 import { DraftRefusal, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { createDraftStreams, draftWhy, type DraftStreams } from "./draftStream.ts";
 
-import { ACTIVATIONS_PATH } from "../src/contract/governedActivation.ts";
+import { ACTIVATION_IDENTITY_HINT, ACTIVATIONS_PATH } from "../src/contract/governedActivation.ts";
 import type { GovernedActivations } from "./governedActivation.ts";
 import { HEAR_PATH, MAX_HEAR_BYTES, MAX_SPEECH_CHARS, SPEECH_PATH } from "../src/contract/speech.ts";
 import type { LocalSpeech } from "./speech.ts";
@@ -65,6 +65,8 @@ export interface OperatorHandlerOptions {
   allowedHosts?: string[];
   governedActivations?: GovernedActivations;
   authenticateActivation?: (req: IncomingMessage) => boolean;
+  /** Plain words for why approval can't be pressed on this host at all (e.g. no operator login configured). */
+  activationSetup?: string | null;
   /** The live coordinator conversation. Absent (the default), the room uses the plain say verb. */
   coordinator?: CoordinatorChat;
   /** The shared multi-device session. Absent (the default), the session routes answer that it is off. */
@@ -191,7 +193,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (path === ACTIVATIONS_PATH) {
         if (!opts.governedActivations) return send(res, 200, { items: [], canApprove: false, unavailable: "Governed activations are unavailable" });
         const authenticated = opts.authenticateActivation?.(req) === true;
-        if (req.method === "GET") return send(res, 200, { items: opts.governedActivations.list(), canApprove: authenticated, unavailable: authenticated ? null : "Approval needs the host's allowlisted Tailscale operator identity. Network access and pairing do not identify the operator." });
+        if (req.method === "GET") return send(res, 200, { ...opts.governedActivations.list(), canApprove: authenticated, unavailable: authenticated ? null : opts.activationSetup || ACTIVATION_IDENTITY_HINT });
         if (req.method === "POST") {
           if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "An explicit same-origin browser press is required" });
           if (!authenticated) return send(res, 403, { error: "forbidden", message: "Verified operator authentication and same-origin HTTPS press required" });

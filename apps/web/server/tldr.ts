@@ -94,13 +94,15 @@ export interface TldrInput {
   now: Date;
   /** The operator's IANA time zone; the host's when absent (the host is the operator's own machine). */
   timeZone?: string;
+  /** Plan approval cards on Focus, already told as lines (approvalLines.ts). */
+  approvals?: { needs: string[]; stuck: string[] };
 }
 
 const after = (iso: string | null | undefined, since: Date) => !!iso && Date.parse(iso) >= since.getTime();
 const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
 
 /** The snapshot as plain lines, one list per heading; an empty list says "none". */
-export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now, timeZone }: TldrInput): string[] {
+export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now, timeZone, approvals }: TldrInput): string[] {
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
@@ -202,6 +204,8 @@ export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now,
     }
     if (board.killed) stuck.push("The loop's OFF switch is set, so no work launches.");
   }
+
+  if (approvals) { needs.push(...approvals.needs); stuck.push(...approvals.stuck); }
 
   const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
   return [

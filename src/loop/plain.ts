@@ -1225,6 +1225,18 @@ function arcadiaRead(args: string[], where: Where): boolean {
     const rest = args.slice(2);
     return rest.filter((arg) => !arg.startsWith("-")).length === 1 && rest.every((arg) => !arg.startsWith("-") || arg === "--json" || arg === "--ready" || arg === "--matrix");
   }
+  // The vision views read records and change nothing ("read-only, creates no work"): show, trace and synthesis, never record or a write.
+  if (args[0] === "loop" && args[1] === "vision") {
+    const verb = args[2] === undefined || args[2].startsWith("-") ? "show" : args[2];
+    if (verb !== "show" && verb !== "trace" && verb !== "synthesis") return false;
+    const rest = args.slice(args[2] === verb ? 3 : 2);
+    for (let index = 0; index < rest.length; index += 1) {
+      if (rest[index] === "--json" || (verb === "show" && rest[index] === "--portfolio")) continue;
+      if (verb !== "synthesis" && rest[index] === "--project" && Boolean(where.slug) && rest[index + 1] === where.slug) { index += 1; continue; }
+      return false;
+    }
+    return true;
+  }
   if (args[0] === "loop" && args[1] === "draft") {
     const rest = args[2] === "show" ? args.slice(3) : args.slice(2);
     for (let index = 0; index < rest.length; index += 1) {
