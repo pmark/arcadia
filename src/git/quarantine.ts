@@ -731,9 +731,9 @@ function restorePurgedWorktree(repoRoot: string, entry: QuarantinedWorktree): bo
   const branch = entry.branch?.replace(/^refs\/heads\//, "") ?? null;
   // Its branch, when undo just restored that branch to this same commit; detached at the pin otherwise.
   const onBranch = branch && tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]) === entry.head;
-  const added = onBranch
-    ? tryGit(repoRoot, ["worktree", "add", entry.worktreePath, branch])
-    : tryGit(repoRoot, ["worktree", "add", "--detach", entry.worktreePath, entry.pinRef]);
+  // A branch checked out in another worktree can't be checked out again: fall back to the pinned commit, detached.
+  const added = (onBranch ? tryGit(repoRoot, ["worktree", "add", entry.worktreePath, branch]) : null)
+    ?? tryGit(repoRoot, ["worktree", "add", "--detach", entry.worktreePath, entry.pinRef]);
   if (added === null) return false;
   tryGit(repoRoot, ["update-ref", "-d", entry.pinRef]);
   try { rmSync(entry.quarantineDir, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -765,9 +765,15 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
   const commonDir = gitCommonDir(repoRoot);
   const result: TidyPurgeResult = { worktreesPurged: [], failed: [], olderThanDays };
   for (const manifest of listTidyRuns(repoRoot)) {
+    // Leftovers of a purge that could not finish deleting: already counted, only their disk is still held.
+    const runFolder = quarantineRunRoot(commonDir, manifest.run);
+    for (const name of readdirSync(runFolder)) {
+      if (name.endsWith(".purging")) {
+        try { rmSync(path.join(runFolder, name), { recursive: true, force: true }); } catch { /* tried again next time */ }
+      }
+    }
     const created = Date.parse(manifest.createdAt);
     if (!Number.isFinite(created) || created > cutoff) continue;
-    let changed = false;
     for (const entry of manifest.worktrees) {
       if (entry.purgedAt) continue;
       // Never anything outside this run's own quarantine folder.
@@ -776,16 +782,24 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
         result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is not inside its run's folder; left alone." });
         continue;
       }
+      // Moved aside in one rename and recorded as purged before anything is deleted, so a delete that
+      // stops halfway never leaves a half-emptied tree that undo would rename back as if it were whole.
+      const aside = `${entry.quarantineDir}.purging`;
       try {
-        rmSync(entry.quarantineDir, { recursive: true, force: true });
-        entry.purgedAt = (input.now ?? new Date()).toISOString();
-        result.worktreesPurged.push(entry.worktreePath);
-        changed = true;
+        if (existsSync(entry.quarantineDir)) renameSync(entry.quarantineDir, aside);
       } catch (error) {
         result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
+        continue;
+      }
+      entry.purgedAt = (input.now ?? new Date()).toISOString();
+      writeManifest(commonDir, manifest.run, manifest);
+      result.worktreesPurged.push(entry.worktreePath);
+      try {
+        rmSync(aside, { recursive: true, force: true });
+      } catch (error) {
+        result.failed.push({ path: entry.worktreePath, error: `Recorded as purged, but some files are still on disk (removed on the next purge): ${error instanceof Error ? error.message : String(error)}` });
       }
     }
-    if (changed) writeManifest(commonDir, manifest.run, manifest);
   }
   return result;
 }

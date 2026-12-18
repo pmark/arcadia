@@ -66,27 +66,56 @@ export function tidyDue(entry: TidySyncLedger["projects"][string] | undefined, n
   return age >= TIDY_EVERY_MS;
 }
 
+/**
+ * Every change to the ledger is a read-modify-write under this short lock:
+ * the app records requests while the tidy process records runs, and neither
+ * may write back a stale copy over the other's entry.
+ */
+function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void): void {
+  mkdirSync(stateDir, { recursive: true });
+  const lock = path.join(stateDir, "tidy-sync.json.lock");
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch {
+      // A writer killed mid-update leaves its lock: a ledger write takes milliseconds, so a minute-old one is stale.
+      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) rmSync(lock, { force: true }); } catch { /* gone already */ }
+      if (Date.now() > deadline) throw new Error("The tidy ledger stayed locked by another writer.");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    const ledger = readTidySync(stateDir);
+    change(ledger);
+    writeTidySync(stateDir, ledger);
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 /** Asks for a project's next look to tidy it, e.g. because merged work just reached its checkout. */
 export function requestTidy(stateDir: string, repoPath: string, now: Date = new Date()): void {
-  const ledger = readTidySync(stateDir);
   const key = waySyncKey(repoPath);
-  ledger.projects[key] = { ...ledger.projects[key], requestedAt: now.toISOString() };
-  writeTidySync(stateDir, ledger);
+  updateLedger(stateDir, (ledger) => {
+    ledger.projects[key] = { ...ledger.projects[key], requestedAt: now.toISOString() };
+  });
 }
 
 /** Records one project's run, keeping any request made while it ran. */
 export function recordTidyRun(stateDir: string, repoPath: string, run: TidyProjectRun): void {
-  const ledger = readTidySync(stateDir);
   const key = waySyncKey(repoPath);
-  const requestedAt = ledger.projects[key]?.requestedAt;
-  ledger.projects[key] = { ...run, ...(requestedAt ? { requestedAt } : {}) };
-  writeTidySync(stateDir, ledger);
+  updateLedger(stateDir, (ledger) => {
+    const requestedAt = ledger.projects[key]?.requestedAt;
+    ledger.projects[key] = { ...run, ...(requestedAt ? { requestedAt } : {}) };
+  });
 }
 
 export function recordTidyCheck(stateDir: string, now: Date): void {
-  const ledger = readTidySync(stateDir);
-  ledger.checkedAt = now.toISOString();
-  writeTidySync(stateDir, ledger);
+  updateLedger(stateDir, (ledger) => {
+    ledger.checkedAt = now.toISOString();
+  });
 }
 
 /** Runs `work` unless another unattended tidy holds the lock; a lock left by a killed run expires. */

@@ -162,4 +162,23 @@ describe("tidy purge", () => {
     expect(git(tree, "rev-parse", "HEAD")).toBe(head);
     expect(existsSync(path.join(tree, "old.txt"))).toBe(true);
   });
+
+  it("re-creates a purged worktree detached at its commit when its branch is checked out elsewhere", () => {
+    const a = repo();
+    const tree = landedWorktree(a, "elsewhere");
+    workspaceWith(a);
+    const head = git(tree, "rev-parse", "HEAD");
+    tidyNoNetwork({ repo: a, apply: true });
+    const [run] = listTidyRuns(a);
+    purgeTidyQuarantine(a, { olderThanDays: 1, now: new Date(Date.now() + 2 * 24 * 60 * 60_000) });
+    // The branch comes back on undo; occupy it first with a fresh worktree of its own.
+    git(a, "branch", "claude/elsewhere", head);
+    const other = path.join(path.dirname(a), `${path.basename(a)}-other`);
+    roots.push(other);
+    git(a, "worktree", "add", "-q", other, "claude/elsewhere");
+
+    const undone = runTidyUndoCommand({ repo: a, run: run.run }).data;
+    expect(undone.worktreesRestored).toEqual([tree]);
+    expect(git(tree, "rev-parse", "HEAD")).toBe(head);
+  });
 });
