@@ -18,8 +18,8 @@ export interface VisionEvidence {
 export interface VisionBoard {
   declaration: VisionView;
   evidence: VisionEvidence | null;
-  portfolio: PortfolioTraceView;
-  synthesis: SynthesisView;
+  portfolio: Omit<PortfolioTraceView, "suppressed">;
+  synthesis: Omit<SynthesisView, "suppressed">;
   milestones: LinkedMilestone[];
 }
 

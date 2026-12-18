@@ -80,11 +80,13 @@ function Declaration({ project, vision }: { project?: string; vision: VisionView
   const words = useKeptText(`vision-statement:${project ?? "portfolio"}`);
   const [draft, setDraft] = useState<{ baseRevision: number; shareable?: boolean } | null>(null);
   const write = useWrite();
+  const refresh = useBump();
   const idFor = useRequestId();
   const consent = project === undefined || vision.consent === "on";
+  const changed = draft !== null && draft.baseRevision !== vision.revision;
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || write.busy || !consent) return;
+    if (!draft || changed || write.busy || !consent) return;
     const input = { ...draft, text: words.text };
     const receipt = await write.run((s) => s.saveVision!(project, { ...input, requestId: idFor(input) }));
     if (receipt) { words.setText(""); setDraft(null); }
@@ -100,9 +102,12 @@ function Declaration({ project, vision }: { project?: string; vision: VisionView
       <label htmlFor="vision-words">{project ? "Project" : "Portfolio"} statement</label>
       <textarea id="vision-words" value={words.text} required maxLength={2000} rows={5} onChange={(e) => words.setText(e.target.value)} data-keeps-draft />
       {project && <label className="vision-checkbox"><input type="checkbox" checked={draft.shareable ?? false} onChange={(e) => setDraft({ ...draft, shareable: e.target.checked })} /> Share with portfolio</label>}
-      <button className="btn" disabled={!words.text.trim() || !consent || write.busy}>Save vision</button>{" "}
+      {changed && <p role="status">The saved statement is now revision {vision.revision}. Review it above before saving this draft.{" "}
+        <button className="btn" type="button" onClick={() => setDraft({ ...draft, baseRevision: vision.revision })}>Edit revision {vision.revision}</button>
+      </p>}
+      <button className="btn" disabled={!words.text.trim() || !consent || changed || write.busy}>Save vision</button>{" "}
       <button className="btn" type="button" disabled={write.busy} onClick={() => { words.setText(""); setDraft(null); }}>Cancel</button>
-      {write.error && <p role="alert">{write.error.message}</p>}
+      {write.error && <p role="alert">{write.error.message}{" "}<button className="btn" type="button" onClick={refresh}>Check saved vision</button></p>}
     </form> : consent && <button className="btn" onClick={() => {
       if (!words.text) words.setText(vision.current?.text ?? "");
       setDraft({ baseRevision: vision.revision, shareable: project ? vision.current?.shareable ?? false : undefined });
@@ -151,7 +156,6 @@ function Contributions({ board, project }: { board: VisionBoard; project?: strin
     })}
     {project && !projects.find((p) => p.project === project)?.aspirations.length && <p>{projects.find((p) => p.project === project)?.authorized ? "No mapped milestones." : "Portfolio evidence unknown."}</p>}
     {project === undefined && <>
-      {board.synthesis.suppressed > 0 && <p>Restricted evidence is excluded from these measures.</p>}
       <h3>Project visions</h3>
       <ul className="vision-list">{projects.map((p) => <li key={p.project}>
         <a className="btn" href={href({ name: "vision", project: p.project })}>{p.project} Vision</a>

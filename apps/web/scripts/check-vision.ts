@@ -96,6 +96,10 @@ try {
     await expect(main.getByText("14/14 recovered")).toBeVisible();
     await expect(landmarks.getByRole("link", { name: /^M0 / })).toHaveAttribute("aria-current", "location");
     await expect(main.getByText("Pending", { exact: true })).toBeVisible();
+    const routeBounds = (await landmarks.boundingBox())!;
+    const proofBounds = (await main.getByRole("heading", { name: "M0 · Promise M0" }).boundingBox())!;
+    if (isPhone) expect(proofBounds.y).toBeGreaterThanOrEqual(routeBounds.y + routeBounds.height);
+    else expect(proofBounds.x).toBeGreaterThanOrEqual(routeBounds.x + routeBounds.width);
     for (const landmark of recovery.landmarks) {
       const stop = landmarks.getByRole("link", { name: `${landmark.id} ${landmark.title}` });
       const size = await stop.boundingBox();
@@ -173,6 +177,7 @@ try {
       await expect(main.getByText("0 of 1 advancing · 0 of 1 straining · 1 of 1 blocked", { exact: false })).toBeVisible();
       await expect(main.getByText("Private evidence only", { exact: false })).toHaveCount(0);
       await expect(main.getByText("Private words only", { exact: false })).toHaveCount(0);
+      await expect(main.getByRole("link", { name: "private Vision" })).toHaveCount(0);
       await expect(main.getByRole("listitem").filter({ hasText: "standalone Vision" }).getByText("No mapped milestones")).toBeVisible();
       await main.getByRole("link", { name: /theme · .*each advance.*Protect flow/ }).click();
       const citations = main.getByRole("list", { name: "Suggestion citations" });
