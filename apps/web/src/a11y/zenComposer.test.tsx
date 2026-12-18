@@ -207,6 +207,25 @@ describe("the Zen composer", () => {
     }
   });
 
+  it("says why a send didn't go, every time, and makes layers added later inert too", async () => {
+    function Failing() {
+      const [text, setText] = useState("try this");
+      return <ZenComposer open onClose={() => {}} text={text} setText={setText} onSend={async () => "Not sent: the host is away."} to="Rowan" reply={null} busy={false} />;
+    }
+    act(() => root!.render(<Failing />));
+    await settle();
+    const sendButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Send")!;
+    for (let i = 0; i < 2; i++) {
+      act(() => sendButton().click());
+      await settle();
+      expect(document.querySelector("[role='status']")?.textContent).toBe("Not sent: the host is away.");
+    }
+    const toast = document.createElement("div");
+    document.body.appendChild(toast);
+    await settle();
+    expect(toast.hasAttribute("inert")).toBe(true);
+  });
+
   it("closes on Esc", async () => {
     act(() => root!.render(<Harness />));
     await settle();

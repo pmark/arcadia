@@ -25,23 +25,21 @@ export interface ZenComposerProps {
   onClose: () => void;
   text: string;
   setText: (next: string | ((t: string) => string)) => void;
-  /** Sends what is on the page; resolves once the host has it (or it was put back). */
-  onSend: (words: string) => Promise<void>;
+  /** Sends what is on the page; resolves once the host has it, or with why it didn't go. */
+  onSend: (words: string) => Promise<string | null | void>;
   /** "Rowan in Arcadia". */
   to: string;
   /** The coordinator's reply to the last send, as it arrives. */
   reply: string | null;
   /** A send or reply is in flight. */
   busy: boolean;
-  /** Why the last send didn't go (the host refused it, nothing to route to): shown here, not behind the layer. */
-  notice?: string | null;
 }
 
 type Ear = "off" | "listening" | "hearing";
 
 const SPEAK_KEY = "arcadia:zen-speak";
 
-export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy, notice = null }: ZenComposerProps) {
+export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy }: ZenComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [ear, setEar] = useState<Ear>("off");
@@ -116,8 +114,10 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     lastSpoken.current = replyNow.current;
     waitingReply.current = true;
     lastPhrase.current = null;
-    await onSend(words);
-    setLine("");
+    const why = await onSend(words);
+    // A send that didn't go says why here, not behind the layer, and isn't waiting for a reply.
+    if (why) waitingReply.current = false;
+    setLine(why || "");
   }, [busy, onSend]);
 
   const listen = useCallback(() => {
@@ -209,13 +209,6 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     void speak(reply).then(goOn);
   }, [reply, busy, open, speakReplies, pause, goOn]);
 
-  // A send that didn't go: say why here, and don't read a later, unrelated reply as its answer.
-  useEffect(() => {
-    if (!open || !notice) return;
-    waitingReply.current = false;
-    setLine(notice);
-  }, [notice, open]);
-
   // A real modal: the page behind is inert (no tabbing or clicking into it, and screen
   // readers skip it), and Esc is caught before any other key handler on the page sees it.
   const closeNow = useRef(() => {});
@@ -226,8 +219,18 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   useEffect(() => {
     const el = layer.current;
     if (!open || !el) return;
-    const behind = [...document.body.children].filter((c) => c !== el && !c.hasAttribute("inert"));
-    for (const c of behind) c.setAttribute("inert", "");
+    const behind: Element[] = [];
+    const quiet = (c: Element) => {
+      if (c === el || c.hasAttribute("inert")) return;
+      c.setAttribute("inert", "");
+      behind.push(c);
+    };
+    for (const c of [...document.body.children]) quiet(c);
+    // Anything added behind it while it is open (a toast, another portal) is inert too.
+    const later = new MutationObserver((changes) => {
+      for (const m of changes) for (const n of m.addedNodes) if (n instanceof Element) quiet(n);
+    });
+    later.observe(document.body, { childList: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -236,6 +239,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     };
     document.addEventListener("keydown", onKey, true);
     return () => {
+      later.disconnect();
       for (const c of behind) c.removeAttribute("inert");
       document.removeEventListener("keydown", onKey, true);
     };

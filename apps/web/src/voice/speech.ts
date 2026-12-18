@@ -149,7 +149,10 @@ export function speak(text: string, onState?: (speaking: boolean) => void): Prom
   const mine = ++spoken;
   return voicesReady().then(() => new Promise<void>((resolve) => {
     // Stopped, or replaced by newer words, while the voice list loaded: say nothing.
-    if (mine !== spoken) return resolve();
+    if (mine !== spoken) {
+      onState?.(false);
+      return resolve();
+    }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = navigator.language || "en-US";
     // A voice on the device first: it works offline and answers at once.

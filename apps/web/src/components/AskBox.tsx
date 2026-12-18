@@ -12,7 +12,7 @@
  * button each; what happens (picture added, couldn't be added, which Project
  * it went to) is announced politely; the question takes focus.
  */
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { About, ConversationMessage } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
 import { href } from "../client/router.ts";
@@ -86,6 +86,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const { send, busy, pending } = useTalk();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [zen, setZen] = useState(false);
+  const zenNow = useRef(zen);
+  zenNow.current = zen;
   const turn = slug ? pending[slug] : undefined;
   const replyText = turn?.reply ? turn.reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n") : turn?.text || null;
   const status = useCoordinatorStatus(useOverHttp());
@@ -97,8 +99,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   trayNow.current = tray;
   const [announce, setAnnounce] = useState("");
   const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
+  const askingNow = useRef(asking);
+  askingNow.current = asking;
   const [routing, setRouting] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, showProblem] = useState<string | null>(null);
+  /** The problem as of now, not the last render: Zen asks it right after a send. */
+  const problemNow = useRef<string | null>(null);
+  const setProblem = useCallback((p: string | null) => {
+    problemNow.current = p;
+    showProblem(p);
+  }, []);
   const [dragging, setDragging] = useState(false);
   /** Where the last worked-out message went, said on screen. */
   const [went, setWent] = useState<string | null>(null);
@@ -131,10 +141,15 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   }, []);
   useEffect(() => {
     if (!asking) return;
-    // The question "which Project?" is on the composer, not in Zen: step out so it can be answered.
-    if (zen) setZen(false);
+    // A new "which Project?" question is on the composer, not in Zen: step out so it can be answered.
+    if (zenNow.current) setZen(false);
     else firstChoice.current?.focus();
-  }, [asking, zen]);
+  }, [asking]);
+  // Back from Zen with a question waiting: its first choice gets the focus. Opening Zen
+  // while a question waits is the operator's choice and stays open.
+  useEffect(() => {
+    if (!zen && askingNow.current) firstChoice.current?.focus();
+  }, [zen]);
   // "Sent to …" belongs to a worked-out message; it goes once the box is scoped again.
   useEffect(() => {
     if (slug || about) setWent(null);
@@ -569,11 +584,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         }}
         text={text}
         setText={setText}
-        onSend={(words) => submit(words)}
+        onSend={(words) => submit(words).then(() => problemNow.current)}
         to={slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
-        notice={problem}
       />
       {kept.recovered && !problem && (
         <p className="t-small ask-recovered" role="status" style={{ margin: 0 }}>
