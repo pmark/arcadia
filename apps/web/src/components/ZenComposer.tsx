@@ -1,0 +1,281 @@
+/**
+ * The Zen composer (docs/design/zen/composer.md): one full screen for writing
+ * or saying a message, then hearing the answer, with nothing else in view.
+ *
+ * Opened from any composer (AskBox's "Full screen"), it edits that composer's
+ * own words, so nothing is lost going in or out (client/keptWords.ts). Talk
+ * starts a conversation: each phrase heard is added to the page, or is a
+ * command when the whole phrase is one ("send it", "read it back", "scratch
+ * that", "new line", "stop", "close"; voice/zenDictation.ts). After a send,
+ * the reply shows here and, with Speak replies on, is read aloud, and then it
+ * listens again: say, hear, say.
+ *
+ * On the device first: recognition asks for on-device processing where the
+ * browser has it (Chrome's on-device Web Speech; "Use offline voice" installs
+ * it), and read-aloud picks a voice on the device. Where neither exists the
+ * browser's own service is used, and the screen says so.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { installLocalRecognition, listenOnce, localRecognition, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Listening } from "../voice/speech.ts";
+import { appendWords, scratchLast, zenSpoken } from "../voice/zenDictation.ts";
+
+export interface ZenComposerProps {
+  open: boolean;
+  onClose: () => void;
+  text: string;
+  setText: (next: string | ((t: string) => string)) => void;
+  /** Sends what is on the page; resolves once the host has it (or it was put back). */
+  onSend: (words: string) => Promise<void>;
+  /** "Rowan in Arcadia". */
+  to: string;
+  /** The coordinator's reply to the last send, as it arrives. */
+  reply: string | null;
+  /** A send or reply is in flight. */
+  busy: boolean;
+}
+
+type Ear = "off" | "listening" | "hearing";
+
+const SPEAK_KEY = "arcadia:zen-speak";
+
+export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy }: ZenComposerProps) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [ear, setEar] = useState<Ear>("off");
+  const [heard, setHeard] = useState("");
+  const [line, setLine] = useState("");
+  const [local, setLocal] = useState<"available" | "downloadable" | "downloading" | "unavailable" | "unknown">("unknown");
+  const [speakReplies, setSpeakReplies] = useState(() => {
+    try {
+      return localStorage.getItem(SPEAK_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const want = useRef(false);
+  const current = useRef<Listening | null>(null);
+  const textNow = useRef(text);
+  textNow.current = text;
+  const waitingReply = useRef(false);
+  const lastSpoken = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    area.current?.focus();
+    void localRecognition().then(setLocal);
+  }, [open]);
+
+  const stop = useCallback(() => {
+    want.current = false;
+    current.current?.stop();
+    current.current = null;
+    setEar("off");
+    setHeard("");
+  }, []);
+
+  const send = useCallback(async () => {
+    const words = textNow.current.trim();
+    if (!words || busy) return;
+    setLine("Sending…");
+    waitingReply.current = true;
+    lastSpoken.current = null;
+    await onSend(words);
+    setLine("");
+  }, [busy, onSend]);
+
+  const listen = useCallback(() => {
+    if (!want.current) return;
+    setEar("listening");
+    const l = listenOnce({
+      local: local === "available",
+      onText: (t, final) => {
+        setEar("hearing");
+        setHeard(final ? "" : t);
+        if (!final) return;
+        const said = zenSpoken(t);
+        if (said.kind === "words") setText((page) => appendWords(page, said.text));
+        else if (said.kind === "newline") setText((page) => `${page.replace(/ +$/, "")}\n`);
+        else if (said.kind === "paragraph") setText((page) => `${page.replace(/\s+$/, "")}\n\n`);
+        else if (said.kind === "scratch") setText(scratchLast);
+        else if (said.kind === "clear") setText("");
+        else if (said.kind === "read") {
+          want.current = false;
+          void speak(textNow.current || "There's nothing on the page yet.").then(() => {
+            want.current = true;
+            listen();
+          });
+        } else if (said.kind === "send") {
+          // Listening pauses for the answer and comes back after it is read.
+          want.current = false;
+          void send();
+        } else if (said.kind === "stop") stop();
+        else if (said.kind === "close") {
+          stop();
+          onClose();
+        }
+      },
+      onEnd: () => {
+        current.current = null;
+        setHeard("");
+        if (want.current) listen();
+        else setEar("off");
+      },
+      onError: (message, code) => {
+        // Silence just means listen again; anything else stops and says why.
+        if (code === "no-speech") return;
+        want.current = false;
+        setLine(code === "network" ? `${message} Use offline voice, if offered, to listen without one.` : message);
+      }
+    });
+    if (!l) {
+      want.current = false;
+      setEar("off");
+      setLine("This browser can't listen. Type instead.");
+      return;
+    }
+    current.current = l;
+  }, [local, onClose, send, setText, stop]);
+
+  const talk = () => {
+    if (ear !== "off") return stop();
+    stopSpeaking();
+    setLine("");
+    want.current = true;
+    listen();
+  };
+
+  // A reply to what was sent: shown, read aloud when chosen, then the conversation goes on.
+  useEffect(() => {
+    if (!open || !reply || busy || !waitingReply.current || lastSpoken.current === reply) return;
+    lastSpoken.current = reply;
+    waitingReply.current = false;
+    if (!speakReplies || !speechAvailable()) return;
+    void speak(reply).then(() => {
+      if (!open) return;
+      want.current = true;
+      listen();
+    });
+  }, [reply, busy, open, speakReplies, listen]);
+
+  // Leaving stops the ear and the voice.
+  useEffect(() => {
+    if (open) return;
+    want.current = false;
+    current.current?.abort();
+    current.current = null;
+    stopSpeaking();
+    setEar("off");
+  }, [open]);
+
+  if (!open) return null;
+  const canTalk = recognitionAvailable();
+  const voiceNote =
+    local === "available"
+      ? "Listening on this device; works offline."
+      : local === "downloadable"
+        ? "Listening uses the browser's online service."
+        : local === "downloading"
+          ? "Downloading the offline voice…"
+          : "Listening uses this browser's own speech service.";
+
+  // A portal, so no clipped or transformed parent (the companion, a thread
+  // pane) can trap the full-screen layer inside its own box.
+  return createPortal(
+    <div className="zen-composer" role="dialog" aria-modal="true" aria-labelledby="zen-composer-to" onKeyDown={(e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        stop();
+        onClose();
+      } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void send();
+      }
+    }}>
+      <div className="zen-composer-inner stack">
+        <div className="row zen-composer-top">
+          <p className="t-label grow" id="zen-composer-to" style={{ margin: 0 }}>
+            To {to}
+          </p>
+          <button type="button" className="btn btn-quiet" onClick={() => { stop(); onClose(); }} aria-label="Close full screen (Esc)">
+            Close
+          </button>
+        </div>
+        <label className="sr-only" htmlFor="zen-composer-page">
+          Your message to {to}
+        </label>
+        <textarea
+          id="zen-composer-page"
+          ref={area}
+          className="zen-composer-page"
+          value={text}
+          placeholder={canTalk ? "Type, or press Talk and say it." : "Type your message."}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <p className="zen-composer-heard t-small" aria-live="polite" style={{ margin: 0 }}>
+          {ear === "off" ? "" : heard || "Listening…"}
+        </p>
+        {reply && (
+          <section className="zen-composer-reply" aria-label="Reply" aria-live="polite">
+            <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{reply}</p>
+          </section>
+        )}
+        <div className="row zen-composer-actions">
+          {canTalk && (
+            <button type="button" className="btn btn-large mic" data-state={ear === "off" ? "ready" : "listening"} aria-pressed={ear !== "off"} onClick={talk}>
+              {ear === "off" ? "Talk" : "Stop listening"}
+            </button>
+          )}
+          {speechAvailable() && (
+            <button type="button" className="btn btn-large btn-quiet" onClick={() => void speak(text || "There's nothing on the page yet.")} disabled={!text.trim()}>
+              Read it back
+            </button>
+          )}
+          <button type="button" className="btn btn-large btn-primary" onClick={() => void send()} disabled={!text.trim() || busy}>
+            {busy ? "Sending…" : "Send"}
+          </button>
+        </div>
+        <div className="row zen-composer-foot t-small">
+          {speechAvailable() && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={speakReplies}
+                onChange={(e) => {
+                  setSpeakReplies(e.target.checked);
+                  try {
+                    localStorage.setItem(SPEAK_KEY, e.target.checked ? "1" : "0");
+                  } catch {
+                    // Kept for this visit only.
+                  }
+                }}
+              />
+              Speak replies
+            </label>
+          )}
+          {canTalk && <span className="grow">{voiceNote}</span>}
+          {local === "downloadable" && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => {
+                setLocal("downloading");
+                void installLocalRecognition().then(async (ok) => setLocal(ok ? await localRecognition() : "downloadable"));
+              }}
+            >
+              Use offline voice
+            </button>
+          )}
+        </div>
+        {line && (
+          <p className="t-small" role="status" style={{ margin: 0 }}>
+            {line}
+          </p>
+        )}
+        <p className="t-small zen-composer-help" style={{ margin: 0 }}>
+          Say "send it", "read it back", "scratch that", "new line", "stop" or "close". Cmd or Ctrl + Enter sends.
+        </p>
+      </div>
+    </div>,
+    document.body,
+  );
+}
