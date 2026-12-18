@@ -830,7 +830,7 @@ export interface TidyPurgeResult {
  * the same commit; what cannot come back is its gitignored files. Everything
  * here was already proven landed and clean before it was quarantined.
  */
-export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: number; now?: Date; shouldStop?: () => boolean }): TidyPurgeResult {
   const lock = quarantineLockPath(gitCommonDir(repoRoot));
   if (!takePidLock(lock)) {
     return { worktreesPurged: [], failed: [{ path: repoRoot, error: "Another purge or undo is running in this repository; nothing was purged." }], olderThanDays: Math.max(0, input.olderThanDays) };
@@ -847,7 +847,7 @@ function quarantineLockPath(commonDir: string): string {
   return path.join(commonDir, "arcadia-tidy", "quarantine.lock");
 }
 
-function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: number; now?: Date; shouldStop?: () => boolean }): TidyPurgeResult {
   const olderThanDays = Math.max(0, input.olderThanDays);
   const cutoff = (input.now ?? new Date()).getTime() - olderThanDays * 24 * 60 * 60_000;
   const commonDir = gitCommonDir(repoRoot);
@@ -863,6 +863,8 @@ function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: num
     const runRoot = quarantineRunRoot(commonDir, manifest.run);
     for (const entry of manifest.worktrees) {
       if (entry.purgedAt) continue;
+      // A stopped run starts no further worktree; what it left is the next purge's.
+      if (input.shouldStop?.()) break;
       // Never anything outside this run's own quarantine folder.
       if (path.dirname(path.resolve(entry.quarantineDir)) !== path.resolve(runRoot)) {
         result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is not inside its run's folder; left alone." });
@@ -946,7 +948,7 @@ export interface TidySlimResult {
  * whole retention. A retired worktree was clean (its work proven landed), so what is left after this is
  * its code and gitignored local files; `tidy undo` restores it, and a `pnpm install` brings dependencies back.
  */
-export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {}): TidySlimResult {
+export function slimTidyQuarantine(repoRoot: string, input: { now?: Date; shouldStop?: () => boolean } = {}): TidySlimResult {
   const commonDir = gitCommonDir(repoRoot);
   const lock = quarantineLockPath(commonDir);
   const result: TidySlimResult = { worktreesSlimmed: [], failed: [] };
@@ -959,6 +961,7 @@ export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {})
       let changed = false;
       for (const entry of manifest.worktrees) {
         if (entry.purgedAt || entry.slimmedAt || !entry.treeMoved) continue;
+        if (input.shouldStop?.()) break;
         const tree = path.join(entry.quarantineDir, "worktree");
         if (!existsSync(tree)) continue;
         try {
