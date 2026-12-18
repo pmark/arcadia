@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
-import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
-import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY, parseWorkerOutcome } from "../src/loop/workers.js";
+import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "../src/loop/types.js";
+import type { PlaceLink, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
 const children: ChildProcessWithoutNullStreams[] = [];
@@ -238,10 +239,9 @@ describe("the loop and a worker's questions", () => {
     expect(card.title).toBe("Ellis wants to run wrangler");
     expect(card.body).toContain("```\nwrangler deploy\n```");
     // Going live is always asked: the card offers no run-wide yes.
-    expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
-    // The card carries the ask in everyday words; they change no option and preselect nothing.
-    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Not yet", optionId: "deny" } });
-    expect(card.recommended).toBeNull();
+    expect(card.options.map((option) => option.label)).toEqual(["Approve", "Reject", "Defer"]);
+    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Defer", optionId: "defer" } });
+    expect(card.recommended).toBe("defer");
     expect(readAsks(asks)[0].cardId).toBe(card.id);
 
     // A second poll doesn't raise it again.
@@ -264,8 +264,69 @@ describe("the loop and a worker's questions", () => {
     const closed = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_b");
     expect(closed?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(api.listCards().find((item) => item.id === card.id)?.deployment?.result).toMatchObject({
+      state: "finished", live: "unknown", verification: "unknown"
+    });
     // Permission answers never reach a later brief as standing permission.
     expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  const reportedUrl = "https://number-trek.example/";
+  const configuredUrl = "https://number-trek.example/game";
+  it.each([
+    { name: "verified URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, expected: reportedUrl },
+    { name: "configured URL", optionId: "allow", verification: "yes", url: configuredUrl, probed: configuredUrl, configured: configuredUrl, expected: configuredUrl },
+    { name: "different configured URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, configured: configuredUrl, linkStatus: "mismatch" },
+    { name: "address saved as a tool", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, savedAsTool: true, expected: reportedUrl },
+    { name: "failed check", optionId: "allow", verification: "no", url: reportedUrl, probed: reportedUrl },
+    { name: "different URL checked", optionId: "allow", verification: "yes", url: reportedUrl, probed: "https://another.example/" },
+    { name: "unsafe URL", optionId: "allow", verification: "yes", url: "https://localhost/", probed: "https://localhost/" },
+    { name: "rejected", optionId: "deny", verification: "yes", url: reportedUrl, probed: reportedUrl },
+    { name: "deferred", optionId: "defer", verification: "yes", url: reportedUrl, probed: reportedUrl }
+  ])("resolves a Number Trek release request with $name", async ({ optionId, verification, url, probed, configured, savedAsTool, expected, linkStatus }) => {
+    const api = new LoopApi(tempDir());
+    const asks = tempDir();
+    api.registerProject({ slug: "number-trek", title: "Number Trek", repoPath: tempDir() });
+    const preview = { kind: "preview" as const, name: "QA preview", url: "https://preview.example/" };
+    const links: PlaceLink[] = configured ? [preview, { kind: "live" as const, name: "Operator’s live site", url: configured }] : [preview];
+    if (savedAsTool) links.push({ kind: "tool", name: "Existing operator link", url: reportedUrl });
+    api.updateSettings("number-trek", { links });
+    const { task } = api.addQuickTask("number-trek", "Ship the Number Trek map cues");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("number-trek", task.id, deps);
+    ask(asks, "deploy", "wrangler deploy --env production");
+    await api.pollWorkers(deps);
+    const cardId = api.listCards().find((card) => card.deployment)!.id;
+    const release = () => api.listCards().find((card) => card.id === cardId)?.deployment?.result;
+    expect(release()?.liveUrl).toBeUndefined();
+    api.answerCard(cardId, { optionId });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks)[0].answer?.behavior).toBe(optionId === "allow" ? "allow" : "deny");
+    if (optionId === "defer") {
+      ask(asks, "another", "wrangler deploy --env production");
+      await api.pollWorkers(deps);
+      expect(readAsks(asks).find((row) => row.id === "another")?.answer?.behavior).toBe("deny");
+      expect(api.listCards().filter((card) => card.deployment)).toHaveLength(1);
+    }
+    launcher.result = parseWorkerOutcome(JSON.stringify({
+      kind: "done", summary: "Release finished",
+      report: { liveUrl: url, checks: [
+        { criterion: RELEASE_LIVE_CHECK, met: "yes", evidence: "Provider reports production version v12." },
+        { criterion: RELEASE_VERIFY_CHECK, met: verification, evidence: `Smoke check for ${probed} returned ${verification === "yes" ? "HTTP 200" : "HTTP 503"}.` }
+      ] }
+    }));
+    await api.pollWorkers(deps);
+    expect(release()).toMatchObject(optionId === "allow"
+      ? { state: "finished", live: "yes", verification: verification === "yes" ? "passed" : "failed", source: "worker" }
+      : optionId === "deny" ? { state: "rejected", live: "no" } : { state: "deferred", live: "no" });
+    expect(release()?.liveUrl).toBe(expected);
+    if (linkStatus) expect(release()?.liveUrlStatus).toBe(linkStatus);
+    const finalLinks = api.getProject("number-trek").settings.links!;
+    expect(finalLinks[0]).toEqual(preview);
+    const expectedSetting = configured ?? (savedAsTool ? undefined : expected);
+    expect(finalLinks.filter((link) => link.kind === "live").map((link) => link.url)).toEqual(expectedSetting ? [expectedSetting] : []);
+    if (configured || savedAsTool) expect(finalLinks).toEqual(links);
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {
@@ -417,7 +478,7 @@ describe("the loop and a worker's questions", () => {
     const first = cards.find((card) => card.questionKey === "permit:w1:a2");
     expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "always", "deny"]);
     expect(first?.options[1].consequence).toContain("tail -n <files or words in its copy>");
-    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny", "defer"]);
 
     api.answerCard(first!.id, { optionId: "standing" });
     await api.pollWorkers(deps);

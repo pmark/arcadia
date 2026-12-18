@@ -103,6 +103,7 @@ export interface TaskAttempt {
     phase: "waiting" | "executing" | "checking-app";
     checkingSince?: string;
     output: string[];
+    verification?: { required: ("broker" | "services" | "app")[]; passed: ("broker" | "services" | "app")[] };
   };
   id: string;
   persona: PersonaId;
@@ -178,6 +179,8 @@ export interface CriterionCheck {
  */
 export interface WorkReport {
   checks?: CriterionCheck[];
+  /** Canonical production site the worker checked after deploying this attempt. */
+  liveUrl?: string;
   /** Doubts about finished work: "done, but…" (PAUL's DONE_WITH_CONCERNS). */
   concerns?: string[];
   /** What it did differently from the step as written, and why. */
@@ -383,7 +386,7 @@ export interface PlaceLink {
   /** Its stable environment, when known. */
   env?: PlaceEnv;
   /**
-   * Set only on a link Detect services wrote. An operator's edit replaces the
+   * Set on links saved from service detection or deployment. An operator's edit replaces the
    * link without it, so a later detection leaves that edit alone.
    */
   detected?: PlaceDetected;
@@ -606,6 +609,25 @@ export interface CardIcon {
   alt: string;
 }
 
+export const RELEASE_LIVE_CHECK = "The release is live, with the version or deployment ID recorded.";
+export const RELEASE_VERIFY_CHECK = "A post-deploy check of the live target passed for that exact release.";
+
+export interface DeploymentApproval {
+  attemptId: string;
+  changes: { title: string; prs: string[] }[];
+  checks: { title: string; status: "passed" | "failed" | "pending" | "unknown"; evidence?: string }[];
+  delivered?: boolean;
+  result?: {
+    state: "waiting" | "approved" | "deploying" | "verifying" | "finished" | "rejected" | "deferred" | "closed";
+    live: "yes" | "no" | "unknown";
+    verification: "passed" | "failed" | "unknown";
+    source?: "host" | "worker";
+    liveUrl?: string;
+    liveUrlStatus?: "missing" | "mismatch" | "unconfirmed";
+    detail?: string;
+  };
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -624,6 +646,8 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /** The release this approval covers, with current status projected from the exact attempt. */
+  deployment?: DeploymentApproval;
   /**
    * The ask in everyday words (plain.ts): one sentence, four facts, a tier and
    * a safe pick. Words only: it changes no option and allows nothing. Absent on

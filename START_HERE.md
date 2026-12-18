@@ -86,7 +86,9 @@ For testing Arcadia as different kinds of people, read [behavioral testing with 
 
 ## The Focus Board: launch work from one screen
 
-For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Allow once**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
+For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Approve**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
+
+Open **More → Voice menu** on a phone or **Lab → Voice menu** on a desk to review a pending deployment. The deployment card lists the changes, the available check receipts, and the exact request. Choose **Approve**, **Reject**, or **Defer** on the card. Defer sets the current request aside until you start a fresh approval. The card updates as the deploy runs and shows the live and verification results as evidence comes in. For a worker’s deployment, the card identifies evidence reported by the worker. **Open live site** uses the Project’s Live link. When it’s missing, a successful approved deployment can save the production URL that its worker checked.
 
 Expand **Active work** at the top of Focus to see running tasks and tasks with pending pull requests grouped by project, including work started in conversation. Select a title to open the task or a pull request to see its checks. On each project page the same list starts open, with worker progress when available; while a request waits for you there it starts folded instead (its counts stay, and "Folded: N requests wait for you below" says why), and it stays as you leave it once you open or close it yourself.
 

@@ -7,7 +7,7 @@
 import { newId } from "./model.js";
 import type { CardsFile } from "./store.js";
 import type { PlainAsk } from "./plain.js";
-import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard, FixIt } from "./types.js";
+import type { CardAnswer, CardBatch, CardKind, CardOption, DecisionCard, DeploymentApproval, FixIt } from "./types.js";
 
 export function questionScope(project: string, questionKey: string): string {
   return `${project}:${questionKey.trim().toLowerCase()}`;
@@ -43,6 +43,7 @@ export interface RaiseCardInput {
   plain?: PlainAsk;
   /** Only on a fix-it card (fixIt.ts raises them). */
   fixIt?: FixIt;
+  deployment?: DeploymentApproval;
 }
 
 export type RaiseResult =
@@ -74,6 +75,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
+    ...(input.deployment ? { deployment: input.deployment } : {}),
     createdAt: now.toISOString(),
     batchId: null,
     answer: null

@@ -91,7 +91,7 @@ export async function headChecks(repo: string, sha: string): Promise<BoardPrStat
  * merge time, mergeability and the head commit's checks, through the gh CLI.
  * Read-only. Never throws: trouble comes back as state "unknown" with why.
  */
-export const githubPrReader: PrReader = async (url) => {
+export const githubPrReader: PrReader = async (url, options) => {
   const parsed = parsePrUrl(url);
   if (!parsed) return unknownPr(url, null, "not a GitHub pull request URL");
   const base = `repos/${parsed.repo}`;
@@ -119,10 +119,10 @@ export const githubPrReader: PrReader = async (url) => {
     };
     if (state === "open" || state === "draft") {
       out.mergeable = pr.mergeable_state === "dirty" || pr.mergeable === false ? "conflicts" : pr.mergeable === true ? "clean" : "unknown";
+    }
+    if (state === "open" || state === "draft" || (state === "merged" && options?.includeMergedChecks)) {
       const sha = pr.head?.sha;
-      if (sha && /^[0-9a-f]{7,64}$/i.test(sha)) {
-        out.checks = await headChecks(parsed.repo, sha);
-      }
+      if (sha && /^[0-9a-f]{7,64}$/i.test(sha)) out.checks = await headChecks(parsed.repo, sha);
     } else {
       out.checks = "none";
     }

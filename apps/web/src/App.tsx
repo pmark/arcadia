@@ -404,6 +404,9 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
             </span>
             <span className="grow">Pair with a big screen</span>
           </a>
+          <a className="btn btn-quiet menu-item" href={href({ name: "voice-menu" })} onClick={() => close(false)}>
+            <span className="grow">Voice menu</span>
+          </a>
           {/* Experiments under one heading; each is shown exactly when it was before (labs or not). */}
           <div className="menu-group" role="group" aria-labelledby={`${id}-lab`}>
             <p id={`${id}-lab`} className="t-label menu-group-title">

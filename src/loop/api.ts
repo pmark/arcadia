@@ -6,6 +6,7 @@ import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
+import { deploymentCard } from "./deploymentApproval.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -290,7 +291,13 @@ export class LoopApi {
     if (query.project) cards = cards.filter((card) => card.project === query.project);
     if (query.open) cards = cards.filter(isOpen);
     cards = [...cards].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return query.limit ? cards.slice(0, query.limit) : cards;
+    if (query.limit) cards = cards.slice(0, query.limit);
+    const projects = new Map<string, LoopProject | null>();
+    return cards.map((card) => {
+      if (!card.deployment && !card.questionKey.startsWith("host-deploy:")) return card;
+      if (!projects.has(card.project)) projects.set(card.project, this.store.readProject(card.project));
+      return deploymentCard(card, projects.get(card.project) ?? null);
+    });
   }
 
   listBatches(limit = 20): CardBatch[] {
@@ -675,7 +682,17 @@ export class LoopApi {
    */
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
     const at = this.clock();
-    let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    let card = this.store.updateCards((file) => {
+      // Releases prepared by an earlier version have no Defer option stored.
+      // Derive it only for the card linked by the host's own release attempt.
+      if (input.optionId === "defer") {
+        const existing = file.cards.find((item) => item.id === cardId);
+        if (existing && !existing.deployment && existing.questionKey.startsWith("host-deploy:")) {
+          existing.options = deploymentCard(existing, this.store.readProject(existing.project)).options;
+        }
+      }
+      return answerCardInFile(file, cardId, input, at);
+    });
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {
       const answered = card;
@@ -1289,7 +1306,11 @@ export class LoopApi {
     const taskOf = (step: BoardStep) => (step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined);
     const first = readBoard(this.store.stateDir);
     if (!first) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
-    const read = await readPrs(first.steps.flatMap((step) => trackedPrs(step, taskOf(step))), reader);
+    const releaseSources = new Set(first.steps.filter((step) => !step.doneAt).flatMap((step) =>
+      step.deploys?.flatMap((change) => change.prs) ?? []
+    ));
+    const urls = first.steps.flatMap((step) => trackedPrs(step, taskOf(step))).concat([...releaseSources]);
+    const read = await readPrs(urls, (url) => releaseSources.has(url) ? reader(url, { includeMergedChecks: true }) : reader(url));
     // Read the board again after the slow part, so a press made meanwhile (a tick, a launch, an import) isn't lost.
     const board = readBoard(this.store.stateDir);
     if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");

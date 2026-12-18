@@ -307,6 +307,7 @@ export function alwaysScope(tool: string, input: Record<string, unknown>): strin
 /** The answer a card's option gives the worker. */
 export function answerForOption(optionId: string | null, note: string | null): PermitAnswer {
   if (optionId === "allow" || optionId === "always" || optionId === "standing") return { behavior: "allow", ...(optionId === "always" ? { always: true } : {}), by: "operator" };
+  if (optionId === "defer") return { behavior: "deny", message: "The operator deferred this deployment. Do not retry it during this attempt. A later release needs fresh approval.", by: "operator" };
   if (optionId === "deny-long") return { behavior: "deny", message: "The request was too long for the operator to review on a card. Don't retry it; find a shorter way, or finish without it.", by: "operator" };
   const message = note
     ? `The operator said no: ${note}`
