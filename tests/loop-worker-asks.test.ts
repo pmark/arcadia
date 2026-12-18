@@ -395,6 +395,47 @@ describe("the loop and a worker's questions", () => {
     expect(why("rerun")).toMatch(/changes something on GitHub/);
   });
 
+  it("Always allow saves a rule that answers this request, open cards like it, and later ones in any project", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks, tempDir());
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    // Asked twice, so the first-time turn-down doesn't answer it.
+    ask(asks, "a1", "tail -n docs/a.md");
+    ask(asks, "b1", "tail -n docs/b.md docs/c.md");
+    await api.pollWorkers(deps);
+    ask(asks, "a2", "tail -n docs/a.md");
+    ask(asks, "b2", "tail -n docs/b.md docs/c.md");
+    ask(asks, "danger", "wrangler deploy");
+    await api.pollWorkers(deps);
+    const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you" && item.answer === null);
+    const first = cards.find((card) => card.questionKey === "permit:w1:a2");
+    expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "always", "deny"]);
+    expect(first?.options[1].consequence).toContain("tail -n <files or words in its copy>");
+    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+
+    api.answerCard(first!.id, { optionId: "standing" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "a2")?.answer).toMatchObject({ behavior: "allow", by: "operator" });
+    // The other open card of the same shape closes, allowed, without the operator.
+    const other = api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:b2");
+    expect(other?.answer).toMatchObject({ optionId: "standing", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "b2")?.answer).toMatchObject({ behavior: "allow", by: "auto" });
+    expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
+    // Later requests of that shape get no card at all, with auto mode off too.
+    api.updateSettings("ppn", { autoMode: false });
+    ask(asks, "later", "tail -n src/x.ts");
+    ask(asks, "outside", "tail -n /etc/passwd");
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
+    expect(readAsks(asks).find((item) => item.id === "outside")?.answer).toBeNull();
+  });
+
   it("auto mode is on unless the project or the host turns it off", () => {
     expect(workerAutoMode(undefined, {})).toBe(true);
     expect(workerAutoMode({ autoMode: true }, {})).toBe(true);

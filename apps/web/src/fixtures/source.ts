@@ -13,6 +13,7 @@ import type { DevLauncherInfo } from "../contract/devServices.ts";
 import { isHandLaunched, lastFinished, nextStep, planCounts, planQueue, startRefusal } from "../design/plans.ts";
 import {
   OperatorError,
+  type StandingAllow,
   PLAN_DRAFT_LIMITS,
   artifactFiles,
   artifactPath,
@@ -145,6 +146,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   const board = fixtureBoard();
   // The operator's thread marks, as the host keeps them in threads.jsonl: one ledger every client of this source shares.
   const threadEvents: ThreadEvent[] = [];
+  const standing: StandingAllow[] = [{ id: "allow_fixture1", label: "wc -c <files or words in its copy>", createdAt: "2026-12-18T17:40:00Z", project: "arcadia" }];
 
   /** The fixture's stand-in for a worker: running until FIXTURE_WORK_MS has passed, then done with a PR. */
   function settleWorkers(): void {
@@ -702,6 +704,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const p = get(slug);
       p.settings.paused = paused;
       return wait(p.settings);
+    },
+    standingAllows: () => wait(standing.map((rule) => ({ ...rule }))),
+    removeStandingAllow: (id) => {
+      const at = standing.findIndex((rule) => rule.id === id);
+      if (at === -1) return Promise.reject(new OperatorError("not_found", "That rule is already gone."));
+      standing.splice(at, 1);
+      return wait({ removed: id });
     },
     setAutoMode: (slug, on) => {
       const p = get(slug);

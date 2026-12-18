@@ -22,6 +22,7 @@ import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
+import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShape } from "./standing.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, PERSONAS } from "./personas.js";
@@ -299,6 +300,13 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
           repo: projectRepo(deps, slug)
         }, options));
+        // A rule the operator saved with "Always allow requests like this" answers it, in any Project, auto mode or not,
+        // unless the request now reads as always-ask or its card would offer no allow.
+        const standing = plain && plain.tier !== "always-ask" && options.some((option) => option.id === "allow") ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId)) : null;
+        if (standing) {
+          writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
+          continue;
+        }
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
         const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
@@ -317,7 +325,12 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         if (plain && !auto) plain.why = "Auto mode is off for this project, so everything outside the builder's allow list asks you.";
         // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
         // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
-        const offered = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
+        const narrowed = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
+        // "Always allow requests like this": only for reads, shown with exactly what it will cover.
+        const shape = options.some((option) => option.id === "allow") ? standingShape(ask.tool, ask.input, plain, standingContext(deps, slug, workerId)) : null;
+        const offered = shape
+          ? [...narrowed.slice(0, 1), { id: STANDING_OPTION, label: "Always allow requests like this", consequence: `Every worker, in every project, may do this from now on without asking: ${shape.label}. Remove the rule in Settings or with "arcadia loop allows remove".` }, ...narrowed.slice(1)]
+          : narrowed;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,
@@ -337,6 +350,17 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       const card = deps.store.readCards().cards.find((item) => item.id === ask.cardId);
       if (!card) continue;
       if (ask.answer === null) {
+        // A rule saved since this card went up answers it too: the card closes and says so.
+        const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
+        if (standing) {
+          writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
+          closeAskCardAllowed(deps.store, card.id, `Allowed by your rule "${standing.label}".`, at);
+          continue;
+        }
+        if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
+          const shape = standingShape(ask.tool, ask.input, card.plain ?? undefined, standingContext(deps, slug, workerId));
+          if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
+        }
         if (card.answer) {
           const answer = card.answer.by === "arcadia"
             ? { behavior: "deny" as const, message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" as const }
@@ -437,6 +461,19 @@ function noteOnCard(store: LoopStore, cardId: string, note: string): void {
   store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
     if (card?.answer && !card.answer.note?.includes(note)) card.answer.note = [card.answer.note, note].filter(Boolean).join(" ");
+  });
+}
+
+/** What a standing rule is checked against: the Project's repository and the worker's own copy. */
+function standingContext(deps: TickDeps, slug: string, workerId: string) {
+  return { repo: projectRepo(deps, slug), workspace: worktreeFor(deps, workerId), shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId) === true };
+}
+
+/** Closes a card whose request a standing rule allowed. */
+function closeAskCardAllowed(store: LoopStore, cardId: string, note: string, at: Date): void {
+  store.updateCards((file) => {
+    const card = file.cards.find((item) => item.id === cardId);
+    if (card && !card.answer) card.answer = { optionId: STANDING_OPTION, note, answeredAt: at.toISOString(), by: "arcadia" };
   });
 }
 

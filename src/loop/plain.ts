@@ -49,10 +49,10 @@ export function neverAutoApproved(tier: PlainTier): boolean {
 
 export const UNKNOWN_SENTENCE = "The builder wants to do something technical I can't explain simply.";
 
-const LOOK_SENTENCE = "The builder wants to look through its files";
-const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
+export const LOOK_SENTENCE = "The builder wants to look through its files";
+export const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
 /** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
-const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+export const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
 /**
  * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
  * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
@@ -66,7 +66,7 @@ const DANGER_WORDS = new Set([
   "sudo", "su", "chmod", "chown", "launchctl", "crontab", "osascript", "arcadia", "claude", "codex", "opencode"
 ]);
 /** Whether a command Arcadia can't read holds a word that may be dangerous: a whole word, or the last name in a path. */
-function soundsDangerous(command: string): boolean {
+export function soundsDangerous(command: string): boolean {
   // Asking where a program is doesn't run it.
   const asked = command.replace(/(^|[;&|]\s*)(command -v|which|type)((?: +[A-Za-z0-9][\w.-]*)+)/g, "$1");
   // A quoted pattern right after rg or grep is only searched for. Any other quoted text may be run, sent or opened, so it is read.
@@ -1890,7 +1890,7 @@ const TOOL_TEMPLATES: Record<string, Template> = {
 };
 
 /** A plain word that stays inside its own copy wherever it is read: relative, never climbing, never home, a variable, a URL, Git's own files or a secret. */
-function insideWord(word: string): boolean {
+export function insideWord(word: string): boolean {
   // Globs ("*", "?", "[") could match a secret file, and "rev:path" (git show HEAD:.env) reads one from history.
   if (word === "" || word.length > 200 || /^[/~$-]/.test(word) || /[$`\\*?[:]/.test(word)) return false;
   if (word.split("/").some((part) => part === ".." || part.toLowerCase() === ".git" || /^\.[*?[]/.test(part))) return false;

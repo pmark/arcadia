@@ -135,6 +135,9 @@ export interface LoopApiLike {
   reviseBoardStep?(code: string, input: StepRevisionInput & { by: string }): unknown;
   /** A card picture's file (src/loop/artifacts.ts). Optional, so an older loop still serves the rest. */
   cardArtifactFile?(cardId: string, name: string): { path: string; type: string } | null;
+  /** The operator's standing allow rules (src/loop/standing.ts). Optional, so an older loop still serves the rest. */
+  standingAllows?(): { id: string; label: string; createdAt: string; from?: { project?: string | null } }[];
+  removeStandingAllow?(id: string): boolean;
   /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
@@ -672,6 +675,17 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         api.setTheme(slug, input);
         // Read back as every room reads it, so the answer is what the rooms will show.
         return brandFor(api.getProject(slug));
+      }),
+    standingAllows: () =>
+      Promise.resolve().then(() => {
+        if (!api.standingAllows) throw new OperatorError("unavailable", "This host's loop can't keep standing allow rules yet; update the Arcadia checkout.");
+        return guard(() => api.standingAllows!()).map(({ id, label, createdAt, from }) => ({ id, label, createdAt, project: from?.project ?? null }));
+      }),
+    removeStandingAllow: (id) =>
+      Promise.resolve().then(() => {
+        if (!api.removeStandingAllow) throw new OperatorError("unavailable", "This host's loop can't keep standing allow rules yet; update the Arcadia checkout.");
+        if (!guard(() => api.removeStandingAllow!(id))) throw new OperatorError("not_found", "That rule is already gone.");
+        return { removed: id };
       }),
     // The portfolio's Settings: Autopilot keeps its own switch, so its copy here is left out.
     portfolioSettings: () =>
