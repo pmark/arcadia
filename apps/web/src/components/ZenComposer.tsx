@@ -116,8 +116,10 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     lastPhrase.current = null;
     const why = await onSend(words);
     // A send that didn't go says why here, not behind the layer, and isn't waiting for a reply.
+    // Cleared first, so the same reason twice is announced twice.
     if (why) waitingReply.current = false;
-    setLine(why || "");
+    setLine("");
+    if (why) setTimeout(() => setLine(why), 0);
   }, [busy, onSend]);
 
   const listen = useCallback(() => {
