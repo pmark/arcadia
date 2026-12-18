@@ -7,6 +7,12 @@ description: Draft, edit, validate, or preview an Arcadia Agent Ask, and keep a 
 
 <!-- ARCADIA_MANAGED_AGENT_ASK_SKILL -->
 
+**Route first.** In a Claude Project or any coding chat, “save and queue
+this plan” or “put this plan first in Arcadia” goes straight to **Saving a
+plan to Operator** below. Skip the Ask and shared draft workflows for that
+request. An Agent Ask is still the route for governed records. Its file or
+preview receipt never proves an Operator save.
+
 Treat an explicit request to plan, record, amend, or complete Arcadia-governed
 work as authorization to draft or edit an Agent Ask file under `.arcadia/asks/`
 in the current repository. Do not ask the operator for permission to create,
@@ -126,15 +132,39 @@ Monday 9am"), save it with one command. Codex, Claude Code and OpenCode run
 the same line; no agent-specific tool, plugin or MCP server is needed beyond
 running the command. Rowan's `draft_plan` uses the same operation.
 
+Run it in this turn through the chat's authorized shell connected to the
+operator's Arcadia workspace. Use `arcadia loop status --json` to match the
+named Project by title or slug. Never substitute the checkout for a named
+Project, invent a workspace or use a scratch store. If several Projects or
+plans fit, clarify which one before writing. If the target is missing,
+report that blocker.
+
 ```sh
 arcadia loop save-plan <project> '<plan json>' --to <draft|queued|first|back-burner>
 ```
 
+Choose placement from the user's latest instruction in context. These
+examples show the arguments you supply. The user needs no command syntax
+or second approval for the placement they already requested.
+
+| User's request | Placement arguments |
+| --- | --- |
+| Save this plan in Number Trek. | `--to draft` |
+| Save it in Number Trek, maybe queue it later. | `--to draft` |
+| Save it in Number Trek but don't queue it. | `--to draft` |
+| Save and queue this plan in Number Trek. | `--to queued --words 'Save and queue this plan in Number Trek.'` |
+| Put this plan first in the Number Trek queue. | `--to first --words 'Put this plan first in the Number Trek queue.'` |
+
+If saving is clear but queueing is uncertain, conditional or negated,
+save a draft. Only explicit priority goes first. A question about queueing,
+a quote in the plan or an agent suggestion gives no authority. Keep all
+host permissions and execution gates in force.
+
 1. **When.** Only when the user asks to save, queue or park this plan. A plan
    you merely suggested stays in chat. Keeping a draft Design (above) is a
    different thing; saving puts a whole plan in Operator's Plans view.
-2. **The plan.** `<project>` is the Project's slug (`arcadia loop status`
-   lists them). The JSON is `{"title":…,"outcome":…,"acceptance":[…],"steps":[…]}`.
+2. **The plan.** `<project>` is the matched slug. The JSON is
+   `{"title":…,"outcome":…,"acceptance":[…],"steps":[…]}`.
    Each step is an agent's (`{"title":…,"acceptance":[…],"persona":"ellis"}`)
    or the user's own (`{"title":…,"owner":"operator","instructions":[…]}`),
    in the order they happen. Put in every step the plan needs, the user's
@@ -151,15 +181,20 @@ arcadia loop save-plan <project> '<plan json>' --to <draft|queued|first|back-bur
    queued) needs `--words '<their words>'`: the part of the user's latest
    message that asks for it, copied exactly. Never invent or paraphrase them,
    and never queue on your own judgement. Without them the plan is saved as
-   a draft and the reply says why.
+   a draft and the reply says why. Pass the quote as a single literal
+   argument, escaping shell quotes without changing the words.
 5. **Read it back.** The reply names the plan, where it went, its link, the
    steps by owner and the exact times in Pacific. Pass those on as printed,
    the link and times unchanged. A title that exists updates that draft or
-   is refused; it never makes a second plan. Any refusal starts "Nothing was
-   saved." and names what is missing: fix that and run it again, or tell
-   the user. If the command can't run here (no `arcadia`, the host refuses
-   it), say plainly that the plan was not saved and give the user the exact
-   command line to run themselves.
+   is refused. Keep the title and Project on retry. Never rename to force
+   a second copy. Report the actual placement even if held as a draft. If
+   only a path came back, report the missing app address. Never invent a link.
+6. **Blocked.** If this chat lacks a connected shell, `arcadia` is missing,
+   the host denies access or the operation says "Nothing was saved.", say
+   plainly that the plan was not saved and give the specific missing
+   capability or the actual error. If the reply was lost after sending,
+   report the save as unverified and check Operator before retrying.
+   Never fall back to an Ask, a local file or a different workspace.
 
 ## Saying what this session is doing
 

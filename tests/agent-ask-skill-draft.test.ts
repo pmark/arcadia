@@ -87,9 +87,13 @@ function skillCommand(prefix: string, fill: Record<string, string>): string[] {
     if (!filled.includes(placeholder)) throw new Error(`"${line}" has no ${placeholder}`);
     filled = filled.replace(placeholder, value);
   }
+  return skillTokens(filled).slice(1);
+}
+
+function skillTokens(filled: string): string[] {
   const tokens = filled.match(/'[^']*'|\S+/g) ?? [];
   expect(tokens.join(" ")).not.toMatch(/<[^>]+>/);
-  return tokens.map((t) => (t.startsWith("'") ? t.slice(1, -1) : t)).slice(1);
+  return tokens.map((t) => (t.startsWith("'") ? t.slice(1, -1) : t));
 }
 
 const show = (cwd: string, stateDir: string) => cli([...skillCommand("arcadia loop draft show --json", {}), "--state", stateDir], cwd);
@@ -252,6 +256,83 @@ describe("the skill's commands behave the same for every coding agent", () => {
     ]);
     const exportPlan = project.plans[0];
     expect(project.tasks.filter((t) => t.planId === exportPlan.id).map((t) => t.owner ?? "agent")).toEqual(["agent", "operator"]);
+  });
+
+  it("routes Claude Project requests from the checkout even without a personal skill install", () => {
+    expect(readFileSync(path.join(repo, "CLAUDE.md"), "utf8")).toContain("@AGENTS.md");
+    const rules = readFileSync(path.join(repo, "AGENTS.md"), "utf8").replace(/\s+/g, " ");
+    expect(rules).toMatch(/Claude Project .*Saving a plan to Operator.*src\/agentSetup\/arcadia-agent-ask\.SKILL\.md/);
+    expect(skill.split("## Workflow")[0].replace(/\s+/g, " ")).toContain("preview receipt never proves an Operator save");
+    const saving = skill.split("## Saving a plan to Operator")[1].split("## ")[0].replace(/\s+/g, " ");
+    expect(saving).toContain("no command syntax or second approval");
+    expect(saving).toContain("specific missing capability or the actual error");
+    expect(saving).toContain("report the save as unverified");
+    expect(saving).toContain("Never fall back to an Ask");
+  });
+
+  it("runs the skill's plain-language examples against the named project and returns only real receipts", async () => {
+    const { stateDir, stranger } = setUp();
+    const api = new LoopApi(stateDir);
+    api.registerProject({ slug: "other", title: "Other", repoPath: stranger });
+    api.store.writeConfig({ ...api.store.readConfig(), appUrl: "https://operator.example" });
+    const status = await cli([...skillCommand("arcadia loop status --json", {}), "--state", stateDir], stranger);
+    const projects: { slug: string; title: string }[] = JSON.parse(status.out).projects;
+    const steps = [
+      { title: "Build", persona: "ellis", acceptance: ["PDF opens"] },
+      { title: "Check", owner: "operator", instructions: ["Open the PDF", "Check totals"] }
+    ];
+    // Exercise the actual placement arguments paired with each utterance in the skill.
+    const save = (request: string, title: string, state = stateDir, planSteps = steps) => {
+      const row = skill.split("\n").find((line) => line.startsWith(`| ${request} |`))!;
+      const placement = skillTokens(row.split("`")[1]);
+      const project = projects.find((p) => request.includes(p.title))!;
+      const args = skillCommand("arcadia loop save-plan", {
+        "<project>": project.slug,
+        "<plan json>": JSON.stringify({ title, outcome: "Export", acceptance: ["Opens"], steps: planSteps }),
+        "<draft|queued|first|back-burner>": placement[1]
+      });
+      expect(placement[0]).toBe("--to");
+      return cli([...args, ...placement.slice(2), "--state", state], stranger);
+    };
+    const draft = "Save this plan in Number Trek.";
+    const queue = "Save and queue this plan in Number Trek.";
+    const first = "Put this plan first in the Number Trek queue.";
+    for (const words of [draft, "Save it in Number Trek, maybe queue it later.", "Save it in Number Trek but don't queue it."]) {
+      expect((await save(words, "Export")).out).toContain("as a draft.");
+    }
+    const before = api.getProject("number-trek");
+    expect(before.plans).toHaveLength(1);
+    expect(before.plans[0].status).toBe("draft");
+    const invalid = await save(queue, "Export", stateDir, [steps[0], { ...steps[1], instructions: [] }]);
+    expect(invalid.err).toMatch(/Nothing was saved.*instruction/i);
+    expect(api.getProject("number-trek")).toEqual(before);
+
+    const queued = await save(queue, "Export");
+    expect(queued.out).toContain('Updated "Export" in Number Trek as queued.');
+    expect(queued.out).toContain(`Link: https://operator.example/#/p/number-trek/plan/${before.plans[0].id}`);
+    const duplicate = await save(queue, "Export");
+    expect(duplicate.code).toBe(1);
+    expect(duplicate.err).toMatch(/Nothing was saved.*already here/);
+    expect(duplicate.out).toBe("");
+    expect((await save(first, "Urgent")).out).toContain("as queued, first in line");
+    const project = api.getProject("number-trek");
+    expect(project.plans).toHaveLength(2);
+    const [top, next] = project.plans.sort((a, b) => a.priority - b.priority);
+    expect(top).toMatchObject({ title: "Urgent", status: "approved", operatorWords: { text: first } });
+    expect(next).toMatchObject({ title: "Export", status: "approved", operatorWords: { text: queue } });
+    expect(project.tasks.filter((t) => t.planId === top.id)).toMatchObject([
+      { title: "Build", persona: "ellis" },
+      { title: "Check", owner: "operator", instructions: [{ text: "Open the PDF" }, { text: "Check totals" }] }
+    ]);
+    expect(api.getProject("other").plans).toHaveLength(0);
+
+    const unavailable = path.join(stateDir, "unavailable");
+    writeFileSync(unavailable, "not a directory");
+    const blocked = await save(queue, "Lost", unavailable);
+    expect(blocked.code).toBe(1);
+    expect(blocked.err).toMatch(/ENOTDIR|EEXIST|not registered/i);
+    expect(blocked.out).toBe("");
+    expect(api.getProject("number-trek").plans).toHaveLength(2);
   });
 
   it("two agents on one draft: the later stale edit is kept beside the newer value, never lost", async () => {
