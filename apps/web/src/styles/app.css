@@ -2520,7 +2520,7 @@ main[data-labs] {
 }
 @media (max-width: 700px) {
   .companion-panel {
-    left: var(--corner-right);
+    left: max(var(--space-gap-group), env(safe-area-inset-left));
     width: auto;
   }
 }
@@ -6595,4 +6595,98 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 .zen-composer-help {
   color: var(--color-ink-muted);
+}
+
+/* ---------- "Catch me up": the recap, read aloud (CatchUpFab.tsx) ---------- */
+/* The bottom-left corner on every place, opposite the companion and the merge button. */
+.catchup {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  left: max(var(--space-gap-group), env(safe-area-inset-left));
+  bottom: calc(var(--corner-bottom) + (var(--corner-button) - var(--size-target-min) - var(--space-gap-related)) / 2);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  max-width: min(20rem, calc(100vw - 2 * var(--corner-right) - var(--corner-button) - var(--space-gap-group)));
+  pointer-events: none;
+}
+.catchup-fab {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  padding: 0 var(--space-inset-card) 0 var(--space-inset-control);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.catchup-fab:hover {
+  filter: brightness(var(--state-hover));
+}
+.catchup-fab:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 3px;
+}
+.catchup-fab[data-phase="playing"] {
+  border: 3px solid var(--color-line-focus);
+}
+.catchup-mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+}
+.catchup-spin {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid var(--color-line-strong);
+  border-top-color: var(--color-ink-primary);
+  animation: catchup-spin 1s linear infinite;
+}
+@keyframes catchup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.catchup-note {
+  pointer-events: auto;
+  margin: 0;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-secondary);
+  box-shadow: var(--elevation-overlay-shadow);
+  white-space: normal;
+}
+@media (prefers-reduced-motion: reduce) {
+  .catchup-spin {
+    animation: none;
+  }
+}
+@media print {
+  .catchup {
+    display: none;
+  }
+}
+/* A narrow screen with the merge button out too: just the mark, so the two pills never meet. */
+@media (max-width: 40rem) {
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="idle"] .catchup-words,
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="ready"] .catchup-words {
+    display: none;
+  }
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="idle"],
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="ready"] {
+    padding: 0;
+    width: calc(var(--size-target-min) + var(--space-gap-related));
+    justify-content: center;
+  }
 }

@@ -48,6 +48,8 @@ import { createDraftStreams, draftWhy, type DraftStreams } from "./draftStream.t
 
 import { ACTIVATIONS_PATH } from "../src/contract/governedActivation.ts";
 import type { GovernedActivations } from "./governedActivation.ts";
+import { MAX_SPEECH_CHARS, SPEECH_PATH } from "../src/contract/speech.ts";
+import type { LocalSpeech } from "./speech.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -90,6 +92,8 @@ export interface OperatorHandlerOptions {
   draftStreamIntervalMs?: number;
   /** The Project that is Arcadia itself (its Learned view also shows Arcadia's problems). */
   selfSlug?: string;
+  /** Arcadia's own voice (speech.ts). Absent, POST /speech answers that it is off and the app uses the device's voice. */
+  speech?: LocalSpeech;
 }
 
 /** One picture, base64 in JSON: about 4/3 of its bytes. */
@@ -195,6 +199,21 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (path === APP_UPDATE_PATH && (req.method === "GET" || req.method === "POST")) {
         if (!opts.appUpdate) return send(res, 200, APP_UPDATE_OFF);
         return send(res, 200, req.method === "POST" ? await opts.appUpdate.update() : await opts.appUpdate.view());
+      }
+      if (path === SPEECH_PATH) {
+        if (req.method !== "POST") return send(res, 405, { error: "invalid", message: "Use POST" });
+        if (!opts.speech) return send(res, 503, { error: "unavailable", message: "Arcadia's voice is off on this host" });
+        const body = (await readJson(req)) as Record<string, unknown> | null;
+        const text = typeof body?.text === "string" ? body.text : "";
+        if (!text.trim()) throw new OperatorError("invalid", "text is required");
+        if (text.length > MAX_SPEECH_CHARS * 2) throw new OperatorError("invalid", "text is too long");
+        const audio = await opts.speech.speak(text);
+        res.statusCode = 200;
+        res.setHeader("content-type", audio.type);
+        res.setHeader("content-length", String(audio.bytes.byteLength));
+        res.setHeader("cache-control", "no-store");
+        res.end(audio.bytes);
+        return;
       }
       if (req.method === "GET" && path === PR_FLOW_PATH) return send(res, 200, opts.prFlow?.view() ?? PR_FLOW_OFF);
       if (req.method === "POST" && path === PR_FLOW_ACT_PATH) {

@@ -23,6 +23,44 @@ Use only facts in the snapshot, the conversation and the repository. If somethin
 
 const ASK = /^\s*tl\s*;?\s*dr\s*[.?!]*\s*(please\s*[.?!]*)?\s*$/i;
 
+/**
+ * Clara's recap (.agents/skills/arcadia-recap/SKILL.md), the TLDR's long
+ * sibling: the story of the window, ending with what just happened. The same
+ * text sits between the recap-brief markers in the skill, and a test fails
+ * when the two differ. The app's "Catch me up" button asks for it.
+ */
+export const RECAP_BRIEF = `The operator asked to be caught up. Answer in Clara's recap form, and only that.
+Open with one sentence that names the window in the operator's words ("Since Sunday evening", "This past week") and how much moved.
+Then short sections in this order, each a word heading on its own line followed by a colon, leaving out any with nothing in it: "How the goal shifted:", "What changed:", "New:", "Fixed:", "Still open:", "Just now:".
+How the goal shifted: changes in direction or priority the operator made, with the day each happened.
+What changed: what the operator will notice in the app and the work. New: what can be done now that couldn't before. Fixed: reliability and noise fixes, told by their effect.
+Still open: first what waits on the operator, each starting with the move (Merge, Answer, Approve, Start, Do) and where to do it; then the top problem being worked on; then ideas still on paper.
+Just now: the latest result or event, in one or two sentences, so the recap ends where the operator is.
+Tell outcomes, not process: never how you found anything, review rounds or what you will do next. Name features in the operator's words, not code names.
+Aim for 250 to 500 words: long enough to catch up, short enough to hear in three minutes.
+Write for listening as well as reading: plain full sentences, no tables, arrows, emoji, symbols, links or code formatting, no ids, and numbers a voice reads well (PR 42, not #42; "about 50"). Times in the operator's own time zone.
+Use only facts in the snapshot, the conversation and the repository. If something can't be confirmed, leave it out or say it is unconfirmed; never fill a gap with a guess.`;
+
+const RECAP_ASK = /^\s*(?:please\s+)?(?:catch\s+me\s+up|recap|what(?:'s|\s+has)\s+been\s+happening|what\s+did\s+i\s+miss)\s*(?:please)?\s*[.?!]*\s*$/i;
+
+/** True when the operator's whole message asks to be caught up ("Catch me up", "Recap", "What did I miss?"). */
+export function isRecapAsk(text: string): boolean {
+  return RECAP_ASK.test(text);
+}
+
+/**
+ * Where a recap's window starts: when the operator was last active before
+ * this ask (their previous message), but at least a week back and never more
+ * than two, so a recap always has the week's story and never a month of it.
+ */
+export function recapSince(thread: ConversationMessage[], now: Date): Date {
+  const week = now.getTime() - 7 * DAY;
+  const floor = now.getTime() - 14 * DAY;
+  const last = [...thread].reverse().find((m) => m.from.kind === "operator");
+  const at = last ? Date.parse(last.at) : NaN;
+  return new Date(Number.isFinite(at) ? Math.max(Math.min(at, week), floor) : week);
+}
+
 /** True when the operator's whole message asks for a TLDR. */
 export function isTldrAsk(text: string): boolean {
   return ASK.test(text);
@@ -46,6 +84,8 @@ export function tldrSince(thread: ConversationMessage[], now: Date): Date {
 }
 
 export interface TldrInput {
+  /** Whose snapshot this is: the TLDR's (default) or the recap's; only the heading differs. */
+  kind?: "tldr" | "recap";
   project: LoopProject;
   cards: DecisionCard[];
   /** The Focus Board, when this host has one; null when it couldn't be read. */
@@ -60,7 +100,7 @@ const after = (iso: string | null | undefined, since: Date) => !!iso && Date.par
 const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
 
 /** The snapshot as plain lines, one list per heading; an empty list says "none". */
-export function tldrSnapshot({ project, cards, board, since, now, timeZone }: TldrInput): string[] {
+export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now, timeZone }: TldrInput): string[] {
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
@@ -165,7 +205,7 @@ export function tldrSnapshot({ project, cards, board, since, now, timeZone }: Tl
 
   const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
   return [
-    `TLDR snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
+    `${kind === "recap" ? "Recap" : "TLDR"} snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
     ...list("Waiting on the operator:", needs),
     ...list("Finished in the window:", done),
     ...list("Failed or stuck:", stuck)

@@ -57,6 +57,32 @@ zone. Use only facts from the sources; leave out or mark as unconfirmed
 anything you can't check. Aim for 350 to 600 words: long enough to catch up,
 short enough to listen to in under four minutes.
 
+## The brief
+
+In the operator app, the "Catch me up" button (bottom-left on every screen,
+`apps/web/src/components/CatchUpFab.tsx`) sends "Catch me up" to the
+Project on screen. `apps/web/server/tldr.ts` detects the ask (`isRecapAsk`:
+"Catch me up", "Recap", "What did I miss?"), adds the TLDR snapshot over the
+recap window (`recapSince`) and appends the brief below for that one turn;
+then the app has the host speak the reply in Arcadia's own voice and plays it
+where the operator pressed. The block between the markers is the single
+source of the brief's rules; `tldr.ts` carries the same text and a test fails
+when the two differ, so edit both together.
+
+<!-- recap-brief:start -->
+The operator asked to be caught up. Answer in Clara's recap form, and only that.
+Open with one sentence that names the window in the operator's words ("Since Sunday evening", "This past week") and how much moved.
+Then short sections in this order, each a word heading on its own line followed by a colon, leaving out any with nothing in it: "How the goal shifted:", "What changed:", "New:", "Fixed:", "Still open:", "Just now:".
+How the goal shifted: changes in direction or priority the operator made, with the day each happened.
+What changed: what the operator will notice in the app and the work. New: what can be done now that couldn't before. Fixed: reliability and noise fixes, told by their effect.
+Still open: first what waits on the operator, each starting with the move (Merge, Answer, Approve, Start, Do) and where to do it; then the top problem being worked on; then ideas still on paper.
+Just now: the latest result or event, in one or two sentences, so the recap ends where the operator is.
+Tell outcomes, not process: never how you found anything, review rounds or what you will do next. Name features in the operator's words, not code names.
+Aim for 250 to 500 words: long enough to catch up, short enough to hear in three minutes.
+Write for listening as well as reading: plain full sentences, no tables, arrows, emoji, symbols, links or code formatting, no ids, and numbers a voice reads well (PR 42, not #42; "about 50"). Times in the operator's own time zone.
+Use only facts in the snapshot, the conversation and the repository. If something can't be confirmed, leave it out or say it is unconfirmed; never fill a gap with a guess.
+<!-- recap-brief:end -->
+
 ## Hand it over
 
 Post the text where the operator reads. If they want to hear it, or are on
