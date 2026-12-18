@@ -856,7 +856,7 @@ function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: num
   // worktree's name can ever be mistaken for a leftover.
   const purging = path.join(commonDir, "arcadia-tidy", "purging");
   const runs = listTidyRuns(repoRoot);
-  reconcilePurging(purging, runs);
+  reconcilePurging(purging, runs, input.shouldStop);
   for (const manifest of runs) {
     const created = Date.parse(manifest.createdAt);
     if (!Number.isFinite(created) || created > cutoff) continue;
@@ -915,7 +915,7 @@ function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: num
  * deleted. One moved aside by a purge that stopped before recording it is put back where undo looks for
  * it, so nothing is deleted without its purge on record. Anything else is left alone.
  */
-function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void {
+function reconcilePurging(purging: string, runs: TidyQuarantineManifest[], shouldStop?: () => boolean): void {
   if (!existsSync(purging)) return;
   const owners = new Map<string, { manifest: TidyQuarantineManifest; entry: QuarantinedWorktree }>();
   for (const manifest of runs) {
@@ -924,6 +924,7 @@ function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void
     }
   }
   for (const name of readdirSync(purging)) {
+    if (shouldStop?.()) return;
     const owner = owners.get(name);
     if (!owner) continue;
     const aside = path.join(purging, name);
