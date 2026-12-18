@@ -6,6 +6,7 @@
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { requestTidy } from "../loop/tidySync.js";
+import { claimServeLock, describeServeHolder } from "../loop/serveLock.js";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, type Command } from "commander";
@@ -60,23 +61,85 @@ const APP_RESTART_EXIT_CODE = 75;
 /** Set on the timer `loop run` supervises; without it the timer never exits to restart. */
 const TIMER_SUPERVISED_ENV = "ARCADIA_LOOP_RUN_SUPERVISED";
 
+/** Set on the supervised app: its supervisor's pid, so an app whose supervisor died never lingers. */
+const SERVE_SUPERVISOR_PID_ENV = "ARCADIA_SERVE_SUPERVISOR_PID";
+
+/** Exit code of a start refused because the app already runs for this loop state (EX_TEMPFAIL's neighbour, EX_CANTCREAT). */
+const SERVE_ALREADY_RUNNING_EXIT_CODE = 73;
+
+export interface SuperviseOptions {
+  /**
+   * Start the child again after it crashes or is killed, waiting longer after
+   * each quick failure (2 s doubling to 60 s). Without it the supervisor exits
+   * with the child's code, as the loop timer wants.
+   */
+  restartOnCrash?: boolean;
+  /** Told each child's pid as it starts (null once it has exited). */
+  onChild?: (pid: number | null) => void;
+}
+
+/** How long to wait before starting a crashed child again: quick failures back off, a long run starts fresh. */
+export function crashBackoffMs(failures: number, ranMs: number): number {
+  if (ranMs >= 10 * 60_000) return 2_000;
+  return Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1));
+}
+
 /** Runs this same command as a child marked with `marker`, in the same environment, starting it again each time it asks to. */
-async function superviseSelf(marker: string, what: string): Promise<never> {
+async function superviseSelf(marker: string, what: string, options: SuperviseOptions = {}): Promise<never> {
   const { spawn } = await import("node:child_process");
   let current: { kill(signal: NodeJS.Signals): boolean } | null = null;
+  let stopping = false;
   // Ctrl-C reaches the child too (same process group); the supervisor waits for it and exits with its code.
-  process.on("SIGINT", () => {});
-  // A SIGTERM aimed at the supervisor alone is passed on, so the child never outlives it.
-  process.on("SIGTERM", () => void current?.kill("SIGTERM"));
+  process.on("SIGINT", () => { stopping = true; });
+  // A SIGTERM or SIGHUP aimed at the supervisor alone is passed on, so the child never outlives it.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      stopping = true;
+      void current?.kill("SIGTERM");
+    });
+  }
+  let failures = 0;
   for (;;) {
+    const startedAt = Date.now();
     const code = await new Promise<number>((resolve) => {
-      const child = (current = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, [marker]: "1" } }));
+      const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+        stdio: "inherit",
+        env: { ...process.env, [marker]: "1", [SERVE_SUPERVISOR_PID_ENV]: String(process.pid) }
+      });
+      current = child;
+      if (child.pid) options.onChild?.(child.pid);
       child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 128 : 1)));
       child.on("error", () => resolve(1));
     });
-    if (code !== APP_RESTART_EXIT_CODE) process.exit(code);
-    process.stdout.write(`${new Date().toISOString()} Starting ${what} again on the newly pulled code.\n`);
+    current = null;
+    options.onChild?.(null);
+    if (stopping) process.exit(code);
+    if (code === APP_RESTART_EXIT_CODE) {
+      failures = 0;
+      process.stdout.write(`${new Date().toISOString()} Starting ${what} again on the newly pulled code.\n`);
+      continue;
+    }
+    if (!options.restartOnCrash || code === 0 || code === SERVE_ALREADY_RUNNING_EXIT_CODE) process.exit(code);
+    const ran = Date.now() - startedAt;
+    failures = ran >= 10 * 60_000 ? 1 : failures + 1;
+    const wait = crashBackoffMs(failures, ran);
+    process.stdout.write(`${new Date().toISOString()} ${what} stopped unexpectedly (exit ${code}); starting it again in ${Math.round(wait / 1000)} s.\n`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (stopping) process.exit(code);
   }
+}
+
+/** The supervised app leaves as soon as its supervisor is gone, so no orphan keeps the port or the board. */
+function exitWhenSupervisorGone(onGone: () => void, env: NodeJS.ProcessEnv = process.env): void {
+  const supervisor = Number(env[SERVE_SUPERVISOR_PID_ENV]);
+  if (!Number.isInteger(supervisor) || supervisor <= 0) return;
+  const timer = setInterval(() => {
+    if (process.ppid === supervisor) return;
+    clearInterval(timer);
+    process.stderr.write(`${new Date().toISOString()} The operator app's supervisor (pid ${supervisor}) is gone; stopping this app so it never runs orphaned.\n`);
+    onGone();
+  }, 5_000);
+  timer.unref();
 }
 /** Arcadia merges ready pull requests itself, all but consequential ones (operator, 2026-12-11). */
 export const PR_FLOW_AUTO_MERGE_ENV = "ARCADIA_PR_FLOW_AUTO_MERGE";
@@ -717,12 +780,22 @@ export function registerLoopCommands(program: Command): void {
       if (process.env.ARCADIA_OPERATOR_APP !== "1") throw new Error("The operator app is off. Set ARCADIA_OPERATOR_APP=1 to serve it.");
       // ARCADIA_APP_SELF_RESTART=1: this process only supervises; the app runs as its child and is started again
       // whenever it exits asking to run newly pulled code (operator, 2026-12-11: "Restart itself when idle").
-      if (process.env.ARCADIA_APP_SELF_RESTART === "1" && process.env.ARCADIA_SERVE_SUPERVISED !== "1") {
-        await superviseSelf("ARCADIA_SERVE_SUPERVISED", "the operator app");
-        return;
-      }
       const port = Number(options.port);
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid --port ${options.port}`);
+      const supervised = process.env.ARCADIA_SERVE_SUPERVISED === "1";
+      // One app per loop state: the top process claims it, so a second start stops at once instead of
+      // serving the same board twice (operator, 2026-12-18). A dead holder's lock is taken over.
+      const lock = supervised ? null : claimServeLock(resolveLoopStateDir(options.state), port);
+      if (lock && !lock.ok) {
+        process.stderr.write(`${describeServeHolder(lock.holder)}\n`);
+        process.exit(SERVE_ALREADY_RUNNING_EXIT_CODE);
+      }
+      if (process.env.ARCADIA_APP_SELF_RESTART === "1" && !supervised) {
+        process.title = "arcadia loop serve (supervisor)";
+        process.stdout.write(`${new Date().toISOString()} Supervising the operator app from pid ${process.pid}; it runs as a child process, so two \`loop serve\` processes is expected.\n`);
+        await superviseSelf("ARCADIA_SERVE_SUPERVISED", "the operator app", { restartOnCrash: true, onChild: (pid) => lock && lock.ok && lock.setChild(pid) });
+        return;
+      }
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const launching = process.env[BOARD_LAUNCH_ENV] === "1";
@@ -773,6 +846,11 @@ export function registerLoopCommands(program: Command): void {
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
+        exitWhenSupervisorGone(() => {
+          stop();
+          // Something still open must not keep an orphan alive.
+          setTimeout(() => process.exit(0), 3_000).unref();
+        });
       });
     })());
 }
