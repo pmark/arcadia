@@ -86,7 +86,8 @@ const LESSON_EXPORT_FILE = guarded(
 const LOOP_STATE = guarded(
   "Reads and writes the simplified loop's state under the resolved workspace.",
   "Pass --state <disposable dir> to keep the loop's state inside the experiment.",
-  ({ options }) => typeof options.state === "string"
+  // resolveLoopStateDir falls back to the default state for an empty string.
+  ({ options }) => typeof options.state === "string" && options.state.length > 0
 );
 
 const NATIVE_MAIL_WRITE = guarded(

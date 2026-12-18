@@ -280,6 +280,7 @@ describe("command classification", () => {
     "loop vision show", "loop vision declare", "loop vision revise"
   ])("requires explicit state for %s only in experiments", (key) => {
     expect(evaluateCommandGuard(key, { workspace: experiment })?.refused.code).toBe("EXPERIMENT_WORKSPACE_REFUSED");
+    expect(evaluateCommandGuard(key, { workspace: experiment, state: "" })?.refused.code).toBe("EXPERIMENT_WORKSPACE_REFUSED");
     expect(evaluateCommandGuard(key, { workspace: experiment, state: path.join(experiment, "loop") })).toBeNull();
     expect(evaluateCommandGuard(key, { workspace: live })).toBeNull();
   });
