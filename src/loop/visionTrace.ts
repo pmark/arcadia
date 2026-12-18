@@ -238,18 +238,20 @@ export class VisionLedger {
     const requestFingerprint = hash({ input, by });
     const prior = this.read().receipts[meta.requestId];
     if (prior?.requestFingerprint === requestFingerprint) return { ...prior, replayed: true };
-    const entry = this.validate(input, current);
-    const fingerprint = hash({ entry, by });
     return withFileLock(this.file, () => {
       const file = this.read();
       const known = file.receipts[meta.requestId];
+      if (known?.requestFingerprint === requestFingerprint) return { ...known, replayed: true };
+      const synthesis = input?.kind === "choice" ? current?.() : undefined;
+      const entry = this.validate(input, synthesis);
+      const fingerprint = hash({ entry, by });
       if (known) {
         if (known.fingerprint !== fingerprint) throw new TraceRefusal("request-reused", `Request id ${meta.requestId} was already used with different content; use a new request id.`);
         return { ...known, replayed: true };
       }
       const stored: LedgerEntry = { ...entry, requestId: meta.requestId, by, at: this.clock().toISOString() };
       if (entry.kind === "link") stored.sourceRevision = this.shareableRevision(entry.project);
-      if (entry.kind === "choice") stored.projects = (current?.().suggested.find((s) => s.id === entry.suggestion)?.citations ?? []).flatMap((c) => c.project ? [c.project] : []);
+      if (entry.kind === "choice") stored.projects = (synthesis?.suggested.find((s) => s.id === entry.suggestion)?.citations ?? []).flatMap((c) => c.project ? [c.project] : []);
       file.entries.push(stored);
       const receipt: LedgerReceipt = { kind: "vision-ledger-receipt", requestId: meta.requestId, entry: entry.kind, replayed: false, fingerprint, requestFingerprint, writes: { ledger: true, visions: false, plans: false, tasks: false, priorities: false, permissions: false } };
       file.receipts[meta.requestId] = receipt;
@@ -265,7 +267,7 @@ export class VisionLedger {
   }
 
   /** Field checks; returns a normalized copy. Nothing is written on refusal. */
-  private validate(input: LedgerInput, current?: () => SynthesisView): LedgerInput {
+  private validate(input: LedgerInput, current?: SynthesisView): LedgerInput {
     switch (input?.kind) {
       case "evidence": {
         if (!["built", "reachable", "in-use", "regression"].includes(input.stage)) throw new TraceRefusal("invalid", "stage is built, reachable, in-use or regression.");
@@ -317,7 +319,7 @@ export class VisionLedger {
       }
       case "choice": {
         if (!["adopt", "edit", "dismiss"].includes(input.choice)) throw new TraceRefusal("invalid", "choice is adopt, edit or dismiss.");
-        if (!current?.().suggested.some((s) => s.id === input.suggestion)) throw new TraceRefusal("invalid", `No current suggestion ${String(input.suggestion)}; read the synthesis again.`);
+        if (!current?.suggested.some((s) => s.id === input.suggestion)) throw new TraceRefusal("invalid", `No current suggestion ${String(input.suggestion)}; read the synthesis again.`);
         if (input.choice === "edit") return { kind: "choice", suggestion: input.suggestion, choice: "edit", text: cleanText(input.text, "text") };
         return { kind: "choice", suggestion: input.suggestion, choice: input.choice };
       }
@@ -391,7 +393,12 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     const evidence = ofKind(mine, "evidence");
     const recognitions = ofKind(mine, "recognized");
     const stale = [...evidence, ...recognitions].filter((e) => e.sourceRevision !== revision);
-    for (const e of stale) problems.push({ code: "stale-evidence", ref: it.id, owner: GAP_OWNER, message: `${it.id} evidence ${e.requestId} was checked against source revision ${e.sourceRevision.slice(0, 12)}, not the current ${revision.slice(0, 12)}; it counts for nothing until rechecked.` });
+    for (const e of stale) {
+      const checked = [...evidence, ...recognitions].some((newer) => newer.sourceRevision === revision
+        && (seq.get(newer.requestId) ?? -1) > (seq.get(e.requestId) ?? -1)
+        && ("stage" in newer ? newer.stage : newer.kind) === ("stage" in e ? e.stage : e.kind));
+      if (!checked) problems.push({ code: "stale-evidence", ref: it.id, owner: GAP_OWNER, message: `${it.id} evidence ${e.requestId} was checked against source revision ${e.sourceRevision.slice(0, 12)}, not the current ${revision.slice(0, 12)}; it counts for nothing until rechecked.` });
+    }
     const fresh = evidence.filter((e) => e.sourceRevision === revision);
     const confirms = ofKind(mine, "confirm");
     // Ledger order, not clock time, decides what came later: two entries may share a millisecond.
@@ -400,18 +407,19 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
 
     // Wins: each confirmed in-use observation (dated at the confirmation) and each recognition.
     const wins: IntentionTrace["wins"] = [
-      ...fresh.filter((e) => e.stage === "in-use").flatMap((e) => {
+      ...evidence.filter((e) => e.stage === "in-use").flatMap((e) => {
         const c = confirms.find((x) => x.observation === e.requestId);
         // Dated and ordered by the operator's confirmation; the ref is the observation.
         return c ? [{ ...ev(e), at: c.at, requestId: c.requestId, stage: "verified-in-use" as const }] : [];
       }),
-      ...recognitions.filter((e) => e.sourceRevision === revision).map((e) => ({ ...ev(e), stage: "recognized" as const }))
+      ...recognitions.map((e) => ({ ...ev(e), stage: "recognized" as const }))
     ].sort((a, b) => (seq.get(a.requestId) ?? 0) - (seq.get(b.requestId) ?? 0));
     // A regression reopens the intention even when checked against an older source revision:
     // a reported failure stays open until a newer confirmed observation clears it.
     const lastRegression = latest(evidence.filter((e) => e.stage === "regression"));
-    const lastVerified = latest(wins.filter((w) => w.stage === "verified-in-use"));
-    const lastRecognized = latest(wins.filter((w) => w.stage === "recognized"));
+    const currentConfirmations = new Set(confirms.filter((c) => fresh.some((e) => e.requestId === c.observation)).map((c) => c.requestId));
+    const lastVerified = latest(wins.filter((w) => w.stage === "verified-in-use" && currentConfirmations.has(w.requestId)));
+    const lastRecognized = latest(recognitions.filter((e) => e.sourceRevision === revision).map(ev));
     // A regression holds until a newer confirmed observation; the dated wins stay in `wins`.
     const holds = (x: StageEvidence | null): StageEvidence | null => (x && (!lastRegression || order(x) > order(lastRegression)) ? { at: x.at, ref: x.ref, by: x.by, requestId: x.requestId } : null);
 
@@ -457,9 +465,10 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       next = { kind: "deferred", reason: deferral.reason, wake: w, since: deferral.at, due, owner: deferredOwner };
     } else if (nextStep) {
       next = { kind: "step", task: nextStep.task, title: nextStep.title, persona: nextStep.persona };
-    } else if (own.length === 0 || open) {
+    } else if (own.every((s) => s.status === "skipped") || open) {
       next = { kind: "gap", owner: GAP_OWNER };
       if (own.length === 0) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has no Plan step that delivers it (its ID in the step's title), deferral or disposition; Rowan owns the gap.` });
+      else if (own.every((s) => s.status === "skipped")) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has only skipped delivering steps and no deferral or disposition.` });
     } else {
       next = { kind: "none" };
     }
@@ -483,7 +492,7 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
 
 // ---- Portfolio aspirations, links and the suggested synthesis ----
 
-export interface AspirationLink { requestId: string; project: string; aspiration: string; milestone: string; evidence: string; stance: "advances" | "strains"; sourceRevision: string; currentRevision: string; stale: boolean; at: string }
+export interface AspirationLink { requestId: string; project: string; aspiration: string; milestone: string; evidence: string; stance: "advances" | "strains"; sourceRevision: string; currentRevision: string; stale: boolean; staleReason?: string; at: string }
 
 export interface PortfolioTraceView {
   kind: "portfolio-trace";
@@ -495,20 +504,26 @@ export interface PortfolioTraceView {
 }
 
 /** Many Projects to many aspirations, each link traced to its milestone, evidence and source revision. */
-export function portfolioTrace(portfolio: PortfolioView, projectSlugs: string[], entries: LedgerEntry[]): PortfolioTraceView {
+export function portfolioTrace(portfolio: PortfolioView, projectSlugs: string[], entries: LedgerEntry[], hasMilestone?: (project: string, id: string) => boolean): PortfolioTraceView {
   const authorized = new Map(portfolio.contributions.map((c) => [c.project, c]));
   const ids = [...new Set(ofKind(entries, "aspiration").map((a) => a.aspiration))];
-  const active: Array<Of<"link">> = [];
+  const active = new Map<string, { link: Of<"link">; aspirationText?: string }>();
+  const aspirationText = new Map<string, string>();
   for (const e of entries) {
-    if (e.kind === "link") active.push(e);
-    if (e.kind === "unlink") for (let i = active.length - 1; i >= 0; i--) if (active[i].project === e.project && active[i].aspiration === e.aspiration) active.splice(i, 1);
+    if (e.kind === "aspiration") aspirationText.set(e.aspiration, e.text);
+    if (e.kind === "link") active.set(JSON.stringify([e.project, e.aspiration, e.milestone]), { link: e, aspirationText: aspirationText.get(e.aspiration) });
+    if (e.kind === "unlink") for (const [key, { link }] of active) if (link.project === e.project && link.aspiration === e.aspiration) active.delete(key);
   }
   let suppressed = 0;
-  const links: AspirationLink[] = active.flatMap((l) => {
+  const links: AspirationLink[] = [...active.values()].flatMap(({ link: l, aspirationText: from }) => {
     const shared = authorized.get(l.project);
     if (!shared) { suppressed++; return []; }
     const currentRevision = `${l.project}@${shared.revision}`;
-    return [{ requestId: l.requestId, project: l.project, aspiration: l.aspiration, milestone: l.milestone, evidence: l.evidence, stance: l.stance, sourceRevision: l.sourceRevision ?? "", currentRevision, stale: l.sourceRevision !== currentRevision, at: l.at }];
+    const staleReason = l.sourceRevision !== currentRevision ? "the Project vision changed"
+      : from !== aspirationText.get(l.aspiration) ? "the declared aspiration changed"
+      : /^(plan|task)_[a-z0-9]+$/i.test(l.milestone) && hasMilestone?.(l.project, l.milestone) === false ? "the local milestone link is missing" : undefined;
+    return [{ requestId: l.requestId, project: l.project, aspiration: l.aspiration, milestone: l.milestone, evidence: l.evidence, stance: l.stance,
+      sourceRevision: l.sourceRevision ?? "", currentRevision, stale: !!staleReason, ...(staleReason ? { staleReason } : {}), at: l.at }];
   });
   const aspirations = ids.map((id) => {
     const history = ofKind(entries, "aspiration").filter((a) => a.aspiration === id).map((a) => ({ text: a.text, at: a.at }));
@@ -523,7 +538,7 @@ export function portfolioTrace(portfolio: PortfolioView, projectSlugs: string[],
       project: slug,
       authorized: Boolean(shared),
       ownVision: shared ? { revision: shared.revision, text: shared.text } : null,
-      standalone: mark?.standalone ? { reason: mark.reason, at: mark.at } : null,
+      standalone: shared && mark?.standalone ? { reason: mark.reason, at: mark.at } : null,
       aspirations: shared ? [...new Set(links.filter((l) => l.project === slug).map((l) => l.aspiration))] : []
     };
   });
@@ -570,8 +585,8 @@ export function suggestSynthesis(portfolio: PortfolioView, trace: PortfolioTrace
   const linkCite = (l: AspirationLink): Citation => ({ project: l.project, revision: l.sourceRevision, aspiration: l.aspiration, milestone: l.milestone, evidence: l.evidence, link: l.requestId });
   const names = (xs: string[]) => [...new Set(xs)].sort().join(", ");
   for (const a of trace.aspirations) {
-    const advances = a.contributions.filter((l) => l.stance === "advances");
-    const strains = a.contributions.filter((l) => l.stance === "strains");
+    const advances = a.contributions.filter((l) => !l.stale && l.stance === "advances");
+    const strains = a.contributions.filter((l) => !l.stale && l.stance === "strains");
     const advancing = new Set(advances.map((l) => l.project));
     if (advancing.size >= 2) raw.push({ kind: "theme", text: `${names([...advancing])} each advance "${a.text}".`, citations: advances.map(linkCite) });
     const conflicted = new Set(strains.map((l) => l.project).filter((p) => advancing.has(p)));
@@ -581,10 +596,12 @@ export function suggestSynthesis(portfolio: PortfolioView, trace: PortfolioTrace
     const straining = strains.filter((l) => !conflicted.has(l.project));
     if (straining.length && advances.some((l) => !conflicted.has(l.project))) {
       raw.push({ kind: "tension", text: `${names(straining.map((l) => l.project))} strain "${a.text}" while ${names(advances.filter((l) => !conflicted.has(l.project)).map((l) => l.project))} advance it.`, citations: [...advances, ...straining].map(linkCite) });
+    } else if (straining.length) {
+      raw.push({ kind: "tension", text: `${names(straining.map((l) => l.project))} strain the declared aspiration "${a.text}".`, citations: straining.map(linkCite) });
     }
     if (a.noContribution) raw.push({ kind: "opportunity", text: `No Project contributes to "${a.text}" yet.`, citations: [{ aspiration: a.id }] });
     for (const l of a.contributions.filter((x) => x.stale)) {
-      raw.push({ kind: "uncertainty", text: `${l.project}'s vision changed since it was linked to "${a.text}"; the link may no longer hold.`, citations: [linkCite(l)] });
+      raw.push({ kind: "uncertainty", text: `Recheck ${l.project}'s link to "${a.text}" because ${l.staleReason ?? "the source changed"}.`, citations: [linkCite(l)] });
     }
   }
   // Shared words across authorized visions, leaving out stand-alone Projects.

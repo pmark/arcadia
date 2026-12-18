@@ -291,6 +291,14 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__get_pr_info: { repoKey: "repository_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_commit_workflow_runs: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) },
   mcp__codex_apps__github__fetch_workflow_job_logs: { repoKey: "repo_full_name", key: "job_id", value: whole },
+  mcp__codex_apps__github__fetch_issue: { repoKey: "repository_full_name", key: "issue_number", value: whole },
+  // head: and base: name a branch of this repository; any other qualifier (repo:, org:, …) could reach past it.
+  mcp__codex_apps__github__search_prs: {
+    repoKey: "repository_full_name",
+    key: "query",
+    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && value.split(/\s+/).every((term) => !term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term)),
+    more: { state: (value) => value === "open" || value === "closed" || value === "merged" || value === "all", topn: whole }
+  },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
@@ -876,6 +884,64 @@ function exists(place: string): boolean {
 /** The most words one brace list may become: past that the command is left unread. */
 const BRACE_WORDS = 32;
 
+/** Where the brace list that opens at `start` closes, or -1 when it runs into anything but plain names, commas and braces. */
+function braceEnd(command: string, start: number): number {
+  let depth = 0;
+  for (let at = start; at < command.length; at += 1) {
+    const char = command[at];
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return at;
+    } else if (!/[\w./,-]/.test(char)) return -1;
+  }
+  return -1;
+}
+
+/** "{a,b{c,d}}" as the shell expands it: ["a", "bc", "bd"]. Null for a list of fewer than two, or more than BRACE_WORDS words. */
+function expandBraceList(list: string): string[] | null {
+  const inner = list.slice(1, -1);
+  const items: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at <= inner.length; at += 1) {
+    const char = inner[at];
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    else if ((char === "," && depth === 0) || at === inner.length) {
+      items.push(inner.slice(from, at));
+      from = at + 1;
+    }
+  }
+  if (items.length < 2) return null;
+  const words: string[] = [];
+  for (const item of items) {
+    const expanded = expandBraceWord(item);
+    if (!expanded) return null;
+    words.push(...expanded);
+    if (words.length > BRACE_WORDS) return null;
+  }
+  return words;
+}
+
+/** One item of a brace list, with any lists inside it expanded. */
+function expandBraceWord(item: string): string[] | null {
+  const open = item.indexOf("{");
+  if (open === -1) return item.includes("}") ? null : [item];
+  let depth = 0;
+  let close = -1;
+  for (let at = open; at < item.length; at += 1) {
+    if (item[at] === "{") depth += 1;
+    else if (item[at] === "}" && --depth === 0) { close = at; break; }
+  }
+  if (close === -1) return null;
+  const middle = expandBraceList(item.slice(open, close + 1));
+  const rest = expandBraceWord(item.slice(close + 1));
+  if (!middle || !rest) return null;
+  const words = middle.flatMap((m) => rest.map((r) => item.slice(0, open) + m + r));
+  return words.length > BRACE_WORDS ? null : words;
+}
+
 export function splitCommand(command: string): string[][] | null {
   const pieces: string[][] = [];
   let words: string[] = [];
@@ -911,14 +977,14 @@ export function splitCommand(command: string): string[][] | null {
       continue;
     }
     if (char === "{") {
-      // Only a flat list of plain names, at least two: anything else ("{}", "${x}", "{a..z}", nesting) is left unread.
-      const list = /^\{([\w./-]*(?:,[\w./-]*)+)\}/.exec(command.slice(index));
-      const names = list?.[1].split(",") ?? [];
-      const next: string[] = (heads ?? [""]).flatMap((head) => names.map((name) => head + word + name));
-      if (!list || next.length > BRACE_WORDS) return null;
+      // Only lists of plain names, at least two to a list, nested or not: anything else ("{}", "${x}", "{a..z}") is left unread.
+      const end = braceEnd(command, index);
+      const names = end === -1 ? null : expandBraceList(command.slice(index, end + 1));
+      const next: string[] = names ? (heads ?? [""]).flatMap((head) => names.map((name) => head + word + name)) : [];
+      if (!names || next.length > BRACE_WORDS) return null;
       heads = next;
       word = "";
-      index += list[0].length - 1;
+      index = end;
       continue;
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
@@ -1221,12 +1287,26 @@ function rgPiece(args: string[], where: Where): Piece {
  * Project's lessons. They change no Project record; the CLI only logs that they ran. No other arcadia command, flag or workspace: those change Arcadia's records.
  */
 function arcadiaRead(args: string[], where: Where): boolean {
+  // Help only prints: subcommand names and then --help or -h, nothing else.
+  if (args.length >= 1 && (args.at(-1) === "--help" || args.at(-1) === "-h") && args.slice(0, -1).every((arg) => /^[a-z][a-z0-9-]{0,40}$/.test(arg))) return true;
   if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
   // Read-only views, with no flag that points them at another workspace or Project.
   if (args[0] === "agent-ask" && args[1] === "vision") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "design" && args[1] === "check") {
     const rest = args.slice(2);
     return rest.filter((arg) => !arg.startsWith("-")).length === 1 && rest.every((arg) => !arg.startsWith("-") || arg === "--json" || arg === "--ready" || arg === "--matrix");
+  }
+  // The vision views read records and change nothing ("read-only, creates no work"): show, trace and synthesis, never record or a write.
+  if (args[0] === "loop" && args[1] === "vision") {
+    const verb = args[2] === undefined || args[2].startsWith("-") ? "show" : args[2];
+    if (verb !== "show" && verb !== "trace" && verb !== "synthesis") return false;
+    const rest = args.slice(args[2] === verb ? 3 : 2);
+    for (let index = 0; index < rest.length; index += 1) {
+      if (rest[index] === "--json" || (verb === "show" && rest[index] === "--portfolio")) continue;
+      if (verb !== "synthesis" && rest[index] === "--project" && Boolean(where.slug) && rest[index + 1] === where.slug) { index += 1; continue; }
+      return false;
+    }
+    return true;
   }
   if (args[0] === "loop" && args[1] === "draft") {
     const rest = args[2] === "show" ? args.slice(3) : args.slice(2);
@@ -1766,6 +1846,8 @@ interface Template {
   pattern?: boolean;
   /** At most this many plain words. */
   max?: number;
+  /** Flags the general ban on running or writing would refuse, which in this program only read. */
+  unbanned?: RegExp;
 }
 
 /** Never in a routine piece, whatever the program: they pick another package, run code, change folder or read a file of commands. */
@@ -1791,7 +1873,9 @@ const READ_TEMPLATES: Record<string, Template> = {
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
   head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
   tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
-  wc: { flags: /^-[lwmL]{1,4}$|^--(lines|words|chars)$/ },
+  // -c counts bytes in wc and picks characters in cut; it runs nothing in either.
+  wc: { flags: /^-[lwmcL]{1,5}$|^--(lines|words|chars|bytes)$/, unbanned: /^-[lwmcL]{1,5}$/ },
+  cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, unbanned: /^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
   grep: {
     flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
@@ -1827,7 +1911,7 @@ function matchTemplate(args: string[], template: Template): string[] | null {
       continue;
     }
     if (!ended && arg.startsWith("-") && arg !== "-") {
-      if (BANNED_FLAG.test(arg)) return null;
+      if (BANNED_FLAG.test(arg) && !template.unbanned?.test(arg)) return null;
       if (template.valued && Object.hasOwn(template.valued, arg)) {
         const value = args[index + 1];
         if (value === undefined || !template.valued[arg].test(value) || !insideWord(value)) return null;

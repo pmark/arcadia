@@ -80,7 +80,8 @@ import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
 import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
-import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { VisionCheckpoints } from "./visionCheckpoint.js";
+import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../ask/visionRecovery.js";
 import type { VisionAuthor } from "./visions.js";
 import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
@@ -110,7 +111,7 @@ import { checkPlaceLinks } from "./places.js";
 import { loopStateDirFor, wayReport } from "./way.js";
 import type { WayStatus } from "../projects/wayDrift.js";
 import { ensureWorkspaceProject, type WorkspaceRegistration } from "../projects/registerProject.js";
-import { withDatabase } from "../db/connection.js";
+import { withDatabase, withReadOnlyDatabase } from "../db/connection.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 import { ArcadiaLocal, defaultLocalPaths, realLocalDeps, type LocalAction, type LocalChange, type LocalDeps, type LocalStatus } from "./local.js";
@@ -170,16 +171,28 @@ export interface ConversationLaunch {
   failure: string | null;
 }
 
+/** A custom or test loop state must never implicitly read the live workspace. */
+function recoverCheckpointVision(stateDir: string, env: NodeJS.ProcessEnv): VisionRecovery | undefined {
+  try {
+    const { workspacePath } = resolveWorkspace({ env });
+    if (!workspacePath || path.resolve(stateDir) !== path.join(workspacePath, "loop")) return undefined;
+    return withReadOnlyDatabase(workspacePath, (db) => recoverVision(db));
+  } catch {
+    return undefined;
+  }
+}
+
 export class LoopApi {
   readonly store: LoopStore;
   /** How Arcadia Local runs programs; tests swap in fakes so the real proxy is never touched. */
   localDeps: LocalDeps = realLocalDeps;
 
-  constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date()) {
+  constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date(), recoverVision = () => recoverCheckpointVision(stateDir, env)) {
     this.store = new LoopStore(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
+    this.visionCheckpoints = new VisionCheckpoints(this.store, this.visions, this.visionLedger, ARCADIA_VISION_SOURCES.project, recoverVision, clock);
     this.directSessions = new DirectSessions(this.store, () => this.store.listProjectSlugs().flatMap((slug) => this.store.readProject(slug) ?? []), clock, defaultFindPaths(env));
   }
 
@@ -194,6 +207,7 @@ export class LoopApi {
 
   /** Evidence, deferrals, aspirations, links and operator choices for the vision trace (visionTrace.ts). Append-only; grants nothing. */
   readonly visionLedger: VisionLedger;
+  readonly visionCheckpoints: VisionCheckpoints;
 
   /** Each intention F01–F14 traced through its Project's Plan steps and the ledger. Derived on every read. */
   visionTrace(recovery: VisionRecovery): IntentionTraceView {
@@ -202,7 +216,7 @@ export class LoopApi {
 
   /** Projects linked to the portfolio's aspirations; only authorized contributions appear. */
   portfolioTrace(): PortfolioTraceView {
-    return portfolioTrace(this.visions.portfolio(), this.store.listProjectSlugs().filter((slug) => this.store.readProject(slug) !== null), this.visionLedger.entries());
+    return portfolioTrace(this.visions.portfolio(), this.store.listProjectSlugs().filter((slug) => this.store.readProject(slug) !== null), this.visionLedger.entries(), this.visionCheckpoints.hasLocalMilestone);
   }
 
   /** The suggested portfolio synthesis beside the operator's declarations and the observed links. */
@@ -212,7 +226,9 @@ export class LoopApi {
 
   /** Records one ledger entry; operator-only kinds refuse other authors. */
   recordVision(input: LedgerInput, meta: { requestId: string; by: VisionAuthor }): LedgerReceipt {
-    return this.visionLedger.record(input, meta, () => this.visionSynthesis());
+    const receipt = this.visionLedger.record(input, meta, () => this.visionSynthesis());
+    if (input.kind === "review") this.visionCheckpoints.observe("milestone-review");
+    return receipt;
   }
 
   // ---- Arcadia Local: the LiteLLM proxy (Issue #2376). The Operator app calls these; nobody edits its YAML. ----
@@ -449,7 +465,9 @@ export class LoopApi {
 
   /** A whole draft plan with its steps (the coordinator's draft_plan). Nothing starts until the operator presses Start. */
   draftPlan(slug: string, input: PlanDraftInput): LoopPlan {
-    return this.mutate(slug, (project) => draftPlan(project, input, this.clock()));
+    const plan = this.mutate(slug, (project) => draftPlan(project, input, this.clock()));
+    this.visionCheckpoints.observe("planning");
+    return plan;
   }
 
   /**
@@ -457,7 +475,9 @@ export class LoopApi {
    * "Done when", and its steps' words, order and withdrawals. Starts nothing.
    */
   revisePlan(slug: string, planId: string, input: PlanRevisionInput): LoopPlan {
-    return this.mutate(slug, (project) => revisePlan(project, planId, input, this.clock()));
+    const plan = this.mutate(slug, (project) => revisePlan(project, planId, input, this.clock()));
+    this.visionCheckpoints.observe("planning");
+    return plan;
   }
 
   /**
@@ -477,7 +497,9 @@ export class LoopApi {
 
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
-    return this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+    const plan = this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+    this.visionCheckpoints.observe("planning");
+    return plan;
   }
 
   /** The plan queue in Autopilot's order (see model.ts planQueue). */
@@ -518,6 +540,7 @@ export class LoopApi {
     }
     const project = this.store.requireProject(slug);
     const link = planLink(this.store.readConfig().appUrl, slug, result.plan.id);
+    this.visionCheckpoints.observe("planning");
     return { ...result, link, reply: savePlanReply(project, result, link) };
   }
 
@@ -539,7 +562,9 @@ export class LoopApi {
   importGovernedPlan(slug: string, file: string, options: { module?: string | null } = {}): ImportReport {
     const project = this.store.requireProject(slug);
     const absolute = path.isAbsolute(file) ? file : path.join(project.repoPath, file);
-    return this.mutate(slug, (fresh) => importGovernedPlan(fresh, absolute, options, this.clock()));
+    const report = this.mutate(slug, (fresh) => importGovernedPlan(fresh, absolute, options, this.clock()));
+    this.visionCheckpoints.observe("planning");
+    return report;
   }
 
   addTask(slug: string, input: NewTaskInput): LoopTask {
@@ -923,12 +948,12 @@ export class LoopApi {
   }
 
   tick(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<TickReport> {
-    return runTick({ ...deps, store: this.store, env: this.env, now: this.clock });
+    return runTick(this.workerDeps(deps));
   }
 
   /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
   pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
-    return pollWorkers({ ...deps, store: this.store, env: this.env, now: this.clock });
+    return pollWorkers(this.workerDeps(deps));
   }
 
   /**
@@ -937,7 +962,7 @@ export class LoopApi {
    * pause, caps and spend guard.
    */
   launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
-    return launchTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId);
+    return launchTask(this.workerDeps(deps), slug, taskId);
   }
 
   // ---- task sessions ----
@@ -1006,7 +1031,7 @@ export class LoopApi {
    * message, as a new attempt. Every hand-launch rail holds.
    */
   resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
-    return resumeTask({ ...deps, store: this.store, env: this.env, now: this.clock }, slug, taskId, message);
+    return resumeTask(this.workerDeps(deps), slug, taskId, message);
   }
 
   /** The operator's notes to the task's session: queued, delivered or missed (notes.ts). Read-only. */
@@ -1292,7 +1317,7 @@ export class LoopApi {
    * project's paused "Focus Board" plan, then that one task starts now.
    */
   async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     // One hold of the tick lock covers the read, the checks, the task, the link and the start.
     return withLaunchLock(full, async () => {
       const board = readBoard(this.store.stateDir);
@@ -1352,7 +1377,7 @@ export class LoopApi {
    * switch, pause, caps, spend guard); a refusal throws with its reason.
    */
   async launchPrFix(slug: string, pr: FlowPr, deps: Omit<TickDeps, "store" | "env" | "now">, by: "loop" | "operator" = "operator"): Promise<LaunchResult> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       const refusal = launchRefusal(full, project, this.clock());
@@ -1373,7 +1398,7 @@ export class LoopApi {
    * `failure` and `launch` is null.
    */
   async startConversationTask(slug: string, input: ConversationTaskInput, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       const refusal = launchRefusal(full, project, this.clock());
@@ -1391,7 +1416,7 @@ export class LoopApi {
    * findings merge into the project's links (tick.ts applyOutcome).
    */
   async detectServices(slug: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       // Refuse before changing anything, so a refused press leaves the project as it was.
@@ -1408,7 +1433,7 @@ export class LoopApi {
    * answered or its first worker failed to start. Same rails as a first start.
    */
   async restartConversationTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       const refusal = restartRefusal(project, requireTask(project, taskId)) ?? launchRefusal(full, project, this.clock());
@@ -1423,7 +1448,7 @@ export class LoopApi {
    * stop never lands while its worker is still starting.
    */
   async stopConversationTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LoopTask> {
-    const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+    const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
       const refusal = stopRefusal(project, requireTask(project, taskId));
@@ -1455,7 +1480,7 @@ export class LoopApi {
         return { plan, launch: null, note: nothingToStart(project, planId) };
       }
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
-      const full = { ...deps, store: this.store, env: this.env, now: this.clock };
+      const full = this.workerDeps(deps);
       const inTheWay = planInTheWay(project, plan);
       if (inTheWay) return { plan, launch: null, note: heldNote(project, inTheWay) };
       const railRefusal = launchRefusal(full, project, this.clock());
@@ -1468,6 +1493,10 @@ export class LoopApi {
       }
     };
     return deps ? withLaunchLock({ ...deps, store: this.store, now: this.clock }, run) : run();
+  }
+
+  private workerDeps(deps: Omit<TickDeps, "store" | "env" | "now">): TickDeps {
+    return { ...deps, store: this.store, env: this.env, now: this.clock, visionCheckpoints: this.visionCheckpoints };
   }
 
   private async launchConversation(full: TickDeps, slug: string, taskId: string, fresh: boolean): Promise<ConversationLaunch> {

@@ -1274,6 +1274,10 @@ export interface CardAnswerInput {
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
+  /** Host-only coordinator context. These functions have no HTTP route. */
+  prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
+  acknowledgeVisionBrief?(occurrences: number[]): void;
+  visionReleaseReview?(): void;
   vision?(project?: string): Promise<import("./vision.ts").VisionBoard>;
   saveVision?(project: string | undefined, input: import("./vision.ts").SaveVision): Promise<import("../../../../src/loop/visions.ts").VisionReceipt>;
   reviewSuggestion?(input: import("./vision.ts").ReviewSuggestion): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;

@@ -728,7 +728,8 @@ describe("plain-language asks", () => {
     // A flat brace list becomes one word for each name, as the shell expands it; any other brace is left unread.
     expect(splitCommand("rg -n x docs/{a,b}.md")).toEqual([["rg", "-n", "x", "docs/a.md", "docs/b.md"]]);
     expect(splitCommand("wc -c .arcadia/{x.md,y.json} z{1,2}{a,b}")).toEqual([["wc", "-c", ".arcadia/x.md", ".arcadia/y.json", "z1a", "z1b", "z2a", "z2b"]]);
-    for (const command of ["rg x {}", "rg x a{b}", "echo ${a,b}", "echo {a..z}", "echo {a,{b,c}}", "find . -exec ls {} ;"]) expect(splitCommand(command), command).toBeNull();
+    expect(splitCommand("wc -c docs/{a,b/{c,d}}.md")).toEqual([["wc", "-c", "docs/a.md", "docs/b/c.md", "docs/b/d.md"]]);
+    for (const command of ["rg x {}", "rg x a{b}", "echo ${a,b}", "echo {a..z}", "echo {a,{b}}", "echo {a,b}{", "find . -exec ls {} ;"]) expect(splitCommand(command), command).toBeNull();
   });
 
   it("stops the false 'password, key or sign-in' cards of 2026-12-18 and keeps real ones", () => {
@@ -742,6 +743,15 @@ describe("plain-language asks", () => {
       "arcadia agent-ask vision --json",
       "arcadia loop draft show --project arcadia --json",
       "arcadia loop draft",
+      "arcadia loop vision trace",
+      "arcadia loop vision trace --project arcadia --json",
+      "arcadia loop vision",
+      "arcadia loop vision show --portfolio",
+      "arcadia loop vision synthesis --json",
+      "arcadia loop --help",
+      "arcadia --help",
+      "rg -in 'x|y' docs/notes-to-self.md | cut -c1-220 | head -35",
+      "wc -c docs/{operating-model,loop,agent-guidance/{learning,principles}}.md",
       "arcadia design check docs/design/vision-board/record.yaml --matrix",
       "env XDG_CACHE_HOME=/private/tmp gh run view 50257838069 --repo pmark/arcadia --job 155008769349 --log"
     ]) expect(sh(command).tier, command).toBe("routine");
@@ -752,6 +762,15 @@ describe("plain-language asks", () => {
       "arcadia agent-ask vision --workspace /elsewhere",
       "arcadia loop draft show --project ppn",
       "arcadia loop draft submit --ops '[]'",
+      "arcadia loop vision trace --workspace /elsewhere",
+      "arcadia loop vision trace --project ppn",
+      "arcadia loop vision record --request-id x --entry '{}'",
+      "arcadia loop vision declare --text hi",
+      "arcadia loop vision synthesis --project arcadia",
+      "arcadia loop vision record --help x",
+      "arcadia --workspace /x --help",
+      "cut -c1-220 /etc/passwd",
+      "wc -c ~/.ssh/id_rsa",
       "arcadia design check x.yaml --workspace /elsewhere",
       "arcadia design check /etc/hosts",
       "printenv DATABASE_URL",
@@ -767,6 +786,8 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__fetch_pr_comments", { repo_full_name: "pmark/arcadia", pr_number: 3652 }],
       ["mcp__codex_apps__github__compare_commits", { base: "main", head: "claude/project-thread-o0v3k0", repo_full_name: "pmark/arcadia" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"Design Draft" "placeholder"', topn: 5 }],
+      ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "pmark/arcadia", issue_number: 3627 }],
+      ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:loop/task_b975ebeafc-att_c63947b41d", state: "all", topn: 1 }],
       ["clocksleep", { duration_ms: 45000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).toBe("routine");
     for (const [tool, input] of [
@@ -775,6 +796,8 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x", topn: 5, extra: 1 }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "repo:pmark/secret-repo token" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "org:anthropic password", topn: 5 }],
+      ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x repo:someone/private" }],
+      ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "someone/else", issue_number: 1 }],
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });

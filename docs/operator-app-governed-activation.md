@@ -45,3 +45,20 @@ fence. Shipping the app alone cannot claim this path is ready: the matching
 shared source, bounded host configuration approval and an authorized service
 release are prerequisites. After that release, verify the served revision,
 authenticated identity and exact card before offering its live approval.
+
+Focus keeps the card small: title, effect, a plain reason when Approve is
+off (for example, no `ARCADIA_OPERATOR_LOGIN` on this host), and the full
+pin folded behind "Read the full approval". An approval whose receipt says
+`succeeded` shrinks to one "Approved" line with the receipt's next step and
+a Got it button. "Not now" sets a card aside in this browser by its
+descriptor digest; a changed descriptor shows again, and a one-line
+"set aside" note brings it back. Focus reads the list again every minute.
+
+A `running` receipt whose writing process is gone (killed at the timeout)
+is marked stale, and Approve is offered again; the runner's own lock and
+replay guards still apply. Card files that fail validation are listed by id
+with the reason rather than dropped. Rowan's turns and Clara's TLDR get the
+same cards as plain lines (`apps/web/server/approvalLines.ts`).
+
+The installer's Tailscale step writes `ARCADIA_OPERATOR_LOGIN` (the signed-in
+Tailscale login) to app.env beside `ARCADIA_ALLOW_HOSTS`.

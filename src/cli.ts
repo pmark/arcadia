@@ -583,6 +583,8 @@ import {
   runTidyListCommand,
   runTidyUndoCommand
 } from "./commands/tidy.js";
+import { DEFAULT_QUARANTINE_DAYS, renderTidyProjectsSuccess, runTidyProjectsCommand } from "./commands/tidyProjects.js";
+import { purgeTidyQuarantine } from "./git/quarantine.js";
 import { renderPushUnpushedSuccess, runPushUnpushedCommand } from "./commands/pushUnpushed.js";
 import {
   renderOperatorTaskCloseSuccess,
@@ -4769,9 +4771,10 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
     .option("--workspace <path>", "Workspace path used to protect live Sessions and prepared handoffs", defaultWorkspace())
     .option("--apply", "Actually quarantine what is listed; without it nothing is changed")
     .option("--exclude-own-branches", "Leave fully merged branches you named yourself untouched; by default all merged branches are retired")
+    .option("--keep-stale-branches", "Keep unmerged branches untouched for weeks instead of archiving them (archive keeps every commit; undo restores)")
     .option("--no-fetch", "Compare against the local base branch only; skip fetching origin first")
     .option("--no-github", "Skip pull-request verification even when the GitHub CLI is available");
-  addJsonOption(tidyCommand).action((options: { repo?: string; workspace?: string; apply?: boolean; excludeOwnBranches?: boolean; fetch?: boolean; github?: boolean; json?: boolean }) =>
+  addJsonOption(tidyCommand).action((options: { repo?: string; workspace?: string; apply?: boolean; excludeOwnBranches?: boolean; keepStaleBranches?: boolean; fetch?: boolean; github?: boolean; json?: boolean }) =>
     runCliAction(
       "tidy",
       options,
@@ -4779,6 +4782,44 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
       renderTidySuccess
     )
   );
+  addJsonOption(
+    tidyCommand
+      .command("projects")
+      .description("Tidy every project Arcadia knows, as the Operator app does daily; preview unless --apply")
+      .option("--apply", "Actually quarantine what each preview lists, then free the files of worktrees quarantined longer than --quarantine-days")
+      .option("--if-due", "Only projects not tidied in the last day (or asked for sooner), as the Operator app runs it on its timer")
+      .option("--project <name>", "Only this project, by id, slug or name")
+      .option("--quarantine-days <days>", `Days a retired worktree keeps its files in quarantine before --apply deletes them (default ${DEFAULT_QUARANTINE_DAYS}); its commit stays recoverable`)
+  ).action((options: { apply?: boolean; ifDue?: boolean; project?: string; quarantineDays?: string; json?: boolean }, command: Command) => {
+    // `tidy` itself declares --apply and --json too, and Commander hands a flag to the parent when both know it.
+    const parent = (command.parent as Command).opts<{ workspace?: string; apply?: boolean; json?: boolean }>();
+    const workspace = parent.workspace;
+    const apply = options.apply === true || parent.apply === true;
+    const quarantineDays = options.quarantineDays === undefined ? undefined : Number(options.quarantineDays);
+    return runCliAction("tidy.projects", { ...options, json: options.json === true || parent.json === true }, () => {
+      if (quarantineDays !== undefined && (!Number.isInteger(quarantineDays) || quarantineDays < 1)) throw validationError("--quarantine-days must be a whole number of days, at least 1.");
+      return runTidyProjectsCommand({ workspace, apply, ifDue: options.ifDue, project: options.project, quarantineDays });
+    }, renderTidyProjectsSuccess);
+  });
+  addJsonOption(
+    tidyCommand
+      .command("purge")
+      .description("Free the disk of worktrees quarantined longer than --older-than-days; their commits stay recoverable with `tidy undo`")
+      .option("--older-than-days <days>", "Age a quarantine run must reach", String(DEFAULT_QUARANTINE_DAYS))
+  ).action((options: { olderThanDays: string; json?: boolean }, command: Command) => {
+    const parent = (command.parent as Command).opts<{ repo?: string; json?: boolean }>();
+    const repo = parent.repo;
+    return runCliAction("tidy.purge", { ...options, json: options.json === true || parent.json === true }, () => {
+      const days = Number(options.olderThanDays);
+      if (!Number.isInteger(days) || days < 1) throw validationError("--older-than-days must be a whole number of days, at least 1.");
+      const root = repo ?? invocationRoot();
+      return createSuccess({ command: "tidy.purge", data: { repoRoot: root, ...purgeTidyQuarantine(root, { olderThanDays: days }) } });
+    }, (response) => [
+      `Arcadia Tidy Purge — ${response.data.repoRoot}`,
+      response.data.worktreesPurged.length ? `Freed the files of ${response.data.worktreesPurged.length} quarantined worktree(s); \`arcadia tidy undo <run>\` still re-creates them at their commit.` : `Nothing quarantined longer than ${response.data.olderThanDays} days.`,
+      ...response.data.failed.map((entry) => `Couldn't free ${entry.path}: ${entry.error}`)
+    ]);
+  });
   addJsonOption(
     tidyCommand.command("list").description("List quarantined tidy runs still recoverable for this repository")
   ).action((options: { json?: boolean }, command: Command) => {

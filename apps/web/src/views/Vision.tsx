@@ -61,6 +61,12 @@ export function Vision({ place }: { place: VisionPlace }) {
         <LinkedMilestoneDetails board={board} project={project ?? "arcadia"} milestone={place.landmark} />}
       {board && <Declaration key={project ?? "portfolio"} project={project} vision={board.declaration} />}
       {board && <Contributions board={board} project={project} />}
+      {!!board?.followUps?.length && <section aria-labelledby="vision-follow-ups">
+        <h2 id="vision-follow-ups">Open follow-ups</h2>
+        <ul className="vision-list">{board.followUps.map((row) => <li key={row.key}>
+          {row.intention ?? row.project} · {row.owner} · {row.next}
+        </li>)}</ul>
+      </section>}
     </>}
     {project === undefined && board && <section aria-labelledby="vision-synthesis">
       <h2 id="vision-synthesis">Suggested synthesis</h2>

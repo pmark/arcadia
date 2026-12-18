@@ -79,8 +79,26 @@ what the others miss:
    the branch and verifies *that commit's* ancestry, not merely GitHub's
    "merged" label. This is what catches a squash or rebase merge, which
    rewrites history the same way a manual rebase does.
+4. **Squash match** — the offline counterpart of 3: the branch's cumulative
+   diff since it left the base has the same `git patch-id --stable` as one
+   non-merge commit on the base from the last 120 days (read once per run),
+   and the same reverse-apply check as 2 confirms it is still present.
 
-A branch is only reported unmerged once all three decline it. Before comparing
+A branch is only reported unmerged once all four decline it. An unmerged
+branch with no worktree is then archived, never deleted, once untouched 30 days
+(7 once its remote branch is gone or a pull request from it merged): its ref
+moves under `refs/arcadia/tidy/` with every commit, and `tidy undo` restores it.
+A detached
+worktree is retired on ancestry, on an exact merged pull-request head, or on
+the squash match.
+
+`tidy --apply` never deletes on its own verdict: it quarantines. The files of a
+quarantined worktree are deleted only by `tidy purge` (or the daily
+`tidy projects --apply`) once the run is 14 days old, and its commit stays
+pinned under `refs/arcadia/tidy/` so `tidy undo` re-creates the worktree at it.
+The Operator app runs `tidy projects --if-due --apply` daily for every project
+and sooner after new merges reach a checkout (`ARCADIA_TIDY_DAILY=0` turns it
+off). Before comparing
 anything, `tidy` fetches `origin` by default — every worktree in a repository
 shares one set of refs, so a base branch nobody has pulled in recently makes
 every worktree's ancestry check stale at once, with nothing to indicate it.

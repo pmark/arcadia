@@ -16,7 +16,7 @@
  */
 import { createLocalSpeech } from "./speech.ts";
 import { hostEarsFromEnv } from "./hear.ts";
-import { authenticatedActivation, createGovernedActivations } from "./governedActivation.ts";
+import { activationSetup, authenticatedActivation, createGovernedActivations } from "./governedActivation.ts";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -160,6 +160,11 @@ export interface ServeOptions {
   refresh?: RefreshDeps;
   /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
   prFlow?: PrFlowDeps;
+  /**
+   * Tidies every project's worktrees and branches when due (`arcadia tidy projects --if-due --apply`,
+   * src/loop/tidySync.ts): daily, and sooner once new merges reach a checkout. Off with ARCADIA_TIDY_DAILY=0.
+   */
+  tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
 }
@@ -180,6 +185,8 @@ export interface Served {
   built: boolean;
 }
 
+const TIDY_FIRST_LOOK_MS = 5 * 60_000;
+const TIDY_EVERY_MS = 60 * 60_000;
 const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
@@ -263,9 +270,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
+      visionCheckpoints: opts.api.visionCheckpoints,
       visionTrace: opts.api.visionTrace.bind(opts.api), recordVision: opts.api.recordVision.bind(opts.api),
       getProject: opts.api.getProject.bind(opts.api)
-    }, recoverOperatorVision));
+    }, opts.api.visionCheckpoints ? undefined : recoverOperatorVision));
   }
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
@@ -280,7 +288,15 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   // Each Project's shared draft: one service for the app's views, the coordinator's draft verbs and the coding agents' CLI.
   const store = new LoopStore(opts.stateDir);
   const drafts = new ProjectDrafts(store);
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts });
+  // Plan approval cards on Focus; Rowan and the TLDR read the same list the card shows.
+  const governedActivations = createGovernedActivations();
+  // Each read checks every card file with git, so chat turns share one read for half a minute.
+  let approvalsCache: { at: number; read: ReturnType<typeof governedActivations.list> } | null = null;
+  const approvals = () => {
+    if (!approvalsCache || Date.now() - approvalsCache.at > 30_000) approvalsCache = { at: Date.now(), read: governedActivations.list() };
+    return { ...approvalsCache.read, setup: activationSetup(env.ARCADIA_OPERATOR_LOGIN) };
+  };
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
@@ -359,6 +375,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                   if (!repoPath) continue;
                   const result = await pullProject(repoPath, p.slug);
                   if (result) out.push({ slug: p.slug, result });
+                  // New merged work reached this checkout, so its worktrees may have just become retirable.
+                  if (result?.state === "updated") {
+                    try { opts.tidySync?.request(repoPath); } catch { /* the daily look still comes */ }
+                  }
                 }
                 // The app's own checkout is kept current too when it restarts itself, registered or not.
                 if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
@@ -386,7 +406,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ governedActivations: createGovernedActivations(), authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log) }));
+  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log) }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -464,6 +484,29 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("close", () => {
       clearTimeout(first);
       clearInterval(timer);
+    });
+  }
+  if (opts.tidySync) {
+    // Tidy every project's worktrees and branches: a first look a few minutes after start, then hourly;
+    // src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges). It runs in its own process.
+    let running = false;
+    const look = () => {
+      if (running) return;
+      running = true;
+      void opts.tidySync!.run()
+        .catch((error: unknown) => log(`Tidying projects failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          running = false;
+        });
+    };
+    const first = setTimeout(look, TIDY_FIRST_LOOK_MS);
+    const timer = setInterval(look, TIDY_EVERY_MS);
+    first.unref();
+    timer.unref();
+    server.once("close", () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      opts.tidySync!.stop?.();
     });
   }
   const address = server.address();
