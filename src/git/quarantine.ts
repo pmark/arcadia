@@ -105,7 +105,11 @@ function readManifest(commonDir: string, run: string): TidyQuarantineManifest {
 
 function writeManifest(commonDir: string, run: string, manifest: TidyQuarantineManifest): void {
   mkdirSync(quarantineRunRoot(commonDir, run), { recursive: true });
-  writeFileSync(manifestPath(commonDir, run), `${JSON.stringify(manifest, null, 2)}\n`);
+  // Write aside, then rename: a crash mid-write never leaves a torn manifest.
+  const file = manifestPath(commonDir, run);
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`);
+  renameSync(temp, file);
 }
 
 /** Every manifest of a run that still exists, newest first. */
