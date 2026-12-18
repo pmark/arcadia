@@ -175,8 +175,8 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     if (options.apply && (result.status === "tidied" || result.status === "error")) {
       const run: TidyProjectRun = {
         at: now.toISOString(),
-        // A purge that couldn't finish is tried again in an hour, like any failed run.
-        status: result.status === "error" || purgeFailed ? "error" : "ok",
+        // A purge that couldn't finish, or a run stopped partway, is tried again in an hour, like any failed run.
+        status: result.status === "error" || purgeFailed || stopReason() !== null ? "error" : "ok",
         detail: result.detail,
         worktreesRetired: result.worktreesRetired,
         branchesRetired: result.branchesRetired,
