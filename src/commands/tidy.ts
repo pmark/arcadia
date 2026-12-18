@@ -74,6 +74,12 @@ export type TidyVerdict =
   | "missing"
   /** Clean and detached, with nothing unreachable. Safe to retire. */
   | "detached"
+  /**
+   * A branch with no worktree that is not proven merged but has sat untouched long enough to call
+   * abandoned. Archived, never deleted: its ref moves under `refs/arcadia/tidy/`, every commit stays,
+   * and `tidy undo` brings it back.
+   */
+  | "stale"
   /** Registered worktree whose path is unreachable right now (a disconnected or unmounted volume, a permission error) rather than provably absent. Never touched. */
   | "unavailable";
 
@@ -146,7 +152,7 @@ export interface TidyWorktree {
 
 export interface TidyBranch {
   branch: string;
-  verdict: Extract<TidyVerdict, "merged" | "unmerged" | "protected">;
+  verdict: Extract<TidyVerdict, "merged" | "unmerged" | "protected" | "stale">;
   reason: string;
   ahead: number;
   pushed: boolean;
@@ -155,6 +161,8 @@ export interface TidyBranch {
   retired: boolean;
   /** The ref its history was relocated to when quarantined: `refs/arcadia/tidy/<run>/heads/<branch>`. Null until retired. */
   quarantineRef: string | null;
+  /** The commit a `stale` verdict was reached for; archive only ever moves that exact commit. */
+  tip?: string;
 }
 
 export interface TidyCommandData {
@@ -197,6 +205,13 @@ export interface TidyCommandOptions {
    */
   excludeOwnBranches?: boolean;
   /**
+   * Keep unmerged branches that look abandoned instead of archiving them. By
+   * default a branch with no worktree, not proven merged, is archived once
+   * untouched {@link STALE_BRANCH_DAYS} days, or {@link STALE_FINISHED_BRANCH_DAYS}
+   * once its remote branch was deleted or a pull request from it merged.
+   */
+  keepStaleBranches?: boolean;
+  /**
    * Skip fetching `origin` first. Every worktree in a repository shares one
    * set of refs, so comparing against a stale local base branch silently
    * misclassifies anything merged since the last `git pull` as unmerged.
@@ -232,8 +247,8 @@ export interface TidyCommandOptions {
  * live Session or prepared handoff claims it.** Apply rechecks that rule under
  * the workspace write interlock immediately before removal.
  *
- * Everything else is reported. An unmerged branch is never deleted even when it
- * looks abandoned, a dirty worktree is never touched even when its branch is
+ * Everything else is reported. An unmerged branch is never deleted; one with no
+ * worktree that looks abandoned is archived with every commit kept, a dirty worktree is never touched even when its branch is
  * merged, and `--apply` is required before anything at all is written.
  */
 export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess<TidyCommandData> {
@@ -315,6 +330,8 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
     comparisonBase,
     claimedByWorktree,
     includeOwn: !options.excludeOwnBranches,
+    archiveStale: !options.keepStaleBranches,
+    now,
     prMergeCommits,
     squash
   });
@@ -406,6 +423,10 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         worktreesAfterRetirement.map((record) => shortBranch(record.branch)).filter((b): b is string => b !== null)
       );
       for (const entry of branches) {
+        if (entry.verdict === "stale") {
+          archiveStaleBranch(entry, checkedOutBranches, runId);
+          continue;
+        }
         if (entry.verdict !== "merged") continue;
         if (checkedOutBranches.has(entry.branch)) {
           entry.retired = false;
@@ -448,6 +469,30 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
       }
     }));
     finalizeTidyJournal(repoRoot, runId);
+
+    // Only the exact commit judged stale is archived: a branch someone committed to, or checked out,
+    // since the assessment is no longer stale and is left alone.
+    function archiveStaleBranch(entry: TidyBranch, checkedOut: Set<string>, runId: string): void {
+      if (checkedOut.has(entry.branch)) {
+        entry.verdict = "protected";
+        entry.reason = "Now checked out in a worktree; nothing was touched.";
+        return;
+      }
+      const tip = tryGit(repoRoot, ["rev-parse", `refs/heads/${entry.branch}^{commit}`])?.trim();
+      if (!tip || tip !== entry.tip) {
+        entry.verdict = "unmerged";
+        entry.reason = `${entry.reason} Skipped: it moved since it was assessed.`;
+        return;
+      }
+      try {
+        const quarantined = quarantineBranch(repoRoot, entry.branch, runId, tip);
+        entry.retired = quarantined !== null;
+        entry.quarantineRef = quarantined?.quarantineRef ?? null;
+      } catch (error) {
+        entry.retired = false;
+        entry.reason = `${entry.reason} Archive failed: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
   }
 
   return createSuccess({
@@ -796,10 +841,13 @@ function assessBranches(input: {
   comparisonBase: ComparisonBase;
   claimedByWorktree: Set<string>;
   includeOwn?: boolean;
+  archiveStale?: boolean;
+  now?: Date;
   prMergeCommits: Map<string, PrMergeRecord[]>;
   squash?: SquashLookup;
 }): TidyBranch[] {
   const { repoRoot, comparisonBase, claimedByWorktree, includeOwn, prMergeCommits, squash } = input;
+  const now = input.now ?? new Date();
   const compareRef = comparisonBase.ref;
   const baseName = compareRef.replace(/^origin\//, "");
 
@@ -817,6 +865,21 @@ function assessBranches(input: {
       const merge = evaluateMerge({ cwd: repoRoot, branch, compareRef, prMergeCommits, squash });
 
       if (!merge.merged) {
+        const stale = input.archiveStale ? branchStaleness(repoRoot, branch, now, prMergeCommits.has(branch)) : null;
+        if (stale) {
+          return {
+            branch,
+            verdict: "stale" as const,
+            ahead: merge.ahead,
+            pushed,
+            agentOwned,
+            mergeProof: null,
+            retired: false,
+            quarantineRef: null,
+            tip: stale.tip,
+            reason: `${merge.reason}; ${stale.reason}. Archived, not deleted: every commit is kept and \`arcadia tidy undo\` restores it.`
+          };
+        }
         return {
           branch,
           verdict: "unmerged" as const,
@@ -856,6 +919,29 @@ function assessBranches(input: {
         reason: `${merge.reason} Deleting the ref loses no commit.`
       };
     });
+}
+
+/** Days a branch with no worktree may sit untouched before it is archived. */
+export const STALE_BRANCH_DAYS = 30;
+/** The same, once its remote branch was deleted or a pull request from it merged: the work there is finished. */
+export const STALE_FINISHED_BRANCH_DAYS = 7;
+
+/**
+ * Whether an unmerged branch with no worktree looks abandoned, by its tip's commit date (the last time
+ * anyone committed to it) and whether its work was wound up elsewhere. Null when it is still in play.
+ */
+function branchStaleness(repoRoot: string, branch: string, now: Date, prMerged: boolean): { tip: string; reason: string } | null {
+  const info = tryGit(repoRoot, ["for-each-ref", "--format=%(objectname) %(committerdate:unix) %(upstream:track)", `refs/heads/${branch}`])?.trim();
+  if (!info) return null;
+  const [tip, committed, ...track] = info.split(" ");
+  const seconds = Number(committed);
+  if (!tip || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const days = Math.floor((now.getTime() - seconds * 1000) / 86_400_000);
+  const remoteGone = track.join(" ").includes("[gone]");
+  const finished = remoteGone ? "its remote branch was deleted" : prMerged ? "a pull request from it merged" : null;
+  if (finished && days >= STALE_FINISHED_BRANCH_DAYS) return { tip, reason: `untouched ${days} days and ${finished}` };
+  if (days >= STALE_BRANCH_DAYS) return { tip, reason: `untouched ${days} days` };
+  return null;
 }
 
 function pathKey(value: string): string {
@@ -1042,6 +1128,17 @@ export function renderTidySuccess(response: CommandSuccess<TidyCommandData>): st
     }
   }
 
+  const staleBranches = branches.filter((entry) => entry.verdict === "stale");
+  if (staleBranches.length > 0) {
+    lines.push("");
+    lines.push(applied ? `Archived unmerged branches (${staleBranches.length}) — every commit kept:` : `Would archive unmerged branches (${staleBranches.length}) — every commit kept:`);
+    for (const entry of staleBranches) {
+      const mark = applied ? (entry.retired ? "✓" : "✗ failed") : "-";
+      lines.push(`  ${mark} branch   ${entry.branch}`);
+      lines.push(`      ${entry.reason}`);
+    }
+  }
+
   const protectedBranches = branches.filter((entry) => entry.verdict === "protected");
   if (protectedBranches.length > 0) {
     lines.push("");
@@ -1052,7 +1149,7 @@ export function renderTidySuccess(response: CommandSuccess<TidyCommandData>): st
   const unmergedBranches = branches.filter((entry) => entry.verdict === "unmerged");
   if (unmergedBranches.length > 0) {
     lines.push("");
-    lines.push(`Unmerged branches (${unmergedBranches.length}) — never touched by tidy:`);
+    lines.push(`Unmerged branches (${unmergedBranches.length}) — kept; archived only once untouched for weeks:`);
     for (const entry of unmergedBranches) {
       lines.push(`  · ${entry.branch} — ${entry.reason}`);
     }

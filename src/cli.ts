@@ -4771,9 +4771,10 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
     .option("--workspace <path>", "Workspace path used to protect live Sessions and prepared handoffs", defaultWorkspace())
     .option("--apply", "Actually quarantine what is listed; without it nothing is changed")
     .option("--exclude-own-branches", "Leave fully merged branches you named yourself untouched; by default all merged branches are retired")
+    .option("--keep-stale-branches", "Keep unmerged branches untouched for weeks instead of archiving them (archive keeps every commit; undo restores)")
     .option("--no-fetch", "Compare against the local base branch only; skip fetching origin first")
     .option("--no-github", "Skip pull-request verification even when the GitHub CLI is available");
-  addJsonOption(tidyCommand).action((options: { repo?: string; workspace?: string; apply?: boolean; excludeOwnBranches?: boolean; fetch?: boolean; github?: boolean; json?: boolean }) =>
+  addJsonOption(tidyCommand).action((options: { repo?: string; workspace?: string; apply?: boolean; excludeOwnBranches?: boolean; keepStaleBranches?: boolean; fetch?: boolean; github?: boolean; json?: boolean }) =>
     runCliAction(
       "tidy",
       options,

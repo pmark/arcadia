@@ -115,7 +115,7 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
       const worktreesRetired = report.worktrees.filter((entry) => entry.retired).length;
       const branchesRetired = report.branches.filter((entry) => entry.retired).length;
       const retirable = report.worktrees.filter((entry) => ["merged", "missing", "detached"].includes(entry.verdict)).length
-        + report.branches.filter((entry) => entry.verdict === "merged").length;
+        + report.branches.filter((entry) => entry.verdict === "merged" || entry.verdict === "stale").length;
       const notes = [
         options.apply ? `Retired ${worktreesRetired} worktree${worktreesRetired === 1 ? "" : "s"} and ${branchesRetired} branch${branchesRetired === 1 ? "" : "es"}` : `${retirable} could be retired`,
         purge && purge.worktreesPurged.length ? `freed the files of ${purge.worktreesPurged.length} quarantined more than ${quarantineDays} days ago` : null,
