@@ -20,6 +20,7 @@ import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts"
 import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
+import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { useHoldToTalk } from "../voice/holdToTalk.ts";
@@ -67,43 +68,22 @@ export interface AskBoxProps {
    * the item off never leaves the room and going back never drops the draft.
    */
   back?: { href: string; label: string; about: About; onReturn: () => void; onEarlier?: () => void } | null;
-  /** Keeps what is typed across leaving and coming back (this tab only), under this key. */
+  /**
+   * Keeps what is typed on this device under this key, across leaving, reloads
+   * and closed tabs, until the host has the message (client/keptWords.ts).
+   */
   draftKey?: string;
 }
 
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-const DRAFTS = "arcadia:composer-draft:";
-function readDraft(key: string | undefined): string {
-  if (!key) return "";
-  try {
-    return window.sessionStorage.getItem(DRAFTS + key) ?? "";
-  } catch {
-    return "";
-  }
-}
-function keepDraft(key: string | undefined, text: string): void {
-  if (!key) return;
-  try {
-    if (text) window.sessionStorage.setItem(DRAFTS + key, text);
-    else window.sessionStorage.removeItem(DRAFTS + key);
-  } catch {
-    // Storage refused (private mode, full): the draft lives only while the box does.
-  }
-}
-
 export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey }: AskBoxProps) {
   const { send, busy } = useTalk();
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
-  const [text, setTextNow] = useState(() => readDraft(draftKey));
-  const setText = (next: string | ((t: string) => string)) =>
-    setTextNow((t) => {
-      const v = typeof next === "function" ? next(t) : next;
-      keepDraft(draftKey, v);
-      return v;
-    });
+  const kept = useKeptText(draftKey);
+  const { text, setText } = kept;
   const [tray, setTray] = useState<Tray[]>([]);
   const trayNow = useRef<Tray[]>([]);
   trayNow.current = tray;
@@ -202,13 +182,20 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const deliver = async (to: string, what: About | undefined, said = text) => {
     const words = said.trim() || "What do you make of this?";
     const keep = said;
+    // The words stay on this device until the host has them, even if the page closes now.
+    kept.sending(keep);
+    kept.clearRecovered();
     setText("");
     setAsking(null);
-    const sent = await send(to, words, { about: what ?? undefined, pictures: ready });
+    const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
     if (!sent) {
-      setText(keep);
+      // Anything typed while it was sending stays, after the message.
+      setText((t) => (t.trim() ? `${keep}\n\n${t}` : keep));
+      kept.done();
+      setProblem("Not sent. Your words are back in the box; send them again when you're connected.");
       return;
     }
+    kept.done();
     tray.forEach((p) => URL.revokeObjectURL(p.url));
     setTray([]);
     if (sent.storedOnly) {
@@ -549,6 +536,11 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       {problem && (
         <p className="t-small" role="alert" style={{ margin: 0 }}>
           {problem}
+        </p>
+      )}
+      {kept.recovered && !problem && (
+        <p className="t-small ask-recovered" role="status" style={{ margin: 0 }}>
+          {RECOVERED_WORDS}
         </p>
       )}
     </div>

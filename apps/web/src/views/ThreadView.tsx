@@ -123,7 +123,7 @@ export function ThreadView({
         <div className="thread-composer" data-composer="thread" data-slug={project.slug}>
           <Insignia persona={coordinator} size="md" plate people={people} />
           <div className="grow">
-            <AskBox slug={project.slug} about={t.about} name={coordinatorName} projectTitle={project.title} label={`Reply to ${coordinatorName} in ${t.title}`} rows={1} />
+            <AskBox slug={project.slug} about={t.about} name={coordinatorName} projectTitle={project.title} label={`Reply to ${coordinatorName} in ${t.title}`} rows={1} draftKey={`thread:${project.slug}:${t.key}`} />
           </div>
           <VoiceButtons readAloud={false} />
         </div>

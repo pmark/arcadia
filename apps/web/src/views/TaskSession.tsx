@@ -10,6 +10,7 @@ import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { inline, Markdown } from "../components/Markdown.tsx";
 import { ChecklistList } from "../components/Checklist.tsx";
 import { recipientWords, workerOutcome, workerOutcomeWords, type WorkerOutcome } from "../design/delivery.ts";
+import { useKeptText } from "../client/keptWords.ts";
 
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
@@ -558,7 +559,7 @@ const GROUP: Record<string, string> = {
  */
 function Resume({ slug, task, who, session, coordinator = "Rowan" }: { slug: string; task: LoopTask; who: string; session: TaskSession; coordinator?: string }) {
   const { run, busy, error } = useWrite();
-  const [text, setText] = useState("");
+  const { text, setText, sending, done } = useKeptText(`task:${slug}:${task.id}`);
   /** What the last send did, read from the task the host handed back (design/delivery.ts). */
   const [sent, setSent] = useState<WorkerOutcome | null>(null);
   // A second Enter or tap before the page redraws sends nothing: no duplicate note, no second launch.
@@ -578,13 +579,16 @@ function Resume({ slug, task, who, session, coordinator = "Rowan" }: { slug: str
     const t = text.trim();
     if (!t || busy || inFlight.current) return;
     inFlight.current = true;
+    // Kept on this device until the host has it, even if the page closes mid-send.
+    sending(t);
     setText("");
     setSent(null);
     try {
       const after = await run((s) => s.resumeTask(slug, task.id, t));
-      if (!after) setText(t);
+      if (!after) setText((now) => (now.trim() ? `${t}\n\n${now}` : t));
       else setSent(workerOutcome(task, after));
     } finally {
+      done();
       inFlight.current = false;
     }
   };

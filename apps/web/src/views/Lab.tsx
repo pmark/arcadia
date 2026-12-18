@@ -10,6 +10,7 @@ import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
 import { NewTabLink } from "../components/NewTabLink.tsx";
+import { useKeptText } from "../client/keptWords.ts";
 
 export function Lab() {
   const { view, state, client, reload } = useLab();
@@ -195,7 +196,7 @@ function PutOnGithub({ client, owner, onDone }: { client: LabClient; owner: stri
 }
 
 function NewExperiment({ client, names, onDone }: { client: LabClient; names: string[]; onDone: () => void }) {
-  const [idea, setIdea] = useState("");
+  const { text: idea, setText: setIdea } = useKeptText("lab:new");
   const [title, setTitle] = useState("");
   const [starter, setStarter] = useState<LabStarter>("page");
   const name = experimentName(title);
