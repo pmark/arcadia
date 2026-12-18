@@ -126,7 +126,7 @@ export function validateBoundCandidate<T>(workspace: string, candidate: { id: st
 const fd = fs.openSync(process.argv[2], fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, Number(process.argv[3]));
 try { cp.execFileSync("git", ["cat-file", "blob", process.argv[1]], { stdio: ["ignore", fd, "pipe"] }); } finally { fs.closeSync(fd); }`;
         const run = runOwnedValidation({ argv: [process.execPath, "-e", script, hash, output, String(mode)], cwd: candidate.worktree,
-          env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` },
+          env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`, NODE_ENV: "production" },
           timeoutMs: preservationProcessLimits("git", ["cat-file", "blob", hash]).timeout, executionRoot: root, workspace });
         terminalProven = run.terminalProven;
         if (!terminalProven) throw validationError("Preservation descendants have no terminal proof; execution root retained.", { evidenceRef, executionRoot: root });
