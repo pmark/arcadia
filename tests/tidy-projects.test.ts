@@ -128,6 +128,15 @@ describe("arcadia tidy projects", () => {
     expect(readTidySync(path.join(workspace, "loop")).projects[a]).toMatchObject({ status: "error", detail: "boom" });
   });
 
+  it("hands --apply and --json to the subcommand even though the parent tidy command knows them too", () => {
+    const workspace = workspaceWith(repo());
+    const out = execFileSync(process.execPath, ["--import", "tsx", path.resolve("src/cli.ts"), "tidy", "projects", "--apply", "--json", "--workspace", workspace], {
+      encoding: "utf8",
+      env: { ...process.env, ARCADIA_WORKSPACE: workspace }
+    });
+    expect(JSON.parse(out).data.applied).toBe(true);
+  }, 60_000);
+
   it("is switched off with ARCADIA_TIDY_DAILY=0 and only runs for the workspace's own loop state", () => {
     const workspace = workspaceWith(repo());
     expect(tidySyncFor(path.join(workspace, "loop"), { ARCADIA_WORKSPACE: workspace })).toBeDefined();

@@ -144,7 +144,7 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
       recordTidyRun(stateDir, top, run);
     }
   }
-  if (options.ifDue) recordTidyCheck(stateDir, now);
+  if (options.ifDue && options.apply) recordTidyCheck(stateDir, now);
   return { applied: options.apply === true, held: null, projects, problems };
 }
 

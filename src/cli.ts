@@ -4790,11 +4790,14 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
       .option("--project <name>", "Only this project, by id, slug or name")
       .option("--quarantine-days <days>", `Days a retired worktree keeps its files in quarantine before --apply deletes them (default ${DEFAULT_QUARANTINE_DAYS}); its commit stays recoverable`)
   ).action((options: { apply?: boolean; ifDue?: boolean; project?: string; quarantineDays?: string; json?: boolean }, command: Command) => {
-    const workspace = (command.parent as Command).opts<{ workspace?: string }>().workspace;
+    // `tidy` itself declares --apply and --json too, and Commander hands a flag to the parent when both know it.
+    const parent = (command.parent as Command).opts<{ workspace?: string; apply?: boolean; json?: boolean }>();
+    const workspace = parent.workspace;
+    const apply = options.apply === true || parent.apply === true;
     const quarantineDays = options.quarantineDays === undefined ? undefined : Number(options.quarantineDays);
-    return runCliAction("tidy.projects", options, () => {
+    return runCliAction("tidy.projects", { ...options, json: options.json === true || parent.json === true }, () => {
       if (quarantineDays !== undefined && (!Number.isInteger(quarantineDays) || quarantineDays < 1)) throw validationError("--quarantine-days must be a whole number of days, at least 1.");
-      return runTidyProjectsCommand({ workspace, apply: options.apply, ifDue: options.ifDue, project: options.project, quarantineDays });
+      return runTidyProjectsCommand({ workspace, apply, ifDue: options.ifDue, project: options.project, quarantineDays });
     }, renderTidyProjectsSuccess);
   });
   addJsonOption(
@@ -4803,8 +4806,9 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
       .description("Free the disk of worktrees quarantined longer than --older-than-days; their commits stay recoverable with `tidy undo`")
       .option("--older-than-days <days>", "Age a quarantine run must reach", String(DEFAULT_QUARANTINE_DAYS))
   ).action((options: { olderThanDays: string; json?: boolean }, command: Command) => {
-    const repo = (command.parent as Command).opts<{ repo?: string }>().repo;
-    return runCliAction("tidy.purge", options, () => {
+    const parent = (command.parent as Command).opts<{ repo?: string; json?: boolean }>();
+    const repo = parent.repo;
+    return runCliAction("tidy.purge", { ...options, json: options.json === true || parent.json === true }, () => {
       const days = Number(options.olderThanDays);
       if (!Number.isInteger(days) || days < 1) throw validationError("--older-than-days must be a whole number of days, at least 1.");
       const root = repo ?? invocationRoot();
