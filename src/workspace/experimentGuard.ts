@@ -511,6 +511,12 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   tidy: ALLOWED,
   "tidy list": exempt("Lists the named repository's quarantined tidy runs; reads no workspace."),
   "tidy undo": exempt("Restores one quarantined tidy run in the named repository; reads no workspace."),
+  "tidy purge": exempt("Deletes the files of the named repository's long-quarantined worktrees; reads no workspace."),
+  "tidy projects": guarded(
+    "Quarantines worktrees and branches in every project's repository and records runs in the workspace's loop state.",
+    "Leave out --apply to preview every project.",
+    ({ options }) => options.apply !== true
+  ),
   "push-unpushed": guarded(
     "Applying pushes branches to a Git remote.",
     "Omit --apply to see what would be pushed; experiment fixture repositories have no remote.",

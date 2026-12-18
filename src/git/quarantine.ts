@@ -767,7 +767,7 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
   for (const manifest of listTidyRuns(repoRoot)) {
     // Leftovers of a purge that could not finish deleting: already counted, only their disk is still held.
     const runFolder = quarantineRunRoot(commonDir, manifest.run);
-    for (const name of readdirSync(runFolder)) {
+    for (const name of existsSync(runFolder) ? readdirSync(runFolder) : []) {
       if (name.endsWith(".purging")) {
         try { rmSync(path.join(runFolder, name), { recursive: true, force: true }); } catch { /* tried again next time */ }
       }
