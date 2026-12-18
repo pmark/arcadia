@@ -8,11 +8,12 @@ export type GlyphSize = "xs" | "sm" | "md" | "lg" | "xl";
  * DESIGN.md §3 status vocabulary: one shape + colour role per state, with the
  * word as its accessible name. Drawn on a 16-unit grid.
  */
-export function StatusGlyph({ status, size = "md", label }: { status: Status; size?: GlyphSize; label?: string }) {
+export function StatusGlyph({ status, size = "md", label, still = false }: { status: Status; size?: GlyphSize; label?: string; still?: boolean }) {
   const name = label ?? STATUS_WORD[status];
   const color = `var(--color-status-${status})`;
+  // still: a past event or a key, drawn without motion (DESIGN.md §5a Feeds).
   return (
-    <svg className={`glyph sz-${size}`} data-status={status} viewBox="0 0 16 16" role="img" aria-label={name}>
+    <svg className={`glyph sz-${size}`} data-status={status} data-still={still ? "" : undefined} viewBox="0 0 16 16" role="img" aria-label={name}>
       <title>{name}</title>
       {shape(status, color)}
     </svg>

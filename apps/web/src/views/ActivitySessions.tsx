@@ -11,9 +11,12 @@ import { useState } from "react";
 import type { ActivityQuery, AgentCoverage, DirectSessionView, ProjectSummary, SessionLink } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
+import { Clamp } from "../components/Clamp.tsx";
 import { Failed, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { SESSION_HEADING, SESSION_STATUS, earlierWords, evidenceWords, sessionStateWords, sessionsSentence, splitRecent } from "../design/directSessions.ts";
+import { glanceSpan } from "../design/activity.ts";
+import { ActivityItem } from "../components/ActivityItem.tsx";
 
 export function ActivitySessions({ projects, query, now }: { projects: ProjectSummary[]; query: ActivityQuery; now: number }) {
   const read = useRead("directSessions", (s) => s.directSessions?.() ?? Promise.resolve(null));
@@ -23,51 +26,64 @@ export function ActivitySessions({ projects, query, now }: { projects: ProjectSu
   const sessions = (view?.sessions ?? []).filter((s) => (!query.project || s.project === query.project) && (!query.agent || s.name === query.agent));
   const { recent, earlier } = splitRecent(sessions, now);
   const link = (input: SessionLink) => void run((src) => src.linkSession!(input));
+  const open = sessions.filter((s) => s.state !== "ended").length;
+  const row = (s: DirectSessionView) => (
+    <li key={s.key}>
+      <SessionRow session={s} projects={projects} now={now} busy={busy} link={link} />
+    </li>
+  );
   return (
-    <section className="stack" aria-labelledby="activity-sessions">
-      <h2 id="activity-sessions" className="t-heading">In coding agents</h2>
+    <section className="panel stack activity-section" aria-labelledby="activity-sessions">
+      <div className="row activity-section-head">
+        <h2 id="activity-sessions" className="t-heading grow">In coding agents</h2>
+        {open > 0 && <span className="count" data-tone="quiet" aria-hidden="true">{open}</span>}
+      </div>
       <Stale read={read} />
       {!view ? (
-        read.state === "error" ? <Failed error={read.error} /> : <p className="panel t-small">Looking for sessions…</p>
+        read.state === "error" ? <Failed error={read.error} /> : <p className="t-small muted">Looking for sessions…</p>
       ) : (
         <>
-          <p className="t-body">{sessionsSentence(sessions)}</p>
-          {recent.length > 0 && (
-            <ul className="activity-rows">
-              {recent.map((s) => (
-                <li key={s.key}>
-                  <SessionRow session={s} projects={projects} now={now} busy={busy} link={link} />
-                </li>
-              ))}
-            </ul>
-          )}
+          {/* The count is in the head; the sentence says it whole to a screen reader, or stands alone when nothing is listed. */}
+          <p className={recent.length ? "sr-only" : "t-small muted"}>{sessionsSentence(sessions)}</p>
+          {recent.length > 0 && <ul className="activity-rows">{recent.map(row)}</ul>}
           {earlier.length > 0 && (
-            <details className="panel">
-              <summary className="t-small">{earlierWords(earlier.length)}</summary>
-              <ul className="activity-rows">
-                {earlier.map((s) => (
-                  <li key={s.key}>
-                    <SessionRow session={s} projects={projects} now={now} busy={busy} link={link} />
-                  </li>
-                ))}
-              </ul>
-            </details>
+            <>
+              {/* Folded, never removed: a screen reader and find-in-page still reach the earlier sessions. */}
+              <details className="activity-earlier">
+                <summary className="node plans-fold activity-fold">
+                  <StatusGlyph status="idle" size="md" label="Earlier" still />
+                  <span className="grow t-small">{earlierWords(earlier.length)}</span>
+                  <span className="chevron" aria-hidden="true" />
+                </summary>
+                <ul className="activity-rows">{earlier.map(row)}</ul>
+              </details>
+            </>
           )}
-          <section className="panel stack" aria-labelledby="activity-coverage">
-            <h3 id="activity-coverage" className="t-heading">What Arcadia can't see</h3>
-            {view.gaps.length ? (
-              <ul className="t-small">{view.gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
-            ) : <p className="t-small">Every coding agent is watched, and every session is linked to work.</p>}
-            <p className="t-small muted">
-              Watching finds a session from its own files: its folder, Git branch and times, never its words. A session can report its purpose with <code>arcadia loop sessions report</code>. Neither watching nor linking lets a session run anything.
-            </p>
-            <ul className="row activity-watch" aria-label="Watching">
-              {view.coverage.map((c) => (
-                <li key={c.agent}><WatchButton coverage={c} busy={busy} onWatch={(on) => void run((src) => src.watchSessions!(c.agent, on))} /></li>
-              ))}
-            </ul>
-            {error && <p className="t-small" role="alert">{error.message}</p>}
-          </section>
+          <details className="activity-item activity-coverage">
+            <summary className="activity-item-line">
+              <StatusGlyph status={view.gaps.length ? "unknown" : "done"} size="md" label={view.gaps.length ? "Gaps" : "All visible"} still />
+              <span className="step-line">
+                <h3 id="activity-coverage" className="step-title">What Arcadia can't see</h3>
+              </span>
+              {view.gaps.length ? <span className="count" data-tone="quiet" aria-hidden="true">{view.gaps.length}</span> : <span aria-hidden="true" />}
+              <span className="chevron" aria-hidden="true" />
+            </summary>
+            <div className="stack activity-detail t-small">
+              {view.gaps.length ? (
+                <ul className="activity-gaps">{view.gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
+              ) : <p>Every coding agent is watched, and every session is linked to work.</p>}
+              <p className="muted">
+                Watching finds a session from its own files: its folder, Git branch and times, never its words. A session can report its purpose with <code>arcadia loop sessions report</code>. Neither watching nor linking lets a session run anything.
+              </p>
+            </div>
+          </details>
+          {/* The operator's consent stays in sight, never folded away. */}
+          <ul className="row activity-watch" aria-label="Watching">
+            {view.coverage.map((c) => (
+              <li key={c.agent}><WatchButton coverage={c} busy={busy} onWatch={(on) => void run((src) => src.watchSessions!(c.agent, on))} /></li>
+            ))}
+          </ul>
+          {error && <p className="t-small" role="alert">{error.message}</p>}
         </>
       )}
     </section>
@@ -77,7 +93,7 @@ export function ActivitySessions({ projects, query, now }: { projects: ProjectSu
 function WatchButton({ coverage, busy, onWatch }: { coverage: AgentCoverage; busy: boolean; onWatch: (on: boolean) => void }) {
   const on = coverage.watch === "on";
   return (
-    <button type="button" className="btn" disabled={busy} onClick={() => onWatch(!on)}>
+    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onWatch(!on)}>
       {on ? `Stop watching ${coverage.name}` : `Watch ${coverage.name} sessions`}
     </button>
   );
@@ -90,34 +106,41 @@ function SessionRow({ session: s, projects, now, busy, link }: {
   busy: boolean;
   link: (input: { key: string; project: string; taskId: string | null }) => void;
 }) {
-  const project = projects.find((p) => p.slug === s.project);
+  const project = projects.find((p) => p.slug === s.project) ?? null;
   const task = project && s.taskId ? [...(project.activeTasks ?? []), ...(project.recentTasks ?? [])].find((t) => t.id === s.taskId) : null;
+  const quiet = glanceSpan(s.lastEvidenceAt, now);
   return (
-    <article className="panel activity-row" data-state={s.state}>
-      <h3 className="t-heading activity-row-head">
-        <StatusGlyph status={SESSION_STATUS[s.state]} size="md" label={SESSION_HEADING[s.state]} />
-        <span>
-          <span className="activity-project t-small">{project?.title ?? s.project ?? "Outside any Project"}</span>
-          <span className="activity-title">{s.purpose ?? "Purpose unknown"}</span>
-        </span>
-      </h3>
-      <p className="t-small">
+    <ActivityItem
+      group="activity-sessions"
+      state={s.state}
+      status={SESSION_STATUS[s.state]}
+      statusWord={SESSION_HEADING[s.state]}
+      project={project}
+      projectTitle={`${project?.title ?? s.project ?? "Outside any Project"} · ${s.name}`}
+      title={s.purpose ?? "Purpose unknown"}
+      glance={quiet && quiet !== "now" ? quiet : null}
+    >
+      <p>
         {s.name} · {s.role ? `Role: ${s.role}` : "Role unknown"} · Opened directly{s.branch ? ` · Branch ${s.branch}` : ""}
       </p>
-      <p className="t-small" data-unknown={s.state === "uncertain" ? "" : undefined}>
+      <p>
         {sessionStateWords(s, now)} · {s.phase ? `Phase: ${s.phase}` : "Phase unknown"}
       </p>
-      <p className="t-small muted">{evidenceWords(s, now)}</p>
+      <p className="muted">{evidenceWords(s, now)}</p>
       {s.result && (
-        <p className="t-small activity-output"><span className="muted">Result: </span><q>{s.result}</q></p>
+        <div className="activity-output">
+          <span className="t-label">Result</span>
+          <Clamp lines={2}><q>{s.result}</q></Clamp>
+        </div>
       )}
-      <p className="activity-links t-small">
+      <div className="activity-links">
         {s.project && s.taskId ? (
-          <a href={href({ name: "project", slug: s.project, tab: "map", sheet: { kind: "task", id: s.taskId } })} aria-label={`Work: ${task?.title ?? s.taskId}`}>Work</a>
+          <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug: s.project, tab: "map", sheet: { kind: "task", id: s.taskId } })} aria-label={`Work: ${task?.title ?? s.taskId}`}>Work</a>
         ) : <span className="muted">Not linked to work</span>}
-      </p>
-      <LinkForm session={s} projects={projects} busy={busy} link={link} />
-    </article>
+        {/* Keyed by the stored link, so a link changed elsewhere resets the form instead of being overwritten. */}
+        <LinkForm key={`${s.project ?? ""}|${s.taskId ?? ""}`} session={s} projects={projects} busy={busy} link={link} />
+      </div>
+    </ActivityItem>
   );
 }
 
@@ -134,26 +157,30 @@ function LinkForm({ session, projects, busy, link }: {
   const tasks = project ? [...(project.activeTasks ?? []), ...(project.recentTasks ?? [])].filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i) : [];
   const id = `link-${session.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   return (
-    <details>
-      <summary className="t-small">{session.linkedBy === "operator" ? "Change link" : "Link to work"}</summary>
+    <details className="activity-link-form">
+      <summary className="btn btn-quiet btn-sm">{session.linkedBy === "operator" ? "Change link" : "Link to work"}</summary>
       <form
-        className="stack"
+        className="activity-filters"
         onSubmit={(e) => {
           e.preventDefault();
           if (slug) link({ key: session.key, project: slug, taskId: taskId || null });
         }}
       >
-        <label htmlFor={`${id}-project`}>Project</label>
-        <select id={`${id}-project`} value={slug} onChange={(e) => { setSlug(e.target.value); setTaskId(""); }}>
-          <option value="">Choose a Project</option>
-          {projects.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
-        </select>
-        <label htmlFor={`${id}-task`}>Task</label>
-        <select id={`${id}-task`} value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project}>
-          <option value="">The Project only</option>
-          {tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-        </select>
-        <button type="submit" className="btn" disabled={busy || !slug}>Link this session</button>
+        <label className="activity-filter" htmlFor={`${id}-project`}>
+          <span className="t-label">Project</span>
+          <select className="select" id={`${id}-project`} value={slug} onChange={(e) => { setSlug(e.target.value); setTaskId(""); }}>
+            <option value="">Choose a Project</option>
+            {projects.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+          </select>
+        </label>
+        <label className="activity-filter" htmlFor={`${id}-task`}>
+          <span className="t-label">Task</span>
+          <select className="select" id={`${id}-task`} value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project}>
+            <option value="">The Project only</option>
+            {tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+          </select>
+        </label>
+        <button type="submit" className="btn btn-primary activity-link-submit" disabled={busy || !slug}>Link this session</button>
       </form>
     </details>
   );

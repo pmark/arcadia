@@ -61,6 +61,7 @@ export const TOKEN_NAMES = [
   "--radius-control",
   "--radius-round",
   "--radius-sheet",
+  "--size-column-list",
   "--size-glyph-mark",
   "--size-glyph-status",
   "--size-preview-picture",
