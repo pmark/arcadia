@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { snapshotCandidate } from "../src/sessions/candidateSnapshot.js";
+import { materializeCandidateTree, snapshotCandidate } from "../src/sessions/candidateSnapshot.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -36,6 +36,47 @@ describe("candidate capture limit", () => {
     expect(blob(f, tree, "big/base-0").equals(Buffer.alloc(3000, 1))).toBe(true);
     expect(f.git(["ls-tree", tree, "run.sh"]).split(" ")[0]).toBe("100755");
     expect(f.git(["ls-tree", "-r", "-z", tree]).split("\0").filter(Boolean).length).toBe(6);
+  });
+
+  it("reuses and materializes an individually oversized baseline only when bound to its base", () => {
+    const f = fixture();
+    const size = 64 * 1024 * 1024 + 1;
+    const large = path.join(f.repo, "large");
+    writeFileSync(large, Buffer.alloc(size, 7));
+    f.git(["add", "large"]); f.git(["commit", "-qm", "large baseline"]);
+    const base = f.git(["rev-parse", "HEAD"]);
+    writeFileSync(path.join(f.repo, "small.swift"), "let value = 1\n");
+    const tree = snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT });
+    const output = mkdtempSync(path.join(tmpdir(), "capture-output-")); roots.push(output);
+    expect(() => materializeCandidateTree(f.repo, tree, output, base, { remainingMs: () => 0 })).toThrow(/deadline expired/);
+    materializeCandidateTree(f.repo, tree, output, base);
+    const ownerRoot = mkdtempSync(path.join(tmpdir(), "capture-owner-")); roots.push(ownerRoot);
+    const ownerOutput = path.join(ownerRoot, "source"); mkdirSync(ownerOutput);
+    const ownerScratch = path.join(ownerRoot, "scratch"); mkdirSync(ownerScratch);
+    expect(() => materializeCandidateTree(f.repo, tree, ownerOutput, base, {
+      scratchParent: ownerScratch, retainScratch: () => true,
+      transfer: (_hash, target) => { writeFileSync(target, "partial"); throw new Error("drain unknown"); }
+    })).toThrow(/drain unknown/);
+    expect(readdirSync(ownerScratch)).toHaveLength(1);
+    const ownedOutput = mkdtempSync(path.join(tmpdir(), "capture-owned-")); roots.push(ownedOutput);
+    materializeCandidateTree(f.repo, tree, ownedOutput, base, {
+      scratchParent: ownerScratch,
+      transfer: (_hash, target, mode) => { copyFileSync(large, target); chmodSync(target, mode); }
+    });
+    expect(statSync(path.join(ownedOutput, "large")).size).toBe(size);
+    expect(statSync(path.join(output, "large")).size).toBe(size);
+    expect(f.git(["hash-object", path.join(output, "large")])).toBe(f.git(["rev-parse", `${base}:large`]));
+    const unbound = mkdtempSync(path.join(tmpdir(), "capture-output-")); roots.push(unbound);
+    expect(() => materializeCandidateTree(f.repo, tree, unbound)).toThrow(/exceeds/);
+    writeFileSync(large, Buffer.alloc(size, 8));
+    expect(() => snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT })).toThrow(/Candidate capture refused/);
+    f.git(["add", "large"]);
+    expect(() => materializeCandidateTree(f.repo, f.git(["write-tree"]), unbound, base)).toThrow(/exceeds/);
+    writeFileSync(large, Buffer.alloc(size, 7));
+    writeFileSync(path.join(f.repo, "added-large"), Buffer.alloc(size, 7));
+    expect(() => snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT })).toThrow(/Candidate capture refused/);
+    f.git(["add", "large", "added-large"]);
+    expect(() => materializeCandidateTree(f.repo, f.git(["write-tree"]), unbound, base)).toThrow(/exceeds/);
   });
 
   it("keeps the candidate's mode for a mode-only change", () => {

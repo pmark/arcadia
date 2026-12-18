@@ -1,7 +1,7 @@
 import { isolatedGitEnvironment } from "../git/isolatedGitEnvironment.js";
 import { boundedExec as bounded, preservationProcessLimits, preservationTimeout } from "./preservationStages.js";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { ArcadiaError, preservationGitTimeout, validationError } from "../cli/errors.js";
@@ -34,12 +34,12 @@ function baselineRegularBlobs(
   git: (args: string[], input?: Buffer | string) => Buffer | string,
   baseRevision: string,
   paths: readonly string[]
-): Record<string, string> {
+): Record<string, { hash: string; size: number }> {
   const wanted = new Set(paths);
-  const blobs: Record<string, string> = Object.create(null);
-  for (const entry of git(["ls-tree", "-rz", baseRevision]).toString().split("\0").filter(Boolean)) {
-    const match = /^100[67][0-7]{2} blob ([0-9a-f]{40}|[0-9a-f]{64})\t([\s\S]+)$/.exec(entry);
-    if (match && wanted.has(match[2])) blobs[match[2]] = match[1];
+  const blobs: Record<string, { hash: string; size: number }> = Object.create(null);
+  for (const entry of git(["ls-tree", "-rlz", baseRevision]).toString().split("\0").filter(Boolean)) {
+    const match = /^100[67][0-7]{2} blob ([0-9a-f]{40}|[0-9a-f]{64}) +([0-9]+)\t([\s\S]+)$/.exec(entry);
+    if (match && wanted.has(match[3])) blobs[match[3]] = { hash: match[1], size: Number(match[2]) };
   }
   return blobs;
 }
@@ -199,7 +199,7 @@ export function snapshotCandidate(candidate: string, baseRevision?: string, opti
     const entries: string[] = [];
     for (const file of captured) {
       if (file.blob === undefined) continue;
-      if (file.blob !== baselineBlobs[file.path]) throw validationError("Candidate capture returned an unexpected baseline blob identity.");
+      if (file.blob !== baselineBlobs[file.path]?.hash) throw validationError("Candidate capture returned an unexpected baseline blob identity.");
       entries.push(`${file.mode & 0o111 ? "100755" : "100644"} ${file.blob}\t${file.path}\0`);
     }
     const fresh = captured.filter(file => file.blob === undefined);
@@ -303,27 +303,55 @@ export function snapshotCandidateCommit(repository: string, candidate: string, b
  * pointing at its own tracked target directory) materializes as usual, while
  * one whose target would escape the restricted snapshot is refused before any
  * symlink is created, rather than left for a later cross-file write through it. */
-export function materializeCandidateTree(repository: string, tree: string, destination: string): void {
+export function materializeCandidateTree(repository: string, tree: string, destination: string, baseRevision?: string, options?: { remainingMs?: () => number; scratchParent?: string; transfer?: (hash: string, output: string, mode: number) => void; retainScratch?: () => boolean }): void {
   const entries = bounded("git", ["ls-tree", "-rlz", tree], { cwd: repository, maxBuffer: MAX_BLOB_BYTES }).toString().split("\0").filter(Boolean).map(entry => {
     const match = /^(100644|100755|120000) blob ([a-f0-9]+) +([0-9]+)\t([\s\S]+)$/.exec(entry);
     if (!match) throw validationError("Validated snapshot contains an unsupported Git entry.");
     const [, mode, hash, length, name] = match;
     const size = Number(length);
-    if (!Number.isSafeInteger(size) || size > MAX_BLOB_BYTES) throw validationError("Snapshot blob exceeds the 64 MiB preservation limit.");
+    if (!Number.isSafeInteger(size)) throw validationError("Snapshot blob exceeds the 64 MiB preservation limit.");
     const target = path.resolve(destination, name);
     if (!target.startsWith(`${destination}${path.sep}`)) throw validationError("Snapshot path escaped its root.");
-    return { mode, hash, size, target };
+    return { mode, hash, size, target, name };
   });
-  const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-blobs-"));
+  const large = entries.filter(entry => entry.size > MAX_BLOB_BYTES);
+  const git = (args: string[]) => bounded("git", args, { cwd: repository, maxBuffer: MAX_BLOB_BYTES });
+  const baseline = baseRevision && large.length ? baselineRegularBlobs(git, baseRevision, large.map(entry => entry.name)) : {};
+  for (const entry of large) {
+    if (entry.mode === "120000" || baseline[entry.name]?.hash !== entry.hash || baseline[entry.name]?.size !== entry.size)
+      throw validationError("Snapshot blob exceeds the 64 MiB preservation limit.");
+  }
+  const scratch = mkdtempSync(path.join(options?.scratchParent ?? tmpdir(), "arcadia-blobs-"));
   try {
-    for (let start = 0; start < entries.length;) {
+    for (const [index, entry] of large.entries()) {
+      mkdirSync(path.dirname(entry.target), { recursive: true });
+      const output = path.join(scratch, `blob-${index}`);
+      const mode = entry.mode === "100755" ? 0o555 : 0o444;
+      if (options?.transfer) {
+        options.transfer(entry.hash, output, mode);
+        if (statSync(output).size !== entry.size) throw validationError("Snapshot Git blob returned an invalid length.");
+      } else {
+        const fd = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+        try {
+          const args = ["cat-file", "blob", entry.hash];
+          const remaining = options?.remainingMs?.();
+          if (remaining !== undefined && remaining <= 0) throw preservationGitTimeout("Completion validation deadline expired before materialization.", { command: "git", cwd: repository });
+          const timeout = remaining === undefined ? undefined : Math.min(preservationProcessLimits("git", args).timeout, Math.max(1, Math.floor(remaining)));
+          bounded("git", args, { cwd: repository, stdio: ["ignore", fd, "pipe"], ...(timeout === undefined ? {} : { timeout }) });
+          if (fstatSync(fd).size !== entry.size) throw validationError("Snapshot Git blob returned an invalid length.");
+        } finally { closeSync(fd); }
+      }
+      renameSync(output, entry.target);
+    }
+    const small = entries.filter(entry => entry.size <= MAX_BLOB_BYTES);
+    for (let start = 0; start < small.length;) {
       let end = start, bytes = 0;
       // Bound both tiny-object overhead and the response held in memory; a
       // single large blob keeps the existing per-blob 64 MiB maximum.
-      while (end < entries.length && end - start < 256 && (end === start || bytes + entries[end].size <= 8 * 1024 * 1024)) {
-        bytes += entries[end++].size;
+      while (end < small.length && end - start < 256 && (end === start || bytes + small[end].size <= 8 * 1024 * 1024)) {
+        bytes += small[end++].size;
       }
-      const batch = entries.slice(start, end);
+      const batch = small.slice(start, end);
       const response = gitWithInput(repository, ["cat-file", "--batch"], batch.map(entry => entry.hash + "\n").join(""), scratch);
       let offset = 0;
       for (const entry of batch) {
@@ -351,7 +379,7 @@ export function materializeCandidateTree(repository: string, tree: string, desti
       if (offset !== response.length) throw validationError("Snapshot Git blob batch returned unexpected trailing content.");
       start = end;
     }
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { if (!options?.retainScratch?.()) rmSync(scratch, { recursive: true, force: true }); }
 }
 
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
@@ -402,11 +430,25 @@ for name in request["files"]:
             fd = child
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode): raise ValueError("Preservation supports regular candidate files only")
+        want = base.get(name)
+        if info.st_size > limit:
+            if not want or info.st_size != want["size"]: raise ValueError("Candidate file exceeds the preservation capture limit")
+            digest = hashlib.new("sha1" if len(want["hash"]) == 40 else "sha256", b"blob %d\0" % info.st_size)
+            count = 0
+            with os.fdopen(os.dup(fd), "rb") as stream:
+                while True:
+                    chunk = stream.read(min(1024 * 1024, info.st_size - count + 1))
+                    if not chunk: break
+                    count += len(chunk)
+                    if count > info.st_size: raise ValueError("Candidate file changed during capture")
+                    digest.update(chunk)
+            if count != info.st_size or digest.hexdigest() != want["hash"]: raise ValueError("Candidate file exceeds the preservation capture limit")
+            results.append(dict(path=name, mode=info.st_mode, blob=want["hash"]))
+            continue
         with os.fdopen(os.dup(fd), "rb") as stream: data = stream.read(limit+1)
         if len(data) > limit: raise ValueError("Candidate file exceeds the preservation capture limit")
-        want = base.get(name)
-        if want and hashlib.new("sha1" if len(want) == 40 else "sha256", b"blob %d\0" % len(data) + data).hexdigest() == want:
-            results.append(dict(path=name, mode=info.st_mode, blob=want))
+        if want and hashlib.new("sha1" if len(want["hash"]) == 40 else "sha256", b"blob %d\0" % len(data) + data).hexdigest() == want["hash"]:
+            results.append(dict(path=name, mode=info.st_mode, blob=want["hash"]))
             continue
         total += len(data)
         if total > limit: raise ValueError("Candidate changed content exceeds the preservation capture limit")
