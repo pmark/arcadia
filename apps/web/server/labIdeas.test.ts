@@ -9,7 +9,7 @@ import type { Picture } from "./pictures.ts";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const A = "a".repeat(32);
 
-function setup(opts: { iris?: IrisRefiner | null; ask?: () => Promise<void> } = {}) {
+function setup(opts: { iris?: IrisRefiner | null; ask?: () => Promise<void>; context?: () => Promise<never> } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "ideas-"));
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const timers: { fn: () => void; at: number }[] = [];
@@ -32,7 +32,7 @@ function setup(opts: { iris?: IrisRefiner | null; ask?: () => Promise<void> } = 
   const ideas = createLabIdeas({
     stateDir,
     lab: {
-      context: async () => ({ title: "Sky", about: "A night sky.", recent: ["Start the Sky experiment"], page: "Sky", others: [{ title: "Tide", about: "Tides" }] }),
+      context: opts.context ?? (async () => ({ title: "Sky", about: "A night sky.", recent: ["Start the Sky experiment"], page: "Sky", others: [{ title: "Tide", about: "Tides" }] })),
       askWithFiles: async (req, files) => {
         asked.push({ words: req.words, files });
         await opts.ask?.();
@@ -180,6 +180,18 @@ describe("the idea board", () => {
     expect(board.nextLook).not.toBeNull();
     await t.advance(3 * 60_000 + 100);
     expect(seen).toEqual([["first"], ["while she thinks"]]);
+  });
+
+  it("records a look that failed before Iris ran, and doesn't retry it in a loop", async () => {
+    const t = setup({ context: () => Promise.reject(new Error("That experiment isn't in the Lab.")) });
+    t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t.ideas.add({ name: "sky", words: "twinkle" });
+    await t.advance(3 * 60_000 + 100);
+    const board = await t.ideas.view("sky");
+    expect(board.problem).toMatch(/isn't in the Lab/);
+    expect(board.nextLook).toBeNull();
+    expect(t.timers).toHaveLength(0);
+    expect(t.seen).toHaveLength(0);
   });
 
   it("re-plans looks when the operator changes Iris's settings", async () => {

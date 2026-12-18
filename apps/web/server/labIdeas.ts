@@ -218,8 +218,13 @@ export function createLabIdeas(opts: {
     // thinks are newer than this, so they stay fresh and get their own look.
     const startedAt = now();
     try {
-      const [experiment, portfolio] = await Promise.all([opts.lab.context(name), opts.source.portfolio().then((p) => p.projects.map((x) => x.title)).catch(() => [] as string[])]);
-      const input: IrisInput = {
+      let input: IrisInput;
+      let out: IrisOutput;
+      try {
+        // Inside the try: a missing experiment or an unavailable Lab is a failed look like any
+        // other, recorded with lookedAt, so the timer doesn't retry it in a tight loop.
+        const [experiment, portfolio] = await Promise.all([opts.lab.context(name), opts.source.portfolio().then((p) => p.projects.map((x) => x.title)).catch(() => [] as string[])]);
+        input = {
         level,
         low: s.low,
         high: s.high,
@@ -227,9 +232,7 @@ export function createLabIdeas(opts: {
         portfolio,
         open: before.requests.filter((r) => r.state === "open").map((r) => r.title),
         ideas: ideas.map((i) => ({ id: i.id, words: i.words, pictures: i.pictures.map(picture).filter((p): p is Picture => !!p) }))
-      };
-      let out: IrisOutput;
-      try {
+        };
         out = cleanIris(await opts.iris(input), input);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
@@ -356,6 +359,13 @@ export function createLabIdeas(opts: {
 
     async sweep() {
       for (const name of boardNames()) {
+        // A host that stopped between claiming a request and starting its task left it "building"
+        // with no task: open it again so it can be built, dropped or edited.
+        await serial(async () => {
+          const b = read(name);
+          if (!b.requests.some((r) => r.state === "building" && !r.task)) return;
+          write(name, { ...b, requests: b.requests.map((r) => (r.state === "building" && !r.task ? { ...r, state: "open" as const } : r)) });
+        });
         const b = read(name);
         const at = nextLook(name, b);
         if (at && Date.parse(at) <= now()) await look(name, false).catch(() => undefined);
@@ -375,6 +385,7 @@ export function cleanIris(out: IrisOutput, input: IrisInput): IrisOutput {
   const ids = new Set(input.ideas.map((i) => i.id));
   const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
   const requests = (Array.isArray(out.requests) ? out.requests : [])
+    .filter((r): r is IrisOutput["requests"][number] => !!r && typeof r === "object")
     .map((r) => {
       const from = (Array.isArray(r.from) ? r.from : []).filter((f): f is string => typeof f === "string" && ids.has(f));
       const kind: ChangeRequest["kind"] = r.kind === "suggestion" ? "suggestion" : "polished";

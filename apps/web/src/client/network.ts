@@ -13,6 +13,16 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
+/** Only the app's own host counts: a failed request to another site says nothing about it. */
+function sameOrigin(input: Parameters<typeof fetch>[0]): boolean {
+  try {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
 export function trackNetwork(target: { fetch: typeof fetch } = window): void {
   const original = target.fetch;
   if ((original as { arcadiaTracked?: boolean }).arcadiaTracked) return;
@@ -29,7 +39,7 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
         },
         (error: unknown) => {
           // A request that never reached anything (no network, host down) rejects with a TypeError; an abort doesn't count.
-          if (error instanceof TypeError) setReachable(false);
+          if (error instanceof TypeError && sameOrigin(args[0])) setReachable(false);
           throw error;
         }
       )

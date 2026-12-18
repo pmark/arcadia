@@ -6,7 +6,7 @@
  * Build it. It folds as it grows: few ideas show in full, many show their
  * first line and the newest five, and what's used or built folds away.
  */
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   INVOLVEMENT,
   INVOLVEMENT_WORDS,
@@ -135,9 +135,11 @@ function AddIdea({ name, client, onAdded }: { name: string; client: IdeasClient;
     setError(null);
     sending(text);
     const sent = pictures.ready;
+    const typed = text;
     try {
-      onAdded(await client.add({ name, words: text.trim(), ...(sent.length ? { pictures: sent } : {}) }));
-      setText("");
+      onAdded(await client.add({ name, words: typed.trim(), ...(sent.length ? { pictures: sent } : {}) }));
+      // Only what was sent leaves the box; anything typed meanwhile stays.
+      setText((t) => (t === typed ? "" : t.startsWith(typed) ? t.slice(typed.length).trimStart() : t));
       pictures.clear(sent);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -338,12 +340,16 @@ function RequestCard({ r, busy, onBuild, onDrop, onEdit }: { r: ChangeRequest; b
 
 function IrisSetting({ settings, client, onSaved, disabled }: { settings: IdeaSettings; client: IdeasClient; onSaved: (s: IdeaSettings) => void; disabled: boolean }) {
   const [error, setError] = useState<string | null>(null);
+  // Sliders fire many saves; only the latest answer may set the screen.
+  const latest = useRef(0);
   const save = async (next: IdeaSettings) => {
     setError(null);
+    const mine = ++latest.current;
     try {
-      onSaved(await client.settings(next));
+      const saved = await client.settings(next);
+      if (mine === latest.current) onSaved(saved);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mine === latest.current) setError(e instanceof Error ? e.message : String(e));
     }
   };
   return (

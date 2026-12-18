@@ -166,7 +166,12 @@ function releaseOutbox(): void {
  * and every RETRY_MS while something waits. Draws nothing.
  */
 export function OutboxRunner() {
-  const { send } = useTalk();
+  const { send, pending } = useTalk();
+  // The operator's own turn in flight for a Project: the outbox waits, so neither cancels the other.
+  const busyRef = useRef(pending);
+  useEffect(() => {
+    busyRef.current = pending;
+  }, [pending]);
   const reachable = useHostReachable();
   const items = useOutbox();
   const running = useRef(false);
@@ -185,7 +190,7 @@ export function OutboxRunner() {
         await new Promise((r) => setTimeout(r, SETTLE_MS));
         for (;;) {
           const next = readAll().find((q) => !q.refused);
-          if (!next || stopped || !ownsClaim() || !claimOutbox()) break;
+          if (!next || stopped || !ownsClaim() || !claimOutbox() || busyRef.current?.[next.slug]) break;
           const sent = await send(next.slug, next.words, next.about ? { about: next.about } : {}).catch(() => false as const);
           if (sent) {
             dropQueued(next.id);

@@ -23,15 +23,15 @@ vi.mock("../client/network.ts", async () => {
       )
   };
 });
-vi.mock("../client/talk.tsx", () => ({
-  useTalk: () => ({
-    send: async (_slug: string, words: string) => {
-      if (net.fail || !net.reachable) return false;
-      net.sent.push(words);
-      return { said: {}, storedOnly: false };
-    }
-  })
-}));
+const talk = vi.hoisted(() => ({ pending: {} }));
+vi.mock("../client/talk.tsx", () => {
+  const send = async (_slug: string, words: string) => {
+    if (net.fail || !net.reachable) return false;
+    net.sent.push(words);
+    return { said: {}, storedOnly: false };
+  };
+  return { useTalk: () => ({ send, pending: talk.pending }) };
+});
 
 const { OutboxRunner, claimOutbox, dropQueued, queueMessage, queued } = await import("../client/outbox.ts");
 const { OutboxList } = await import("../components/Outbox.tsx");
@@ -119,6 +119,15 @@ describe("the outbox", () => {
     await settle();
     expect(net.sent).toEqual(["refused"]);
     expect(queued()).toEqual([]);
+  });
+
+  it("waits while the operator's own turn for that Project is in flight", async () => {
+    talk.pending = { arcadia: {} };
+    queueMessage({ slug: "arcadia", words: "later" }, 1);
+    act(() => root!.render(<OutboxRunner />));
+    await settle();
+    expect(net.sent).toEqual([]);
+    talk.pending = {};
   });
 
   it("lets only one tab send at a time", () => {
